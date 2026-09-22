@@ -19,3 +19,6 @@ Flags: `--config PATH`, `--provider codex|claude|all`, `--apply`, and
 `--json`. Without `--apply` the command is read-only. Apply backs up existing
 files and refuses conflicting unmanaged entries; relay that refusal rather
 than overwriting the entry.
+
+For schema-v5 `browsers`, select one entry with `--browser SESSION_ID`. Multiple
+entries require unique ports and MCP server names; root owns config writes.

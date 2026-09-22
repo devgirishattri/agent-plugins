@@ -30,3 +30,10 @@ Stop is destructive. It validates config, takes the project lock, and targets
 tmux sessions by exact name. It kills only sessions carrying this project's
 managed marker; same-name unmanaged sessions are skipped. When saving is
 enabled, it preserves retained layouts and invokes tmux-resurrect if present.
+
+For schema-v5 `--environment ID` selection, invoke the installed dispatcher as
+`bash <PLUGIN_ROOT>/scripts/workspace.sh stop --environment ID [flags]`
+instead of the direct session script. Optional `--services` or `--development`
+limits the group; no positional session or `--all` may accompany it. Read
+`../session-workspace/references/environments.md` for scope and partial-failure
+behavior. Existing stop confirmation requirements still apply.

@@ -57,3 +57,10 @@ attaches. `--no-attach` forces attach off. The command prints one
 Authorized panes get secrets through a private 0600 single-use file path in
 the launch script; the secret values are not placed in argv, tmux history, or
 session environment.
+
+For schema-v5 `--environment ID` selection, invoke the installed dispatcher as
+`bash <PLUGIN_ROOT>/scripts/workspace.sh start --environment ID [flags]`
+instead of the direct session script. Optional `--services` or `--development`
+limits the group; no positional session or `--all` may accompany it. Read
+`../session-workspace/references/environments.md` for scope and partial-failure
+behavior. Existing stop confirmation requirements still apply.

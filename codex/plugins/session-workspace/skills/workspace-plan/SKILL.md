@@ -27,3 +27,10 @@ This command is mutation-free. It validates config, resolves pane cwd paths,
 and prints the normalized plan without touching tmux or any state directory.
 Unknown targets fail with the known session ids. The human report shows env
 variable names only and never prints env values or secret values.
+
+For schema-v5 `--environment ID` selection, invoke the installed dispatcher as
+`bash <PLUGIN_ROOT>/scripts/workspace.sh plan --environment ID [flags]`
+instead of the direct session script. Optional `--services` or `--development`
+limits the group; no positional session or `--all` may accompany it. Read
+`../session-workspace/references/environments.md` for scope and partial-failure
+behavior. Existing stop confirmation requirements still apply.

@@ -29,3 +29,10 @@ unknown targets fail; adoption is refused unless both `--adopt` and
 `--confirmed` are present. Applying repairs missing or unhealthy managed slots
 without restarting healthy panes. When applying adoption, occupant details are
 printed before the pane is claimed.
+
+For schema-v5 `--environment ID` selection, invoke the installed dispatcher as
+`bash <PLUGIN_ROOT>/scripts/workspace.sh reconcile --environment ID [flags]`
+instead of the direct session script. Optional `--services` or `--development`
+limits the group; no positional session or `--all` may accompany it. Read
+`../session-workspace/references/environments.md` for scope and partial-failure
+behavior. Existing stop confirmation requirements still apply.

@@ -28,3 +28,10 @@ Restart is destructive because it stops the selected managed session(s) before
 starting them again. The script passes `--confirmed` internally to
 `workspace-stop.sh` after restart is invoked; `--confirmed` is not a
 user-facing restart flag. If stop fails, start is not run.
+
+For schema-v5 `--environment ID` selection, invoke the installed dispatcher as
+`bash <PLUGIN_ROOT>/scripts/workspace.sh restart --environment ID [flags]`
+instead of the direct session script. Optional `--services` or `--development`
+limits the group; no positional session or `--all` may accompany it. Read
+`../session-workspace/references/environments.md` for scope and partial-failure
+behavior. Existing stop confirmation requirements still apply.
