@@ -29,10 +29,11 @@ The skill enforces these ground rules. This summary lets you refuse early:
    selftest, and prompt preview. Stop and ask rather than guess an ambiguous target.
 3. The order is immutable: status → plan → independent plan approval →
    explicit user confirmation → scheduler assignment → independent audit →
-   commit → push → deploy. Plan/audit approval means a correlated reviewer
-   reply or a reviewer-authored closing note. It must carry an explicit
-   `APPROVE` token and be fresh within the normalized harness TTLs. A
-   dispatch, a pane scrape, or a bare `done` status is never approval.
+   commit → push → deploy. Require a fresh correlated plan approval with
+   `APPROVE`. For audit, verify `APPROVE <subject> <request-id> <evidence>`
+   in the reviewer's closing note against the current task, independently
+   measured change and configured audit TTL using `task-status --approval`.
+   Check the evidence before requesting separate commit authorization.
 4. The orchestrator coordinates only. It dispatches every Git mutation
    (commit, push, `--no-ff` merge, optional `--ff-only` alignment) to the
    target's configured executor pane. That pane executes it inside the fixed

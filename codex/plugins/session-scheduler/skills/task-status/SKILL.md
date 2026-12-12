@@ -1,9 +1,14 @@
 ---
 name: task-status
-description: "Show scheduler task status from the file-backed task ledger, with OVERDUE/STALE flags and stage grouping."
+description: "Inspect scheduler tasks, the task board, workflow corrections, review evidence or scheduler health."
 ---
 
 # Task Status
+
+Use `--board` for the stage dashboard or `--doctor` for scheduler diagnostics.
+Pass either alone and relay the result. `--workflow ID` includes status totals
+and correction links. A linked fix preserves the original status. Treat an
+unresolved link as unverified. Check again on new evidence or a decision point.
 
 Resolve the absolute plugin root from this selected skill's installed source
 path: it is the directory two levels above this `SKILL.md`. Substitute that
@@ -17,7 +22,7 @@ beforehand, no `env` or variable-assignment prefix, and no other command
 chained, piped, redirected, or substituted around it:
 
 ```bash
-bash "<PLUGIN_ROOT>/scripts/task-status.sh" [task-id|--all|--pending|--mine|--by-stage|--by-workflow|--workflow ID]
+bash "<PLUGIN_ROOT>/scripts/task-status.sh" [task-id|--board|--doctor|--all|--pending|--mine|--by-stage|--by-workflow|--workflow ID]
 bash "<PLUGIN_ROOT>/scripts/task-status.sh" "<id>" --review-delivery "<dispatch-basename>" "<delivery-sha256>"
 bash "<PLUGIN_ROOT>/scripts/task-status.sh" "<id>" --review-packet "<request-id>" "<packet-sha256>"
 bash "<PLUGIN_ROOT>/scripts/task-status.sh" "<id>" --approval "<request-id>" "<subject-digest>" "<audit-ttl-minutes>"

@@ -1,4 +1,4 @@
-"""Read-only views for task-status. Only owner redelivery reads a chat file, never an executor dispatch."""
+"""Check reviewed Git transitions and show current review packets and approval evidence."""
 import hashlib
 import json
 import os
@@ -114,6 +114,45 @@ def verify_delivery(task, name, expected, current):
     return digest(wire[len(prefix):])
 
 
+def review_subject(note):
+    fields = note.split()
+    require(len(fields) >= 3 and fields[0] == "REVIEW" and
+            re.fullmatch("[0-9a-f]{40}(?:[0-9a-f]{24})?", fields[1]) and
+            "(forced)" not in note, "expected REVIEW <full subject digest> <checks>")
+    return fields[1]
+
+
+def validate_approval(note, subject, request):
+    require(note.split()[:3] == ["APPROVE", subject, request] and len(note.split()) >= 4 and
+            "(forced)" not in note, "missing exact approval or subject")
+
+
+def transition(filename, status, raw_event):
+    """Validate new Git review evidence inside the ordinary transition lock."""
+    note = sys.stdin.buffer.read().decode("utf-8")
+    if status == "review":
+        review_subject(note)
+        return
+    root = Path(os.environ["SESSION_SCHEDULER_HOME"])
+    path = Path(filename)
+    task = json.loads(read_private(path))
+    require(status == "done" and path == root / "tasks" / (task["id"] + ".json"), "wrong review task")
+    request = task["meta"].get("review_request_msg_id")
+    require(request and re.fullmatch("[a-f0-9]{8,16}", request) and
+            task["meta"].get("review_dispatch_status") in ("delivered", "queued"),
+            "stale or missing request")
+    event = json.loads(raw_event)
+    if event is not None:
+        key = event["event_id"]
+        require(re.fullmatch("[a-f0-9]{16}", key), "invalid verdict key")
+        path = root / "prompts" / f"{task['id']}-verdict-{key}.md"
+        require(event["artifact"] == str(path), "wrong verdict path")
+        raw = read_private(path)
+        require(digest(raw) == event["sha"], "changed or unlinked verdict")
+        note = raw.decode("utf-8")
+    validate_approval(note, review_subject(task["history"][-1]["note"]), request)
+
+
 def evidence(actor, tid, mode, request, value, *rest):
     require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", tid), "invalid task")
     root = Path(os.environ["SESSION_SCHEDULER_HOME"])
@@ -174,9 +213,8 @@ def evidence(actor, tid, mode, request, value, *rest):
             require(admission["state"] == "admitted" and admission["generation"] == generation
                     and admission["reviewer"] == task["reviewer"], "mismatched admission")
         note = closing_note(root, task, entry, request, generation)
-        require(review["note"].split()[:2] == ["REVIEW", value] and len(review["note"].split()) >= 3 and
-                note.split()[:3] == ["APPROVE", value, request] and len(note.split()) >= 4 and
-                "(forced)" not in note and "(forced)" not in review["note"], "missing exact approval or subject")
+        require(review_subject(review["note"]) == value, "missing exact approval or subject")
+        validate_approval(note, value, request)
         stamp = datetime.fromisoformat(entry["ts"].replace("Z", "+00:00"))
         require(stamp.tzinfo and 0 <= time.time() - stamp.timestamp() <= int(rest[0]) * 60, "expired or future approval")
         output = json.dumps(dict(task=tid, request=request, reviewer=task["reviewer"], generation=generation,
@@ -189,13 +227,17 @@ def evidence(actor, tid, mode, request, value, *rest):
 
 if __name__ == "__main__":
     try:
-        sys.stdout.write(evidence(*sys.argv[1:]))
+        if sys.argv[1:2] == ["--transition"] and len(sys.argv) == 5:
+            transition(*sys.argv[2:])
+        else:
+            sys.stdout.write(evidence(*sys.argv[1:]))
     except (ValueError, AttributeError, RuntimeError, OSError, KeyError, IndexError, TypeError) as exc:
         detail = "Review evidence unavailable or stale."
         # Only surface our own fixed messages. Parser and filesystem diagnostics
         # can contain paths or data from the task.
         if type(exc) is ValueError and str(exc) in {
             "stale contract packet or unsupported format", "unexpected packet header",
+            "expected REVIEW <full subject digest> <checks>",
             "review packet digest changed", "expired or future approval", "changed or unlinked verdict",
             "stale or missing request", "mismatched admission", "missing exact approval or subject"
         }:

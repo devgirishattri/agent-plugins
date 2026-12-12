@@ -61,6 +61,11 @@ REVIEW_DISPATCHED=$(task_get "$ID" '
 # successful dispatch would DUPLICATE reviewer delivery. When it did succeed,
 # refuse and point the user at task-done/task-block. Retry never mutates status
 # or history and preserves the original review note.
+if [ "$CURRENT" = review ] && [ "$(jq -r '.stage // empty' "$(task_path "$ID")")" = execute ] &&
+    [ -n "$REVIEWER" ] && [ "$ACTOR" != "$(jq -r '.assignee // empty' "$(task_path "$ID")")" ]; then
+  echo "ERROR: only the assigned executor may retry reviewer delivery." >&2
+  exit 1
+fi
 RETRY=0
 # Diagnostics for the reviewer routing are collected and emitted after its human
 # WARN (RV_DIAG1/RV_DIAG2 hold sched_diag_emit arguments). state_committed is
@@ -157,6 +162,7 @@ Note (e.g. commit SHA): ${NOTE}
 
 $(packet_contract_block "$SCHED_HOME_ABS")
 
+For reviewed Git, verify the same bytes. Start approval with APPROVE <subject> <current-request-id> followed by evidence. Get the current request from task-status.
 Audit the work, then record the outcome (use the form for your runtime):
   approve — Claude: /session-scheduler:task-done ${ID} <note>
             Codex:  \$session-scheduler:task-done ${ID} <note>

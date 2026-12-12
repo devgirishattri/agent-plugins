@@ -75,6 +75,36 @@ class Cases(unittest.TestCase):
         path.chmod(0o600)
         return path
 
+    def test_scheduler_assignment_policy(self):
+        self.task["status"] = "done"
+        self.save()
+        drafts = self.mail / "drafts"
+        drafts.mkdir(mode=0o700)
+        for actor in ("owner", "worker"):
+            (drafts / actor).mkdir(mode=0o700)
+            file = drafts / actor / "task.md"
+            file.write_text("fixture")
+            file.chmod(0o600)
+        new = ["fixture", "--stage", "execute", "--workflow", "demo", "--meta", "approval_mode=git",
+               "--reviewer", "auditor", "--assign", "worker"]
+        for policy in [POLICY, runpy.run_path(str(PLUGINS.parents[1]/"plugins/session-workspace/scripts/harness-policy.py"))]:
+            with patch.dict(globals(), POLICY=policy):
+                for actor in ("owner", "worker"):
+                    prompt = ["--prompt-file", str(drafts / actor / "task.md")]
+                    self.policy(SCHED/"task-new.sh", new + prompt, actor == "owner")
+                    self.policy(SCHED/"task-assign.sh", ["worker", "sample", *prompt], actor == "owner")
+                self.policy(SCHED/"task-new.sh", new + ["--prompt", "test"], True)
+                self.policy(SCHED/"task-new.sh", new + ["--prompt", "test"], False, "executor")
+                for bad in (["--prompt", " "], ["--prompt", "a", "b"], ["--force", "yes", "--prompt", "task"]):
+                    self.policy(SCHED/"task-new.sh", new + bad, False)
+                for pane in ("foreign", "auditor"):
+                    self.policy(SCHED/"task-new.sh", new[:-1] + [pane, "--prompt", "fixture"], False)
+                for flag in ("--board", "--doctor"):
+                    self.policy(SCHED/"task-status.sh", [flag], True)
+                    self.policy(SCHED/"task-status.sh", [flag, "one"], False)
+                for ttl in ("10", "11"):
+                    self.policy(SCHED/"task-status.sh", ["sample", "--approval", REQUEST, SUBJECT, ttl], ttl == "10")
+
     def test_cleanup_store_binding(self):
         fallback = self.base / "provider/messages"
         fallback.mkdir(mode=0o700, parents=True)
@@ -605,6 +635,100 @@ acquire_task_lock() {
 
 
 class Delivery(unittest.TestCase):
+    def fixture(self, provider):
+        test = runpy.run_path(str(Path(__file__).with_name("test-verdict-events.py")))["Verdicts"]()
+        test.setUp()
+        self.addCleanup(test.tearDown)
+        f = test.fixture(provider, "workflow")
+        (f["messages"] / "drafts/master").mkdir(mode=0o700)
+        return test, f
+
+    def test_reviewed_workflow(self):
+        for provider in ("codex", "claude"):
+            with self.subTest(provider=provider):
+                test, f = self.fixture(provider)
+                def call(actor, operation, *args, **kwargs):
+                    return test.run_helper(f, actor, "task-" + operation + ".sh", *args, **kwargs)
+                draft = test.draft(f, b"Verify two lines.\nKeep $HOME literal.\n", actor="master")
+                args = ["example", "--workflow", "demo", "--stage", "execute", "--reviewer", "reviewer",
+                        "--meta", "approval_mode=git", "--assign", "executor", "--prompt-file"]
+                failed = call("master", "new", *args, str(test.draft(f, actor="foreign")), ok=False)
+                self.assertNotEqual(failed.returncode, 0)
+                store = Path(f["env"]["SESSION_SCHEDULER_HOME"]) / "tasks"
+                self.assertEqual(list(store.glob("*.json")), [])
+                call("master", "new", *args, str(draft))
+                path, = store.glob("*.json")
+                tid = path.stem
+                packet = (f["log"]/"payload.md").read_text()
+                self.assertIn(draft.read_text().strip(), packet)
+                self.assertIn("task-review", packet)
+                self.assertNotIn("session-scheduler:task-done", packet)
+                self.assertEqual((f["log"]/"dispatch.log").read_text(), "executor\n")
+                def deny(actor, operation, *args):
+                    before = path.read_bytes()
+                    self.assertNotEqual(call(actor, operation, *args, ok=False).returncode, 0)
+                    self.assertEqual(path.read_bytes(), before)
+                deny("executor", "done", tid, "--force", "bypass")
+                deny("master", "assign", "executor", tid, "--stage", "plan", "bypass")
+                deny("executor", "review", tid, "incomplete")
+                deny("foreign", "review", tid, f"REVIEW {SUBJECT} passed")
+                call("executor", "review", tid, f"REVIEW {SUBJECT} passed")
+                meta = test.data(f, tid)["meta"]
+                request = meta["review_request_msg_id"]
+                wire = Path(meta["review_prompt_file"]).read_bytes().rstrip(b"\n") + b"\n"
+                peer = PLUGINS if provider == "claude" else PLUGINS.parents[1] / "plugins"
+                other = dict(f, scripts=peer / "session-scheduler/scripts")
+                view = test.run_helper(other, "reviewer", "task-status.sh", tid, "--review-packet",
+                                       request, hashlib.sha256(wire).hexdigest())
+                self.assertEqual(view.stdout.encode(), wire)
+                approval = f"APPROVE {SUBJECT} {request} verified"
+                deny("executor", "done", tid, approval)
+                deny("reviewer", "done", tid, "--force", approval.replace(SUBJECT, "b"*64))
+                deny("reviewer", "done", tid, approval.replace(request, "deadbeef"))
+                if provider == "claude":
+                    call("reviewer", "done", tid, "--note-file", str(test.draft(f, approval.encode())))
+                else:
+                    call("reviewer", "done", tid, approval)
+                receipt = json.loads(call("master", "status", tid, "--approval", request, SUBJECT, "10").stdout)
+                self.assertEqual(receipt["reviewer_evidence"], "verified")
+                self.assertFalse(receipt["release_authorized"])
+                deny("master", "status", tid, "--approval", "deadbeef", SUBJECT, "10")
+
+    def test_assignment_recovery_and_correction(self):
+        for provider in ("codex", "claude"):
+            with self.subTest(provider=provider):
+                test, f = self.fixture(provider)
+                def master(script, *args, **kwargs):
+                    return test.run_helper(f, "master", "task-"+script+".sh", *args, **kwargs)
+                setup = ["--workflow", "demo"]
+                assign = ["--assign", "executor", "--prompt", "verify example"]
+                result = master("new", "original", *setup, *assign, ok=False, extra={"PROBE_DISPATCH":"fail"})
+                self.assertNotEqual(result.returncode, 0)
+                store = Path(f["env"]["SESSION_SCHEDULER_HOME"]) / "tasks"
+                original, = store.glob("*.json")
+                self.assertIn(original.stem, result.stderr)
+                self.assertEqual(json.loads(original.read_text())["status"], "created")
+                self.assertEqual((f["log"]/"dispatch.log").read_text(), "executor\n")
+                master("assign", "executor", original.stem, "--prompt", "retry safely")
+                test.run_helper(f, "executor", "task-block.sh", original.stem, "needs a correction")
+                master("new", "fix", *setup, "--meta", "fix_of="+original.stem, *assign)
+                fix, = set(store.glob("*.json"))-{original}
+                test.run_helper(f, "executor", "task-done.sh", fix.stem, "resolved")
+                status = master("status", "--workflow", "demo").stdout
+                self.assertIn("done=1  blocked=1", status)
+                self.assertIn(f"Correction\t{original.stem}\t{fix.stem}\tdone\tlinked", status)
+                self.assertEqual(json.loads(original.read_text())["status"], "blocked")
+                self.assertIn(original.stem, master("status", "--board").stdout)
+                result = master("status", "--doctor", ok=False)
+                self.assertIn("session-chat", result.stdout + result.stderr)
+                master("new", "follow up", "--depends-on", fix.stem, "--workflow", "demo",
+                       "--assign", "executor", "--eta", "10", "--context", "auto", "--prompt", "verify changes")
+                follow, = set(store.glob("*.json")) - {original, fix}
+                task = test.data(f, follow.stem)
+                self.assertEqual(task["status"], "assigned")
+                self.assertTrue(Path(task["meta"]["handoff_file"]).is_file())
+                self.assertEqual(task["depends_on"], [fix.stem])
+
     def test_review_to_approval_with_installed_forms(self):
         # Reuse the recording transport and synthetic pane ancestry from the
         # cross-provider suite. No real recipient, store or active workspace.

@@ -6,6 +6,11 @@ allowed-tools: Bash(bash:*)
 
 ## Instructions
 
+For stage `execute` with a designated reviewer, only that reviewer can close
+the task from `review`. For reviewed Git, verify the exact change and start the
+note or own verdict draft with `APPROVE <subject> <request-id> <evidence>`.
+Block on incomplete evidence. Approval grants no release permission.
+
 Lead with the result. Add text only for errors or the follow-ups below.
 
 Only the bound reviewer can complete a task with a verification contract (see the `task-contract` skill). The reviewer passes `<id> --generation <N> "<note>"`. `--force` is refused. A bare done status is not acceptance. The script sends no acknowledgement to the assigner (ledger-only), except for `--note-file` (see below).

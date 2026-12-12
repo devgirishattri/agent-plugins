@@ -1669,6 +1669,7 @@ task_set_status_unlocked() {
   local current_status
   contract_legacy_guard "$id" "$(cat "$(task_path "$id")")" || return 1
   current_status=$(task_get "$id" '.status')
+  check_review_transition "$(task_path "$id")" "$status" "$actor" "$note" "$verdict_json" || return 1
   if ! transition_allowed "$current_status" "$status"; then
     if scheduler_force_enabled; then
       note="${note:+$note }(forced)"
@@ -1889,4 +1890,136 @@ task_flags() {
     flags="${flags:+$flags,}CONTRACT:$cstate"
   fi
   printf '%s\n' "${flags:--}"
+}
+
+# Check the live sender's own draft, then compare identity and digest on read.
+assignment_draft() {
+  local path="$1" root record tag ident sum size extra
+  root=$(session_chat_root) || return 1
+  record=$(bash "$root/scripts/own-draft-check.sh" --max-bytes 65536 "$path") || {
+    echo "ERROR: --prompt-file requires this pane's private chat draft (up to 65536 bytes)." >&2
+    return 1
+  }
+  IFS=$'\t' read -r tag ident sum size extra <<< "$record"
+  if [ "$tag" != OK ] || [ -n "$extra" ] || [[ "$record" == *$'\n'* ]]; then
+    echo "ERROR: invalid draft check result." >&2
+    return 1
+  fi
+  python3 -I -B "$SCHEDULER_SCRIPTS_DIR/verdict-file.py" prompt --src "$path" \
+    --ident "$ident" --sha "$sum" --size "$size" --max-bytes 65536
+}
+
+# Only the final --assign group is forwarded. Prompt text stays literal.
+parse_new_assignment() {
+  local option
+  NEW_PANE="$1"
+  shift
+  if ! [[ "$NEW_PANE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]] ||
+      [ "$NEW_PANE" = "$REVIEWER" ] || [ -z "$ASSIGNER" ] || [ "$ASSIGNER" = "?" ]; then
+    echo "ERROR: --assign needs a named sender and a target distinct from the reviewer." >&2
+    return 1
+  fi
+  NEW_ARGS=("$@")
+  while [ "$#" -ge 2 ]; do
+    option="$1"
+    case "$option" in
+      --eta) [[ "$2" =~ ^[1-9][0-9]*$ ]] || break ;;
+      --context) [[ "$2" =~ ^[a-z0-9]+(_[a-z0-9]+)*$ ]] || break ;;
+      --prompt|--prompt-file)
+        [ "$#" = 2 ] && [[ "$2" =~ [^[:space:]] ]] || break
+        if [ "$option" = --prompt-file ]; then
+          assignment_draft "$2" >/dev/null || return 1
+        fi
+        return 0 ;;
+      *) break ;;
+    esac
+    shift 2
+  done
+  echo "ERROR: use --assign PANE [--eta MIN] [--context NAME|auto] (--prompt TEXT | --prompt-file DRAFT) last." >&2
+  return 1
+}
+
+assign_created_task() {
+  local rc
+  bash "$SCHEDULER_SCRIPTS_DIR/task-assign.sh" "$NEW_PANE" "$ID" "${NEW_ARGS[@]}" && return 0
+  rc=$?
+  echo "ERROR: task $ID was created. Inspect task-status $ID and delivery before retrying. Do not create another task." >&2
+  return "$rc"
+}
+
+# Reassignment cannot demote a reviewed execution to a direct-completion task.
+assignment_route() {
+  local file="$1" worker="$2" reviewer="$3" stage="$4" owner="$5"
+  jq -er --arg worker "$worker" --arg reviewer "$reviewer" --arg stage "$stage" --arg owner "$owner" '
+    (.meta.approval_mode == "git") as $git
+    | (if $stage == "" then .stage else $stage end) as $next
+    | if $git or ((.stage == "execute" or $next == "execute") and $reviewer != "") then
+        if $next != "execute" or $reviewer == "" or $reviewer == $worker
+           or $owner == $reviewer or $owner == $worker or $owner == "" or $owner == "?"
+           or $owner != .assigner or ($git and $reviewer != .reviewer)
+        then error("reviewed execution needs distinct owner, executor and reviewer")
+        elif $git then "git" else "review" end
+      else "direct" end' "$file"
+}
+
+# Run under the task lock. Force never replaces independent review.
+check_review_transition() {
+  local file="$1" status="$2" actor="$3" note="$4" event="$5" route
+  case "$status" in review|done|blocked) ;; *) return 0 ;; esac
+  route=$(jq -er --arg action "$status" --arg actor "$actor" '
+    if .meta.approval_mode != "git" and (.stage != "execute" or (.reviewer // "") == "")
+    then "direct"
+    elif .reviewer != .assignee and .reviewer != .assigner and .assigner != .assignee and
+         ((.status == "assigned" and .assignee == $actor and ($action == "review" or $action == "blocked"))
+          or (.status == "review" and .reviewer == $actor and ($action == "done" or $action == "blocked")
+              and .history[-1].event == "review" and .history[-1].actor == .assignee)
+          or (.status == "created" and .assigner == $actor and $action == "blocked"))
+    then (if .meta.approval_mode == "git" then "git" else "review" end)
+    else error("only the assigned executor may submit and only the independent reviewer may close a reviewed execution")
+    end' "$file") || { _sched_diag_note sched.transition.illegal; return 1; }
+  if [ "$route" = git ] && [ "$status" != blocked ]; then
+    printf '%s' "$note" | python3 -I -B "$SCHEDULER_SCRIPTS_DIR/review/evidence.py" \
+      --transition "$file" "$status" "$event" || { _sched_diag_note sched.transition.illegal; return 1; }
+  fi
+}
+
+assignment_instructions() {
+  local route="$1" id="$2"
+  if [ "$route" = direct ]; then
+    printf 'When complete, report with either provider form:\n'
+    printf 'Codex:  $session-scheduler:task-done %s <summary>\nClaude: /session-scheduler:task-done %s <summary>\n' "$id" "$id"
+  else
+    printf 'Submit completed work to the independent reviewer. Only that reviewer can close it.\n'
+  fi
+  if [ "$route" = git ]; then
+    printf 'Start the note with REVIEW <full commit ID or change SHA-256> followed by the checks and results.\n'
+  fi
+  printf 'To request review:\n'
+  printf 'Codex:  $session-scheduler:task-review %s <note>\nClaude: /session-scheduler:task-review %s <note>\n' "$id" "$id"
+  printf 'If blocked:\n'
+  printf 'Codex:  $session-scheduler:task-block %s <reason>\nClaude: /session-scheduler:task-block %s <reason>\n' "$id" "$id"
+}
+
+# Take the display row and its correction metadata from the same read.
+# Only compact fields from the selected workflow are kept for the final summary.
+workflow_row() {
+  jq -r --arg workflow "$1" '
+    select((.meta.workflow_id // .workflow_id // "") == $workflow)
+    | ('"$3"'), ({id, status, assigner, parent: .meta.fix_of} | @json)' "$2"
+}
+
+# A correction link describes history. It never admits or completes a task.
+workflow_summary() {
+  jq -rs '
+    def counts:
+      . as $tasks | ["done","blocked","assigned","review","created"] |
+      map(. as $state | "\($state)=\([$tasks[] | select(.status == $state)] | length)") | join("  ");
+    INDEX(.id) as $index
+    | [.[] | select(.parent | type == "string") | . as $child
+       | $index[.parent] as $parent
+       | . + {valid: ($parent != null and .id != $parent.id and
+                       .assigner != "?" and .assigner != null and .assigner != "" and
+                       .assigner == $parent.assigner)}] as $links
+    | "Workflow totals  \(counts)",
+      ($links[] | ["Correction", .parent, .id, .status, (if .valid then "linked" else "unresolved" end)] | @tsv)'
 }

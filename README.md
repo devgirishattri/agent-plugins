@@ -13,9 +13,9 @@ Every plugin below ships for both providers at the same version number.
 |--------|---------|---------|
 | `session-manager` | 2.0.0 | List local sessions and delete sessions with explicit confirmation. |
 | `session-chat` | 0.19.1 | Name tmux panes, send messages, and dispatch tasks between sessions |
-| `session-scheduler` | 0.7.15 | Track and assign tasks, retain decision notes, and route work to reviewers |
+| `session-scheduler` | 0.8.0 | Track and assign tasks, retain decision notes, and route work to reviewers |
 | `knowledge` | 0.6.1 | Manage project docs, memory and handoffs with deterministic recall, consolidation, promotion, a backlink graph and a cross-store doctor. Explain code, summarize progress and propose safeguards for repeated mistakes |
-| `session-workspace` | 0.20.1 | Config-driven tmux workspace with strict-v1 role policy, reviewed Git orchestration, and peer orchestrators with on-demand workers |
+| `session-workspace` | 0.21.0 | Config-driven tmux workspace with strict-v1 role policy, reviewed Git orchestration, and peer orchestrators with on-demand workers |
 | `chronos` | 0.1.6 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.3.2 | Walk users through session changes with a live in-browser overlay tour |
 
@@ -33,7 +33,7 @@ rather than assumed: the `session-scheduler` Claude suite passes 81/81 under 3.2
 | Dependency | Needed by | Hard or optional |
 |------------|-----------|------------------|
 | `jq` | `session-scheduler`, `session-workspace` | Hard. Both refuse to run without it. |
-| `python3`, `git` | `session-scheduler` contracts | Required for contracted verification; legacy tasks retain existing dependencies. |
+| `python3`, `git` | `session-scheduler` | Python 3 validates prompt drafts and reviewed Git evidence. Verification contracts require both tools. |
 | `node`, `python3` | `session-walkthrough` tests | Required to run the plugin suite and the live tour overlay tests (`node:test`, no packages). The tour itself runs in the browser and needs neither. |
 | `python3`, `gh` | `session-workspace` PR status | Python is required; live GitHub reads additionally require authenticated `gh`. |
 | `python3`, `bash`, `tmux`, `jq`, `git`, `rg` | Scheduler verification pilot | Required by the source-checkout runner; not an installed helper. |
@@ -370,6 +370,38 @@ establish task completion. Live hook JSON needs Python or jq to decode its
 
 ### session-scheduler
 
+Scheduler 0.8.0 and workspace 0.21.0 support the same reviewed workflow on
+both providers. Upgrade the participating panes together. Use `task-new` for
+new work, `task-assign` to resume an existing task and `task-status` to inspect
+it. The former overview lives in the [Codex](codex/plugins/session-scheduler/skills/task-assign/references/workflow.md)
+and [Claude](plugins/session-scheduler/references/workflow.md) references.
+Use `task-status --board` for the dashboard. The board and doctor scripts
+remain available for existing automation. Select `task-contract` explicitly
+to opt into pinned verification before assignment.
+
+For example, after plan approval and dispatch authorization, an orchestrator
+can use the following Codex skill invocation. Claude uses the same arguments
+with `/session-scheduler:task-new`.
+
+```text
+$session-scheduler:task-new "Check pagination" --stage execute --workflow example --reviewer audit --meta approval_mode=git --assign worker --prompt "Check the approved pagination change and run the agreed tests."
+```
+
+Use `--prompt-file PATH` for a private session-chat draft owned by the sender
+(up to 65,536 bytes). Assignment keeps the draft. Creation commits first. If
+delivery fails, inspect the existing ID and delivery before using `task-assign`.
+Use `task-status --workflow ID` to see the status totals and any corrections
+linked by `--meta fix_of=ORIGINAL_ID`. Links do not change the original status.
+
+With `--stage execute` and a designated reviewer, the executor submits and
+the independent reviewer closes. For reviewed Git, `--meta approval_mode=git`
+binds ordinary approval to `REVIEW <subject> <checks>` followed by
+`APPROVE <subject> <request-id> <evidence>`. The owner checks
+`task-status ID --approval REQUEST SUBJECT TTL_MINUTES` using the current
+request, an independently measured full commit ID or change SHA-256, and the
+configured audit lifetime. Check the actual work and results before proceeding.
+A receipt grants no permission to commit, push or deploy.
+
 Needs `jq`, `SESSION_SCHEDULER_HOME`, and **session-chat 0.17.24 or newer**
 for notifications and verdict drafts. That version verifies senders and draft
 owners and supports durable delivery to busy panes. Confirm the panes can
@@ -397,7 +429,7 @@ Attaching an explicit knowledge context (`--context NAME`) additionally requires
 `--context auto` writes a scheduler-owned handoff under the ledger home and
 needs nothing else.
 
-Run `/scheduler-doctor` to check jq, tmux, the session-chat installation,
+Run `task-status --doctor` to check jq, tmux, the session-chat installation,
 its version and ledger-home drift. For an unconfirmed delivery, check the
 receiver hook, pane health and mailbox path.
 

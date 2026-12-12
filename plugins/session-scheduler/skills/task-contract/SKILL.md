@@ -1,5 +1,6 @@
 ---
 name: task-contract
+disable-model-invocation: true
 description: Opt-in verification contracts for scheduler tasks — attach pinned checks to a new task, verify as the executor with a receipt bound to the exact source, and admit completion only through the bound reviewer. Use when a task's completion must rest on executed, source-bound evidence rather than a done status.
 ---
 
@@ -116,9 +117,9 @@ A failed freshness check reports `closed-unadmitted` for that use.
 A done task cannot be reopened. When its evidence is stale or expired, create
 a new task for fresh verification and review. Never rewrite an admission.
 
-`/task-status` and `/task-board` show `CONTRACT:<state>` in the flags column.
+`/task-status` and `/task-status --board` show `CONTRACT:<state>` in the flags column.
 `/task-assign` refuses to start a task whose contracted dependency is not
-admitted (even with `--force`). `/scheduler-doctor` reports contracted tasks,
+admitted (even with `--force`). `/task-status --doctor` reports contracted tasks,
 closed-unadmitted counts, and missing prerequisites. A `done` status alone is
 closure, not acceptance.
 

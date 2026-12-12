@@ -117,9 +117,9 @@ A failed freshness check reports `closed-unadmitted` for that use.
 A done task cannot be reopened. When its evidence is stale or expired, create
 a new task for fresh verification and review. Never rewrite an admission.
 
-`$session-scheduler:task-status` and `$session-scheduler:task-board` show `CONTRACT:<state>` in the flags column.
+`$session-scheduler:task-status` and `$session-scheduler:task-status --board` show `CONTRACT:<state>` in the flags column.
 `$session-scheduler:task-assign` refuses to start a task whose contracted dependency is not
-admitted (even with `--force`). `$session-scheduler:scheduler-doctor` reports contracted tasks,
+admitted (even with `--force`). `$session-scheduler:task-status --doctor` reports contracted tasks,
 closed-unadmitted counts, and missing prerequisites. A `done` status alone is
 closure, not acceptance.
 

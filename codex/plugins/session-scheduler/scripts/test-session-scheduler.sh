@@ -1063,7 +1063,7 @@ done
 # Static: the state-changing/dispatching task docs must tell Codex to request
 # scoped access on the first invocation while preserving the literal helper
 # shape. Transport failure is never repaired with --force.
-for task_doc in task-assign task-review task-done task-block; do
+for task_doc in task-new task-assign task-review task-done task-block; do
   for doc in \
     "$PLUGIN_DOC_ROOT/commands/$task_doc.md" \
     "$PLUGIN_DOC_ROOT/skills/$task_doc/SKILL.md"; do
@@ -1093,9 +1093,9 @@ for doc in \
   grep -F 'never duplicate' "$doc" >/dev/null \
     && ok || fail "review transport doc missing duplicate-delivery prohibition: $doc"
 done
-grep -F 'Transport contract' "$PLUGIN_DOC_ROOT/skills/session-scheduler/SKILL.md" >/dev/null \
-  && ok || fail "umbrella skill missing transport contract"
-grep -F 'on the first attempt' "$PLUGIN_DOC_ROOT/skills/session-scheduler/SKILL.md" >/dev/null \
-  && ok || fail "umbrella skill missing first-attempt escalation guidance"
+grep -F 'Transport contract' "$PLUGIN_DOC_ROOT/skills/task-assign/references/workflow.md" >/dev/null \
+  && ok || fail "assignment reference missing transport contract"
+grep -F 'on the first attempt' "$PLUGIN_DOC_ROOT/skills/task-assign/references/workflow.md" >/dev/null \
+  && ok || fail "assignment reference missing first-attempt escalation guidance"
 
 echo "session-scheduler smoke tests: $ASSERTIONS passed, 0 failed"

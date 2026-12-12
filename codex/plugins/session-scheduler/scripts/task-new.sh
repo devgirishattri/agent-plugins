@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # task-new.sh — Create a scheduler task
-# Usage: task-new.sh <name> [--meta k=v ...] [--stage NAME] [--depends-on id1,id2] [--reviewer PANE] [--workflow ID]
+# Usage: task-new.sh <name> [--meta k=v ...] [--stage NAME] [--depends-on id1,id2] [--reviewer PANE] [--workflow ID] [--assign PANE [--eta MIN] [--context NAME|auto] (--prompt TEXT | --prompt-file PATH)]
 # Supported platforms: macOS, Linux
 set -uo pipefail
 
 source "$(dirname "$0")/lib.sh"
 
 if [ "$#" -lt 1 ]; then
-  echo "ERROR: Usage: task-new.sh <name> [--meta k=v ...] [--stage NAME] [--depends-on id1,id2] [--reviewer PANE] [--workflow ID]" >&2
+  echo "ERROR: Usage: task-new.sh <name> [--meta k=v ...] [--stage NAME] [--depends-on id1,id2] [--reviewer PANE] [--workflow ID] [--assign PANE [--eta MIN] [--context NAME|auto] (--prompt TEXT | --prompt-file PATH)]" >&2
   exit 1
 fi
 
@@ -19,11 +19,11 @@ NAME="$1"
 # active board with junk that then had to be hunted down and deleted by hand.
 case "$NAME" in
   -h|--help)
-    echo "Usage: task-new.sh <name> [--meta k=v ...] [--stage NAME] [--depends-on id1,id2] [--reviewer PANE] [--workflow ID]"
+    echo "Usage: task-new.sh <name> [--meta k=v ...] [--stage NAME] [--depends-on id1,id2] [--reviewer PANE] [--workflow ID] [--assign PANE [--eta MIN] [--context NAME|auto] (--prompt TEXT | --prompt-file PATH)]"
     exit 0
     ;;
   -*)
-    echo "ERROR: task name must not start with '-' (got '$NAME'). Usage: task-new.sh <name> [--meta k=v ...] [--stage NAME] [--depends-on id1,id2] [--reviewer PANE] [--workflow ID]" >&2
+    echo "ERROR: task name must not start with '-' (got '$NAME'). Usage: task-new.sh <name> [--meta k=v ...] [--stage NAME] [--depends-on id1,id2] [--reviewer PANE] [--workflow ID] [--assign PANE [--eta MIN] [--context NAME|auto] (--prompt TEXT | --prompt-file PATH)]" >&2
     exit 1
     ;;
 esac
@@ -35,10 +35,16 @@ meta_json='{}'
 STAGE=""
 DEPENDS_RAW=""
 REVIEWER=""
+NEW_PANE=""
 WORKFLOW_ID=""
 while [ "$#" -gt 0 ]; do
   require_flag_value "$@" || exit 1
   case "$1" in
+    --assign)
+      shift
+      [ "$#" -ge 3 ] || { echo "ERROR: --assign needs a pane and a prompt." >&2; exit 1; }
+      parse_new_assignment "$@" || exit 1
+      break ;;
     --meta)
       [ "$#" -ge 2 ] || { echo "ERROR: --meta requires k=v." >&2; exit 1; }
       item="$2"
@@ -84,6 +90,14 @@ while [ "$#" -gt 0 ]; do
       ;;
   esac
 done
+
+if jq -e '.approval_mode == "git"' <<< "$meta_json" >/dev/null; then
+  if [ "$STAGE" != execute ] || [ -z "$WORKFLOW_ID" ] || [ -z "$REVIEWER" ] || [ -z "$ASSIGNER" ] ||
+      [ "$ASSIGNER" = "?" ] || [ "$ASSIGNER" = "$REVIEWER" ] || [ "$ASSIGNER" = "$NEW_PANE" ]; then
+    echo "ERROR: reviewed Git needs --stage execute, --workflow and a distinct owner, executor and --reviewer." >&2
+    exit 1
+  fi
+fi
 
 # Validate dependencies: each id must be well-formed and exist in the ledger.
 depends_json='[]'
@@ -158,5 +172,16 @@ echo "Created task $ID: $NAME"
 [ -n "$WORKFLOW_ID" ] && echo "Workflow: $WORKFLOW_ID"
 if [ "$depends_json" != "[]" ]; then
   echo "Depends on: $(printf '%s\n' "$depends_json" | jq -r 'join(", ")')"
+fi
+if [ -n "$NEW_PANE" ]; then
+  # Dispatch only after releasing all creation and prerequisite locks.
+  trap - EXIT INT TERM
+  if [ "$depends_json" = "[]" ]; then
+    release_task_lock "$ID" || exit 1
+  else
+    _release_task_batch
+  fi
+  assign_created_task
+  exit $?
 fi
 exit 0

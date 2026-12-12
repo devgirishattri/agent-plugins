@@ -4,6 +4,6 @@
 # invocation itself (plus the regex on the relayed output).
 type: tool_used
 tool: Skill
-input_match: '"skill"\s*:\s*"(?:[\w-]+:)?(task-board|task-status)"'
+input_match: '"skill"\s*:\s*"(?:[\w-]+:)?task-status"'
 arm: with-only
 ---

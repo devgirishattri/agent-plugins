@@ -8,6 +8,7 @@ No native-provider integration or authenticated DIAG framing is claimed.
 import importlib.util
 import json
 from pathlib import Path
+import shlex
 import shutil
 import unittest
 
@@ -34,12 +35,13 @@ class Diagnostics(FIXTURE.Verdicts):
             self.assertIn(row['notification']['for'], ['assigner_ack', 'reviewer_request', 'verdict_event'])
         return row
 
-    def mv_failure(self, f, number, after=False):
+    def mv_failure(self, f, number, after=False, when='true'):
         real = shutil.which('mv')
         shim = f['base'] / 'bin/mv'
         shim.write_text('''#!/bin/bash
 case "$1" in
   *.json.tmp.*)
+    if ! jq -e '''+shlex.quote(when)+''' "$1" >/dev/null; then exec "'''+real+'''" "$@"; fi
     n=$(cat "$PROBE_LOG/mvcount" 2>/dev/null || echo 0)
     n=$((n+1)); printf '%s' "$n" > "$PROBE_LOG/mvcount"
     if [ "$n" = "'''+str(number)+'''" ]; then
@@ -82,9 +84,9 @@ exec "'''+real+'''" "$@"
                     with self.subTest(provider=provider, helper=helper, fault=fault):
                         f = self.fixture(provider, helper+fault)
                         task = self.new(f, review=False)
-                        # Codex review normalizes metadata before the transition.
-                        nth = 2 if provider == 'codex' and helper == 'task-review.sh' else 1
-                        if fault != 'none': self.mv_failure(f, nth, fault == 'after')
+                        # Target the transition itself even if an older ledger needs migration.
+                        if fault != 'none':
+                            self.mv_failure(f, 1, fault == 'after', when=f'.status == "{status}"')
                         r = self.run_helper(f, 'executor', helper, task, 'note', ok=False)
                         if fault == 'none':
                             self.assertEqual(r.returncode, 0, r.stderr)
@@ -154,7 +156,7 @@ exec "'''+real+'''" "$@"
                     self.assertEqual((f['log']/'dispatch.log').read_text(), 'master\n')
             with self.subTest(provider=provider, route='reviewer'):
                 f = self.fixture(provider, 'review-record'); task = self.new(f, review=False)
-                self.mv_failure(f, 3)
+                self.mv_failure(f, 1, when='.meta.review_dispatched_at != null')
                 r = self.run_helper(f, 'executor', 'task-review.sh', task, 'ready', ok=False)
                 row = self.record(r, 'sched.review.record_failed')
                 self.assertIs(row['state_committed'], True)

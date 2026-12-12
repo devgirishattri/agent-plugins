@@ -6,6 +6,9 @@ allowed-tools: Bash(bash:*)
 
 ## Instructions
 
+For stage `execute` with a reviewer, the executor may block assigned work.
+During review the designated reviewer can block it with a concrete reason.
+
 Lead with the result. Add text only for errors or the follow-ups below. The reason is required.
 
 For a task with a verification contract (see the `task-contract` skill), pass `<id> --generation <N> "<reason>"`. The assignee passes it while the task is assigned. The reviewer passes it while the task is in review. `--force` is refused. The script sends no acknowledgement to the assigner (ledger-only), except for `--note-file` (see below).

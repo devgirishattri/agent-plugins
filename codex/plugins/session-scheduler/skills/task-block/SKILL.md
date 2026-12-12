@@ -5,6 +5,9 @@ description: "Mark a scheduler task blocked (or reject a review) and notify the 
 
 # Task Block
 
+For stage `execute` with a reviewer, the executor may block assigned work.
+During review the designated reviewer can block it with a concrete reason.
+
 Block from `created`, `assigned` or `review` with a specific reason and the evidence needed to unblock.
 Include the relevant location and failing case when available. Reassignment can reopen a blocked task.
 
@@ -32,4 +35,4 @@ Report task ID, state, reason and notification separately. Delivery does not pro
 After a warning or timeout, inspect `$session-scheduler:task-status <id>` first.
 If committed, never rerun the transition or use --force to repair delivery.
 Do not duplicate a file verdict with a separate reply.
-For files, delivery failures or a refused transition, use [verdict details](../session-scheduler/references/verdicts.md).
+For files, delivery failures or a refused transition, use [verdict details](../task-assign/references/verdicts.md).

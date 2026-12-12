@@ -12,6 +12,20 @@ set -uo pipefail
 
 source "$(dirname "$0")/lib.sh"
 
+case "${1:-}" in
+  --board|--doctor)
+    [ "$#" = 1 ] || { echo "ERROR: $1 takes no arguments." >&2; exit 1; }
+    if [ "$1" = --board ]; then
+      exec bash "$SCHEDULER_SCRIPTS_DIR/task-board.sh"
+    fi
+    exec bash "$SCHEDULER_SCRIPTS_DIR/scheduler-doctor.sh" ;;
+  -h|--help)
+    [ "$#" = 1 ] || exit 1
+    echo "Usage: task-status.sh [ID|--board|--doctor|--active|--mine|--all|--pending|--by-stage|--by-workflow|--workflow ID]"
+    echo "Evidence: ID --review-packet REQUEST SHA256 | ID --review-delivery BASENAME SHA256 | ID --approval REQUEST SUBJECT TTL_MIN"
+    exit 0 ;;
+esac
+
 require_jq || exit 1
 ensure_dirs || exit 1
 
@@ -182,6 +196,7 @@ if [ "$MODE" = "--by-stage" ] || [ "$MODE" = "--by-workflow" ]; then
 fi
 
 printf 'ID\tStatus\tWorkflow\tStage\tAssignee\tReviewer\tAssigner\tUpdated\tFlags\tName\n'
+WORKFLOW_ROWS=""
 vrows=""
 
 for file in "$TASKS_DIR"/*.json; do
@@ -201,7 +216,10 @@ for file in "$TASKS_DIR"/*.json; do
       row=$(jq -r --arg mine "$MINE" "select(.assignee == \$mine or .assigner == \$mine or .reviewer == \$mine) | $ROW_FILTER" "$file")
       ;;
     --workflow)
-      row=$(jq -r --arg workflow "$WORKFLOW_FILTER" "select((.meta.workflow_id // .workflow_id // \"\") == \$workflow) | $ROW_FILTER" "$file")
+      selection=$(workflow_row "$WORKFLOW_FILTER" "$file" "$ROW_FILTER") || exit 1
+      [ -n "$selection" ] || continue
+      row="${selection%%$'\n'*}"
+      WORKFLOW_ROWS+="${selection#*$'\n'}"$'\n'
       ;;
   esac
   [ -z "$row" ] && continue
@@ -212,6 +230,9 @@ for file in "$TASKS_DIR"/*.json; do
   vev=$(verdict_event_rows "$file")
   [ -n "$vev" ] && vrows="${vrows}${vev}"$'\n'
 done
+if [ "$MODE" = --workflow ]; then
+  printf '%s' "$WORKFLOW_ROWS" | workflow_summary || exit 1
+fi
 if [ -n "$vrows" ]; then
   echo
   echo "Verdict events (observational; run task-status <id> for the full verdict):"

@@ -66,13 +66,20 @@ change the choice. Ordinary plans use the existing packet directly.
 
 ## Executor dispatch and audit
 
-1. Re-run status; verify the exact correlated plan approval is fresh; obtain
-   explicit user confirmation.
-2. Create one scheduler task at stage `execute`, with a workflow id and the
-   configured reviewer. Assign it to the configured executor with automatic
-   context.
-3. The assignment includes the shared packet, approved plan and conditions,
-   repository instructions, scope, acceptance criteria, tests, and:
+1. Recheck status and the fresh, correlated plan approval. Obtain explicit
+   dispatch authorization. Use direct chat for a question or a read-only plan
+   check. Use a scheduler task for every implementation assignment.
+2. Prefer one `$session-scheduler:task-new` call for ready work. Supply a name,
+   `--stage execute --workflow ID --reviewer PANE --meta approval_mode=git`,
+   any required environment tag, then `--assign EXECUTOR --prompt TEXT`.
+   Use `--prompt-file PATH` for a long packet in your own private chat draft.
+   Add `--context auto` before the prompt only if a separate handoff adds value.
+   When the user explicitly selects a verification contract, create, attach
+   and assign separately. Preserve its generation and admission requirements.
+3. Send one self-contained assignment. Include the shared packet, approved
+   plan and conditions, repository instructions, scope, acceptance criteria,
+   required tests and the boundaries below. Let the executor choose how to
+   implement and verify the work within those limits.
 
 ```text
 Stay inside the configured target cwd.
@@ -100,10 +107,16 @@ Report exact changed paths and verification results.
    with the current request and normalized TTL. Check the structured reviewer, task, generation,
    timestamp and subject. Verify `reviewer_evidence` against the required results and unresolved
    conditions. The helper cannot judge free text or run the checks for you. A changed target invalidates
-   affected approval. A done receipt alone is insufficient. If an older pane uses a correlated
-   reply, require the same explicit APPROVE, current request, reviewer authorship, subject,
-   generation, evidence and freshness independently. Never infer approval from a failed check.
-   Retain the contract admission and explicit user gates below.
+   affected approval. A done receipt or an informal reply cannot replace this
+   check. Retain the contract admission and explicit user gates below.
+
+If delivery is uncertain, inspect the existing task and receipt before retrying.
+Do not send a second implementation packet via chat. Reassign a blocked task
+when the scope is unchanged and authorized. For a distinct corrective task,
+use the same workflow with `--meta fix_of=ORIGINAL_ID`. Read `task-status --workflow ID`
+to resolve the chain. Check on a new message, a missed ETA or a decision
+point. Report the latest work and outstanding blockers without treating
+a linked correction as approval of the original task.
 
 ## On-demand workers
 
