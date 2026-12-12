@@ -1,8 +1,3 @@
----
-name: session-scheduler
-description: When and how to track multi-pane orchestrator → executor work with task IDs. Use this skill before invoking /task-* commands so you understand the ledger model and the session-chat prerequisites.
----
-
 # session-scheduler: file-backed task ledger
 
 A thin layer on top of session-chat for orchestrator workflows. Each task gets a JSON file under `$SESSION_SCHEDULER_HOME/tasks/<id>.json`. Prompts and lifecycle packets go to `$SESSION_SCHEDULER_HOME/prompts/`. Auto handoffs go to `$SESSION_SCHEDULER_HOME/handoffs/<task-id>/<nonce>.md`. Per-task mutation locks live in `$SESSION_SCHEDULER_HOME/locks/<id>.lock/`.
@@ -21,9 +16,23 @@ No daemon, no priority queue, no automatic reassignment — just a ledger you ca
 
 ## When to use this plugin
 
-Use it when **you, the orchestrator pane, coordinate ≥3 panes** (executors and reviewers). It answers three questions without scrolling each pane: what is still in flight, who has it, and when they picked it up.
+Use a ledger for delegated implementation, dependencies or a decision that needs an audit trail. Use direct messages for a question or a one-off read. The number of panes alone does not decide this.
 
-**Don't use it for** simple peer chat between two panes — `/send` and `/dispatch` from session-chat are enough.
+## Assignment and audit
+
+For ready work, append `--assign PANE [--eta MIN] [--context NAME|auto]` and
+one final `--prompt TEXT` or `--prompt-file ABSOLUTE_OWN_DRAFT` to `task-new`.
+Creation and delivery are separate. Keep the returned ID even if delivery fails.
+Check the task and recipient before assigning that ID again. Attach any explicitly
+requested verification contract before assigning, using separate calls.
+
+At stage `execute` with a designated reviewer, only the assigned executor can
+submit and only the independent reviewer can approve. Force cannot skip this.
+For a reviewed Git workflow, set `--meta approval_mode=git` at creation and
+use `REVIEW <subject> <checks>` and `APPROVE <subject> <request-id> <evidence>`.
+The owner must verify the exact change, freshness and results before requesting
+authorization. Record a separate correction with the same workflow and
+`--meta fix_of=<original-id>`. Links never close the original task.
 
 ## Lifecycle
 
@@ -52,7 +61,7 @@ Legal status transitions for ordinary tasks:
 
 ## Stages, ETAs, and dependencies
 
-- **Stages** are optional labels matching `[A-Za-z0-9_-]+` (`--stage` on `/task-new` or `/task-assign`). Suggested pipeline: `plan`, `dispatch`, `execute`, `audit`, `push`. View grouped output with `/task-status --by-stage` or `/task-board`.
+- **Stages** are optional labels matching `[A-Za-z0-9_-]+` (`--stage` on `/task-new` or `/task-assign`). Suggested pipeline: `plan`, `dispatch`, `execute`, `audit`, `push`. View grouped output with `/task-status --by-stage` or `/task-status --board`.
 - **ETAs**: `/task-assign --eta MINUTES` stores `eta_at`; tasks past it are flagged `OVERDUE`. Tasks in `assigned`/`review` with no update for `SESSION_SCHEDULER_STALE_MINUTES` (default 30) are flagged `STALE`.
 - **Dependencies.** `/task-new --depends-on id1,id2` records prerequisite IDs. Ordinary dependencies must be `done` unless `--force` overrides their status. A contracted prerequisite always requires valid admission.
 - **Context attach (explicit)**: `/task-assign --context NAME` resolves the knowledge context snapshot at `$SESSION_CONTEXT_HOME/NAME.md`. It records `meta.context` + `meta.context_home`. It tells the executor to `/knowledge:context-load NAME` before starting. Snapshot names follow the knowledge context store's contract — canonical `snake_case` (`^[a-z0-9]+(_[a-z0-9]+)*$`); a non-canonical `NAME` is rejected before any side effect.
@@ -85,7 +94,7 @@ Known limitation: two simultaneous *reassignments of the same task* still race o
 2. Enable the receiver hooks and check that each participant uses the intended mailbox.
 3. **All participating panes have unique registered names** (via `/whoami <name>` or SessionStart auto-naming). Pane names are the addressing scheme.
 
-`/scheduler-doctor` checks the local session-chat version and reports the current pane name. Use `/panes` to check the other participants.
+`/task-status --doctor` checks the local session-chat version and reports the current pane name. Use `/panes` to check the other participants.
 
 ### Acting pane
 
@@ -94,7 +103,7 @@ Known limitation: two simultaneous *reassignments of the same task* still race o
 - The helper stops and changes nothing when no pane owns the process, when the pane has no name, or when tmux cannot be reached.
 - An inherited `SESSION_CHAT_PANE_NAME` must match the owning pane. A different value stops the helper. Do not set this variable to act as another pane.
 - `/task-new` and `/task-assign` record the assigner the same way. A caller with no pane identity in its environment (no `TMUX`, `TMUX_PANE` or `SESSION_CHAT_PANE_NAME`) stays anonymous and is recorded as `?`.
-- `/task-status --mine` and `/scheduler-doctor` are display only. When tmux cannot be reached, they can use the inherited name.
+- `/task-status --mine` and `/task-status --doctor` are display only. When tmux cannot be reached, they can use the inherited name.
 - A pane name can contain a dot for these helpers. Contract actors and routes, and all session-chat messages, keep their narrower name rules.
 - An identity refusal prints the resolver's `ERROR:` line and exits non-zero before the diagnostics start. It prints no `DIAG` line. Report it. Do not retry through a wrapper, `bash -c`, or an environment prefix.
 
@@ -108,10 +117,10 @@ Known limitation: two simultaneous *reassignments of the same task* still race o
 | `/task-review <id> [--force] <note>` | Executor calls this when ready for audit (note = e.g. commit SHA); an ordinary task can acknowledge the assigner. An ordinary dispatch-only retry uses the stored note when present, otherwise the required retry note. |
 | `/task-done <id> [--force] [note]` / `<id> --note-file <own draft>` | Executor or reviewer calls this; an ordinary inline completion records duration and can acknowledge the assigner. With `--note-file`, the reviewer's complete verdict is one verdict event (see the verdict section). |
 | `/task-block <id> [--force] <reason>` / `<id> --note-file <own draft>` | Executor or reviewer calls this when blocked/rejecting; reason or note file required. |
-| `/task-board` | Stage-grouped dashboard: id, name, status, assignee, age, flags, unmet deps + totals. |
+| `/task-status --board` | Stage-grouped dashboard: id, name, status, assignee, age, flags, unmet deps + totals. |
 | `/tasks-clean [--older-than DAYS] [--status S] [--apply]` | Dry-run by default. Removes owned prompt/packet/handoff files too; keeps referenced prerequisites; sweeps aged orphans. |
 | `/session-scheduler:task-contract` | Opt-in verification contracts: pinned checks, generation-bound receipts, reviewer admission. Contracted tasks reject `--force` and route through the engine. |
-| `/scheduler-doctor` | Diagnose dirs (tasks/prompts/handoffs/locks), session-chat install, context home (reported, never created), legacy knowledge-store residue, jq/tmux, date math. |
+| `/task-status --doctor` | Diagnose dirs (tasks/prompts/handoffs/locks), session-chat install, context home (reported, never created), legacy knowledge-store residue, jq/tmux, date math. |
 
 ## Ledger schema
 

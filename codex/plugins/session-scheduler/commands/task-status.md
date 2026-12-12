@@ -1,9 +1,14 @@
 ---
-description: Show scheduler task status
-argument-hint: "[task-id|--all|--pending|--mine|--by-stage|--by-workflow|--workflow ID]"
+description: "Inspect scheduler tasks, the task board, workflow corrections, review evidence or scheduler health."
+argument-hint: "[task-id|--board|--doctor|--all|--pending|--mine|--by-stage|--by-workflow|--workflow ID]"
 ---
 
 ## Instructions
+
+Use `--board` for the stage dashboard or `--doctor` for scheduler diagnostics.
+Pass either alone and relay the result. `--workflow ID` includes status totals
+and correction links. A linked fix preserves the original status. Treat an
+unresolved link as unverified. Check again on new evidence or a decision point.
 
 1. Resolve the absolute plugin root from the installed plugin source containing
    this command reference and substitute it literally for `<PLUGIN_ROOT>` below.

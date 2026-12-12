@@ -16,9 +16,35 @@ set -uo pipefail
 
 source "$(dirname "$0")/lib.sh"
 
+case "${1:-}" in
+  --board|--doctor)
+    [ "$#" = 1 ] || { echo "ERROR: $1 takes no arguments." >&2; exit 1; }
+    if [ "$1" = --board ]; then
+      exec bash "$SCHEDULER_SCRIPTS_DIR/task-board.sh"
+    fi
+    exec bash "$SCHEDULER_SCRIPTS_DIR/scheduler-doctor.sh" ;;
+  -h|--help)
+    [ "$#" = 1 ] || exit 1
+    echo "Usage: task-status.sh [ID|--board|--doctor|--active|--mine|--all|--pending|--by-stage|--by-workflow|--workflow ID]"
+    echo "Evidence: ID --review-packet REQUEST SHA256 | ID --review-delivery BASENAME SHA256 | ID --approval REQUEST SUBJECT TTL_MIN"
+    exit 0 ;;
+esac
+
 require_jq || exit 1
 ensure_dirs || exit 1
 
+MODE="${1:---active}"
+if [ "${2:-}" = "--review-delivery" ] || [ "${2:-}" = "--review-packet" ] || [ "${2:-}" = "--approval" ]; then
+  validate_task_id "$MODE" || exit 1
+  # These views disclose a packet or check the owner's audit evidence. Require
+  # live ancestry even when a read-only status lookup could use the claimed name.
+  actor=$(resolve_pane_actor) || exit 1
+  exec python3 -I -B "$SCHEDULER_SCRIPTS_DIR/review/evidence.py" "$actor" "$@"
+fi
+if [ "$#" -gt 1 ] && { [ "$MODE" != "--workflow" ] || [ "$#" -ne 2 ]; }; then
+  echo "ERROR: unexpected task-status arguments." >&2
+  exit 1
+fi
 FILTER="active"
 SINGLE_ID=""
 WORKFLOW=""
@@ -34,10 +60,6 @@ case "${1:-}" in
     WORKFLOW="${2:-}"
     [ -n "$WORKFLOW" ] || { echo "ERROR: --workflow requires an id." >&2; exit 1; }
     validate_workflow_id "$WORKFLOW" || exit 1
-    ;;
-  -h|--help)
-    echo "Usage: task-status.sh [<id>|--active|--all|--pending|--mine|--by-stage|--by-workflow|--workflow ID]"
-    exit 0
     ;;
   *)
     SINGLE_ID="$1"
@@ -183,7 +205,7 @@ if [ "$FILTER" = "by-workflow" ]; then
   rows=""
   shown=0
   for f in "${files[@]}"; do
-    wf=$(jq -r '.meta.workflow_id // ""' "$f" 2>/dev/null) || continue
+    wf=$(jq -r '.meta.workflow_id // .workflow_id // ""' "$f" 2>/dev/null) || continue
     [ -z "$wf" ] && continue
     row=$(jq -r --arg wf "$wf" '[$wf, .id, .status, (.stage // "-"), .assigner, (.assignee // "-"), .name, .updated_at] | @tsv' "$f" 2>/dev/null) || continue
     flags=$(task_flags "$f")
@@ -212,9 +234,18 @@ fi
 
 printf 'ID\tSTATUS\tSTAGE\tASSIGNER\tASSIGNEE\tNAME\tUPDATED\tFLAGS\n'
 shown=0
+WORKFLOW_ROWS=""
 vrows=""
 for f in "${files[@]}"; do
-  row=$(jq -r '[.id, .status, (.stage // "-"), .assigner, (.assignee // "-"), .name, .updated_at] | @tsv' "$f" 2>/dev/null) || continue
+  filter='[.id, .status, (.stage // "-"), .assigner, (.assignee // "-"), .name, .updated_at] | @tsv'
+  if [ "$FILTER" = workflow ]; then
+    selection=$(workflow_row "$WORKFLOW" "$f" "$filter") || exit 1
+    [ -n "$selection" ] || continue
+    row="${selection%%$'\n'*}"
+    WORKFLOW_ROWS+="${selection#*$'\n'}"$'\n'
+  else
+    row=$(jq -r "$filter" "$f" 2>/dev/null) || continue
+  fi
   status=$(printf '%s' "$row" | cut -f2)
   case "$FILTER" in
     active)
@@ -228,10 +259,6 @@ for f in "${files[@]}"; do
       # contract with the Codex side).
       jq -e --arg me "$ME" '.assigner == $me or .assignee == $me or .reviewer == $me' "$f" >/dev/null 2>&1 || continue
       ;;
-    workflow)
-      wf=$(jq -r '.meta.workflow_id // ""' "$f" 2>/dev/null)
-      [[ "$wf" == "$WORKFLOW" ]] || continue
-      ;;
   esac
   flags=$(task_flags "$f")
   printf '%s\t%s\n' "$row" "$flags"
@@ -240,6 +267,9 @@ for f in "${files[@]}"; do
   shown=$((shown + 1))
 done
 
+if [ "$MODE" = --workflow ]; then
+  printf '%s' "$WORKFLOW_ROWS" | workflow_summary || exit 1
+fi
 if [ -n "$vrows" ]; then
   echo
   echo "Verdict events (observational; run task-status <id> for the full verdict):"

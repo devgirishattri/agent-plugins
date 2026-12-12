@@ -1,9 +1,21 @@
 ---
 name: task-assign
-description: "Assign a scheduler task with ETA, workflow, reviewer routing, and existing or automatic context attachment."
+description: "Dispatch an existing scheduler task or reassign a blocked task with a prompt or private draft."
 ---
 
 # Task Assign
+
+For an ordinary assignment, supply a literal prompt, `--prompt TEXT` or
+`--prompt-file PATH` after the flags. A contract accepts a single literal prompt.
+At stage `execute` with a reviewer, the executor submits for independent review.
+Use `--context auto` only when a separate handoff helps.
+
+For a long or multiline assignment, use `apply_patch` to prepare a private
+session-chat draft in the sending pane's own drafts directory. Pass its absolute
+path as the final `--prompt-file PATH` (UTF-8, up to 65,536 bytes). The draft
+stays in place. Never build a shell command from its contents.
+
+For lifecycle rules or recovery, see the [scheduler guide](references/workflow.md).
 
 Resolve the absolute plugin root from this selected skill's installed source
 path: it is the directory two levels above this `SKILL.md`. Substitute that

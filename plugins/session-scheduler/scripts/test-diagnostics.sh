@@ -1088,7 +1088,8 @@ mk_task assigned rev1
 RUN_ENV=(DG_MV_FAIL=2 DG_D_boss1=fail DG_S_boss1=fail); run worker1 task-done.sh "$TID" ok
 dg_n 2
 # Guidance text: unauthenticated, no positional rule.
-for sk in "$SCRIPTS/../skills/session-scheduler/SKILL.md" "$HERE/../skills/session-scheduler/SKILL.md"; do
+[ -f "$HERE/../references/workflow.md" ] || bad="$bad [missing scheduler workflow reference]"
+for sk in "$SCRIPTS/../references/workflow.md" "$HERE/../references/workflow.md"; do
   [ -f "$sk" ] || continue
   if grep -qiE 'read the last|last (`)?DIAG|DIAG (line )?(is|comes) last|genuine DIAG is' "$sk"; then bad="$bad [$sk still claims positional authenticity]"; fi
   grep -qi 'unauthenticated observation' "$sk" || bad="$bad [$sk lacks the unauthenticated wording]"

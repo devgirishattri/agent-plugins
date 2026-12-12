@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # task-assign.sh — Assign a scheduler task to a named pane through session-chat
-# Usage: task-assign.sh <pane> <task-id> [--eta MINUTES] [--stage NAME] [--context NAME|auto] [--reviewer PANE] [--workflow ID] [--force] <prompt>
+# Usage: task-assign.sh <pane> <task-id> [--eta MINUTES] [--stage NAME] [--context NAME|auto] [--reviewer PANE] [--workflow ID] [--force] (<prompt> | --prompt TEXT | --prompt-file PATH)
 # Flags must come before the prompt text.
 # Supported platforms: macOS, Linux
 set -uo pipefail
@@ -10,7 +10,7 @@ source "$(dirname "$0")/lib.sh"
 contract_route_if_needed "assign" "${2:-}" "$@"
 
 if [ "$#" -lt 3 ]; then
-  echo "ERROR: Usage: task-assign.sh <pane> <task-id> [--eta MINUTES] [--stage NAME] [--context NAME|auto] [--reviewer PANE] [--workflow ID] [--force] <prompt>" >&2
+  echo "ERROR: Usage: task-assign.sh <pane> <task-id> [--eta MINUTES] [--stage NAME] [--context NAME|auto] [--reviewer PANE] [--workflow ID] [--force] (<prompt> | --prompt TEXT | --prompt-file PATH)" >&2
   exit 1
 fi
 
@@ -44,7 +44,17 @@ while [ "$#" -gt 0 ]; do
     *)         break ;;
   esac
 done
-PROMPT="$*"
+case "${1:-}" in
+  --prompt-file|--prompt)
+    [ "$#" = 2 ] || { echo "ERROR: $1 needs exactly one final argument." >&2; exit 1; }
+    if [ "$1" = --prompt-file ]; then
+      PROMPT=$(assignment_draft "$2") || exit 1
+    else
+      [[ "$2" =~ [^[:space:]] ]] || { echo "ERROR: --prompt requires nonempty text." >&2; exit 1; }
+      PROMPT="$2"
+    fi ;;
+  *) PROMPT="${*:-}" ;;
+esac
 
 if [ -z "$PROMPT" ]; then
   echo "ERROR: Prompt text is required (flags must come before the prompt)." >&2
@@ -126,6 +136,7 @@ REVIEWER=$(jq -r '.reviewer // empty' "$FILE")
 WORKFLOW_ID=$(jq -r '.meta.workflow_id // .workflow_id // empty' "$FILE")
 [ -n "$REVIEWER_OVERRIDE" ] && REVIEWER="$REVIEWER_OVERRIDE"
 [ -n "$WORKFLOW_ID_OVERRIDE" ] && WORKFLOW_ID="$WORKFLOW_ID_OVERRIDE"
+ROUTE=$(assignment_route "$FILE" "$ASSIGNEE" "$REVIEWER" "$STAGE" "$ASSIGNER") || exit 1
 SCHEDULER_HOME_ABS=$(absolute_existing_dir "$SCHEDULER_DIR") || exit 1
 CONTEXT_HOME_ABS=""
 if [ -n "$CONTEXT" ] && [ "$CONTEXT" != "auto" ]; then
@@ -221,17 +232,7 @@ $PROMPT
 
 $(packet_contract_block "$SCHEDULER_HOME_ABS")
 
-When complete, report with either provider form:
-Codex:  \$session-scheduler:task-done $ID <summary>
-Claude: /session-scheduler:task-done $ID <summary>
-
-To request review (e.g. with a commit SHA), use either provider form:
-Codex:  \$session-scheduler:task-review $ID <note>
-Claude: /session-scheduler:task-review $ID <note>
-
-If blocked, use either provider form:
-Codex:  \$session-scheduler:task-block $ID <reason>
-Claude: /session-scheduler:task-block $ID <reason>
+$(assignment_instructions "$ROUTE" "$ID")
 EOF
 then
   restore_prompt_on_failure
@@ -289,6 +290,10 @@ lock_task_for_command "$ID" || exit 1
 [ -f "$FILE" ] || { echo "ERROR: dispatch succeeded but task disappeared: $ID" >&2; exit 1; }
 if jq -e 'has("contract")' "$FILE" >/dev/null; then
   echo "ERROR: contracted task changed during legacy dispatch; reconcile delivery before retrying." >&2
+  exit 1
+fi
+if [ "$ROUTE" != "$(assignment_route "$FILE" "$ASSIGNEE" "$REVIEWER" "$STAGE" "$ASSIGNER")" ]; then
+  echo "ERROR: review route changed during delivery of $ID. Inspect the recipient and task before retrying." >&2
   exit 1
 fi
 CURRENT_STATUS=$(jq -r '.status' "$FILE")

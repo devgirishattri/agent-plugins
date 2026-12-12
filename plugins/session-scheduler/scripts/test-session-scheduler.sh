@@ -1081,7 +1081,7 @@ fi
 
 # --- Test 33g: agent-facing docs carry the first-attempt escalation + non-retry guidance ---
 doc_missing=""
-for n in task-assign task-review task-done task-block; do
+for n in task-new task-assign task-review task-done task-block; do
   d="$HERE/../commands/$n.md"
   if ! grep -qF "on the first attempt" "$d" || ! grep -qF "one literal Bash segment" "$d"; then
     doc_missing="$doc_missing $n(escalation)"
@@ -1094,7 +1094,7 @@ for n in task-done task-block; do
   fi
 done
 grep -qF "never duplicate" "$HERE/../commands/task-review.md" || doc_missing="$doc_missing task-review(duplicate)"
-grep -qF "Transport contract" "$HERE/../skills/session-scheduler/SKILL.md" || doc_missing="$doc_missing umbrella(contract)"
+grep -qF "Transport contract" "$HERE/../references/workflow.md" || doc_missing="$doc_missing workflow(contract)"
 if [ -z "$doc_missing" ]; then
   pass "docs_transport_escalation_guidance"
 else

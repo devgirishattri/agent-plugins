@@ -1,9 +1,28 @@
 ---
 name: task-new
-description: "Create a scheduler task with optional stage, dependencies, reviewer route, and workflow group."
+description: "Create a scheduler task and optionally assign it to a named executor in one request."
 ---
 
 # Task New
+
+Create only when the task needs a durable record. For authorized work ready
+to start, put `--assign PANE [--eta MIN] [--context NAME|auto]` last with
+one final `--prompt TEXT` or `--prompt-file PATH`. For an explicit verification
+contract, create first, attach the contract, then assign separately.
+
+For a long or multiline assignment, use `apply_patch` to prepare a private
+session-chat draft in the sending pane's own drafts directory. Pass its absolute
+path as the final `--prompt-file PATH` (UTF-8, up to 65,536 bytes). The draft
+stays in place. Never build a shell command from its contents.
+
+With `--assign`, request any required scoped transport permission on the first attempt.
+Use one literal Bash segment. Report the ID and delivery result. If creation
+succeeded but delivery is uncertain, check that ID and the recipient before
+retrying. Never recreate the task, duplicate a queued dispatch or use --force to repair delivery.
+
+For reviewed Git use `--stage execute --workflow ID --reviewer PANE --meta approval_mode=git`.
+Use distinct owner, executor and reviewer panes. For a separate correction, keep
+the original workflow and add `--meta fix_of=ORIGINAL_ID`.
 
 Resolve the absolute plugin root from this selected skill's installed source
 path: it is the directory two levels above this `SKILL.md`. Substitute that
@@ -17,7 +36,7 @@ beforehand, no `env` or variable-assignment prefix, and no other command
 chained, piped, redirected, or substituted around it:
 
 ```bash
-bash "<PLUGIN_ROOT>/scripts/task-new.sh" <name> [--meta k=v] [--stage NAME] [--depends-on id1,id2] [--reviewer PANE] [--workflow ID]
+bash "<PLUGIN_ROOT>/scripts/task-new.sh" <name> [--meta k=v] [--stage NAME] [--depends-on id1,id2] [--reviewer PANE] [--workflow ID] [--assign PANE [--eta MIN] [--context NAME|auto] (--prompt TEXT | --prompt-file PATH)]
 ```
 
 If the script reports `SESSION_SCHEDULER_HOME` is not set, stop and request a
@@ -28,7 +47,7 @@ pane relaunch with the correct environment instead of deriving another ledger.
 - `--reviewer PANE` — route `task-review` automatically to this independent reviewer.
 - `--workflow ID` — group related tasks; `--workflow-id` is accepted as an alias.
 
-Return the created task id and name.
+For creation alone, return the task ID and name.
 
 New task IDs use `task-<epoch>-<8hex>`, with randomness from the OS.
 Existing task IDs remain valid. Missing or failed randomness aborts creation.

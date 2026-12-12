@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # task-new.sh — create a new task in the ledger.
-# Usage: task-new.sh <name> [--meta key=value ...] [--stage NAME] [--workflow ID] [--reviewer PANE] [--depends-on id1,id2]
+# Usage: task-new.sh <name> [--meta key=value ...] [--stage NAME] [--workflow ID] [--reviewer PANE] [--depends-on id1,id2] [--assign PANE [--eta MIN] [--context NAME|auto] (--prompt TEXT | --prompt-file PATH)]
 set -uo pipefail
 
 source "$(dirname "$0")/lib.sh"
@@ -13,7 +13,7 @@ require_jq || exit 1
 ASSIGNER=$(current_pane_name) || exit 1
 ensure_dirs || exit 1
 
-USAGE="Usage: task-new.sh <name> [--meta k=v ...] [--stage NAME] [--workflow ID] [--reviewer PANE] [--depends-on id1,id2]"
+USAGE="Usage: task-new.sh <name> [--meta k=v ...] [--stage NAME] [--workflow ID] [--reviewer PANE] [--depends-on id1,id2] [--assign PANE [--eta MIN] [--context NAME|auto] (--prompt TEXT | --prompt-file PATH)]"
 
 NAME="${1:-}"
 if [ -z "$NAME" ]; then
@@ -50,6 +50,8 @@ META_JSON='{}'
 STAGE=""
 DEPENDS_RAW=""
 REVIEWER=""
+NEW_PANE=""
+wf=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --reviewer)
@@ -58,6 +60,11 @@ while [ $# -gt 0 ]; do
       shift 2
       validate_pane_name "$REVIEWER" "reviewer pane" || exit 1
       ;;
+    --assign)
+      shift
+      [ "$#" -ge 3 ] || { echo "ERROR: --assign needs a pane and a prompt." >&2; exit 1; }
+      parse_new_assignment "$@" || exit 1
+      break ;;
     --meta)
       need_value "$@"
       pair="$2"
@@ -98,6 +105,14 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+
+if jq -e '.approval_mode == "git"' <<< "$META_JSON" >/dev/null; then
+  if [ "$STAGE" != execute ] || [ -z "$wf" ] || [ -z "$REVIEWER" ] || [ -z "$ASSIGNER" ] ||
+      [ "$ASSIGNER" = "?" ] || [ "$ASSIGNER" = "$REVIEWER" ] || [ "$ASSIGNER" = "$NEW_PANE" ]; then
+    echo "ERROR: reviewed Git needs --stage execute, --workflow and a distinct owner, executor and --reviewer." >&2
+    exit 1
+  fi
+fi
 
 # Validate dependencies: each id must be well-formed and exist in the ledger.
 DEPENDS_JSON='[]'
@@ -158,4 +173,8 @@ if [ "$DEPENDS_JSON" != "[]" ]; then
   echo "  depends:  $(printf '%s' "$DEPENDS_JSON" | jq -r 'join(", ")')"
 fi
 echo
+if [ -n "$NEW_PANE" ]; then
+  assign_created_task
+  exit $?
+fi
 echo "Next: /task-assign <pane> $ID '<prompt>'"

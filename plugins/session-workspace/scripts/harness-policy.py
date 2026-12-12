@@ -63,7 +63,7 @@ import stat
 import subprocess
 import sys
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable, List, Optional, Tuple
 
@@ -362,6 +362,8 @@ class Context:
     # The pinned scheduler store's tasks/ directory, independent of grants.
     # Protecting it never grants access to a scheduler helper.
     task_ledger: Optional[Path] = None
+    audit_ttl_minutes: int = 0
+    cleanup_mail_root: Optional[Path] = None
 
     @property
     def confined_orchestrator(self):
@@ -576,20 +578,14 @@ def provider_homes() -> Tuple[Path, Path]:
     return claude_home, codex_home
 
 
-def scheduler_store_root(pane: dict, owned_panes: List[dict], semantic: str) -> Optional[Path]:
-    """The validated scheduler store this pane's contract checks read.
-
-    Children carry it as an explicit grant. The orchestrator works from the
-    project root and normally has no grants, but it coordinates the same single
-    store its children are granted, so it resolves to that shared grant. Two
-    different child scheduler grants are ambiguous and resolve to none.
-    """
+def coordination_store_root(pane: dict, owned_panes: List[dict], semantic: str, store: str) -> Optional[Path]:
+    """Use the pane's own grant, or its workers' one shared store for the coordinator."""
     def grant_of(entry: dict) -> List[Path]:
         return [canonical(Path(g["path"])) for g in entry.get("grants", []) or []
-                if isinstance(g, dict) and g.get("store") == "scheduler" and isinstance(g.get("path"), str) and g["path"]]
-    own = grant_of(pane)
+                if isinstance(g, dict) and g.get("store") == store and isinstance(g.get("path"), str) and g["path"]]
+    own = set(grant_of(pane))
     if own:
-        return own[0]
+        return next(iter(own)) if len(own) == 1 else None
     if semantic != "orchestrator":
         return None
     shared = {path for entry in owned_panes for path in grant_of(entry)}
@@ -913,6 +909,7 @@ def load_context() -> Tuple[Optional[Context], Optional[Decision]]:
         claude_home=claude_home,
         codex_home=codex_home,
         guards=guards,
+        audit_ttl_minutes=(plan["harness"].get("gates") or {}).get("audit_ttl_minutes") or 0,
         environment=environment,
         route_peers=route_peers,
         scoped=scoped,
@@ -926,7 +923,8 @@ def load_context() -> Tuple[Optional[Context], Optional[Decision]]:
                                 if isinstance(e, dict) and isinstance(e.get("branch"), str)) if semantic == "orchestrator" else frozenset(),
         # An orchestrator with no workers yet still resolves the one scheduler
         # grant any pane of the plan carries.
-        scheduler_root=scheduler_store_root(pane, owned_panes, semantic) or (
+        cleanup_mail_root=coordination_store_root(pane, owned_panes, semantic, "messages"),
+        scheduler_root=coordination_store_root(pane, owned_panes, semantic, "scheduler") or (
             peer_fields.get("scheduler_fallback") if semantic == "orchestrator" else None),
         **{k: v for k, v in peer_fields.items() if k != "scheduler_fallback"},
     )
@@ -2688,22 +2686,81 @@ def message_search(ctx: Context, script: str, args: List[str]) -> None:
             raise PolicyFailure("helper.argv", "message-search.sh accepts <pattern> [--days N] [--peer NAME]")
 
 
+def inherited_store(variable: str, granted: Optional[Path]) -> Path:
+    """A launch environment may select an already granted store, never grant one."""
+    raw = os.environ.get(variable, "")
+    path = Path(raw)
+    try:
+        if (granted and path.is_absolute() and path != Path("/") and ".." not in path.parts
+                and not path.is_symlink() and canonical(path) == granted):
+            return granted
+    except (OSError, RuntimeError, ValueError):
+        pass
+    raise PolicyFailure("task.scope", variable + " must match the configured grant. Relaunch the pane.")
+
+
+def mailbox(ctx: Context) -> Path:
+    grant = ctx.message_roots[0] if len(ctx.message_roots) == 1 else None
+    if not ctx.message_roots and ctx.semantic_role == "orchestrator":
+        grant = ctx.cleanup_mail_root
+    return inherited_store("SESSION_CHAT_TARGET_MESSAGES_DIR", grant)
+
+
+def review_delivery(ctx: Context, data: dict, name: str, request: str) -> None:
+    delivery = re.fullmatch(r"[0-9]+-[0-9]+-([a-f0-9]{8,16})-([a-zA-Z0-9_-]+)\.md", name)
+    if delivery:
+        uid, pair = delivery.groups()
+        # Overlapping delimiters (a-to-to-b) are ambiguous too.
+        if pair.find("-to-") == pair.rfind("-to-"):
+            if pair == f"{data['assignee']}-to-{ctx.pane_name}" and uid == request:
+                return  # The scheduler verifies its copy. No peer mailbox access.
+            if pair == f"{data['assigner']}-to-{ctx.pane_name}":
+                path = mailbox(ctx) / name
+                if own_message_readable(ctx, path, path):
+                    return
+    raise PolicyFailure("task.scope", "expected the current dispatch or a private copy from the assigned owner")
+
+
 def task_status(ctx: Context, script: str, args: List[str]) -> None:
     if not args:
         return
-    if len(args) == 1 and (args[0] in {"--all", "--active", "--pending", "--mine", "--by-stage", "--by-workflow"} or LABEL_RE.fullmatch(args[0])):
+    if len(args) == 1 and (args[0] in {"--all", "--active", "--pending", "--mine", "--by-stage", "--by-workflow", "--board", "--doctor", "--help", "-h"} or LABEL_RE.fullmatch(args[0])):
         return
     if len(args) == 2 and args[0] == "--workflow" and LABEL_RE.fullmatch(args[1]):
         return
+    if len(args) in {4, 5} and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args[0]):
+        delivery = args[1] == "--review-delivery"
+        packet = ((delivery or args[1] == "--review-packet") and len(args) == 4 and
+                  re.fullmatch(r"[a-f0-9]{64}", args[3]))
+        approval = (args[1] == "--approval" and len(args) == 5 and
+                    re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", args[3]) and
+                    re.fullmatch(r"[1-9][0-9]{0,3}", args[4]) and int(args[4]) <= 1440)
+        if ((packet and ctx.semantic_role == "reviewer") or
+                (approval and ctx.semantic_role == "orchestrator")):
+            inherited_store("SESSION_SCHEDULER_HOME", ctx.scheduler_root)
+            data = contract_actor(ctx, "inspect", args[0])
+            current = data.get("meta", {}).get("review_request_msg_id")
+            if (data.get("id") != args[0] or data.get("status") != ("review" if packet else "done") or
+                    not isinstance(current, str) or not re.fullmatch(r"[a-f0-9]{8,16}", current) or
+                    (not delivery and current != args[2]) or
+                    (packet and data.get("reviewer") != ctx.pane_name) or
+                    (approval and data.get("assigner") != ctx.pane_name) or
+                    not data.get("assignee") or data.get("assignee") == data.get("reviewer")):
+                raise PolicyFailure("task.scope", "review evidence requires the current task, request, owner and reviewer")
+            if delivery:
+                review_delivery(ctx, data, args[2], current)
+            if approval and (type(ctx.audit_ttl_minutes) is not int or not 1 <= int(args[4]) <= ctx.audit_ttl_minutes):
+                raise PolicyFailure("task.scope", "requested approval lifetime exceeds the configured audit bound")
+            return
     raise PolicyFailure("helper.argv", "task-status.sh arguments are outside its reviewed grammar")
 
 
-def own_draft_note_file(ctx: Context, script: str, value: str) -> None:
+def own_draft_note_file(ctx: Context, script: str, value: str, option: str = "--note-file") -> None:
     """--note-file must name this pane's own existing private draft inside the
     validated messages grant (same draft rules as native draft edits and
     dispatch). Delivered messages, peer drafts, symlinks, hardlinks and anything
     outside the drafts namespace are refused. Not an atomic sandbox."""
-    refusal = PolicyFailure("helper.argv", "%s --note-file must be this pane's own existing draft inside the messages grant" % script)
+    refusal = PolicyFailure("helper.argv", "%s %s must be this pane's own existing draft inside the messages grant" % (script, option))
     if not value or any(char in value for char in "\n\r\x00") or value.startswith("-"):
         raise refusal
     raw = Path(value).expanduser()
@@ -2802,20 +2859,40 @@ DEPENDS_RE = re.compile(r"\A[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+)*\Z")
 META_RE = re.compile(r"\A[A-Za-z0-9_.-]+=[^\r\n]*\Z")
 
 
+def assignment_prompt(ctx: Context, script: str, option: str, value: str) -> None:
+    if not value.strip():
+        raise PolicyFailure("helper.argv", "empty assignment prompt")
+    if option == "--prompt-file":
+        root = mailbox(ctx)
+        # An orchestrator can use the one shared store granted to its workers.
+        own_draft_note_file(replace(ctx, message_roots=(root,)), script, value, option)
+
+
 def task_new(ctx: Context, script: str, args: List[str]) -> None:
     if not args or args[0].startswith("-"):
         raise PolicyFailure("helper.argv", "task-new.sh requires a literal task name first")
+    reviewer = None
     remaining = list(args[1:])
     while remaining:
         flag = remaining.pop(0)
         if not remaining:
             raise PolicyFailure("helper.argv", "task-new.sh option %s requires a value" % flag)
         value = remaining.pop(0)
+        if flag == "--assign":
+            if (len(remaining) < 2 or len(remaining) % 2 or remaining[-2] not in {"--prompt", "--prompt-file"}
+                    or any(k not in {"--eta", "--context"} for k in remaining[:-2:2])):
+                raise PolicyFailure("helper.argv", "--assign PANE [--eta MIN] [--context NAME] needs one final prompt")
+            # Check the same role, owned target, context and draft rules as a later assignment.
+            task_assign(ctx, script, [value, "new", *remaining])
+            if reviewer and reviewer == value:
+                raise PolicyFailure("task.scope", "assignment needs a distinct reviewer")
+            return
         if flag == "--meta" and META_RE.fullmatch(value):
             continue
         if flag in {"--stage", "--workflow"} and LABEL_RE.fullmatch(value):
             continue
         if flag == "--reviewer" and value in ctx.reviewer_panes:
+            reviewer = value
             continue
         if flag == "--depends-on" and DEPENDS_RE.fullmatch(value):
             continue
@@ -2840,6 +2917,11 @@ def task_assign(ctx: Context, script: str, args: List[str]) -> None:
         if not remaining:
             raise PolicyFailure("helper.argv", "task-assign.sh option %s requires a value" % flag)
         value = remaining.pop(0)
+        if flag in {"--prompt", "--prompt-file"}:
+            if remaining:
+                raise PolicyFailure("helper.argv", "the prompt must be the final assignment operand")
+            assignment_prompt(ctx, script, flag, value)
+            return
         if flag == "--eta" and POSITIVE_RE.fullmatch(value):
             continue
         if flag in {"--stage", "--context", "--workflow", "--workflow-id"} and LABEL_RE.fullmatch(value):

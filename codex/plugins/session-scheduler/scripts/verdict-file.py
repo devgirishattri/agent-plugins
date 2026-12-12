@@ -68,10 +68,10 @@ def excerpt(text, limit=EXCERPT_BYTES):
     return cut_utf8(line, limit - 3).rstrip() + "..."
 
 
-def prepare(args):
+def checked_draft(args):
     if not IDENT.fullmatch(args.ident) or not HEX64.fullmatch(args.sha) or args.size < 0 or args.max_bytes < 1:
         refuse("invalid draft check result")
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
     try:
         fd = os.open(args.src, flags)
     except OSError as exc:
@@ -99,6 +99,17 @@ def prepare(args):
         refuse("note file is not valid UTF-8")
     if not text.strip():
         refuse("note file is empty")
+    return data, text
+
+
+def prompt(args):
+    data, _ = checked_draft(args)
+    sys.stdout.buffer.write(data)
+    return 0
+
+
+def prepare(args):
+    data, text = checked_draft(args)
     # Exclusive artifact: O_EXCL never replaces, O_NOFOLLOW never follows.
     try:
         out = os.open(args.dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
@@ -205,15 +216,19 @@ def pointer(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    p = sub.add_parser("prepare")
-    p.add_argument("--src", required=True)
-    p.add_argument("--ident", required=True)
-    p.add_argument("--sha", required=True)
-    p.add_argument("--size", required=True, type=int)
-    p.add_argument("--max-bytes", required=True, type=int)
-    p.add_argument("--dest", required=True)
-    p.add_argument("--summary", default="")
-    p.set_defaults(run=prepare)
+    for cmd in ("prompt", "prepare"):
+        p = sub.add_parser(cmd)
+        p.add_argument("--src", required=True)
+        p.add_argument("--ident", required=True)
+        p.add_argument("--sha", required=True)
+        p.add_argument("--size", required=True, type=int)
+        p.add_argument("--max-bytes", required=True, type=int)
+        if cmd == "prepare":
+            p.add_argument("--dest", required=True)
+            p.add_argument("--summary", default="")
+            p.set_defaults(run=prepare)
+        else:
+            p.set_defaults(run=prompt)
     for name, run in (("verify", verify), ("show", show), ("excerpt", excerpt_cmd)):
         p = sub.add_parser(name)
         p.add_argument("--path", required=True)

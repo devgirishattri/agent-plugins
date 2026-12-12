@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # task-assign.sh — assign a task to a pane and dispatch via session-chat.
-# Usage: task-assign.sh <pane> <id> [--eta MINUTES] [--stage NAME] [--context NAME|auto] [--reviewer PANE] [--workflow ID] [--force] <prompt-text>
+# Usage: task-assign.sh <pane> <id> [--eta MINUTES] [--stage NAME] [--context NAME|auto] [--reviewer PANE] [--workflow ID] [--force] (<prompt> | --prompt TEXT | --prompt-file PATH)
 # Flags must come before the prompt text.
 set -uo pipefail
 
@@ -14,7 +14,7 @@ require_jq || exit 1
 ASSIGNER=$(current_pane_name) || exit 1
 ensure_dirs || exit 1
 
-USAGE="Usage: task-assign.sh <pane> <id> [--eta MINUTES] [--stage NAME] [--context NAME|auto] [--reviewer PANE] [--workflow ID] [--force] <prompt-text>"
+USAGE="Usage: task-assign.sh <pane> <id> [--eta MINUTES] [--stage NAME] [--context NAME|auto] [--reviewer PANE] [--workflow ID] [--force] (<prompt> | --prompt TEXT | --prompt-file PATH)"
 
 PANE="${1:-}"
 ID="${2:-}"
@@ -48,7 +48,17 @@ while [ $# -gt 0 ]; do
     *)          break ;;
   esac
 done
-PROMPT_TEXT="${*:-}"
+case "${1:-}" in
+  --prompt-file|--prompt)
+    [ "$#" = 2 ] || { echo "ERROR: $1 needs exactly one final argument." >&2; exit 1; }
+    if [ "$1" = --prompt-file ]; then
+      PROMPT_TEXT=$(assignment_draft "$2") || exit 1
+    else
+      [[ "$2" =~ [^[:space:]] ]] || { echo "ERROR: --prompt requires nonempty text." >&2; exit 1; }
+      PROMPT_TEXT="$2"
+    fi ;;
+  *) PROMPT_TEXT="${*:-}" ;;
+esac
 
 if [ -z "$PANE" ] || [ -z "$ID" ] || [ -z "$PROMPT_TEXT" ]; then
   echo "ERROR: $USAGE" >&2
@@ -145,6 +155,8 @@ elif [ -n "$CONTEXT" ]; then
 fi
 
 NAME=$(task_get "$ID" '.name')
+[ -n "$REVIEWER" ] || REVIEWER=$(task_get "$ID" '.reviewer // empty')
+ROUTE=$(assignment_route "$(task_path "$ID")" "$PANE" "$REVIEWER" "$STAGE" "$ASSIGNER") || exit 1
 PROMPT_FILE=$(prompt_path "$ID")
 
 # Canonical absolute ledger home, embedded in the prompt as PROVENANCE: the
@@ -196,16 +208,7 @@ ${PROMPT_TEXT}
 ---
 $(packet_contract_block "$SCHED_HOME_ABS")
 
-Reply with the form for your runtime (Claude uses /..., Codex uses \$...):
-  When done:
-    Claude: /session-scheduler:task-done ${ID} [note]
-    Codex:  \$session-scheduler:task-done ${ID} [note]
-  To request review (e.g. with a commit SHA):
-    Claude: /session-scheduler:task-review ${ID} <note>
-    Codex:  \$session-scheduler:task-review ${ID} <note>
-  If blocked:
-    Claude: /session-scheduler:task-block ${ID} <reason>
-    Codex:  \$session-scheduler:task-block ${ID} <reason>
+$(assignment_instructions "$ROUTE" "$ID")
 EOF
 
 if [ -n "$REVIEWER" ]; then
@@ -320,6 +323,11 @@ CURRENT_JSON=$(cat "$(task_path "$ID")")
 if ! contract_legacy_guard "$ID" "$CURRENT_JSON"; then
   task_unlock "$ID"
   echo "ERROR: dispatch already happened but task $ID gained a verification contract; the ledger was NOT updated. Reconcile with task-contract.sh." >&2
+  exit 1
+fi
+if [ "$ROUTE" != "$(assignment_route "$(task_path "$ID")" "$PANE" "$REVIEWER" "$STAGE" "$ASSIGNER")" ]; then
+  task_unlock "$ID"
+  echo "ERROR: review route changed during delivery of $ID. Inspect the recipient and task before retrying." >&2
   exit 1
 fi
 UPDATED_JSON=$(printf '%s' "$CURRENT_JSON" | jq \

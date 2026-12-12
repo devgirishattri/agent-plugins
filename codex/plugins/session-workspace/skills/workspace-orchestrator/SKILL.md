@@ -39,9 +39,10 @@ An offer never launches a tour. Keep reviewer approval and release decisions sep
   approval → explicit user confirmation → scheduler assignment → independent
   audit → separately authorized commit → push → deploy.
 - Plan approval is a correlated reviewer reply containing an explicit
-  `APPROVE` token. Audit approval is a reviewer-authored scheduler closing note
-  (or correlated reply) containing explicit `APPROVE`. A dispatch, a pane
-  scrape, `task-review`, or `task-done` alone is not approval.
+  `APPROVE` token. For the audit, require a reviewer-authored closing note
+  `APPROVE <subject> <request-id> <evidence>`. Verify the current change and
+  request with `task-status --approval` and check the evidence independently.
+  A dispatch, pane scrape, `task-review` or `task-done` alone cannot authorize a commit.
 - Plan and audit evidence expire using the normalized harness
   `plan_review_ttl_minutes` and `audit_ttl_minutes`. Parse `Z` and numeric-offset
   timestamps to epoch seconds before comparing them.
@@ -53,10 +54,11 @@ An offer never launches a tour. Keep reviewer approval and release decisions sep
   requirements still come from the target repository's `AGENTS.md`; include
   them in review and assignment packets without treating them as config code.
 
-Use installed `session-chat` skills for pane health and correlated transport,
-and installed `session-scheduler` skills for every implementation assignment.
-Never pin marketplace cache paths. Never create a parallel evidence log: the
-pinned scheduler ledger and session-chat archive are canonical.
+Use installed `session-chat` skills for questions and correlated plan review.
+Use `session-scheduler` for every implementation assignment. Prefer one
+`task-new … --assign` for ready work. Reuse an existing task on recovery.
+Check pane health on delivery trouble. The pinned ledger and message archive
+hold the evidence. Avoid duplicate packets, parallel logs and routine polling.
 
 ## Intent mapping
 

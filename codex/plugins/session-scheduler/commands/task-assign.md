@@ -1,9 +1,19 @@
 ---
-description: Assign a scheduler task to a named pane
-argument-hint: <pane-name> <task-id> [--eta MINUTES] [--stage NAME] [--context NAME|auto] [--reviewer PANE] [--workflow ID] [--force] <prompt>
+description: "Dispatch an existing scheduler task or reassign a blocked task with a prompt or private draft."
+argument-hint: <pane-name> <task-id> [--eta MINUTES] [--stage NAME] [--context NAME|auto] [--reviewer PANE] [--workflow ID] [--force] (<prompt> | --prompt-file PATH)
 ---
 
 ## Instructions
+
+For an ordinary assignment, supply a literal prompt, `--prompt TEXT` or
+`--prompt-file PATH` after the flags. A contract accepts a single literal prompt.
+At stage `execute` with a reviewer, the executor submits for independent review.
+Use `--context auto` only when a separate handoff helps.
+
+For a long or multiline assignment, use `apply_patch` to prepare a private
+session-chat draft in the sending pane's own drafts directory. Pass its absolute
+path as the final `--prompt-file PATH` (UTF-8, up to 65,536 bytes). The draft
+stays in place. Never build a shell command from its contents.
 
 1. Resolve the absolute plugin root from the installed plugin source containing
    this command reference and substitute it literally for `<PLUGIN_ROOT>` below.
@@ -40,7 +50,7 @@ argument-hint: <pane-name> <task-id> [--eta MINUTES] [--stage NAME] [--context N
    A contracted assignment accepts only the pane, task ID and one prompt. It reserves a generation before dispatch. A session-chat status 4 warning counts as delivery. Press Enter once in the named pane. If transport reports an uncertain outcome, inspect the task and follow the assigner's reconciliation procedure before reassigning. Steps 4–7 describe tasks without a verification contract. [Task contracts](../skills/task-contract/SKILL.md)
 
 4. Flags:
-   - `--eta MINUTES` — stores `eta_at` as ISO-8601 in `AGENT_PLUGINS_TIME_ZONE` (default `Asia/Kolkata`, `+05:30`); tasks past it are flagged `OVERDUE` in `task-status`/`task-board`.
+   - `--eta MINUTES` — stores `eta_at` as ISO-8601 in `AGENT_PLUGINS_TIME_ZONE` (default `Asia/Kolkata`, `+05:30`); tasks past it are flagged `OVERDUE` in `task-status`/`task-status --board`.
    - `--stage NAME` — set/overwrite the task's stage label (suggested: `plan`, `dispatch`, `execute`, `audit`, `push`).
    - `--context NAME` — attach an existing canonical knowledge snapshot (`^[a-z0-9]+(_[a-z0-9]+)*$`); record `meta.context` and `meta.context_home`, clearing prior handoff keys. The packet retains both context-load commands.
    - `--context auto` — write `$SESSION_SCHEDULER_HOME/handoffs/<task-id>/<nonce>.md`, where the nonce is exactly 32 lowercase hex characters from OS randomness. Each file is never overwritten; an existing path is refused. Directories use 0700 and files use 0600, with symlink and ownership checks. The handoff contains the approved prompt and ledger state, with no live-session summarization. Record its absolute path in `meta.handoff_file` and its absolute home in `meta.handoff_home`, clearing prior context keys. The packet tells the recipient to read that path directly; it is not a knowledge snapshot. Auto does not require, read, create, or resolve `SESSION_CONTEXT_HOME`.

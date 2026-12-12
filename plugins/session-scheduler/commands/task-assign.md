@@ -1,10 +1,22 @@
 ---
-description: Assign a task to an executor pane and dispatch via session-chat
-argument-hint: <pane> <id> [--eta MINUTES] [--stage NAME] [--context NAME|auto] [--reviewer PANE] [--workflow ID] [--force] <prompt>
-allowed-tools: Bash(bash:*)
+description: "Dispatch an existing scheduler task or reassign a blocked task with a prompt or private draft."
+argument-hint: <pane> <id> [--eta MINUTES] [--stage NAME] [--context NAME|auto] [--reviewer PANE] [--workflow ID] [--force] (<prompt> | --prompt-file PATH)
+allowed-tools: Bash(bash:*), Write
 ---
 
 ## Instructions
+
+For an ordinary assignment, supply a literal prompt, `--prompt TEXT` or
+`--prompt-file PATH` after the flags. A contract accepts a single literal prompt.
+At stage `execute` with a reviewer, the executor submits for independent review.
+Use `--context auto` only when a separate handoff helps.
+
+For a long or multiline assignment, use the Write tool to prepare a private
+session-chat draft in the sending pane's own drafts directory. Pass its absolute
+path as the final `--prompt-file PATH` (UTF-8, up to 65,536 bytes). The draft
+stays in place. Never build a shell command from its contents.
+
+For lifecycle rules or recovery, see [the scheduler guide](../references/workflow.md).
 
 Lead with the result. Add text only for errors or the follow-ups below. Parse `$ARGUMENTS` as: first word = pane, second = task id, then optional flags, rest = prompt. Put flags before the prompt text.
 
@@ -21,7 +33,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/task-assign.sh" "<pane>" "<id>" [flags] "<pr
 If the script reports that a required variable is not set, stop. Stop also if your inherited values differ from the shared homes your panes were launched with. Ask the user to relaunch this pane/session with the correct environment. Do not derive another ledger or context store.
 
 Flags for tasks without a verification contract:
-- `--eta MINUTES` — expected completion window. It stores `eta_at` as ISO-8601 in `AGENT_PLUGINS_TIME_ZONE` (default `Asia/Kolkata`, `+05:30`). Tasks past their ETA show an `OVERDUE` flag in `/task-status` and `/task-board`.
+- `--eta MINUTES` — expected completion window. It stores `eta_at` as ISO-8601 in `AGENT_PLUGINS_TIME_ZONE` (default `Asia/Kolkata`, `+05:30`). Tasks past their ETA show an `OVERDUE` flag in `/task-status` and `/task-status --board`.
 - `--stage NAME` — set or overwrite the task's stage label. Suggested labels: `plan`, `dispatch`, `execute`, `audit`, `push`.
 - `--context NAME` — attach a knowledge context snapshot (`$SESSION_CONTEXT_HOME/NAME.md`). `NAME` must be canonical `snake_case` (`^[a-z0-9]+(_[a-z0-9]+)*$`), which is the knowledge context store's own contract. Hyphens, uppercase, leading or trailing underscores, and doubled underscores are invalid. The script rejects a non-canonical name before any side effect. It errors if the snapshot is missing. The generated prompt tells the executor to run `/knowledge:context-load NAME` first, with the absolute context home embedded as provenance. The script records `meta.context` and `meta.context_home` on the task. This is the only form that needs `SESSION_CONTEXT_HOME`.
 - `--context auto` — generate a **scheduler-owned** handoff and attach it. The handoff derives from the approved prompt and ledger state. It does not summarize the live session. The script writes it to `handoffs/<task-id>/<nonce>.md` under the shared scheduler home, with mode 0600. The nonce is 32 lowercase hex digits from OS randomness, never the task id or a timestamp. The file is never overwritten: every assignment adds a new file. This form does not touch the knowledge context store and does not need `SESSION_CONTEXT_HOME`. The packet carries the absolute handoff path under a `## Handoff` heading ("read it first"). The ledger records `meta.handoff_file` and `meta.handoff_home` and clears any `meta.context`. The script removes the handoff automatically if the dispatch rolls back. `/tasks-clean` sweeps it together with the task.

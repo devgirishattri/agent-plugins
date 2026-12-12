@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Trial changes discovery only. Every package and public skill stays installed.
 TRIAL_EXPLICIT = {"knowledge:catch-up", "knowledge:explain", "session-workspace:design-sketch"}
-ALWAYS_EXPLICIT = {"knowledge:consolidate", "knowledge:docs-create", "knowledge:init", "knowledge:promote"}
+ALWAYS_EXPLICIT = {"knowledge:consolidate", "knowledge:docs-create", "knowledge:init", "knowledge:promote",
+                   "session-scheduler:task-contract"}
 REQUIRED_AUTOMATIC = {
     "session-manager:session-list", "session-manager:session-delete",
     "session-walkthrough:session-walkthrough",
@@ -114,6 +115,10 @@ with tempfile.TemporaryDirectory(prefix="codex-install-contract-") as temp:
             assert actual == {"session-list", "session-delete"}, actual
             assert (location / "scripts/search-sessions.sh").is_file(), "missing deletion lookup"
         if source.name == "session-scheduler":
+            assert actual == {"task-new", "task-assign", "task-status", "task-review", "task-done",
+                              "task-block", "tasks-clean", "task-contract"}, actual
+            for script in ("task-board.sh", "scheduler-doctor.sh"):
+                assert (location / "scripts" / script).is_file(), script
             assert (location / "scripts/cleanup/selection.py").is_file(), "missing cleanup selection helper"
             assert (location / "scripts/review/evidence.py").is_file(), "missing scheduler evidence view"
         expected = {p.parent.name for p in source.glob("skills/*/SKILL.md")}

@@ -5,7 +5,7 @@ description: "Mark a scheduler task done (records duration) and notify the assig
 
 # Task Done
 
-Complete verified work from `assigned` or approve it from `review`. The helper records duration when known.
+Complete ordinary work from `assigned`. For stage `execute` with a reviewer, only the designated reviewer may close a task already in `review`. The helper records duration when known.
 For reviewed Git, bind the verdict to the current request. Start the note with
 `APPROVE <full-subject-digest> <request-id> <evidence>` only after independent verification.
 Missing evidence or a changed subject requires fresh review. Completion grants no release permission.
@@ -34,4 +34,4 @@ Report task ID, state, reason and notification separately. Delivery does not pro
 After a warning or timeout, inspect `$session-scheduler:task-status <id>` first.
 If committed, never rerun the transition or use --force to repair delivery.
 Do not duplicate a file verdict with a separate reply.
-For files, delivery failures or a refused transition, use [verdict details](../session-scheduler/references/verdicts.md).
+For files, delivery failures or a refused transition, use [verdict details](../task-assign/references/verdicts.md).

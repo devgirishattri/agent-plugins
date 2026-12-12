@@ -1,10 +1,29 @@
 ---
-description: Create a new task in the scheduler ledger
-argument-hint: <name> [--meta key=value ...] [--stage NAME] [--workflow ID] [--reviewer PANE] [--depends-on id1,id2]
-allowed-tools: Bash(bash:*)
+description: "Create a scheduler task and optionally assign it to a named executor in one request."
+argument-hint: <name> [--meta key=value ...] [--stage NAME] [--workflow ID] [--reviewer PANE] [--depends-on id1,id2] [--assign PANE [--eta MIN] [--context NAME|auto] (--prompt TEXT | --prompt-file PATH)]
+allowed-tools: Bash(bash:*), Write
 ---
 
 ## Instructions
+
+Create only when the task needs a durable record. For authorized work ready
+to start, put `--assign PANE [--eta MIN] [--context NAME|auto]` last with
+one final `--prompt TEXT` or `--prompt-file PATH`. For an explicit verification
+contract, create first, attach the contract, then assign separately.
+
+For a long or multiline assignment, use the Write tool to prepare a private
+session-chat draft in the sending pane's own drafts directory. Pass its absolute
+path as the final `--prompt-file PATH` (UTF-8, up to 65,536 bytes). The draft
+stays in place. Never build a shell command from its contents.
+
+With `--assign`, request any required scoped transport permission on the first attempt.
+Use one literal Bash segment. Report the ID and delivery result. If creation
+succeeded but delivery is uncertain, check that ID and the recipient before
+retrying. Never recreate the task, duplicate a queued dispatch or use --force to repair delivery.
+
+For reviewed Git use `--stage execute --workflow ID --reviewer PANE --meta approval_mode=git`.
+Use distinct owner, executor and reviewer panes. For a separate correction, keep
+the original workflow and add `--meta fix_of=ORIGINAL_ID`.
 
 Lead with the result. Add text only for errors or the follow-ups below. Run the script and relay its output.
 
@@ -27,4 +46,4 @@ Options:
 
 The new task id has the form `task-<epoch>-<8 hex>`. The hex comes from `/dev/urandom` only; with no usable `od`/`/dev/urandom` the command stops with an error and creates nothing. The ledger file is created exclusively, so a colliding id is refused and the existing task stays unchanged. Older bare 8-hex ids remain valid everywhere.
 
-After creation, report the new task id first. Then suggest `/task-assign <pane> <id> <prompt>` to dispatch.
+For creation alone, report the task ID and name.

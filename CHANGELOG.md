@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### session-scheduler 0.8.0 and session-workspace 0.21.0
+
+- Both providers support `task-new … --assign PANE --prompt TEXT` and private,
+  sender-owned `--prompt-file PATH` assignments. A dispatch error retains the
+  created ID for recovery. Workflow status shows totals and linked corrections.
+- On an execution task with a reviewer, only the executor submits work and
+  only that reviewer can approve. Reviewed Git workflows bind the verdict to
+  the exact change and request. Upgrade all participants together.
+- Use `task-status --board` and `task-status --doctor` in place of the former
+  standalone skills. The scheduler overview moved to reference material.
+  Explicitly select `task-contract` for pinned verification.
+
 ### Codex guidance and hooks
 
 - Knowledge 0.6.1 loads detailed procedures on demand and skips the recall

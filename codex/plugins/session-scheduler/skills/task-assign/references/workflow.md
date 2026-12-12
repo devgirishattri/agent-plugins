@@ -1,11 +1,6 @@
----
-name: session-scheduler
-description: "Use a file-backed task ledger to coordinate an orchestrator pane with executor or reviewer panes through session-chat."
----
-
 # Session scheduler
 
-Select the qualified skill for the operation. All participating panes must inherit the same absolute `SESSION_SCHEDULER_HOME`. A missing store stops the helper. Relaunch with the correct environment. Use a unique session-chat pane name and session-chat 0.17.24 or newer.
+Track delegated implementation and durable reviews here. Use direct messages for a simple question. All participating panes must inherit the same absolute `SESSION_SCHEDULER_HOME`. A missing store stops the helper. Relaunch with the correct environment. Use a unique session-chat pane name and session-chat 0.17.24 or newer.
 
 ## Command Set
 
@@ -14,14 +9,30 @@ Select the qualified skill for the operation. All participating panes must inher
 | Create a task | `$session-scheduler:task-new <name> [--meta k=v] [--stage NAME] [--depends-on id1,id2] [--reviewer PANE] [--workflow ID]` |
 | Assign a task | `$session-scheduler:task-assign <pane> <task-id> [--eta MIN] [--stage NAME] [--context NAME\|auto] [--reviewer PANE] [--workflow ID] [--force] <prompt>` |
 | View tasks | `$session-scheduler:task-status [task-id\|--all\|--pending\|--mine\|--by-stage\|--by-workflow\|--workflow ID]` |
-| Dashboard | `$session-scheduler:task-board` |
+| Dashboard | `$session-scheduler:task-status --board` |
 | Request review | `$session-scheduler:task-review <task-id> [--force] <note>` |
 | Mark done | `$session-scheduler:task-done <task-id> [--force] [note]` |
 | Mark blocked | `$session-scheduler:task-block <task-id> [--force] <reason>` |
 | Clean old tasks | `$session-scheduler:tasks-clean [--older-than 7d] [--status STATUS] [--apply]` |
-| Inspect setup | `$session-scheduler:scheduler-doctor` |
+| Inspect setup | `$session-scheduler:task-status --doctor` |
 
-Use `$session-scheduler:task-contract` to attach pinned checks to a new task with a distinct reviewer. For `--note-file` or a contracted task, read [verification contracts and reviewer verdicts](references/verdicts.md) before acting.
+Use `$session-scheduler:task-contract` to attach pinned checks to a new task with a distinct reviewer. For `--note-file` or a contracted task, read [verification contracts and reviewer verdicts](verdicts.md) before acting.
+
+## Assignment and audit
+
+For ready work, append `--assign PANE [--eta MIN] [--context NAME|auto]` and
+one final `--prompt TEXT` or `--prompt-file ABSOLUTE_OWN_DRAFT` to `task-new`.
+Creation and delivery are separate. Keep the returned ID even if delivery fails.
+Check the task and recipient before assigning that ID again. Attach any explicitly
+requested verification contract before assigning, using separate calls.
+
+At stage `execute` with a designated reviewer, only the assigned executor can
+submit and only the independent reviewer can approve. Force cannot skip this.
+For a reviewed Git workflow, set `--meta approval_mode=git` at creation and
+use `REVIEW <subject> <checks>` and `APPROVE <subject> <request-id> <evidence>`.
+The owner must verify the exact change, freshness and results before requesting
+authorization. Record a separate correction with the same workflow and
+`--meta fix_of=<original-id>`. Links never close the original task.
 
 ## Lifecycle
 
@@ -38,7 +49,7 @@ These overrides never bypass verification contracts.
 
 An ordinary prerequisite must normally be done. A contracted prerequisite needs valid admission even with `--force`. Record consequential choices, reasons, evidence and outcomes in the existing review or reconciliation note. Coordinate assignments to one task serially.
 
-Only `--context NAME` needs an inherited `SESSION_CONTEXT_HOME`. Names match `^[a-z0-9]+(_[a-z0-9]+)*$`. `--context auto` creates `handoffs/<task-id>/<nonce>.md` under the scheduler home. The nonce is 32 lowercase hex characters. An existing file is never overwritten. The ledger records `meta.handoff_file` and `meta.handoff_home` as `"handoff_file"` and `"handoff_home"` under `meta`. Ledger updates use `locks/<id>.lock`. See [ledger, attachments and cleanup](references/ledger.md).
+Only `--context NAME` needs an inherited `SESSION_CONTEXT_HOME`. Names match `^[a-z0-9]+(_[a-z0-9]+)*$`. `--context auto` creates `handoffs/<task-id>/<nonce>.md` under the scheduler home. The nonce is 32 lowercase hex characters. An existing file is never overwritten. The ledger records `meta.handoff_file` and `meta.handoff_home` as `"handoff_file"` and `"handoff_home"` under `meta`. Ledger updates use `locks/<id>.lock`. See [ledger, attachments and cleanup](ledger.md).
 
 ## Transport contract
 
@@ -54,4 +65,4 @@ Request scoped approval for the exact installed helper on the first attempt when
 
 Contracted review, completion and blocking require the active `--generation`. Report completion only with valid reviewer admission. For a verdict file, use the reviewer's own draft and let the helper record the event and notify the assigner. Read the durable verdict through `task-status` when delivery is uncertain.
 
-Use [transport outcomes and diagnostics](references/transport.md) for recovery details. `$session-scheduler:tasks-clean` previews by default and deletes only after an explicit, confirmed `--apply`.
+Use [transport outcomes and diagnostics](transport.md) for recovery details. `$session-scheduler:tasks-clean` previews by default and deletes only after an explicit, confirmed `--apply`.

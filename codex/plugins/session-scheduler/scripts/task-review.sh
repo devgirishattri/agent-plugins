@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # task-review.sh — Move an assigned scheduler task to review
-# The executor (or orchestrator) calls this when work is ready for audit, with
+# The assigned executor calls this when work is ready for audit, with
 # a note such as a commit SHA. The reviewer then runs task-done (approve) or
 # task-block (reject).
 # Usage: task-review.sh <task-id> [--force] <note>
@@ -46,45 +46,54 @@ FILE=$(task_file "$ID") || exit 1
 # absent (an explicit canonical null means a newer assignment cleared it),
 # then remove every legacy alias in the same atomic rewrite.
 sched_diag_reset
-task_jq_update "$FILE" '
-  (.meta | if type == "object" then . else {} end) as $meta
-  | .meta = $meta
-  | .meta.review_prompt_file =
-      (if (.meta | has("review_prompt_file")) then .meta.review_prompt_file
-       else (.review_prompt_file // null) end)
-  | .meta.review_dispatched_at =
-      (if (.meta | has("review_dispatched_at")) then .meta.review_dispatched_at
-       else (.review_dispatched_at // null) end)
-  | .meta.review_dispatch_attempt_at =
-      (if (.meta | has("review_dispatch_attempt_at")) then .meta.review_dispatch_attempt_at
-       elif (.meta | has("review_last_dispatch_attempt_at")) then .meta.review_last_dispatch_attempt_at
-       else (.review_dispatch_attempt_at // .review_last_dispatch_attempt_at // null) end)
-  | .meta.review_dispatch_attempts =
-      (if (.meta | has("review_dispatch_attempts")) then .meta.review_dispatch_attempts
-       else (.review_dispatch_attempts // null) end)
-  | .meta.review_dispatch_error =
-      (if (.meta | has("review_dispatch_error")) then .meta.review_dispatch_error
-       else (.review_dispatch_error // null) end)
-  | .meta.review_dispatch_status =
-      (if (.meta | has("review_dispatch_status")) then .meta.review_dispatch_status
-       elif (.review_dispatch_status // "") != "" then .review_dispatch_status
-       elif (.meta.review_dispatched_at // "") != "" then "delivered"
-       else null end)
-  | del(.meta.review_last_dispatch_attempt_at,
-        .review_prompt_file, .review_dispatched_at,
-        .review_dispatch_status, .review_dispatch_attempt_at,
-        .review_last_dispatch_attempt_at, .review_dispatch_attempts,
-        .review_dispatch_error)
-' || {
-  echo "ERROR: Could not normalize review dispatch metadata for task $ID." >&2
-  sched_diag_emit committed=false task="$ID"
-  exit 1
-}
+# A current record needs no migration. A refused review must leave it intact.
+if jq -e '(.meta | type != "object") or (.meta | has("review_last_dispatch_attempt_at"))
+    or (keys | any(test("^review_(prompt_file|dispatched_at|dispatch_status|dispatch_attempt_at|last_dispatch_attempt_at|dispatch_attempts|dispatch_error)$")))' "$FILE" >/dev/null; then
+  task_jq_update "$FILE" '
+    (.meta | if type == "object" then . else {} end) as $meta
+    | .meta = $meta
+    | .meta.review_prompt_file =
+        (if (.meta | has("review_prompt_file")) then .meta.review_prompt_file
+         else (.review_prompt_file // null) end)
+    | .meta.review_dispatched_at =
+        (if (.meta | has("review_dispatched_at")) then .meta.review_dispatched_at
+         else (.review_dispatched_at // null) end)
+    | .meta.review_dispatch_attempt_at =
+        (if (.meta | has("review_dispatch_attempt_at")) then .meta.review_dispatch_attempt_at
+         elif (.meta | has("review_last_dispatch_attempt_at")) then .meta.review_last_dispatch_attempt_at
+         else (.review_dispatch_attempt_at // .review_last_dispatch_attempt_at // null) end)
+    | .meta.review_dispatch_attempts =
+        (if (.meta | has("review_dispatch_attempts")) then .meta.review_dispatch_attempts
+         else (.review_dispatch_attempts // null) end)
+    | .meta.review_dispatch_error =
+        (if (.meta | has("review_dispatch_error")) then .meta.review_dispatch_error
+         else (.review_dispatch_error // null) end)
+    | .meta.review_dispatch_status =
+        (if (.meta | has("review_dispatch_status")) then .meta.review_dispatch_status
+         elif (.review_dispatch_status // "") != "" then .review_dispatch_status
+         elif (.meta.review_dispatched_at // "") != "" then "delivered"
+         else null end)
+    | del(.meta.review_last_dispatch_attempt_at,
+          .review_prompt_file, .review_dispatched_at,
+          .review_dispatch_status, .review_dispatch_attempt_at,
+          .review_last_dispatch_attempt_at, .review_dispatch_attempts,
+          .review_dispatch_error)
+  ' || {
+    echo "ERROR: Could not normalize review dispatch metadata for task $ID." >&2
+    sched_diag_emit committed=false task="$ID"
+    exit 1
+  }
+fi
 sched_diag_residual committed=false task="$ID"
 
 REVIEWER=$(jq -r '.reviewer // empty' "$FILE")
 CURRENT_STATUS=$(jq -r '.status // ""' "$FILE")
 REVIEW_DISPATCHED_AT=$(jq -r '.meta.review_dispatched_at // empty' "$FILE")
+if [ "$CURRENT_STATUS" = review ] && [ "$(jq -r '.stage // empty' "$FILE")" = execute ] &&
+    [ -n "$REVIEWER" ] && [ "$ACTOR" != "$(jq -r '.assignee // empty' "$FILE")" ]; then
+  echo "ERROR: only the assigned executor may retry reviewer delivery." >&2
+  exit 1
+fi
 RETRY_REVIEW_DISPATCH=0
 RV_COMMITTED=true
 REVIEW_REQUEST_NOTE="$NOTE"
@@ -149,6 +158,7 @@ if [ -n "$REVIEWER" ] && [ "$REVIEWER" != "$ACTOR" ]; then
       printf 'Review request: %s\n' "$REVIEW_REQUEST_NOTE"
       printf '\nAudit the completed work independently.\n'
       packet_contract_block "$SCHEDULER_HOME_RECORDED"
+      printf '%s\n' 'For reviewed Git, verify the same bytes. Start approval with APPROVE <subject> <current-request-id> followed by evidence. Get the current request from task-status.'
       printf '\nApprove with either provider form:\n'
       printf 'Codex:  $session-scheduler:task-done %s <audit note>\n' "$ID"
       printf 'Claude: /session-scheduler:task-done %s <audit note>\n' "$ID"

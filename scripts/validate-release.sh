@@ -78,7 +78,7 @@ puts "OK: command YAML frontmatter is valid"
 # point on each provider. Selection frequency is measured by behavioral evals.
 discoverable = {
   "knowledge" => %w[explain catch-up reflect],
-  "session-scheduler" => %w[task-review task-contract],
+  "session-scheduler" => %w[task-new task-assign task-status task-review task-done task-block tasks-clean],
   "session-workspace" => %w[design-sketch verification-recipe]
 }
 discoverable.each do |plugin, names|
@@ -97,7 +97,12 @@ discoverable.each do |plugin, names|
     end
   end
 end
-puts "OK: both providers expose the seven workflow entry points for implicit selection"
+contract = "plugins/session-scheduler/skills/task-contract"
+policy = YAML.safe_load(File.read("codex/#{contract}/agents/openai.yaml"), permitted_classes: [], aliases: false)
+unless descriptor("#{contract}/SKILL.md")["disable-model-invocation"] == true && policy.dig("policy", "allow_implicit_invocation") == false
+  abort("ERROR: task-contract must be explicitly selected on both providers")
+end
+puts "OK: both providers expose routine workflows and reserve task-contract for explicit use"
 RUBY
 
 # CI runs the release suites as parallel shard jobs behind one gating job named
@@ -861,9 +866,9 @@ require_tokens(root / "codex/plugins/session-chat/skills/whoami/SKILL.md", "tran
 require_tokens(root / "codex/plugins/session-chat/skills/send/SKILL.md", "do not retry a queued result")
 for _doc in (
     "codex/plugins/session-scheduler/commands/task-assign.md",
-    "codex/plugins/session-scheduler/skills/session-scheduler/SKILL.md",
+    "codex/plugins/session-scheduler/skills/task-assign/references/workflow.md",
     "plugins/session-scheduler/commands/task-assign.md",
-    "plugins/session-scheduler/skills/session-scheduler/SKILL.md",
+    "plugins/session-scheduler/references/workflow.md",
 ):
     require_tokens(
         root / _doc,
@@ -878,8 +883,8 @@ for _doc in (
     reject_pattern(root / _doc, r"auto_handoff_<", "pre-0.6.0 knowledge-store auto handoff naming")
     reject_pattern(root / _doc, r"\b0400\b|chmod 400", "handoffs are 0600; no immutable-mode story")
 for _doc in (
-    "codex/plugins/session-scheduler/skills/session-scheduler/SKILL.md",
-    "plugins/session-scheduler/skills/session-scheduler/SKILL.md",
+    "codex/plugins/session-scheduler/skills/task-assign/references/workflow.md",
+    "plugins/session-scheduler/references/workflow.md",
 ):
     require_tokens(root / _doc, '"handoff_file"', '"handoff_home"', "locks/<id>.lock")
 require_tokens(
@@ -958,7 +963,7 @@ require_phrases(
     "one literal Bash segment",
 )
 require_tokens(
-    root / "plugins/session-scheduler/skills/session-scheduler/SKILL.md",
+    root / "plugins/session-scheduler/references/workflow.md",
     "inherited when the agent process started",
     "fail closed",
 )
@@ -983,7 +988,7 @@ require_tokens(
     "[--context NAME|auto]",
 )
 require_tokens(
-    root / "plugins/session-scheduler/skills/session-scheduler/SKILL.md",
+    root / "plugins/session-scheduler/references/workflow.md",
     "unique registered names",
 )
 for stale_retry_doc in (
@@ -1141,7 +1146,11 @@ for provider_root in (root / "plugins", root / "codex/plugins"):
     else:
         require_tokens(scheduler / "task-assign.sh", '$(packet_contract_block "$SCHEDULER_HOME_ABS")')
         require_tokens(scheduler / "task-review.sh", 'packet_contract_block "$SCHEDULER_HOME_RECORDED"')
-    require_tokens(scheduler / "task-assign.sh", "$session-scheduler:task-done", "/session-scheduler:task-done")
+    require_tokens(scheduler / "task-assign.sh", 'assignment_instructions "$ROUTE" "$ID"', "assignment_draft")
+    require_tokens(scheduler / "lib.sh", "$session-scheduler:task-done", "/session-scheduler:task-done",
+                   "$session-scheduler:task-review", "/session-scheduler:task-review", "check_review_transition")
+    require_tokens(scheduler / "task-new.sh", "parse_new_assignment", "assign_created_task")
+    require_tokens(scheduler / "task-status.sh", "--board", "--doctor", "--approval", "workflow_summary")
     require_tokens(scheduler / "task-assign.sh", ".meta.review_dispatched_at", ".meta.review_dispatch_error")
     require_tokens(scheduler / "task-review.sh", "reviewer", "dispatch", "RETRY_REVIEW_DISPATCH", ".meta.review_dispatched_at")
     reject_pattern(scheduler / "lib.sh", r"export SESSION_(SCHEDULER|CONTEXT)_HOME=", "shared packet blocks must not print executable export lines")
@@ -1151,6 +1160,7 @@ for provider_root in (root / "plugins", root / "codex/plugins"):
     for scheduler_doc in sorted(
         list((scheduler_plugin / "commands").glob("*.md"))
         + list((scheduler_plugin / "skills").glob("*/SKILL.md"))
+        + list(scheduler_plugin.glob("**/references/*.md"))
     ):
         reject_pattern(
             scheduler_doc,
@@ -1172,7 +1182,7 @@ for provider_root in (root / "plugins", root / "codex/plugins"):
     require_phrases(scheduler / "lib.sh", "Transport contract:", "on the first attempt", "never rerun task-done or task-block", "use --force to repair", "never duplicate a delivered packet", "no recorded successful reviewer dispatch")
     require_phrases(scheduler / "task-done.sh", "Do NOT rerun task-done", "use --force to repair", "partial success")
     require_phrases(scheduler / "task-block.sh", "Do NOT rerun task-block", "use --force to repair", "partial success")
-    sched_task_doc_names = ("task-assign", "task-review", "task-done", "task-block")
+    sched_task_doc_names = ("task-new", "task-assign", "task-review", "task-done", "task-block")
     escalation_docs = [scheduler_plugin / "commands" / f"{name}.md" for name in sched_task_doc_names]
     if provider_root != root / "plugins":
         escalation_docs += [scheduler_plugin / "skills" / name / "SKILL.md" for name in sched_task_doc_names]
@@ -1183,7 +1193,9 @@ for provider_root in (root / "plugins", root / "codex/plugins"):
             require_phrases(doc, "never rerun", "--force")
         if doc_key == "task-review":
             require_phrases(doc, "never duplicate")
-    require_phrases(scheduler_plugin / "skills" / "session-scheduler" / "SKILL.md", "Transport contract", "on the first attempt")
+    guide = scheduler_plugin / ("references/workflow.md" if provider_root == root / "plugins"
+                                else "skills/task-assign/references/workflow.md")
+    require_phrases(guide, "Transport contract", "on the first attempt")
 
 require_tokens(
     root / "plugins/session-chat/scripts/detect-incoming-message.sh",

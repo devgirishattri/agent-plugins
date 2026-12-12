@@ -1,9 +1,28 @@
 ---
-description: Create a session-scheduler task
-argument-hint: <name> [--meta k=v] [--stage NAME] [--depends-on id1,id2] [--reviewer PANE] [--workflow ID]
+description: "Create a scheduler task and optionally assign it to a named executor in one request."
+argument-hint: <name> [--meta k=v] [--stage NAME] [--depends-on id1,id2] [--reviewer PANE] [--workflow ID] [--assign PANE [--eta MIN] [--context NAME|auto] (--prompt TEXT | --prompt-file PATH)]
 ---
 
 ## Instructions
+
+Create only when the task needs a durable record. For authorized work ready
+to start, put `--assign PANE [--eta MIN] [--context NAME|auto]` last with
+one final `--prompt TEXT` or `--prompt-file PATH`. For an explicit verification
+contract, create first, attach the contract, then assign separately.
+
+For a long or multiline assignment, use `apply_patch` to prepare a private
+session-chat draft in the sending pane's own drafts directory. Pass its absolute
+path as the final `--prompt-file PATH` (UTF-8, up to 65,536 bytes). The draft
+stays in place. Never build a shell command from its contents.
+
+With `--assign`, request any required scoped transport permission on the first attempt.
+Use one literal Bash segment. Report the ID and delivery result. If creation
+succeeded but delivery is uncertain, check that ID and the recipient before
+retrying. Never recreate the task, duplicate a queued dispatch or use --force to repair delivery.
+
+For reviewed Git use `--stage execute --workflow ID --reviewer PANE --meta approval_mode=git`.
+Use distinct owner, executor and reviewer panes. For a separate correction, keep
+the original workflow and add `--meta fix_of=ORIGINAL_ID`.
 
 1. Resolve the absolute plugin root from the installed plugin source containing
    this command reference and substitute it literally for `<PLUGIN_ROOT>` below.
