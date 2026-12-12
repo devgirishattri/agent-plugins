@@ -1,0 +1,8 @@
+{
+  "name": "agent-plugins-codex-catalog-ci",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "@openai/codex": "0.177.3"
+  }
+}

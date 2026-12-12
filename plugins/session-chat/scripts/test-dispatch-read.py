@@ -47,7 +47,7 @@ class DispatchRead(unittest.TestCase):
         self.master = 'harness-sample-master'
         self.env.update(CLAUDE_HOME=str(self.root / 'claude-home'), CODEX_HOME=str(self.root / 'codex-home'),
                         SESSION_CHAT_TARGET_MESSAGES_DIR=str(self.messages),
-                        SESSION_CHAT_ALLOW_SHELL_TARGET='1', SESSION_CHAT_INCOMING_MODE='auto',
+                        SESSION_CHAT_ALLOW_SHELL_TARGET='1',
                         PLUGIN_ROOT=str(HERE.parent), CLAUDE_PLUGIN_ROOT=str(HERE.parent))
         self.panes = {}
         for index, name in enumerate((self.master, 'harness-sample-component-executor', 'harness-sample-component-reviewer')):

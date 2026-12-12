@@ -1,6 +1,6 @@
 ---
 name: distill
-description: Wrap up this session through one reviewed batch of documents, memory, configured tickets, and context. Use for "distill", "wrap up", "finish off", or "save everything needed to continue", including a wrap-up limited to one named file or destination. Skip ordinary task completion, Stop events, and single edits without wrap-up intent.
+description: "Wrap up a session in one reviewed batch of docs, memory, configured tickets or context. Use for an explicit wrap-up, including one destination."
 ---
 
 # Distill

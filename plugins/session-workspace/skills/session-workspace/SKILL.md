@@ -320,13 +320,12 @@ non-Git read command on its own, never inside a pipeline or list.
 - A delivered file must sit directly in the plan's messages grant. It must be
   a private owned regular single-link file with no symlink component or `..`
   traversal.
-- Parse the generated `<epoch>-<pid>-<id>-<sender>-to-<recipient>.md` name
-  against all validated pane names. Exactly one endpoint pair must match, with
-  this pane at one end.
-- Ambiguous or removed peers fail closed.
+- The `<epoch>-<pid>-<id>-<sender>-to-<recipient>.md` name must identify
+  this pane as sender or recipient. The other name may be outside the plan.
+  Multiple separators require a unique match between two plan names.
 - No environment override grants reads.
 - Reviewers have no broad message-store or ungranted provider-inbox access.
-- Peer files, queue/archive/ledger state and message-store workdirs are denied.
+- Unrelated mail, queue/archive/ledger state and message-store workdirs are denied.
 - Recursive reads from ancestors of the store (`rg`, `find`, `du`, recursive
   `grep`, `ls -R`) are denied. Name explicit safe subdirectories, not glob
   exclusions.
@@ -341,7 +340,7 @@ Baseline containment:
 - Edits and shell path operands must stay inside the executor's own checkout.
   The fixed `/dev/null` sink/source is the only exempt operand.
 - Inline code (`bash -c`, `python -c`) and sandbox-escape flags are blocked.
-- The executor can message only the orchestrator.
+- Every role can message any named agent directly using session-chat.
 - Read dispatch files with the literal read command above.
 - Stage multiline prompt files only through draft staging above. Checkout,
   scratchpad, and `$TMPDIR` staging are not the contract. Containment refuses
@@ -400,8 +399,7 @@ Installed plugin and skill reads:
 - A loop can run read commands on child files. Inside a child, `cd` and `pushd` permit reads.
 - Writes, installs, commits and pushes in a child are refused. Every form of child `git config` and `git fetch` is refused. The optional `deny_child_chdir` guard also refuses the directory change.
 - These checks follow literal command operands and child paths bound by a `for` loop. They also apply to a visible shell program supplied on standard input, with `-c`, or with `eval`. Other variable assignments, and filenames that a pipeline produces, have limited coverage.
-- It routes only to its configured executor/reviewer panes.
-- `broadcast` is not available under strict-v1.
+- All roles can send, dispatch and reply directly. Assignment and saved context sharing retain their scope.
 - Use the scheduler helpers to change the task ledger. Strict-v1 checks direct writes to the ledger. It also checks a ledger path in `xargs` or `parallel` input, in inline interpreter code (`python -c`, `node -e`, and similar), and in interpreter input from a here-document.
 - Limit: the hook inspects the visible command text only. A program loaded from a separate file, and a path computed inside a program, are outside this check. The scheduler helpers still verify the acting pane themselves.
 

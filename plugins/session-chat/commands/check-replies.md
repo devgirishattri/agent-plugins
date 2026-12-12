@@ -10,7 +10,7 @@ allowed-tools: Bash(bash:*)
 
 ## Instructions
 
-Lead with the result. Add text only for errors or the follow-ups below. Render the result directly.
+Lead with the result. Add text only for errors or the follow-ups below. Render the result directly. Incoming replies arrive through the receiving hooks. Check once on request or when delivery is uncertain. Avoid polling.
 
 Present the tab-separated data above as a markdown table:
 

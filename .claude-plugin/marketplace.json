@@ -11,8 +11,8 @@
   "plugins": [
     {
       "name": "session-manager",
-      "description": "List, search, and delete Claude Code sessions and all related data across projects. Supported platforms: macOS, Linux, Windows (WSL).",
-      "version": "1.8.1",
+      "description": "List local Claude Code sessions and delete sessions with explicit confirmation. Supports macOS, Linux and Windows (WSL).",
+      "version": "2.0.0",
       "author": {
         "name": "Girish Attri"
       },
@@ -29,7 +29,7 @@
     {
       "name": "session-chat",
       "description": "Peer-to-peer messaging and task dispatch between Claude (and Codex) sessions via tmux. Durable delivery routes fallback/dispatch into the recipient runtime's messages dir.",
-      "version": "0.17.24",
+      "version": "0.19.1",
       "author": {
         "name": "Girish Attri"
       },
@@ -48,7 +48,7 @@
     {
       "name": "knowledge",
       "description": "Unified taxonomy tooling for durable project knowledge: docs, memory, and context snapshots in one plugin. Adds a native memory module with consolidation, promotion, deterministic search/recall, a backlink graph, and a read-only cross-store doctor.",
-      "version": "0.6.0",
+      "version": "0.6.1",
       "author": {
         "name": "Girish Attri"
       },
@@ -67,7 +67,7 @@
     {
       "name": "chronos",
       "description": "Ambient time/day awareness for agents: injects the current date/time as context with every prompt, and refreshes it during long turns via a throttled PreToolUse hook. No explicit invocation needed.",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "author": {
         "name": "Girish Attri"
       },
@@ -86,7 +86,7 @@
     {
       "name": "session-scheduler",
       "description": "Thin file-backed task ledger for orchestrator \u2192 executor workflows. Uses session-chat (>=0.17.24) for pane-verified transport.",
-      "version": "0.7.14",
+      "version": "0.7.15",
       "author": {
         "name": "Girish Attri"
       },
@@ -105,7 +105,7 @@
     {
       "name": "session-workspace",
       "description": "Config-driven tmux workspace with strict-v1 role policy, reviewed Git orchestration, and on-demand peer orchestrators for Claude and Codex.",
-      "version": "0.19.0",
+      "version": "0.20.1",
       "author": {
         "name": "Girish Attri"
       },
@@ -124,7 +124,7 @@
     {
       "name": "session-walkthrough",
       "description": "Live, self-driven walkthrough tours of session changes in the already-running browser: an overlay highlights each changed element and quotes the request line it covers. Read-mostly; never approval, upload, save or Git authority.",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "author": {
         "name": "Girish Attri"
       },

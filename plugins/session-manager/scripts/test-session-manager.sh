@@ -22,7 +22,25 @@ UUID="b3591ff4-9c80-4119-b0a2-ea47524297d4"
 FAKE="$TMP/home"
 PROJDIR="$FAKE/.claude/projects/-Users-x-proj"
 mkdir -p "$PROJDIR" "$FAKE/.claude/session-env/$UUID"
-printf '{}' > "$PROJDIR/$UUID.jsonl"
+printf '{"type":"custom-title","customTitle":"Sample --Draft"}\n' > "$PROJDIR/$UUID.jsonl"
+# The read-only target resolver remains a dependency of deletion.
+for query in "${UUID:0:8}" "--draft"; do
+  out=$(HOME="$FAKE" bash "$HERE/find-or-skip.sh" "$query" 2>&1); rc=$?
+  if [ "$rc" -eq 0 ] && [[ "$out" == *"$UUID"* ]] && [ -f "$PROJDIR/$UUID.jsonl" ]; then
+    pass "delete_resolves_literal_target $query"
+  else
+    fail "delete_resolves_literal_target $query" "rc=$rc out=$out"
+  fi
+done
+# A missing projects directory produces output if lookup is accidentally run.
+for query in "" "--all"; do
+  out=$(HOME="$TMP/no-projects" bash "$HERE/find-or-skip.sh" "$query" 2>&1); rc=$?
+  if [ "$rc" -eq 0 ] && [ -z "$out" ]; then
+    pass "delete_skips_unneeded_lookup $query"
+  else
+    fail "delete_skips_unneeded_lookup $query" "rc=$rc out=$out"
+  fi
+done
 out=$(HOME="$FAKE" bash "$HERE/delete-session.sh" "$UUID" 2>&1); rc=$?
 if [ "$rc" -ne 0 ] && echo "$out" | grep -q "REFUSED" && [ -f "$PROJDIR/$UUID.jsonl" ]; then
   pass "delete_refuses_without_confirmed"

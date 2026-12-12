@@ -1,6 +1,6 @@
 ---
 name: benchmark-check
-description: Check a performance claim with comparable inputs, correctness and work-count checks, repeated interleaved samples, and the end-to-end limiter, reporting inconclusive when the evidence cannot decide. Use before claiming a change is faster, slower, or cheaper, or when reviewing such a claim.
+description: "Verify a speed or cost claim with equivalent inputs, correctness checks and repeated timings."
 ---
 
 # Benchmark check

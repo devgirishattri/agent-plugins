@@ -11,7 +11,7 @@
           },
           {
             "type": "command",
-            "command": "bash \"$PLUGIN_ROOT/scripts/inject-recall.sh\" --session-start",
+            "command": "[ -z \"${KNOWLEDGE_AUTO_RECALL:-}\" ] || bash \"$PLUGIN_ROOT/scripts/inject-recall.sh\" --session-start",
             "timeout": 60
           }
         ]
@@ -23,7 +23,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"$PLUGIN_ROOT/scripts/inject-recall.sh\" --prompt",
+            "command": "[ -z \"${KNOWLEDGE_AUTO_RECALL:-}\" ] || bash \"$PLUGIN_ROOT/scripts/inject-recall.sh\" --prompt",
             "timeout": 60
           }
         ]

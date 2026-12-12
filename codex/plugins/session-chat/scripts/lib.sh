@@ -633,7 +633,7 @@ generate_id() {
 # After the epoch, exactly one <pid>-<id>- prefix is removed (current form); the
 # rest is <from>-to-<to> verbatim, so a sender whose own name starts with hex or
 # digits keeps every byte of it. Returns 1 when the name has no numeric epoch or
-# no -to- split.
+# no unique -to- split. Do not guess which pane owns ambiguous old files.
 parse_message_filename() {
   local base="${1%.md}" rest
   MF_EPOCH=""; MF_FROM=""; MF_TO=""
@@ -644,10 +644,15 @@ parse_message_filename() {
   if [[ "$rest" =~ ^[0-9]+-[a-f0-9]{8,16}-(.+-to-.+)$ ]]; then
     rest="${BASH_REMATCH[1]}"
   fi
-  # shellcheck disable=SC2034  # read by messages-list.sh / messages-clean.sh
+  # Shortest and longest suffix removal differ even for a-to-to-b, where
+  # both possible separators share a hyphen. Leave ambiguous files untouched.
+  if [ "${rest%%-to-*}" != "${rest%-to-*}" ]; then
+    echo "WARN: Skipping a dispatch with ambiguous pane names." >&2
+    return 1
+  fi
   MF_FROM="${rest%-to-*}"
-  # shellcheck disable=SC2034
   MF_TO="${rest##*-to-}"
+  [[ "$MF_FROM" =~ ^[a-zA-Z0-9_-]+$ && "$MF_TO" =~ ^[a-zA-Z0-9_-]+$ ]]
 }
 
 send_lock_path() {
@@ -1359,9 +1364,7 @@ log_sent_message() {
   local id="$1" from="$2" to="$3" type="$4" delivery="$5"
   local excerpt slf task=""
   excerpt=$(log_excerpt "$6")
-  # The task association is whatever the message's LEADING envelope carries (so
-  # --task, a hand-typed leading [task:ID], and broadcast all record the same
-  # way); a refused/absent envelope records no task.
+  # Read task association from the leading envelope, including --task.
   if parse_reply_envelope "$6"; then task="$ENV_TASK"; fi
   ensure_messages_dir || return 0
   slf=$(sent_log_file)

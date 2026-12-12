@@ -518,6 +518,34 @@ lock_task_for_command() {
   trap 'exit 143' TERM
 }
 
+# A newline-separated, sorted, unique set of validated task IDs. Callers
+# acquire in the same order for task creation and cleanup. No transport or
+# user interaction may run inside this critical section.
+lock_task_batch_for_command() {
+  local key
+  SCHEDULER_BATCH_LOCKS=()
+  trap '_release_task_batch' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  [ -n "$1" ] || return 0
+  while IFS= read -r key; do
+    acquire_task_lock "$key" || return 1
+    SCHEDULER_BATCH_LOCKS+=("$key")
+  done <<< "$1"
+}
+
+_release_task_batch() {
+  local key failed=0
+  for key in ${SCHEDULER_BATCH_LOCKS[@]+"${SCHEDULER_BATCH_LOCKS[@]}"}; do
+    release_task_lock "$key" || failed=1
+  done
+  _sched_diag_export
+  if [ "$failed" = 1 ]; then
+    echo "ERROR: failed to release a task lock. Inspect the ledger before retrying." >&2
+    exit 1
+  fi
+}
+
 require_flag_value() {
   if [ "$#" -lt 2 ] || [ -z "$2" ] || [[ "$2" == --* ]]; then
     echo "ERROR: $1 requires a value." >&2

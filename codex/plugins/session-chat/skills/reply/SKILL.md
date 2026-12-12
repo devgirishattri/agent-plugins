@@ -1,12 +1,11 @@
 ---
 name: reply
-description: "Reply to an incoming session-chat message with automatic message-id correlation. Use when responding, acknowledging, or reporting completion to another pane after receiving a session-chat message or dispatch."
+description: "Answer or acknowledge an incoming message or dispatch using its original message ID."
 ---
 
 # Reply
 
-When this skill is invoked, do not add a preamble. Send the reply, then report
-only the transport result or the shortest actionable error.
+Use the transport directly for a known target. Skip routine health checks and report the result or shortest actionable error.
 
 Accept optional `--task <task-id>` before the positional arguments. Preserve
 this association when calling the helper; do not infer a task ID. Task IDs use
@@ -57,12 +56,10 @@ Writes to transport messages, other panes' drafts, queue/archive/ledger state, s
 hardlinks, moves, and patches mixing drafts with other files are forbidden.
 If the messages grant or native writer is unavailable, report the missing
 capability; do not truncate the reply or fall back to shell interpolation.
-With session-workspace 0.10.0, read a complete incoming or sent dispatch with
-the literal `cat '<absolute-path>'` command shown by the hook, under the
-existing incoming-mode consent rules. Inline truncation is not a task-size
-limit. The file must be a private regular top-level payload in the validated
-messages grant, uniquely addressed to or sent by this pane in the validated
-topology, without symlinks or traversal. Own existing drafts are readable too.
+Reply to the sender directly, including across roles and projects. If an
+ordinary dispatch is truncated, use the hook's literal `cat '<absolute-path>'`
+for the complete copy. Read only your own drafts and private deliveries sent
+by or addressed to this pane inside the validated messages grant.
 Outside this harness, create a temporary directory with `mktemp -d` in a separate
 shell call and use a native tool to write the file there.
 

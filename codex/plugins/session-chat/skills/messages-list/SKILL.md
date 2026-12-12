@@ -17,4 +17,7 @@ Run:
 bash "$PLUGIN_ROOT/scripts/list-messages.sh" <args>
 ```
 
-Supported args: `--older-than 7d`, `--sender <name>`, and `--recipient <name>`. Present file, age in seconds, size in bytes, sender, and recipient. Listing preserves message bodies. Opening the mailbox can create directories, harden permissions and record its one-time migration.
+Keep requested filters unchanged. Stop if a filter is refused. Listing accepts `--older-than 7d`, `--sender <name>` (alias `--from`), and `--recipient <name>` (alias `--to`). Use each filter once. Cleanup uses the full names. Present file, age in seconds, size in bytes, sender, and recipient. Listing preserves message bodies. Opening the mailbox can create directories, harden permissions and record its one-time migration.
+
+Report any warning about ambiguous pane names. The helper skips dispatches with more than
+one possible `-to-` separator. Leave those files in place and keep the requested filters.

@@ -13,6 +13,10 @@ Use a short ordinary note for a routine handoff. Preserve a note the user
 supplies verbatim and the stored note used on a retry. Drafting a note
 alone does not request a transition.
 
+For reviewed Git only, start the review note with `REVIEW <full-subject-digest>` and include the
+verification evidence. Use the agreed full commit ID or SHA-256 of the exact change.
+The reviewer must independently check it. Keep ordinary tasks free of release requirements.
+
 For an ordinary dispatch-only retry, supply a note. The helper reuses the latest stored review note when present and otherwise uses the supplied value.
 The output labels the note used as `(original review note reused on retry)`.
 

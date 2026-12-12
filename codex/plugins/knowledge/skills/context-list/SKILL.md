@@ -1,6 +1,6 @@
 ---
 name: context-list
-description: "List available session context snapshots for the current Codex project."
+description: "List saved handoff snapshots for the current project in the knowledge context store."
 ---
 
 # Context List

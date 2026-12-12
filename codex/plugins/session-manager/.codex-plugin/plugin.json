@@ -1,7 +1,7 @@
 {
   "name": "session-manager",
-  "version": "1.8.1",
-  "description": "List, search, inspect, archive, and safely delete Codex sessions across projects.",
+  "version": "2.0.0",
+  "description": "List local Codex sessions and delete sessions with explicit confirmation.",
   "author": {
     "name": "Girish Attri",
     "email": "dev@girishattri.com"
@@ -18,8 +18,8 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "Session Manager",
-    "shortDescription": "List, search, archive, and safely delete Codex sessions.",
-    "longDescription": "Utilities for inspecting local Codex sessions, including project-wide listing, search, analytics, reversible archive and unarchive, and explicit-confirmation deletion through native Codex state management.",
+    "shortDescription": "List Codex sessions and confirm deletions.",
+    "longDescription": "List active or archived conversations by project or across projects. Preview a session or the current project’s sessions before confirming permanent deletion through the Codex CLI.",
     "developerName": "Girish Attri",
     "category": "Productivity",
     "capabilities": [
@@ -29,7 +29,7 @@
     "websiteURL": "https://github.com/devgirishattri/agent-plugins",
     "defaultPrompt": [
       "List my recent Codex sessions.",
-      "Find sessions for this project.",
+      "List archived sessions for this project.",
       "Delete an old Codex session."
     ],
     "composerIcon": "./assets/icon.svg",

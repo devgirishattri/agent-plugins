@@ -5,6 +5,8 @@ argument-hint: <session-name> <prompt>
 
 ## Instructions
 
+Use the transport directly for a known target. Skip routine health checks.
+
 Accept optional `--task <task-id>` before the positional arguments. Pass it
 through to the helper; do not infer an ID. Task IDs use letters, digits, `_`
 and `-`. Follow the canonical skill for envelope and conflict behavior.
@@ -30,9 +32,9 @@ and `-`. Follow the canonical skill for envelope and conflict behavior.
    A missing grant or native writer is an actionable error.
    Put complete verdicts in one file; corrections identify the replaced message.
 
-5. Relay the script's `Dispatched task ...` or `Queued dispatch ...` result accurately. For either successful result, mention that the recipient must use `SESSION_CHAT_INCOMING_MODE=auto` or `assist` to read and act on the task; default `notify` only reports that a dispatch arrived.
+5. Relay the script's `Dispatched task ...` or `Queued dispatch ...` result accurately. Delivery alone does not establish completion.
 6. If the target is not found, suggest `$session-chat:panes`.
 7. If there is an error about no name, suggest `$session-chat:whoami <name>`.
 8. For duplicate names, suggest `$session-chat:whoami <name>` in one pane.
 9. If a live timeout is followed by `Queued dispatch ...`, report durable queued success and do not retry. Raise `SESSION_CHAT_VERIFY_TIMEOUT_MS` only when immediate live delivery matters. Retry only a hard failure that did not queue, after fixing its cause.
-10. If the output is `Unsubmitted dispatch ...` (exit `4`), report it as **not** delivered: the notification sits unsubmitted in the recipient's input line and its durable copy stays queued. Do not re-dispatch. Ask the user to press Enter in that pane, then run `$session-chat:pane-health <target>`.
+10. If the output is `Unsubmitted dispatch ...` (exit `4`), report it as **not** delivered: the notification sits unsubmitted in the recipient's input line and its durable copy stays queued. Do not re-dispatch. Ask the user to verify the staged text and press Enter once if it matches. Use `$session-chat:pane-health <target>` only if delivery remains uncertain.

@@ -6,9 +6,9 @@ allowed-tools: Bash(bash:*), Write
 
 ## Instructions
 
-Lead with the result. Add text only for errors or the follow-ups below. Run the action directly and report only the result.
+Use the transport directly for a known target. Skip routine health checks and report the result or shortest actionable error.
 
-`/reply` responds to a message you received and **automatically correlates** the reply. The transport prepends the `[re:<id>]` token for you, so the original sender's `/check-replies` matches it. Never type `[re:<id>]` yourself. Pass the id and let `--reply-to` add it exactly once. See the `session-chat` skill for the delivery contract.
+`/reply` responds to a message you received and **automatically correlates** the reply. The transport prepends the `[re:<id>]` token for you, so the original sender's `/check-replies` matches it. Never type `[re:<id>]` yourself. Pass the id and let `--reply-to` add it exactly once. Reply directly to the sender, including across project and role boundaries.
 
 The token goes at the very start of the message body. Only that leading position correlates; a `[re:<id>]` quoted later in a body is plain text and does not count. To tag a reply with a task, add `--task <task-id>`. The transport then writes `[re:<id>] [task:<task-id>]` in that order. A reply with several task-tagged parts is one `/reply` per task.
 
@@ -26,7 +26,7 @@ The token goes at the very start of the message body. Only that leading position
      bash ${CLAUDE_PLUGIN_ROOT}/scripts/send-message.sh --reply-to <message-id> [--task <task-id>] "<pane>" "<message>"
      ```
    - **Long or multiline** → `/dispatch` transport with **data-safe staging**. Never embed the body in a shell heredoc or command, because arbitrary content is unsafe as shell source:
-     1. Choose a fresh temp path (e.g. `$(mktemp)` via a separate Bash call, or a file under your scratchpad dir). **Under an active strict-v1 harness as a child pane**, use only your own drafts directory: `<messages-grant>/drafts/<your-pane-name>/reply-<message-id>-<nonce>.md`. Follow "Staging files under a strict-v1 harness" in the `session-chat` skill. With no `messages` grant, report that the grant is missing. Do not shorten a long reply to fit a single-line send.
+     1. Choose a fresh temp path (e.g. `$(mktemp)` via a separate Bash call, or a file under your scratchpad dir). **Under an active strict-v1 harness as a child pane**, use only your own drafts directory: `<messages-grant>/drafts/<your-pane-name>/reply-<message-id>-<nonce>.md`. Find the grant in `/session-workspace:workspace-plan` and the name with `/whoami`. Use native `Write` with a fresh filename. The stem must start with an ASCII letter or digit and contain at most 128 ASCII letters, digits, dots, underscores or hyphens. Avoid shell writes, links and other panes' drafts. With no `messages` grant, report that the grant is missing. Do not shorten a long reply to fit a single-line send.
      2. Use the **Write tool** to write the **verbatim reply body** to that path. Never interpolate the body into a bash command.
      3. Dispatch it. The script reads the file with `cat`, so nothing in it is shell-evaluated:
         ```
@@ -42,4 +42,4 @@ The token goes at the very start of the message body. Only that leading position
    - If the target is not found, run `/panes` to show available targets.
    - If it mentions duplicate names, ask the user to rename one pane via `/whoami`.
    - `Queued …` is durable success. A receiving hook will process the row when it fits. Once it is queued, do not resend it.
-   - "Unsubmitted …" (exit status 4) is **not** success: the reply sits unsubmitted in the recipient's input line and its durable copy stays queued. Do not resend. Tell the user to press Enter in that pane, then check `/pane-health <pane>`.
+   - "Unsubmitted …" (exit status 4) is **not** success: the reply sits unsubmitted in the recipient's input line and its durable copy stays queued. Do not resend. Ask the user to verify the staged text and press Enter once if it matches. Use `/pane-health <target>` only if delivery remains uncertain.

@@ -1,6 +1,6 @@
 ---
 name: explain
-description: Explain how project code works or why a design was chosen. Trace a call, identify which component owns a decision, or teach a subsystem from source and decision history.
+description: "Explain code behavior, ownership or design choices from project evidence. Use for a source walkthrough in chat."
 ---
 
 # Explain

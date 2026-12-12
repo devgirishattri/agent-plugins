@@ -365,13 +365,13 @@ def deletion_plan(home, project):
         raise RuntimeError("expected absolute project path")
     native = deletion_rows()
     legacy = filesystem_rows(home)
-    candidates = set(ident for ident, row in native.items() if matches(row, project, "list"))
-    candidates.update(ident for ident, row in legacy.items() if matches(row, project, "list"))
+    candidates = set(ident for ident, row in native.items() if matches(row, project))
+    candidates.update(ident for ident, row in legacy.items() if matches(row, project))
     for ident in sorted(candidates):
         row = native.get(ident)
         if row is None:
             state, reason = "SKIP", "missing from active native metadata (filesystem-only)"
-        elif not os.path.isabs(row["cwd"]) or not matches(row, project, "list"):
+        elif not os.path.isabs(row["cwd"]) or not matches(row, project):
             state, reason = "SKIP", "native session belongs to a different project"
         else:
             state, reason = "ELIGIBLE", "native project verified"
@@ -396,11 +396,8 @@ def verify_project(ident, project):
         raise RuntimeError(f"{ident}: native session belongs to a different project; deletion refused")
 
 
-def matches(row, query, mode):
-    if mode=="list":
-        return query=="all" or os.path.realpath(row["cwd"])==os.path.realpath(query)
-    return not query or query.lower() in row["cwd"].lower() or (
-        os.path.isabs(query) and os.path.realpath(query).lower() in os.path.realpath(row["cwd"]).lower())
+def matches(row, project):
+    return project == "all" or os.path.realpath(row["cwd"]) == os.path.realpath(project)
 
 
 def size(value):
@@ -411,20 +408,13 @@ def size(value):
     return f"{value} B"
 
 
-def age(stamp):
-    seconds=max(0,int(time.time()-stamp))
-    if seconds<60: return "just now"
-    if seconds<3600: return f"{seconds//60}m ago"
-    if seconds<86400: return f"{seconds//3600}h ago"
-    return f"{seconds//86400}d ago"
-
-
 def main():
-    parser=argparse.ArgumentParser()
-    parser.add_argument("mode",choices=["list","stats","verify-project","delete-plan"])
+    parser=argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("mode",choices=["list","search","verify-project","delete-plan"])
     parser.add_argument("filter",nargs="?")
-    parser.add_argument("--archived",action="store_true",help="include archived sessions")
-    parser.add_argument("--archived-only",action="store_true",help="only archived sessions (unarchive targets)")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--archived",action="store_true",help="include archived sessions")
+    scope.add_argument("--archived-only",action="store_true",help="only archived sessions")
     parser.add_argument("--json",action="store_true",help="metadata rows with source and nullable physical bytes")
     parser.add_argument("--project",help="expected absolute project for verify-project")
     args=parser.parse_args()
@@ -435,40 +425,34 @@ def main():
     if args.mode == "delete-plan":
         deletion_plan(home, args.project)
         return
-    rows=list(collect(home,os.environ.get("SESSION_MANAGER_BACKEND","auto"),args.archived or args.archived_only).values())
+    # --project belongs only to the two guarded deletion checks. Silently
+    # ignoring it on a read would return the wrong project's metadata.
+    if args.project is not None:
+        parser.error("pass a session reader filter as a positional argument")
+    if args.mode == "search":
+        if not args.filter:
+            parser.error("search requires a nonempty literal query")
+        if args.archived or args.archived_only or args.json:
+            parser.error("archive filters and JSON output apply only to listing")
+    rows = list(collect(home, os.environ.get("SESSION_MANAGER_BACKEND", "auto"),
+                        args.archived or args.archived_only).values())
     if args.archived_only:
-        rows=[r for r in rows if r["archived"]]
-    cwd=os.getcwd()
-    logical=os.environ.get("PWD","")
-    if logical and os.path.realpath(logical)==cwd:
-        cwd=logical
-    query=args.filter if args.filter is not None else (cwd if args.mode=="list" else "")
-    rows=[r for r in rows if matches(r,query,args.mode)]
+        rows = [row for row in rows if row["archived"]]
+    if args.mode == "search":
+        # Internal, active-only lookup for the delete preview.
+        needle = args.filter.lower()
+        rows = [row for row in rows if any(
+            needle in safe(row[field]).lower() for field in ("name", "id", "cwd")
+        )]
+    else:
+        project = args.filter or os.getcwd()
+        rows = [row for row in rows if matches(row, project)]
     if args.json:
         print(json.dumps({"sessions":rows,"size_semantics":"physical known files; null means unknown"}))
         return
-    if args.mode=="list":
-        for row in sorted(rows,key=lambda r:r["mtime"],reverse=True):
-            print("\t".join(map(safe,[row["name"],row["id"],row["cwd"],size(row["bytes"]),
-                datetime.fromtimestamp(row["mtime"]).strftime("%Y-%m-%d %H:%M")])))
-        return
-    if not rows:
-        print("No sessions found" + (" matching filter: "+safe(query) if query else ""))
-        return
-    projects={}
-    for row in rows:
-        projects.setdefault(os.path.realpath(row["cwd"]),[]).append(row)
-    print("PROJECT\tSESSIONS\tSIZE\tLAST-ACTIVE")
-    for cwd,group in sorted(projects.items(),key=lambda item:max(r["mtime"] for r in item[1]),reverse=True):
-        amount=sum(r["bytes"] or 0 for r in group)
-        label=size(amount) + (" + unknown" if any(r["bytes"] is None for r in group) else "")
-        print(f"{safe(cwd)}\t{len(group)}\t{label}\t{age(max(r['mtime'] for r in group))}")
-    total=size(sum(r["bytes"] or 0 for r in rows))
-    if any(r["bytes"] is None for r in rows): total+=" + unknown"
-    print(f"\nTOTALS\t{len(projects)} projects\t{len(rows)} sessions\t{total}")
-    print("\nTOP 5 LARGEST SESSIONS\nSIZE\tPROJECT\tNAME")
-    for row in sorted((r for r in rows if r["bytes"] is not None),key=lambda r:r["bytes"],reverse=True)[:5]:
-        print(f"{size(row['bytes'])}\t{safe(row['cwd'])}\t{safe(row['name'])}")
+    for row in sorted(rows, key=lambda r: r["mtime"], reverse=True):
+        print("\t".join(map(safe, [row["name"], row["id"], row["cwd"], size(row["bytes"]),
+            datetime.fromtimestamp(row["mtime"]).strftime("%Y-%m-%d %H:%M")])))
 
 
 if __name__=="__main__":

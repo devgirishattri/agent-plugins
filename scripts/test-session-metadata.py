@@ -176,9 +176,8 @@ class Metadata(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             real=Path(temp)/"physical"; real.mkdir()
             alias=Path(temp)/"logical"; alias.symlink_to(real,target_is_directory=True)
-            self.assertTrue(M.matches(dict(cwd=str(real)),str(alias),"list"))
-            self.assertTrue(M.matches(dict(cwd=str(real)),str(alias),"stats"))
-            self.assertFalse(M.matches(dict(cwd=str(real/"subdir")),str(alias),"list"))
+            self.assertTrue(M.matches(dict(cwd=str(real)),str(alias)))
+            self.assertFalse(M.matches(dict(cwd=str(real/"subdir")),str(alias)))
     def test_missing_name_falls_back_but_null_clears(self):
         legacy={SID:dict(id=SID,cwd="/project",name="Legacy",mtime=1,bytes=3,source="filesystem")}
         for present in (True,False):

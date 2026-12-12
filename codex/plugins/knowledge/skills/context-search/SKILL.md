@@ -1,6 +1,6 @@
 ---
 name: context-search
-description: "Search the contents of session context snapshots across local projects. Use when the user wants to find which snapshot or project mentions a topic, keyword, or decision."
+description: "Find a topic across saved session snapshots from different projects."
 ---
 
 # Context Search

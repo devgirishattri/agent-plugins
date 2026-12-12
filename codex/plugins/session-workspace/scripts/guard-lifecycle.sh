@@ -15,15 +15,15 @@ done
 CONFIG="${SESSION_WORKSPACE_CONFIG:-}"
 GUARDS="${SESSION_WORKSPACE_GUARDS_JSON:-}"
 [ -n "$CONFIG" ] && [ -n "$GUARDS" ] || exit 0
-[ -r "$CONFIG" ] || exit 0
-CONFIG_TEXT="$(<"$CONFIG")"
-[[ "$CONFIG_TEXT" =~ \"schema_version\"[[:space:]]*:[[:space:]]*(3|4|5|6)[[:space:]]*([,}]) ]] || exit 0
 case "$EVENT" in
   session) FEATURE='"session_reminder":true'; HOOK_EVENT="SessionStart" ;;
   prompt) FEATURE='"prompt_reminder":true'; HOOK_EVENT="UserPromptSubmit" ;;
   *) exit 0 ;;
 esac
 case "$GUARDS" in *"$FEATURE"*) : ;; *) exit 0 ;; esac
+[ -r "$CONFIG" ] || exit 0
+CONFIG_TEXT="$(<"$CONFIG")"
+[[ "$CONFIG_TEXT" =~ \"schema_version\"[[:space:]]*:[[:space:]]*(3|4|5|6)[[:space:]]*([,}]) ]] || exit 0
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 command -v jq >/dev/null 2>&1 || exit 0
@@ -40,6 +40,9 @@ IFS=$'\t' read -r PANE ROLE ORCHESTRATOR EXECUTOR REVIEWER <<<"$ROW"
 
 if [ "$EVENT" = session ]; then
   MESSAGE="session-workspace: pane ${PANE} has role ${ROLE}. Keep work within its configured scope; route child implementation through ${EXECUTOR}, independent review through ${REVIEWER}, and cross-repository coordination through ${ORCHESTRATOR}."
+  if [ -n "$REVIEWER" ] && [ "$ROLE" = "$REVIEWER" ]; then
+    MESSAGE="$MESSAGE Choose checks for the actual risk. Use rg --no-config -n -e PATTERN PATH, sed -n '10,30p' FILE and Git in the checkout. Ask the executor for checks outside your role."
+  fi
 else
   MESSAGE="session-workspace reminder: follow the configured ${ORCHESTRATOR}/${EXECUTOR}/${REVIEWER} routing and strict-v1 gates for this turn."
 fi

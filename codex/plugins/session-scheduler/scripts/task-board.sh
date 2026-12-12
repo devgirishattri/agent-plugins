@@ -19,7 +19,19 @@ n_created=0; n_assigned=0; n_review=0; n_blocked=0; n_overdue=0; n_stale=0
 
 for file in "$TASKS_DIR"/*.json; do
   [ -f "$file" ] || continue
-  status=$(jq -r '.status // ""' "$file" 2>/dev/null) || continue
+  base=$(jq -r '[(.stage // "(none)"), .id, .name, .status, (if (.assignee // "") == "" then "-" else .assignee end), (.reviewer // "-"), (.meta.workflow_id // .workflow_id // "-"), .created_at] | @tsv' "$file" 2>/dev/null) || continue
+  # @tsv escapes embedded newlines. Read each cell on its own line so Bash
+  # preserves adjacent empty cells, including metadata from older tasks.
+  {
+    IFS= read -r stage
+    IFS= read -r id
+    IFS= read -r name
+    IFS= read -r status
+    IFS= read -r assignee
+    IFS= read -r reviewer
+    IFS= read -r workflow
+    IFS= read -r created_at
+  } <<< "${base//$'\t'/$'\n'}"
   case "$status" in
     created)  n_created=$((n_created + 1)) ;;
     assigned) n_assigned=$((n_assigned + 1)) ;;
@@ -28,15 +40,6 @@ for file in "$TASKS_DIR"/*.json; do
     *) continue ;;  # done (or unknown) tasks are not shown on the board
   esac
   total=$((total + 1))
-
-  base=$(jq -r '[(.stage // "(none)"), .id, .name, .status, (if (.assignee // "") == "" then "-" else .assignee end), (.reviewer // "-"), (.meta.workflow_id // .workflow_id // "-"), .created_at] | @tsv' "$file" 2>/dev/null) || continue
-  stage=$(printf '%s' "$base" | cut -f1)
-  id=$(printf '%s' "$base" | cut -f2)
-  name=$(printf '%s' "$base" | cut -f3)
-  assignee=$(printf '%s' "$base" | cut -f5)
-  reviewer=$(printf '%s' "$base" | cut -f6)
-  workflow=$(printf '%s' "$base" | cut -f7)
-  created_at=$(printf '%s' "$base" | cut -f8)
 
   age="-"
   created_epoch=$(iso_to_epoch "$created_at")

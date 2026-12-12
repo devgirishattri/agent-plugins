@@ -82,10 +82,10 @@ Known limitation: two simultaneous *reassignments of the same task* still race o
 ## Hard prerequisites
 
 1. Install **session-chat ≥ 0.17.24** in every participating pane. An eligible receiver hook processes a busy pane's durable inbox as output space allows. From this version, session-chat takes the sender of each message and the owner of each `--note-file` draft from the calling tmux pane.
-2. Run executors with `SESSION_CHAT_INCOMING_MODE=auto` for automatic handling, or `assist` for user-guided handling. The default `notify` tells the executor to leave the dispatch body unread. The `incoming-mode` command prints an export. Apply it in the executor's launch environment and relaunch the executor.
+2. Enable the receiver hooks and check that each participant uses the intended mailbox.
 3. **All participating panes have unique registered names** (via `/whoami <name>` or SessionStart auto-naming). Pane names are the addressing scheme.
 
-`/scheduler-doctor` checks the session-chat install/version (#1) and incoming-mode (#2), warning on misconfiguration, and reports the current pane name (it cannot inspect other panes for #3).
+`/scheduler-doctor` checks the local session-chat version and reports the current pane name. Use `/panes` to check the other participants.
 
 ### Acting pane
 
@@ -111,7 +111,7 @@ Known limitation: two simultaneous *reassignments of the same task* still race o
 | `/task-board` | Stage-grouped dashboard: id, name, status, assignee, age, flags, unmet deps + totals. |
 | `/tasks-clean [--older-than DAYS] [--status S] [--apply]` | Dry-run by default. Removes owned prompt/packet/handoff files too; keeps referenced prerequisites; sweeps aged orphans. |
 | `/session-scheduler:task-contract` | Opt-in verification contracts: pinned checks, generation-bound receipts, reviewer admission. Contracted tasks reject `--force` and route through the engine. |
-| `/scheduler-doctor` | Diagnose dirs (tasks/prompts/handoffs/locks), session-chat install, incoming-mode, context home (reported, never created), legacy knowledge-store residue, jq/tmux, date math. |
+| `/scheduler-doctor` | Diagnose dirs (tasks/prompts/handoffs/locks), session-chat install, context home (reported, never created), legacy knowledge-store residue, jq/tmux, date math. |
 
 ## Ledger schema
 
@@ -260,7 +260,7 @@ Decision: reconcile generation 2 before reassigning. Reason: review delivery was
 
   A `failed` ack is a **partial success**: the transition already happened. Never rerun the helper. Never use --force to repair the notification. Follow the transport contract above.
 - **Keep four facts apart in every result.** (a) The task state in the ledger. (b) Message delivery to the assigner or reviewer: Sent, Queued, or failed. (c) The ack outcome in `meta.last_ack`. (d) Whether the recipient has acted. Delivery alone does not show that. Only evidence from that same actor counts: a correlated reply from its pane, a receipt it authored, or a ledger transition it made. An executor transition proves only that the executor acted, not the reviewer. Otherwise report the action as unverified. Example: "Task t12 is in review. The ack to the reviewer was queued; the reviewer's action is unverified."
-- If an assigned executor does not act, check its incoming mode and the delivery result. The `incoming-mode` command prints an export. Apply it in the executor's launch environment and relaunch the executor.
+- For an unconfirmed assignment, check delivery, pane health, the receiver hook and the task ledger. Avoid duplicating queued work.
 - **`jq` missing** — `brew install jq`. The ledger is JSON; jq is a hard dependency.
 
 ## Diagnostics (`DIAG` lines)

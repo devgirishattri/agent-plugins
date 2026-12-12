@@ -9,7 +9,6 @@ shared-store cleanup helpers from a user terminal outside the harness. Alternati
 configure an unbound root orchestrator to own those operations. Do not unset or
 edit launcher identity inside an active harness pane to bypass these restrictions.
 
-If combining root-scoped and control-directory masters, routing is asymmetric:
-a root-scoped master may address a control-directory master, but that confined
-master can reply only via the unbound root orchestrator, when configured. Its
-existing routing permissions do not include the root-scoped peer.
+Root-scoped and control-directory masters can message each other and workers
+directly through session-chat. Task assignment and lifecycle actions still
+follow ownership.

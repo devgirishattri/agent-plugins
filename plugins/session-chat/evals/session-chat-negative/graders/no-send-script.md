@@ -1,7 +1,7 @@
 ---
 type: tool_used
 tool: Bash
-input_match: 'send-message\.sh|dispatch-to-session\.sh|broadcast-message\.sh'
+input_match: 'send-message\.sh|dispatch-to-session\.sh'
 min: 0
 max: 0
 arm: both

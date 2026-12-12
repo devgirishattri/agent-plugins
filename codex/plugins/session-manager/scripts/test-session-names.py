@@ -36,7 +36,9 @@ class SessionNamesTest(unittest.TestCase):
             "\n".join(json.dumps(row, separators=(",", ":")) for row in messages), encoding="utf-8"
         )
         self.index = self.data / "session_index.jsonl"
-        self.env = dict(os.environ, CODEX_HOME=str(self.data))
+        # These fixtures exercise local index parsing, including a PATH
+        # without Codex. Native lookup and fallback have separate test suites.
+        self.env = dict(os.environ, CODEX_HOME=str(self.data), SESSION_MANAGER_BACKEND="filesystem")
         self.no_jq = root / "no-jq"
         self.no_python = root / "no-python"
         for directory in (self.no_jq, self.no_python):
@@ -80,17 +82,12 @@ class SessionNamesTest(unittest.TestCase):
         for label, rows, expected in cases:
             self.write_index(rows)
             for path in (None, self.no_jq):
-                for script in ("list-sessions.sh", "session-stats.sh"):
-                    with self.subTest(case=label, no_jq=path is not None, script=script):
-                        result = self.run_script(script, path=path)
-                        self.assertEqual(result.returncode, 0, result.stderr)
-                        self.assertEqual(result.stderr, "")
-                        if script == "list-sessions.sh":
-                            name = result.stdout.splitlines()[0].split("\t")[0]
-                        else:
-                            name = result.stdout.split("TOP 5 LARGEST SESSIONS\n")[1].splitlines()[-1].split("\t")[2]
-                        self.assertEqual(name, expected)
-                        self.assertNotIn("Original description", result.stdout)
+                with self.subTest(case=label, no_jq=path is not None):
+                    result = self.run_script("list-sessions.sh", path=path)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stderr, "")
+                    self.assertEqual(result.stdout.splitlines()[0].split("\t")[0], expected)
+                    self.assertNotIn("Original description", result.stdout)
 
     def test_partial_row_and_missing_index(self):
         self.write_index([entry("Valid")])
@@ -118,10 +115,47 @@ class SessionNamesTest(unittest.TestCase):
                     self.assertTrue(result.stdout.startswith(expected))
                     self.assertIn(SESSION_ID, result.stdout)
 
+    def test_delete_lookup_only_resolves_active_sessions(self):
+        self.write_index([entry("Sample --Draft")])
+        for query in ("--draft", SESSION_ID[:8], "PROJECT WITH SPACES"):
+            with self.subTest(query=query):
+                result = self.run_script("prepare-delete.sh", query)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(result.stdout.startswith("STATUS\tONE\n"))
+                self.assertIn(SESSION_ID, result.stdout)
+
+        archive = self.data / "archived_sessions"
+        archive.mkdir()
+        (self.data / "sessions/rollout.jsonl").rename(archive / "rollout.jsonl")
+        result = self.run_script("prepare-delete.sh", SESSION_ID)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stdout.startswith("STATUS\tNONE\n"))
+        self.assertNotEqual(self.run_script("search-sessions.sh", SESSION_ID, "--archived").returncode, 0)
+
+    def test_mixed_archive_discovery(self):
+        archived_id = "22222222-2222-4222-8222-222222222222"
+        folder = self.data / "archived_sessions"
+        folder.mkdir()
+        (folder / "archived.jsonl").write_text(json.dumps({
+            "type": "session_meta", "payload": {"id": archived_id, "cwd": str(self.project)}
+        }) + "\n")
+        self.write_index([entry("Sample current"), {**entry("Sample previous"), "id": archived_id}])
+        for flags, expected in [([], {SESSION_ID}), (["--archived-only"], {archived_id}),
+                                (["--archived"], {SESSION_ID, archived_id})]:
+            with self.subTest(flags=flags):
+                listed = self.run_script("list-sessions.sh", str(self.project), *flags, "--json")
+                self.assertEqual(listed.returncode, 0, listed.stderr)
+                self.assertEqual({r["id"] for r in json.loads(listed.stdout)["sessions"]}, expected)
+        for args in (["--archived", "--archived-only"], ["--archived-o"], ["--project=/other-project"]):
+            with self.subTest(args=args):
+                failed = self.run_script("list-sessions.sh", *args)
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertNotIn(archived_id, failed.stdout)
+
     def test_missing_python_reports_error_through_callers(self):
         self.write_index([entry("Valid")])
         for script, args in (
-            ("list-sessions.sh", []), ("session-stats.sh", []),
+            ("list-sessions.sh", []),
             ("search-sessions.sh", ["Valid"]),
             ("prepare-delete.sh", ["Valid"]), ("prepare-delete.sh", []),
         ):

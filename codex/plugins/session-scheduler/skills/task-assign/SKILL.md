@@ -70,4 +70,4 @@ Distinguish a queued dispatch from recipient execution; do not claim the task
 has started without evidence from the recipient.
 The dispatch records the absolute shared scheduler home and, for explicit NAME
 only, context home. The recipient must preserve the relevant inherited environment.
-Remind the user that executor panes need `SESSION_CHAT_INCOMING_MODE=auto` or `assist`.
+Check the receiver hook and mailbox if a delivery remains unconfirmed.

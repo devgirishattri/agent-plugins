@@ -92,12 +92,8 @@ if [ -n "$DEPENDS_RAW" ]; then
   for dep in "${dep_ids[@]}"; do
     dep=$(printf '%s' "$dep" | tr -d '[:space:]')
     [ -z "$dep" ] && continue
-    dep_file=$(task_file "$dep") || exit 1
-    if [ ! -f "$dep_file" ]; then
-      echo "ERROR: Dependency does not exist in the ledger: $dep" >&2
-      exit 1
-    fi
-    depends_json=$(printf '%s\n' "$depends_json" | jq --arg d "$dep" '. + [$d]')
+    validate_task_id "$dep" || exit 1
+    depends_json=$(printf '%s\n' "$depends_json" | jq --arg d "$dep" '. + [$d]') || exit 1
   done
 fi
 
@@ -106,7 +102,24 @@ if ! ID=$(generate_id); then
   exit 1
 fi
 FILE=$(task_file "$ID") || exit 1
-lock_task_for_command "$ID" || exit 1
+if [ "$depends_json" = "[]" ]; then
+  lock_task_for_command "$ID" || exit 1
+else
+  # Cleanup holds each candidate's lock for its final selection check and
+  # removal. Check parents under those locks until this child is published.
+  keys=$(jq -r --arg id "$ID" '
+    if index($id) != null then error("A task cannot depend on itself")
+    else . + [$id] | unique[] end' <<< "$depends_json") || exit 1
+  lock_task_batch_for_command "$keys" || exit 1
+  while IFS= read -r dep; do
+    [ "$dep" != "$ID" ] || continue
+    dep_file=$(task_file "$dep") || exit 1
+    if [ ! -f "$dep_file" ] || [ -L "$dep_file" ]; then
+      echo "ERROR: Dependency does not exist in the ledger: $dep" >&2
+      exit 1
+    fi
+  done <<< "$keys"
+fi
 [ ! -e "$FILE" ] && [ ! -L "$FILE" ] || { echo "ERROR: task ID collision: $ID" >&2; exit 1; }
 NOW=$(now_iso)
 

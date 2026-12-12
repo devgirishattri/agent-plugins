@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
-# search-sessions.sh - Search sessions by name, ID prefix, or project path
+# Internal session lookup for the deletion preview via find-or-skip.sh.
 # Usage: search-sessions.sh <query>
 # Output: tab-separated lines matching the query
 # Supported platforms: macOS, Linux, Windows (WSL only)
 set -uo pipefail
 
 QUERY="${1:-}"
-if [ -z "$QUERY" ]; then
-    echo "ERROR: No search query provided"
-    echo "Usage: /session-search <name-or-id-or-project>"
+if [ "$#" -ne 1 ] || [ -z "$QUERY" ]; then
+    echo "Usage: search-sessions.sh <name-or-id-or-project>" >&2
     exit 1
 fi
 
@@ -77,26 +76,11 @@ find "$PROJECTS_DIR" -maxdepth 2 -name '*.jsonl' -type f 2>/dev/null | while rea
     fi
 
     # Case-insensitive matching against name, ID, and project
-    title_lower=$(echo "$custom_title" | tr '[:upper:]' '[:lower:]')
-    project_lower=$(echo "$project_path" | tr '[:upper:]' '[:lower:]')
-    match=0
-
-    # Match by name substring
-    if echo "$title_lower" | grep -qF "$QUERY_LOWER" 2>/dev/null; then
-        match=1
-    fi
-
-    # Match by session ID prefix (use grep -F for fixed string matching)
-    if [ "${session_id#"$QUERY_LOWER"}" != "$session_id" ] 2>/dev/null; then
-        match=1
-    fi
-
-    # Match by project path substring
-    if echo "$project_lower" | grep -qF "$QUERY_LOWER" 2>/dev/null; then
-        match=1
-    fi
-
-    if [ "$match" -eq 1 ]; then
+    title_lower=$(printf '%s' "$custom_title" | tr '[:upper:]' '[:lower:]')
+    project_lower=$(printf '%s' "$project_path" | tr '[:upper:]' '[:lower:]')
+    # Treat a leading dash or glob character as part of the target.
+    if [[ "$title_lower" == *"$QUERY_LOWER"* || "$session_id" == "$QUERY_LOWER"* ||
+          "$project_lower" == *"$QUERY_LOWER"* ]]; then
         if [[ "$(uname)" == "Darwin" ]]; then
             file_size=$(stat -f '%z' "$jsonl_file" 2>/dev/null || echo "0")
             last_modified=$(stat -f '%Sm' -t '%Y-%m-%d %H:%M' "$jsonl_file" 2>/dev/null || echo "unknown")

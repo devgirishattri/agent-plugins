@@ -81,13 +81,29 @@ When implementation and tests finish, call task-review so the configured reviewe
 Report exact changed paths and verification results.
 ```
 
-4. The executor submits the task for review. The configured reviewer independently
-   audits it and runs `task-done <id> "APPROVE: ..."` or `task-block <id> "<reason>"`.
-   For a contracted task, pass `--generation <N>` immediately after the task ID using the current generation.
-5. Before commit authorization, verify these items: reviewer authorship, task
-   identity, reviewed diff/SHA, and timestamp freshness within `audit_ttl_minutes`.
-   Also verify an explicit `APPROVE` token in the closing note or correlated reply. A `done`
-   status alone proves closure, not a clean verdict.
+4. The executor records `REVIEW <subject> <checks>` in the task-review note. Agree on one
+   exact subject, either the full commit ID or the SHA-256 of the complete change including
+   any applicable untracked content. The configured reviewer verifies the same bytes and
+   chooses the checks that address the material risks. For strict reads use
+   `rg --no-config -n -e PATTERN PATH` or `sed -n '10,30p' FILE` in the assigned checkout.
+   Route prohibited checks to the executor. Obtain the whole packet through the scheduler
+   when the hook supplies its digest. For an incomplete delivery, check the ledger first.
+   When authorized, the owner can forward the unchanged packet once via file dispatch
+   with `--reply-to <original-request-id>` from single-task status. Omit `--task`.
+   If either the ID or the original packet is missing, stop recovery.
+   If recovery fails, report missing evidence and withhold approval.
+5. Record an approval as `APPROVE <subject> <request-id> <evidence>` in the task-done note
+   or own verdict draft. Otherwise use task-block with a concrete reason. Contracted
+   transitions require the current `--generation N` immediately after the task ID.
+6. Before any commit authorization, independently recompute the subject. Use
+   `$session-scheduler:task-status <id> --approval <request-id> <subject> <audit_ttl_minutes>`
+   with the current request and normalized TTL. Check the structured reviewer, task, generation,
+   timestamp and subject. Verify `reviewer_evidence` against the required results and unresolved
+   conditions. The helper cannot judge free text or run the checks for you. A changed target invalidates
+   affected approval. A done receipt alone is insufficient. If an older pane uses a correlated
+   reply, require the same explicit APPROVE, current request, reviewer authorship, subject,
+   generation, evidence and freshness independently. Never infer approval from a failed check.
+   Retain the contract admission and explicit user gates below.
 
 ## On-demand workers
 

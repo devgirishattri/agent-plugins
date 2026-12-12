@@ -1,6 +1,6 @@
 ---
 name: design-sketch
-description: Sketch a proposed interface or compare competing designs before implementation. Use when caller needs or an unresolved design choice could change the plan.
+description: "Sketch or compare proposed interfaces before implementation when a design choice affects callers."
 ---
 
 # Design sketch

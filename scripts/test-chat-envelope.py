@@ -38,7 +38,7 @@ class Envelope(unittest.TestCase):
         messages = self.root / provider / name
         messages.mkdir(parents=True, mode=0o700)
         env = dict(self.env, SESSION_CHAT_TARGET_MESSAGES_DIR=str(messages),
-                   SESSION_CHAT_PANE_NAME='local', SESSION_CHAT_INCOMING_MODE='auto',
+                   SESSION_CHAT_PANE_NAME='local',
                    PLUGIN_ROOT=str(SCRIPTS[provider].parent),
                    CLAUDE_PLUGIN_ROOT=str(SCRIPTS[provider].parent))
         return messages, env
@@ -130,6 +130,27 @@ class Envelope(unittest.TestCase):
                         self.assertEqual(rows[0].split('\t')[1:],
                                          ['aaaaaaaa', 'peer', 'task-1', 'local', '22222222'])
                         self.assertNotIn('decoy', result.stdout)
+
+    def test_foreign_dispatch_cannot_be_inlined_or_correlate_a_reply(self):
+        for provider in SCRIPTS:
+            messages, env = self.fixture(provider, 'foreign')
+            env.update(PATH=str(ROOT / 'scripts/fixtures/pane-actor') + os.pathsep + env['PATH'],
+                       TEST_PANE_PID=str(os.getpid()), TEST_PANE_NAME='local', TMUX='isolated-hook-fixture')
+            # Separate IDs prevent duplicate suppression from hiding a failed check.
+            for uid, fields in (('22222222', '22222222-peer-to-other'),
+                                ('33333333', '33333333-other-to-local'),
+                                ('44444444', '11111111-peer-to-local')):
+                file = messages / f'1-123-{fields}.md'
+                file.write_text('[re:aaaaaaaa] unrelated-body')
+                file.chmod(0o600)
+                prompt = f'[from:peer pane:%2 msg:{file} id:{uid}] dispatch'
+                result = self.script(provider, env, 'detect-incoming-message.sh',
+                                     input=json.dumps(dict(hook_event_name='UserPromptSubmit', prompt=prompt)))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('delivery file failed verification', result.stdout)
+                self.assertNotIn('unrelated-body', result.stdout)
+                self.assertNotIn('Full task read command', result.stdout)
+                self.assertFalse((messages / 'replies-log.tsv').exists())
 
     def test_reporter_checks_all_senders_recipients_and_tasks(self):
         for provider in SCRIPTS:

@@ -282,13 +282,12 @@ CHILD_TMUX_DENIED = {
     "set-environment",
     "pipe-pane",
 }
-# Outbound coordination helpers: for a child role these may ONLY appear as one
-# canonical trusted invocation (recipient == orchestrator); any other mention
-# (composed, wrapped, copied, relative) is a routing bypass.
+# Coordination still requires a trusted helper. Only chat can address
+# arbitrary named panes. Saved contexts and task assignment retain scope.
 OUTBOUND_HELPER_BASENAMES = {
     "send-message.sh",
     "dispatch-to-session.sh",
-    "broadcast-message.sh",
+    "broadcast-message.sh",  # Block copied helpers from pre-removal installs.
     "share-context.sh",
     "task-assign.sh",
     "task-new.sh",
@@ -303,6 +302,7 @@ ISO_UTC_RE = re.compile(r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2
 PATCH_FILE_RE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", re.M)
 PATCH_MOVE_RE = re.compile(r"^\*\*\* Move to: (.+)$", re.M)
 DRAFT_NAME_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:md|txt)\Z")
+CHAT_PANE_RE = re.compile(r"[A-Za-z0-9_-]+")
 MESSAGE_NAME_RE = re.compile(r"\A[0-9]+-[0-9]+-[a-f0-9]{8,16}-(.+)\.md\Z")
 
 
@@ -1982,16 +1982,16 @@ def own_message_readable(ctx: Context, raw: Path, path: Path) -> bool:
     if match is None:
         return False
     tail = match.group(1)
+    # A contact need not be part of this workspace. For ambiguous legacy
+    # labels, retain the unique plan-pair check. Never match a mere suffix.
+    if tail.find("-to-") == tail.rfind("-to-"):
+        sender, _, recipient = tail.partition("-to-")
+        return (ctx.pane_name in (sender, recipient) and
+                all(CHAT_PANE_RE.fullmatch(name) for name in (sender, recipient)))
     pairs = [(tail[:m.start()], tail[m.start() + 4:]) for m in re.finditer(r"(?=-to-)", tail)]
     pairs = [(sender, recipient) for sender, recipient in pairs
              if sender in ctx.plan_panes and recipient in ctx.plan_panes]
-    if len(pairs) != 1:
-        return False
-    if ctx.peers and ctx.semantic_role in WORKER_ROLES:
-        # A worker reads only messages between itself and its owner, so a
-        # worker name reused under a new owner cannot read the old owner's.
-        return set(pairs[0]) == {ctx.pane_name, ctx.owner}
-    return ctx.pane_name in pairs[0]
+    return len(pairs) == 1 and ctx.pane_name in pairs[0]
 
 
 def file_list_read(tokens: List[str]) -> bool:
@@ -2573,13 +2573,12 @@ def parse_chat_options(args: List[str]) -> List[str]:
 
 
 def require_route_target(ctx: Context, target: str) -> None:
-    """Master-only routing: a child may address only the orchestrator; the
-    orchestrator may address only its configured executor/reviewer panes."""
+    """Saved context sharing follows workspace ownership."""
     if not LABEL_RE.fullmatch(target):
         raise PolicyFailure("helper.argv", "recipient must be a literal pane name")
     if ctx.peers:
-        # An orchestrator addresses its own workers and the other orchestrators;
-        # a worker addresses only its owner.
+        # A saved context can go to owned workers or peer orchestrators.
+        # Workers share saved contexts only with their owner.
         if ctx.semantic_role == "orchestrator":
             if target in ctx.executor_panes | ctx.reviewer_panes | ctx.route_peers:
                 return
@@ -2587,13 +2586,19 @@ def require_route_target(ctx: Context, target: str) -> None:
                 raise PolicyFailure("routing.owner", "%s belongs to another orchestrator; address that orchestrator instead" % target)
             raise PolicyFailure("routing.master", "orchestrator may route only to its own workers and the other orchestrators")
         if target != ctx.orchestrator_pane:
-            raise PolicyFailure("routing.owner", "a worker's outbound coordination must target its owner %s" % ctx.orchestrator_pane)
+            raise PolicyFailure("routing.owner", "a worker may share a saved context only with its owner %s" % ctx.orchestrator_pane)
         return
     if ctx.semantic_role == "orchestrator":
         if target not in ctx.executor_panes | ctx.reviewer_panes | ctx.route_peers:
             raise PolicyFailure("routing.master", "orchestrator may route only to configured executor/reviewer panes")
     elif target != ctx.orchestrator_pane:
-        raise PolicyFailure("routing.master", "executor/reviewer outbound coordination must target the orchestrator pane")
+        raise PolicyFailure("routing.master", "workers may share saved contexts only with the orchestrator pane")
+
+
+def require_chat_target(target: str) -> None:
+    # The transport resolves an exact, unique name to a live agent pane.
+    if not CHAT_PANE_RE.fullmatch(target):
+        raise PolicyFailure("helper.argv", "recipient must be a literal pane name")
 
 
 def chat_send(ctx: Context, script: str, args: List[str]) -> Optional[frozenset]:
@@ -2603,7 +2608,7 @@ def chat_send(ctx: Context, script: str, args: List[str]) -> Optional[frozenset]
     positional = parse_chat_options(args)
     if len(positional) < 2:
         raise PolicyFailure("helper.argv", "%s requires a literal target and a message" % script)
-    require_route_target(ctx, positional[0])
+    require_chat_target(positional[0])
     target_index = len(args) - len(positional)
     return frozenset(range(target_index + 1, len(args)))
 
@@ -2612,7 +2617,7 @@ def chat_dispatch(ctx: Context, script: str, args: List[str]) -> None:
     positional = parse_chat_options(args)
     if len(positional) != 2:
         raise PolicyFailure("helper.argv", "%s requires a literal target and one prompt-file operand" % script)
-    require_route_target(ctx, positional[0])
+    require_chat_target(positional[0])
     literal_file(ctx, positional[1], "dispatch prompt file")
 
 
@@ -2681,11 +2686,6 @@ def message_search(ctx: Context, script: str, args: List[str]) -> None:
             remaining.pop(0)
         else:
             raise PolicyFailure("helper.argv", "message-search.sh accepts <pattern> [--days N] [--peer NAME]")
-
-
-def incoming_mode(ctx: Context, script: str, args: List[str]) -> None:
-    if len(args) > 1 or (args and args[0] not in {"notify", "assist", "auto", "off"}):
-        raise PolicyFailure("helper.argv", "incoming-mode.sh accepts at most one reviewed mode")
 
 
 def task_status(ctx: Context, script: str, args: List[str]) -> None:
@@ -4573,9 +4573,9 @@ def sessions_filter(ctx: Context, script: str, args: List[str]) -> None:
         raise PolicyFailure("helper.argv", "%s accepts at most one literal project path, name, or all" % script)
 
 
-def session_search(ctx: Context, script: str, args: List[str]) -> None:
-    if len(args) != 1 or args[0].startswith("-"):
-        raise PolicyFailure("helper.argv", "search-sessions.sh requires exactly one literal query")
+def session_bulk(ctx: Context, script: str, args: List[str]) -> None:
+    if args != ["--confirmed"]:
+        raise PolicyFailure("helper.argv", "bulk deletion requires --confirmed for the current project")
 
 
 def session_delete(ctx: Context, script: str, args: List[str]) -> None:
@@ -4586,7 +4586,7 @@ def session_delete(ctx: Context, script: str, args: List[str]) -> None:
 # Helper table: basename -> (allowed roles, exact argv grammar). Roles:
 # o=orchestrator e=executor r=reviewer. EVERY entry carries a reviewed
 # grammar -- there is no grammar-less pass for any role. A helper absent from
-# this table (broadcast, internal helpers, unknown basenames)
+# this table (internal helpers, unknown basenames)
 # is denied for every role. Both providers' basenames are listed where the
 # Claude and Codex trees name the same helper differently.
 HELPERS = {
@@ -4600,7 +4600,6 @@ HELPERS = {
         "messages-list.sh": ("oer", messages_list),
         "list-messages.sh": ("oer", messages_list),
         "message-search.sh": ("oer", message_search),
-        "incoming-mode.sh": ("oer", incoming_mode),
         "messages-clean.sh": ("o", messages_clean),
         "clean-messages.sh": ("o", messages_clean),
     },
@@ -4660,10 +4659,8 @@ HELPERS = {
     },
     "session-manager": {
         "list-sessions.sh": ("o", sessions_filter),
-        "session-stats.sh": ("o", sessions_filter),
-        "search-sessions.sh": ("o", session_search),
         "delete-session.sh": ("o", session_delete),
-        "delete-all-sessions.sh": ("o", sessions_filter),
+        "delete-all-sessions.sh": ("o", session_bulk),
     },
 }
 ROLE_LETTER = {"orchestrator": "o", "executor": "e", "reviewer": "r"}
@@ -6775,8 +6772,7 @@ def validate_bash(ctx: Context, command: str, tool_input: dict, hook_cwd: Option
 
     # Installed-helper invocations are gated identically for EVERY role: exact
     # selected provenance, one literal segment, reviewed argv grammar, and
-    # master-only routing (children -> orchestrator; orchestrator -> its
-    # configured executor/reviewer panes).
+    # per-operation scope. Chat recipients are independent of task ownership.
     helper = helper_invocation(ctx, tokens, command)
     if helper is None:
         for shell_cwd in bases:
@@ -7131,11 +7127,11 @@ _FLOOR_GH = (("gh", "reviewed read forms only", ("orchestrator.gh_mutation", "or
               (("GH_READ_OPTIONS", "gh read forms"),)),)
 _FLOOR_TMUX = ("routing", "direct tmux transport denied", ("routing.master",), (("CHILD_TMUX_DENIED", "tmux verbs"),))
 _FLOOR_TO_MASTER = (
-    ("routing", "outbound coordination only through the selected helper, to the orchestrator", ("routing.master",),
+    ("routing", "chat with any named agent via selected helpers, scoped tasks and context sharing", ("routing.master",),
      (("OUTBOUND_HELPER_BASENAMES", "outbound helpers"),)),
     _FLOOR_TMUX,
 )
-_FLOOR_TO_PANES = ("routing", "outbound coordination only through the selected helper, to configured panes",
+_FLOOR_TO_PANES = ("routing", "chat with any named agent via selected helpers, scoped tasks and context sharing",
                    ("routing.master",), (("OUTBOUND_HELPER_BASENAMES", "outbound helpers"),))
 # Child panes never run start/stop/restart/reconcile/install/browser-config,
 # whether through a helper, the `workspace` dispatcher on PATH or a copy.
@@ -7148,7 +7144,7 @@ _FLOOR_LEDGER = ("state", "no direct scheduler ledger edits or writes, or ledger
 _FLOOR_PEERS = (
     ("peer_lifecycle", "no start, stop, restart or reconcile of an orchestrator session; no --force or --owner; no bare start",
      ("orchestrator.peer_lifecycle",), ()),
-    ("peer_lifecycle", "no addressing, stopping, showing or hiding of another orchestrator's workers",
+    ("peer_lifecycle", "no assigning tasks to, stopping, showing or hiding another orchestrator's workers",
      ("routing.owner",), ()),
     ("tmux", "raw tmux limited to read verbs, no command chains", ("orchestrator.tmux",), ()),
     ("state", "no edit or mutating command against the engine state directory", ("orchestrator.state_write",), ()),

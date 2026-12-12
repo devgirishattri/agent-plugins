@@ -1,7 +1,7 @@
 {
   "name": "session-manager",
-  "version": "1.8.1",
-  "description": "List, search, and delete Claude Code sessions and all related data across projects. Supported platforms: macOS, Linux, Windows (WSL).",
+  "version": "2.0.0",
+  "description": "List local Claude Code sessions and delete sessions with explicit confirmation. Supports macOS, Linux and Windows (WSL).",
   "author": {
     "name": "Girish Attri"
   },

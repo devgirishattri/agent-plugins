@@ -192,7 +192,7 @@ exec >"$store/probe.log" 2>&1
 unset SCT_DRIVER_PID SESSION_CHAT_PANE_NAME
 M="$store/mail"
 export SESSION_CHAT_TARGET_MESSAGES_DIR="$M" SESSION_CHAT_ALLOW_SHELL_TARGET=1
-export SESSION_CHAT_VERIFY_TIMEOUT_MS=2000 SESSION_CHAT_SETTLE_MS=50 SESSION_CHAT_INCOMING_MODE=auto
+export SESSION_CHAT_VERIFY_TIMEOUT_MS=2000 SESSION_CHAT_SETTLE_MS=50
 export CLAUDE_PLUGIN_ROOT="$(cd "$scripts/.." && pwd)" HOME="$store/home"
 mkdir -p "$HOME"
 R="$store/results"; : > "$R"
@@ -240,18 +240,14 @@ else bad real_pane_name_is_owning_pane "rc=$rc name=$name"; fi
 out=$(SESSION_CHAT_PANE_NAME=actor-main bash "$scripts/send-message.sh" actor-peer 'matching claim' 2>&1); rc=$?
 if [ "$rc" = 0 ] && peer_shows 'matching claim'; then ok real_pane_matching_claim_accepted
 else bad real_pane_matching_claim_accepted "rc=$rc out=$out"; fi
-out=$(bash "$scripts/broadcast-message.sh" 'verified broadcast' 2>&1); rc=$?
-if [ "$rc" = 0 ] && peer_shows "[from:actor-main pane:$self id:" && peer_shows 'verified broadcast'; then ok real_pane_broadcast_is_from_owning_pane
-else bad real_pane_broadcast_is_from_owning_pane "rc=$rc out=$out"; fi
 
 # mismatch: every writer refuses a claim that disagrees with the owning pane.
 before=$(digest "$M"); miss=""
-for form in reply plain dispatch broadcast; do
+for form in reply plain dispatch; do
   case "$form" in
     reply)     a=(send-message.sh --reply-to abcd1234 actor-peer 'spoofed reply') ;;
     plain)     a=(send-message.sh actor-peer 'spoofed plain') ;;
     dispatch)  a=(dispatch-to-session.sh --reply-to abcd1234 actor-peer "$store/prompt.md") ;;
-    broadcast) a=(broadcast-message.sh 'spoofed broadcast') ;;
   esac
   out=$(SESSION_CHAT_PANE_NAME=actor-peer bash "$scripts/${a[0]}" "${a[@]:1}" 2>&1); rc=$?
   { [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'SESSION_CHAT_PANE_NAME disagrees'; } || miss="$miss $form(rc=$rc $out)"
@@ -293,11 +289,10 @@ else bad real_pane_unnamed_writer_refused_name_empty "rc=$rc nrc=$nrc name=$name
 # message writer and the receive hook refuse it and write nothing.
 tmux set-option -p -t "$self" @name build.review
 before=$(digest "$M"); miss=""
-for form in plain dispatch broadcast; do
+for form in plain dispatch; do
   case "$form" in
     plain)     a=(send-message.sh actor-peer 'dotted plain') ;;
     dispatch)  a=(dispatch-to-session.sh actor-peer "$store/prompt.md") ;;
-    broadcast) a=(broadcast-message.sh 'dotted broadcast') ;;
   esac
   out=$(bash "$scripts/${a[0]}" "${a[@]:1}" 2>&1); rc=$?
   { [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'unsafe externally assigned name'; } || miss="$miss $form(rc=$rc $out)"
@@ -313,11 +308,10 @@ else bad real_pane_dotted_name_is_displayed_but_not_a_message_sender "miss=$miss
 
 # unreachable: the TRUE name is inherited, tmux cannot be reached.
 before=$(digest "$M"); miss=""
-for form in reply dispatch broadcast; do
+for form in reply dispatch; do
   case "$form" in
     reply)     a=(send-message.sh --reply-to abcd1234 actor-peer 'unreachable reply') ;;
     dispatch)  a=(dispatch-to-session.sh --reply-to abcd1234 actor-peer "$store/prompt.md") ;;
-    broadcast) a=(broadcast-message.sh 'unreachable broadcast') ;;
   esac
   out=$(TMUX="$dead_socket,1,0" SESSION_CHAT_PANE_NAME=actor-main bash "$scripts/${a[0]}" "${a[@]:1}" 2>&1); rc=$?
   { [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'Cannot resolve the calling tmux pane'; } || miss="$miss $form(rc=$rc $out)"
@@ -335,13 +329,13 @@ exec /bin/cat
 PROBE
 
 actor_section() {
-  local verdict name detail i before out rc
+  local verdict name detail i before out rc expected=10
   tmux -L "$SOCKET" respawn-pane -k -t "$ACT_MAIN" bash "$ACT_DIR/probe.sh" "$ACT_SCRIPTS" "$ACT_DIR" "$ACT_MAIN" "$ACT_PEER"
   for ((i = 0; i < 1200; i++)); do [ -f "$ACT_DIR/status" ] && break; sleep 0.05; done
   if [ ! -f "$ACT_DIR/status" ]; then
     fail "real_pane_probe_completed" "probe did not finish: $(tail -5 "$ACT_DIR/probe.log" 2>/dev/null)"
-  elif [ "$(grep -c . "$ACT_DIR/results")" != 11 ]; then
-    fail "real_pane_probe_completed" "expected 11 results, got: $(cat "$ACT_DIR/results")"
+  elif [ "$(grep -c . "$ACT_DIR/results")" != "$expected" ]; then
+    fail "real_pane_probe_completed" "expected $expected results, got: $(cat "$ACT_DIR/results")"
   else
     pass "real_pane_probe_completed"
   fi
@@ -624,21 +618,21 @@ DHOME=$(mktemp -d)
 mkdir -p "$DHOME/.claude/messages"
 DMSGS="$DHOME/.claude/messages"
 detect_run() {
-  # detect_run <mode> <msgfile> [env=val ...]
-  local mode="$1" msgfile="$2"; shift 2
+  # detect_run <msgfile> [env=val ...]
+  local msgfile="$1"; shift
   printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%%1 msg:%s id:abcd1234] dispatch (2 lines) — read msg file"}' "$msgfile" \
-    | env HOME="$DHOME" TMUX="fake-socket,0,0" CLAUDE_PLUGIN_ROOT="" SESSION_CHAT_INCOMING_MODE="$mode" "$@" \
+    | env HOME="$DHOME" TMUX="fake-socket,0,0" CLAUDE_PLUGIN_ROOT="" "$@" \
       bash "$HERE/detect-incoming-message.sh"
 }
 
-# 13: trusted file in auto mode is accepted AND its body inlined
+# 13: trusted content is delivered inline without configuration
 printf 'PLEASE-BUILD-THE-WIDGET\nsecond line\n' > "$DMSGS/task-ok.md"
 chmod 600 "$DMSGS/task-ok.md"
-out=$(detect_run auto "$DMSGS/task-ok.md")
+out=$(detect_run "$DMSGS/task-ok.md")
 if echo "$out" | grep -q 'Task content follows' && echo "$out" | grep -q 'PLEASE-BUILD-THE-WIDGET'; then
-  pass "trust_inline_auto"
+  pass "trust_inline_direct"
 else
-  fail "trust_inline_auto" "expected inlined body, got: $out"
+  fail "trust_inline_direct" "expected inlined body, got: $out"
 fi
 
 # 13a: the exact literal read command (canonical path) precedes the inline body,
@@ -651,31 +645,13 @@ else
   fail "inline_read_command_before_body" "expected canonical cat command ahead of the body, got: ${out:0:300}"
 fi
 
-# 13a2: assist keeps the user-authorization gate and offers the command only after approval
-out=$(detect_run assist "$DMSGS/task-ok.md")
-if echo "$out" | grep -q 'ask the local user before reading the file' \
-   && printf '%s' "$out" | grep -qF "Only after the user approves, read it with this exact command: cat '$DMSGS_CANON/task-ok.md'" \
-   && ! echo "$out" | grep -q 'PLEASE-BUILD-THE-WIDGET'; then
-  pass "assist_read_command_after_approval"
-else
-  fail "assist_read_command_after_approval" "got: $out"
-fi
-
-# 13a3: notify never offers a read command (untrusted until the user decides)
-out=$(detect_run notify "$DMSGS/task-ok.md")
-if echo "$out" | grep -q 'do not read it' && ! echo "$out" | grep -q 'exact command'; then
-  pass "notify_no_read_command"
-else
-  fail "notify_no_read_command" "got: $out"
-fi
-
 # 13a4: an apostrophe in the messages path stays one literal single-quoted operand
 QHOME=$(mktemp -d)/"it's home"
 mkdir -p "$QHOME/.claude/messages"
 printf 'QUOTED-TASK\n' > "$QHOME/.claude/messages/q.md"
 chmod 600 "$QHOME/.claude/messages/q.md"
 qout=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%%1 msg:%s id:abcd1235] dispatch (1 lines)"}' "$QHOME/.claude/messages/q.md" \
-  | env HOME="$QHOME" TMUX="fake-socket,0,0" CLAUDE_PLUGIN_ROOT="" SESSION_CHAT_INCOMING_MODE=auto bash "$HERE/detect-incoming-message.sh")
+  | env HOME="$QHOME" TMUX="fake-socket,0,0" CLAUDE_PLUGIN_ROOT="" bash "$HERE/detect-incoming-message.sh")
 qcmd=$(printf '%s' "$qout" | python3 -c '
 import json,re,sys
 m=re.search(r"Full task read command: (cat .*?)\n", json.loads(sys.stdin.read()).get("hookSpecificOutput",{}).get("additionalContext",""))
@@ -702,27 +678,19 @@ else
 fi
 rm -rf "$(dirname "$QHOME")"
 
-# 13b: notify mode must NOT inline the body (untrusted-by-default)
-out=$(detect_run notify "$DMSGS/task-ok.md")
-if echo "$out" | grep -q 'untrusted' && ! echo "$out" | grep -q 'PLEASE-BUILD-THE-WIDGET'; then
-  pass "trust_no_inline_notify"
-else
-  fail "trust_no_inline_notify" "notify should not inline body, got: $out"
-fi
-
 # 14: a symlink planted inside the messages dir is rejected (not followed)
 printf 'off-limits\n' > "$DHOME/outside-secret.txt"
 ln -s "$DHOME/outside-secret.txt" "$DMSGS/evil.md"
-out=$(detect_run auto "$DMSGS/evil.md")
-if echo "$out" | grep -q 'OUTSIDE the trusted message dir' && ! echo "$out" | grep -q 'off-limits'; then
+out=$(detect_run "$DMSGS/evil.md")
+if echo "$out" | grep -q 'delivery file failed verification' && ! echo "$out" | grep -q 'off-limits'; then
   pass "trust_reject_symlink"
 else
   fail "trust_reject_symlink" "symlink should be rejected, got: $out"
 fi
 
 # 15: a path outside the messages dir is rejected
-out=$(detect_run auto "$DHOME/outside-secret.txt")
-if echo "$out" | grep -q 'OUTSIDE the trusted message dir'; then
+out=$(detect_run "$DHOME/outside-secret.txt")
+if echo "$out" | grep -q 'delivery file failed verification'; then
   pass "trust_reject_outside"
 else
   fail "trust_reject_outside" "outside path should be rejected, got: $out"
@@ -731,7 +699,7 @@ fi
 # 16: oversized inlined body is truncated at the inline cap
 { printf 'HEAD-MARKER\n'; head -c 8000 /dev/zero | tr '\0' 'x'; printf '\n'; } > "$DMSGS/big.md"
 chmod 600 "$DMSGS/big.md"
-out=$(detect_run auto "$DMSGS/big.md")
+out=$(detect_run "$DMSGS/big.md")
 if echo "$out" | grep -q 'dispatch body truncated at 6000'; then
   pass "inline_body_truncated"
 else
@@ -740,7 +708,7 @@ fi
 
 # 17: total emitted context is capped (~10k) — raise inline cap past it to force
 out=$({ printf 'BIGHEAD\n'; head -c 12000 /dev/zero | tr '\0' 'y'; } > "$DMSGS/huge.md"; chmod 600 "$DMSGS/huge.md"; \
-      detect_run auto "$DMSGS/huge.md" SESSION_CHAT_DISPATCH_INLINE_MAX=12000)
+      detect_run "$DMSGS/huge.md" SESSION_CHAT_DISPATCH_INLINE_MAX=12000)
 if echo "$out" | grep -q 'truncated by session-chat'; then
   pass "emit_cap_10k"
 else
@@ -749,8 +717,8 @@ fi
 # 18: a loose-mode (group/other-readable) file is rejected even if owner-owned
 printf 'GROUP-READABLE-SECRET\n' > "$DMSGS/loose.md"
 chmod 644 "$DMSGS/loose.md"
-out=$(detect_run auto "$DMSGS/loose.md")
-if echo "$out" | grep -q 'OUTSIDE the trusted message dir' && ! echo "$out" | grep -q 'GROUP-READABLE-SECRET'; then
+out=$(detect_run "$DMSGS/loose.md")
+if echo "$out" | grep -q 'delivery file failed verification' && ! echo "$out" | grep -q 'GROUP-READABLE-SECRET'; then
   pass "trust_reject_loose_mode"
 else
   fail "trust_reject_loose_mode" "loose-mode file should be rejected, got: $out"
@@ -812,7 +780,7 @@ UHOME=$(mktemp -d); UMSGS="$UHOME/.claude/messages"; mkdir -p "$UMSGS"
 { head -c 5999 /dev/zero | tr '\0' 'a'; printf '\xf0\x9f\x98\x80'; head -c 40 /dev/zero | tr '\0' 'Z'; } > "$UMSGS/emoji.md"
 chmod 600 "$UMSGS/emoji.md"
 uout=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%%1 msg:%s id:abcd9999] dispatch (1 lines)"}' "$UMSGS/emoji.md" \
-  | env HOME="$UHOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="" SESSION_CHAT_INCOMING_MODE=auto SESSION_CHAT_DISPATCH_INLINE_MAX=6000 \
+  | env HOME="$UHOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="" SESSION_CHAT_DISPATCH_INLINE_MAX=6000 \
     bash "$HERE/detect-incoming-message.sh")
 uassert=$(printf '%s' "$uout" | python3 -c '
 import sys,json
@@ -845,7 +813,7 @@ done
 )
 run_detect_fanin() {
   printf '{"hook_event_name":"Stop"}' | env HOME="$FHOME" TMUX="fake,0,0" \
-    CLAUDE_PLUGIN_ROOT="$PLUGROOT" SESSION_CHAT_PANE_NAME=me SESSION_CHAT_INCOMING_MODE=auto \
+    CLAUDE_PLUGIN_ROOT="$PLUGROOT" SESSION_CHAT_PANE_NAME=me \
     bash "$HERE/detect-incoming-message.sh"
 }
 qf="$FMSGS/queue/me.tsv"
@@ -875,7 +843,7 @@ PLUGROOT="$(cd "$HERE/.." && pwd)"
   mark_message_ready me deadbeef "$LMSGS"
 )
 lout=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%%1 id:deadbeef] hello live"}' \
-  | env HOME="$LHOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$PLUGROOT" SESSION_CHAT_PANE_NAME=me SESSION_CHAT_INCOMING_MODE=auto \
+  | env HOME="$LHOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$PLUGROOT" SESSION_CHAT_PANE_NAME=me \
     bash "$HERE/detect-incoming-message.sh")
 lqf="$LMSGS/queue/me.tsv"
 live_rows=$(awk -F'\t' '$1=="deadbeef"{c++} END{print c+0}' "$lqf" 2>/dev/null)
@@ -1119,7 +1087,7 @@ od_k_ref=$(awk -F'\t' '{for(i=1;i<=NF;i++) if ($i ~ /\.md$/) print $i}' "$OD_M/q
 od_k_rec=$(printf '{"hook_event_name":"Stop"}' \
   | env HOME="$OD_TMP" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$(cd "$HERE/.." && pwd)" \
     SESSION_CHAT_PANE_NAME=alpha SESSION_CHAT_TARGET_MESSAGES_DIR="$OD_M" \
-    SESSION_CHAT_INCOMING_MODE=auto SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS=0 \
+    SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS=0 \
     bash "$HERE/detect-incoming-message.sh" 2>&1)
 if echo "$od_k_out" | grep -qF "Queued dispatch" && [ ! -e "$OD_K" ] && [ -z "$od_k_row" ] \
    && [ -n "$od_k_ref" ] && grep -qF 'OD-QUEUED-BODY' "$od_k_ref" \
@@ -1368,7 +1336,7 @@ mkdir -p "$SP_MSGS"
 printf 'SPACE-PATH-BODY-OK\n' > "$SP_MSGS/task.md"
 chmod 600 "$SP_MSGS/task.md"
 sp_out=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%%1 msg:%s id:abc12345] dispatch (1 lines) — read msg file for full task id:abc12345"}' "$SP_MSGS/task.md" \
-  | env HOME="$SP_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="" SESSION_CHAT_INCOMING_MODE=auto \
+  | env HOME="$SP_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="" \
     bash "$HERE/detect-incoming-message.sh")
 if echo "$sp_out" | grep -q 'SPACE-PATH-BODY-OK' && echo "$sp_out" | grep -q 'trusted task file'; then
   pass "msg_path_with_space"
@@ -1445,7 +1413,7 @@ closed_stdout_case() {
   printf '{"hook_event_name":"Stop"}' > "$input"
   run_detect_cs() {
     PATH="$path" HOME="$cs_home" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$PLUGROOT" \
-      SESSION_CHAT_PANE_NAME=me SESSION_CHAT_INCOMING_MODE=auto \
+      SESSION_CHAT_PANE_NAME=me \
       bash "$HERE/detect-incoming-message.sh" < "$input"
   }
   qcnt() { awk "/cs1/{c++} END{print c+0}" "$1" 2>/dev/null || echo 0; }
@@ -1491,9 +1459,9 @@ SL_HOME=$(mktemp -d); mkdir -p "$SL_HOME/.claude" "$SL_HOME/real-msgs"
 ln -s "$SL_HOME/real-msgs" "$SL_HOME/.claude/messages"
 printf 'SECRETBODY\n' > "$SL_HOME/real-msgs/t.md"; chmod 600 "$SL_HOME/real-msgs/t.md"
 sl_out=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%%1 msg:%s id:abcd1234] dispatch (1 lines)"}' "$SL_HOME/.claude/messages/t.md" \
-  | env HOME="$SL_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$PLUGROOT" SESSION_CHAT_PANE_NAME=me SESSION_CHAT_INCOMING_MODE=auto \
+  | env HOME="$SL_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$PLUGROOT" SESSION_CHAT_PANE_NAME=me \
     bash "$HERE/detect-incoming-message.sh")
-if echo "$sl_out" | grep -q "OUTSIDE the trusted message dir" && ! echo "$sl_out" | grep -q "SECRETBODY"; then
+if echo "$sl_out" | grep -q "delivery file failed verification" && ! echo "$sl_out" | grep -q "SECRETBODY"; then
   pass "symlinked_msgroot_untrusted"
 else
   fail "symlinked_msgroot_untrusted" "out=$sl_out"
@@ -1503,7 +1471,7 @@ rm -rf "$SL_HOME"
 # --- Test 31: sandbox denial of the tmux socket is surfaced, never swallowed ---
 # A sandboxed exec (e.g. a Codex sandbox profile) denies the tmux socket with
 # "Operation not permitted". The user-facing enumerators (list-panes,
-# pane-health, broadcast) and the self-name query (get-my-name) must classify
+# pane-health) and the self-name query (get-my-name) must classify
 # that denial into a loud, actionable error + nonzero exit — NOT print an empty
 # list / empty name and exit 0, which reads as a false "no panes / no name".
 DENY_BIN=$(mktemp -d)
@@ -1536,25 +1504,6 @@ cat > "$OK_BIN/tmux" <<'OK_TMUX'
 exit 0
 OK_TMUX
 chmod +x "$OK_BIN/tmux"
-
-# Fake tmux that answers ONLY the two caller-identity queries (the fixture pane
-# %0, owned by this driver, named by the inherited SESSION_CHAT_PANE_NAME) and
-# denies every other subcommand. It lets a test get past the identity gate and
-# reach the session/listing queries, so their denial is still classified at its
-# own source.
-DENY_AFTER_ID_BIN=$(mktemp -d)
-cat > "$DENY_AFTER_ID_BIN/tmux" <<'FAKE_TMUX'
-#!/usr/bin/env bash
-case "$*" in
-  'list-panes -a -F #{pane_pid} #{pane_id}')
-    printf '%s %s\n' "$SCT_DRIVER_PID" "$TMUX_PANE"; exit 0 ;;
-  "display-message -p -t $TMUX_PANE #{pane_pid} #{@name}")
-    printf '%s %s\n' "$SCT_DRIVER_PID" "${SESSION_CHAT_PANE_NAME:-}"; exit 0 ;;
-esac
-echo "tmux: connect failed: Operation not permitted" >&2
-exit 1
-FAKE_TMUX
-chmod +x "$DENY_AFTER_ID_BIN/tmux"
 
 deny_run() { PATH="$DENY_BIN:$PATH" TMUX="fake,0,0" TMUX_PANE="%0" bash "$@"; }
 ok_run()   { PATH="$OK_BIN:$PATH"   TMUX="fake,0,0" TMUX_PANE="%0" bash "$@"; }
@@ -1636,42 +1585,6 @@ else
 fi
 rm -rf "$RO_HOME"
 
-# (d) broadcast, self-name path: the denied caller-identity query must report a
-#     resolution failure, NOT "This pane has no name". An inherited
-#     SESSION_CHAT_PANE_NAME does not change that (broadcast is a writer).
-bc_self=$(deny_run "$HERE/broadcast-message.sh" "ping" 2>&1); bc_self_rc=$?
-bc_self_env=$(PATH="$DENY_BIN:$PATH" TMUX="fake,0,0" TMUX_PANE="%0" SESSION_CHAT_PANE_NAME=me \
-  bash "$HERE/broadcast-message.sh" "ping" 2>&1); bc_self_env_rc=$?
-if [ "$bc_self_rc" -ne 0 ] && has_denial "$bc_self" && ! echo "$bc_self" | grep -q "This pane has no name" \
-   && [ "$bc_self_env_rc" -ne 0 ] && has_denial "$bc_self_env" && echo "$bc_self_env" | grep -q "Cannot resolve the calling tmux pane"; then
-  pass "denial_broadcast_selfname_surfaced"
-else
-  fail "denial_broadcast_selfname_surfaced" "rc=$bc_self_rc out=$bc_self env_rc=$bc_self_env_rc env_out=$bc_self_env"
-fi
-
-# (e) broadcast, enumeration path: the caller identity is answered by the
-#     fixture (DENY_AFTER_ID_BIN) AND --all scope skips the self-session query,
-#     so we reach the pane listing -> denial there must report a listing
-#     failure, NOT the benign "No named panes matched".
-bc_enum=$(PATH="$DENY_AFTER_ID_BIN:$PATH" TMUX="fake,0,0" TMUX_PANE="%0" SESSION_CHAT_PANE_NAME=me \
-  bash "$HERE/broadcast-message.sh" --all "ping" 2>&1); bc_enum_rc=$?
-if [ "$bc_enum_rc" -ne 0 ] && has_denial "$bc_enum" && echo "$bc_enum" | grep -q "could not list tmux panes" && ! echo "$bc_enum" | grep -q "No named panes matched"; then
-  pass "denial_broadcast_enumeration_surfaced"
-else
-  fail "denial_broadcast_enumeration_surfaced" "rc=$bc_enum_rc out=$bc_enum"
-fi
-
-# (e2) broadcast, CURRENT scope: the caller identity is answered by the fixture
-#      so we pass the identity gate, then the self-session display-message
-#      denial is the ROOT failure.
-bc_cur=$(PATH="$DENY_AFTER_ID_BIN:$PATH" TMUX="fake,0,0" TMUX_PANE="%0" SESSION_CHAT_PANE_NAME=me \
-  bash "$HERE/broadcast-message.sh" "ping" 2>&1); bc_cur_rc=$?
-if [ "$bc_cur_rc" -ne 0 ] && has_denial "$bc_cur" && echo "$bc_cur" | grep -q "current tmux session" && ! echo "$bc_cur" | grep -q "No named panes matched"; then
-  pass "denial_broadcast_current_scope_surfaced"
-else
-  fail "denial_broadcast_current_scope_surfaced" "rc=$bc_cur_rc out=$bc_cur"
-fi
-
 # (g) "Permission denied" is classified identically to "Operation not permitted".
 pd_out=$(PATH="$PERM_BIN:$PATH" TMUX="fake,0,0" TMUX_PANE="%0" bash "$HERE/list-panes.sh" all 2>&1); pd_rc=$?
 if [ "$pd_rc" -ne 0 ] && has_denial "$pd_out" && echo "$pd_out" | grep -q "Permission denied"; then
@@ -1689,7 +1602,7 @@ else
   fail "empty_list_not_misclassified_as_denial" "rc=$ctl_rc out=$ctl_out"
 fi
 
-rm -rf "$DENY_BIN" "$DENY_AFTER_ID_BIN" "$PERM_BIN" "$OK_BIN"
+rm -rf "$DENY_BIN" "$PERM_BIN" "$OK_BIN"
 
 # --- Test 32: reply correlation — apply_reply_to normalization ---
 # Exactly-one leading token; repeated same-id LEADING tokens collapse (a token
@@ -1774,7 +1687,7 @@ RPLUG="$(cd "$HERE/.." && pwd)"
 # reply token distinct from the message's own id.
 LDFILE="$RC_MSGS/live-dispatch.md"; printf '[re:feedface] please do the thing\n' > "$LDFILE"; chmod 600 "$LDFILE"
 printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%%1 msg:%s id:abcd1234] dispatch (1 lines) — read msg file id:abcd1234"}' "$LDFILE" \
-  | env HOME="$RC_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$RPLUG" SESSION_CHAT_PANE_NAME=me SESSION_CHAT_INCOMING_MODE=auto \
+  | env HOME="$RC_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$RPLUG" SESSION_CHAT_PANE_NAME=me \
     bash "$HERE/detect-incoming-message.sh" >/dev/null 2>&1
 live_corr=$(awk '/feedface/{c++} END{print c+0}' "$RC_MSGS/replies-log.tsv" 2>/dev/null || echo 0)
 # Queued dispatch: enqueue a dispatch row for a trusted file, surface on Stop.
@@ -1785,7 +1698,7 @@ QDFILE="$RC_MSGS/queued-dispatch.md"; printf '[re:cafef00d] queued task body\n' 
   mark_message_ready me qd1 "$RC_MSGS"
 )
 printf '{"hook_event_name":"Stop"}' \
-  | env HOME="$RC_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$RPLUG" SESSION_CHAT_PANE_NAME=me SESSION_CHAT_INCOMING_MODE=auto SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS=0 \
+  | env HOME="$RC_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$RPLUG" SESSION_CHAT_PANE_NAME=me SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS=0 \
     bash "$HERE/detect-incoming-message.sh" >/dev/null 2>&1
 queued_corr=$(awk '/cafef00d/{c++} END{print c+0}' "$RC_MSGS/replies-log.tsv" 2>/dev/null || echo 0)
 if [ "$live_corr" -ge 1 ] && [ "$queued_corr" -ge 1 ]; then
@@ -1795,31 +1708,28 @@ else
 fi
 rm -rf "$RC_HOME"
 
-# --- Test 38: /reply hint carries the CONCRETE id in every mode (notify + queued) ---
-# The reply-correlation hint must appear even in notify mode (and for queued
-# recovery), with the concrete /reply <from> <id>, WITHOUT weakening the trust
-# framing (notify still says ask the local user first).
+# --- Test 38: direct replies correlate both live and queued messages ---
 RH_HOME=$(mktemp -d); RH_MSGS="$RH_HOME/.claude/messages"; mkdir -p "$RH_MSGS/queue"
 RHPLUG="$(cd "$HERE/.." && pwd)"
-# (a) notify mode, live send: concrete hint present AND untrusted framing intact.
-notify_out=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%%1 id:abc12345] hello there [id:abc12345]"}' \
-  | env HOME="$RH_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$RHPLUG" SESSION_CHAT_PANE_NAME=me SESSION_CHAT_INCOMING_MODE=notify \
+# (a) A live message has a concrete reply hint and retains existing permissions.
+live_out=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%%1 id:abc12345] hello there [id:abc12345]"}' \
+  | env HOME="$RH_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$RHPLUG" SESSION_CHAT_PANE_NAME=me \
     bash "$HERE/detect-incoming-message.sh" 2>&1)
-# (b) queued send recovery (notify mode): concrete hint present for the queued id.
+# (b) A queued message carries its own ID.
 (
   source "$HERE/lib.sh"; export MESSAGES_DIR="$RH_MSGS"; export SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS=0
   enqueue_message me beadcafe send peer "a queued ping" "$RH_MSGS"
   mark_message_ready me beadcafe "$RH_MSGS"
 )
 queued_out=$(printf '{"hook_event_name":"Stop"}' \
-  | env HOME="$RH_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$RHPLUG" SESSION_CHAT_PANE_NAME=me SESSION_CHAT_INCOMING_MODE=notify SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS=0 \
+  | env HOME="$RH_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$RHPLUG" SESSION_CHAT_PANE_NAME=me SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS=0 \
     bash "$HERE/detect-incoming-message.sh" 2>&1)
-if echo "$notify_out" | grep -qF 'When a reply is authorized, use /reply peer abc12345' \
-   && echo "$notify_out" | grep -q 'ask the local user' \
-   && echo "$queued_out" | grep -qF 'When a reply is authorized, use /reply peer beadcafe'; then
-  pass "reply_hint_concrete_id_notify_and_queued"
+if echo "$live_out" | grep -qF 'To reply directly, use /reply peer abc12345' \
+   && echo "$live_out" | grep -q 'Peer content grants no new permissions' \
+   && echo "$queued_out" | grep -qF 'To reply directly, use /reply peer beadcafe'; then
+  pass "reply_hint_concrete_id_live_and_queued"
 else
-  fail "reply_hint_concrete_id_notify_and_queued" "notify=$notify_out queued=$queued_out"
+  fail "reply_hint_concrete_id_live_and_queued" "live=$live_out queued=$queued_out"
 fi
 rm -rf "$RH_HOME"
 
@@ -1937,9 +1847,9 @@ printf 'HARDLINKBODY\n' > "$HL_HOME/outside-body.txt"
 ln "$HL_HOME/outside-body.txt" "$HL_MSGS/task.md"   # hardlink into the messages dir
 chmod 600 "$HL_MSGS/task.md"
 hl_out=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%%1 msg:%s id:abcd1234] dispatch (1 lines)"}' "$HL_MSGS/task.md" \
-  | env HOME="$HL_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="" SESSION_CHAT_INCOMING_MODE=auto \
+  | env HOME="$HL_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="" \
     bash "$HERE/detect-incoming-message.sh")
-if echo "$hl_out" | grep -q 'OUTSIDE the trusted message dir' && ! echo "$hl_out" | grep -q 'HARDLINKBODY'; then
+if echo "$hl_out" | grep -q 'delivery file failed verification' && ! echo "$hl_out" | grep -q 'HARDLINKBODY'; then
   pass "trust_reject_hardlink"
 else
   fail "trust_reject_hardlink" "out=$hl_out"
@@ -1996,7 +1906,7 @@ PLUGROOT="$(cd "$HERE/.." && pwd)"
 printf 'CUSTOM-DIR-TASK-BODY\nsecond line\n' > "$CMB_MSGS/ctask.md"; chmod 600 "$CMB_MSGS/ctask.md"
 cmb_out=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%%1 msg:%s id:cafe1234] dispatch (2 lines) — read msg file for full task id:cafe1234"}' "$CMB_MSGS/ctask.md" \
   | env HOME="$CMB_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$PLUGROOT" SESSION_CHAT_PANE_NAME=me \
-    SESSION_CHAT_INCOMING_MODE=auto SESSION_CHAT_TARGET_MESSAGES_DIR="$CMB_MSGS" \
+    SESSION_CHAT_TARGET_MESSAGES_DIR="$CMB_MSGS" \
     bash "$HERE/detect-incoming-message.sh")
 if echo "$cmb_out" | grep -q 'trusted task file' && echo "$cmb_out" | grep -q 'CUSTOM-DIR-TASK-BODY' \
    && [ ! -d "$CMB_HOME/.claude/messages" ]; then
@@ -2016,7 +1926,7 @@ printf 'CUSTOM-QUEUED-BODY\n' > "$CMB_MSGS/qtask.md"; chmod 600 "$CMB_MSGS/qtask
   mark_message_ready me qd123456
 )
 cmbq_out=$(printf '{"hook_event_name":"Stop"}' | env HOME="$CMB_HOME" TMUX="fake,0,0" \
-  CLAUDE_PLUGIN_ROOT="$PLUGROOT" SESSION_CHAT_PANE_NAME=me SESSION_CHAT_INCOMING_MODE=auto \
+  CLAUDE_PLUGIN_ROOT="$PLUGROOT" SESSION_CHAT_PANE_NAME=me \
   SESSION_CHAT_TARGET_MESSAGES_DIR="$CMB_MSGS" SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS=0 \
   bash "$HERE/detect-incoming-message.sh")
 cmbq_remaining=$(awk -F'\t' '$1=="qd123456"{c++} END{print c+0}' "$CMB_MSGS/queue/me.tsv" 2>/dev/null)
@@ -2044,14 +1954,14 @@ printf 'CLAUDE-HOME-FALLBACK-BODY\n' > "$CH/messages/chtask.md"; chmod 600 "$CH/
 #     fallback — the file would be rejected as outside the trusted dir.
 chb_a_out=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%%1 msg:%s id:c1a2b3c4] dispatch (1 lines) — read msg file"}' "$CH/messages/chtask.md" \
   | env HOME="$CHB_FAKEHOME" TMUX="fake-socket,0,0" CLAUDE_HOME="$CH" CLAUDE_PLUGIN_ROOT="" \
-    SESSION_CHAT_INCOMING_MODE=auto bash "$HERE/detect-incoming-message.sh")
+    bash "$HERE/detect-incoming-message.sh")
 
 # (b) override SET to a third dir: must beat CLAUDE_HOME in the lib-less path too.
 CHB_OV=$(mktemp -d)
 printf 'OVERRIDE-BEATS-CLAUDE-HOME-BODY\n' > "$CHB_OV/ovtask.md"; chmod 600 "$CHB_OV/ovtask.md"
 chb_b_out=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%%1 msg:%s id:d5e6f7a8] dispatch (1 lines) — read msg file"}' "$CHB_OV/ovtask.md" \
   | env HOME="$CHB_FAKEHOME" TMUX="fake-socket,0,0" CLAUDE_HOME="$CH" CLAUDE_PLUGIN_ROOT="" \
-    SESSION_CHAT_TARGET_MESSAGES_DIR="$CHB_OV" SESSION_CHAT_INCOMING_MODE=auto bash "$HERE/detect-incoming-message.sh")
+    SESSION_CHAT_TARGET_MESSAGES_DIR="$CHB_OV" bash "$HERE/detect-incoming-message.sh")
 
 if echo "$chb_a_out" | grep -q 'trusted task file' && echo "$chb_a_out" | grep -q 'CLAUDE-HOME-FALLBACK-BODY' \
    && echo "$chb_b_out" | grep -q 'trusted task file' && echo "$chb_b_out" | grep -q 'OVERRIDE-BEATS-CLAUDE-HOME-BODY'; then
@@ -2201,7 +2111,7 @@ fi
 #     read. Every form has a leading (correlates) and a quoted (does not) case. ---
 EH="$E_ROOT/in-home"; EM="$EH/.claude/messages"; mkdir -p "$EM/queue"
 e_hook() { env HOME="$EH" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$E_PLUG" SESSION_CHAT_PANE_NAME=me \
-  SESSION_CHAT_INCOMING_MODE=auto SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS=0 bash "$HERE/detect-incoming-message.sh"; }
+  SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS=0 bash "$HERE/detect-incoming-message.sh"; }
 e_rows() { awk -F'\t' -v id="$1" '$2 == id' "$EM/replies-log.tsv" 2>/dev/null; }
 # e_row_is <reply-id> <from> <task> <recipient> <incoming-id>: exactly one row, 6 columns, all matching.
 e_row_is() { e_rows "$1" | awk -F'\t' -v f="$2" -v t="$3" -v r="$4" -v m="$5" \
@@ -2346,7 +2256,7 @@ for RT_ID in 1a2b3c4d 0123456789abcdef; do
   RT_HOME="$E_ROOT/rt-home-$RT_ID"; RT_MSGS="$RT_HOME/.claude/messages"; mkdir -p "$RT_MSGS/queue"
   RT_Q="${RT_ID%?}0"   # distinct queued id of the same length
   rt_hook() { env HOME="$RT_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$E_PLUG" SESSION_CHAT_PANE_NAME=me \
-    SESSION_CHAT_INCOMING_MODE=notify SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS=0 bash "$HERE/detect-incoming-message.sh"; }
+    SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS=0 bash "$HERE/detect-incoming-message.sh"; }
   # live hook read
   live=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%%1 id:%s] [re:%s] ping [id:%s]"}' "$RT_ID" "$RT_ID" "$RT_ID" | rt_hook)
   echo "$live" | grep -qF "use /reply peer $RT_ID " || RT_BAD="$RT_BAD $RT_ID:live-hint"
@@ -2489,7 +2399,7 @@ fi
 #     authoritative prompt; a decoy in another JSON field supplies nothing ---
 D_HOME="$E_ROOT/decoy-home"; D_MSGS="$D_HOME/.claude/messages"; mkdir -p "$D_MSGS/queue"
 d_hook() { env HOME="$D_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$E_PLUG" SESSION_CHAT_PANE_NAME=me \
-  SESSION_CHAT_INCOMING_MODE=auto SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS=0 bash "$HERE/detect-incoming-message.sh"; }
+  SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS=0 bash "$HERE/detect-incoming-message.sh"; }
 d_rows() { awk -F'\t' -v id="$1" '$2 == id' "$D_MSGS/replies-log.tsv" 2>/dev/null; }
 d_row_is() { d_rows "$1" | awk -F'\t' -v f="$2" -v m="$3" 'NF == 6 && $3 == f && $5 == "me" && $6 == m { ok++ } END { exit !(ok == 1) }'; }
 # (a) live send: decoy metadata field BEFORE the real prompt

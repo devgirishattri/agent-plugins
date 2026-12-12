@@ -205,19 +205,19 @@ class Routing(Base):
         for target in (B, BE, AR, 'sample-vue3-server'):
             self.refuses(ae, 'routing.owner', POLICY.require_route_target, target)
 
-    def test_helpers_route_by_owner(self):
+    def test_chat_is_direct_but_saved_contexts_follow_ownership(self):
         a, ae = self.r.ctx(A), self.r.ctx(AE)
-        send = ('session-chat', 'send-message.sh')
-        POLICY.validate_helper(a, *send, [AE, 'hi'])
-        POLICY.validate_helper(ae, *send, [A, 'hi'])
-        self.refuses(a, 'routing.owner', POLICY.validate_helper, *send, [BE, 'hi'])
-        self.refuses(ae, 'routing.owner', POLICY.validate_helper, *send, [BE, 'hi'])
-        prompt = self.r.root / 'prompt.md'
-        prompt.write_text('go\n')
-        dispatch = ('session-chat', 'dispatch-to-session.sh')
-        POLICY.validate_helper(a, *dispatch, [AE, str(prompt)])
-        self.refuses(a, 'routing.owner', POLICY.validate_helper, *dispatch, [BE, str(prompt)])
-        self.refuses(ae, 'routing.owner', POLICY.validate_helper, *dispatch, [B, str(prompt)])
+        for source in (A, AE, AR):
+            ctx = self.r.ctx(source)
+            prompt = self.r.message(source, B)
+            for target in (A, AE, AR, B, BE, BR, 'other-project-agent'):
+                if target != source:
+                    for args in ([target, 'hi'], ['--reply-to', 'abcdef01', target, 'ok']):
+                        POLICY.validate_helper(ctx, 'session-chat', 'send-message.sh', args)
+                    POLICY.validate_helper(ctx, 'session-chat', 'dispatch-to-session.sh', [target, str(prompt)])
+            # An older chat package can still be selected during a rolling update.
+            self.refuses(ctx, 'helper.allowlist', POLICY.validate_helper,
+                         'session-chat', 'broadcast-message.sh', ['--all', 'hi'])
         share = ('knowledge', 'share-context.sh')
         POLICY.validate_helper(a, *share, [AE, 'ctx'])
         POLICY.validate_helper(ae, *share, [A, 'ctx'])
@@ -519,14 +519,13 @@ class Override(Base):
 
 
 class Messages(Base):
-    def test_worker_reads_only_owner_messages(self):
+    def test_worker_reads_only_its_own_messages(self):
         ae, a = self.r.ctx(AE), self.r.ctx(A)
         owner_to_worker = self.r.message(A, AE)
         worker_to_owner = self.r.message(AE, A)
         other = self.r.message(B, AE)
-        for path in (owner_to_worker, worker_to_owner):
+        for path in (owner_to_worker, worker_to_owner, other, self.r.message(AE, BE), self.r.message("external", AE)):
             self.assertEqual(POLICY.validate_bash(ae, 'cat ' + str(path), {}), 'coordination.message_read')
-        self.refuses(ae, 'coordination.message_read', POLICY.validate_bash, 'cat ' + str(other), {})
         peer_pair = self.r.message(AR, A)
         self.refuses(ae, 'coordination.message_read', POLICY.validate_bash, 'cat ' + str(peer_pair), {})
         # control: the reviewer is the owner's other worker and reads its own
@@ -618,7 +617,7 @@ class Drift(unittest.TestCase):
 
 
 class ReusedName(unittest.TestCase):
-    def test_new_owner_gets_a_clean_slate(self):
+    def test_new_owner_changes_task_scope_but_messages_are_addressed_by_name(self):
         r = Root(orchestrators=(2,), workers=[worker('web', 'executor', A), worker('web', 'reviewer', A)])
         try:
             review = ('session-scheduler', 'task-review.sh')
@@ -634,9 +633,7 @@ class ReusedName(unittest.TestCase):
             with self.assertRaises(POLICY.PolicyFailure) as caught:
                 POLICY.validate_helper(ctx, *review, ['t-old', 'ready'])
             self.assertEqual(caught.exception.rule, 'task.scope')
-            with self.assertRaises(POLICY.PolicyFailure) as caught:
-                POLICY.validate_bash(ctx, 'cat ' + str(old_message), {})
-            self.assertEqual(caught.exception.rule, 'coordination.message_read')
+            self.assertEqual(POLICY.validate_bash(ctx, 'cat ' + str(old_message), {}), 'coordination.message_read')
             r.task('t-new', B, AE, AR)
             POLICY.validate_helper(ctx, *review, ['t-new', 'ready'])
             self.assertEqual(POLICY.validate_bash(ctx, 'cat ' + str(r.message(B, AE)), {}), 'coordination.message_read')
@@ -696,7 +693,7 @@ class RealHook(Base):
             (A, bash_payload('XDG_STATE_HOME=/tmp/x workspace plan'), 'identity.override'),
             (AE, bash_payload('SESSION_WORKSPACE_PANE_NAME=%s workspace plan' % A), 'identity.override'),
             (AE, bash_payload('workspace start --checkout web --role executor'), 'coordination.write'),
-            (AE, bash_payload('cat ' + str(self.r.message(B, AE))), 'coordination.message_read'),
+            (AE, bash_payload('cat ' + str(self.r.message(B, BE))), 'coordination.message_read'),
         ]
         for name, payload, rule in cases:
             self.assert_denied(self.run_hook(name, payload), rule)
@@ -707,6 +704,7 @@ class RealHook(Base):
             (A, {'tool_name': 'Edit', 'tool_input': {'file_path': str(self.r.root / 'notes.md')}}),
             (A, bash_payload('FOO=1 workspace status')),
             (AE, bash_payload('cat ' + str(self.r.message(A, AE)))),
+            (AE, bash_payload('cat ' + str(self.r.message(B, AE)))),
         ]
         for name, payload in allowed:
             run = self.run_hook(name, payload)

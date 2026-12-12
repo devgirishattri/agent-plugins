@@ -1,6 +1,6 @@
 ---
 name: task-contract
-description: Opt-in verification contracts for scheduler tasks — attach pinned checks to a new task, verify as the executor with a receipt bound to the exact source, and admit completion only through the bound reviewer. Use when a task's completion must rest on executed, source-bound evidence rather than a done status.
+description: "Attach pinned checks to a new task, verify its exact source and record the designated reviewer's admission of completion."
 ---
 
 # task-contract

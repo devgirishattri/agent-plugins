@@ -5,6 +5,8 @@ argument-hint: <pane-name> <message-id> <message>
 
 ## Instructions
 
+Use the transport directly for a known target. Skip routine health checks.
+
 Accept optional `--task <task-id>` before the positional arguments. Pass it
 through to the helper; do not infer an ID. Task IDs use letters, digits, `_`
 and `-`. Follow the canonical skill for envelope and conflict behavior.

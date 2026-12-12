@@ -1,5 +1,52 @@
 # Changelog
 
+## Unreleased
+
+### Codex guidance and hooks
+
+- Knowledge 0.6.1 loads detailed procedures on demand and skips the recall
+  helper when automatic recall is unset.
+- Chronos 0.1.6 obtains local time and its UTC offset in one date call.
+- Session Walkthrough 0.3.2 shortens tour instructions and clarifies routing.
+
+### session-chat 0.19.1, session-workspace 0.20.1 and session-scheduler 0.7.15
+
+- Kept `pane-health` in `session-chat` for explicit checks and delivery
+  troubleshooting. Routine messages skip diagnostics on both providers.
+- Removed the standalone `session-chat` guide and `broadcast` on both providers,
+  including the group messaging helper. The ten remaining operations carry
+  their own guidance. Use `send` for one named recipient.
+- Named agents can send, reply and dispatch across roles and projects
+  on the same tmux server. Strict workspaces still scope saved contexts, file
+  access, task assignments, verdicts and lifecycle operations.
+- Retired `incoming-mode` on both providers. Remove old receiver settings from
+  launchers. Even a previous `off` setting no longer suppresses delivery.
+  Upgrade both ends together and enable their hooks. If overriding the mailbox,
+  configure the same private directory for each participant. Use distinct pane
+  names because stored deliveries follow the name across changes of owner.
+- The receiving hook checks generated filenames against delivery metadata.
+  Codex message listing now accepts `--from` and `--to` as aliases. Cleanup
+  flags and confirmation requirements are unchanged.
+
+### session-manager 2.0.0
+
+- Both providers now expose only `session-list` and `session-delete`. Remove
+  references to `session-search` and `session-stats` from saved prompts.
+  To identify a deletion target, pass the name or ID to `session-delete`
+  and check the preview. Selection alone does not authorize deletion.
+- Claude treats leading dashes in a session title as literal text. Selecting from
+  the list or using `--all` skips the cross-project name lookup.
+- The Codex plugin no longer offers `session-archive` or `session-unarchive`.
+  Existing archives remain accessible through `session-list --archived-only`.
+  Upgrading leaves stored conversations unchanged.
+
+### session-workspace 0.19.1
+
+- Strict mode limits direct session management to listing and the deletion
+  workflow. Codex previews can resolve a single target or plan a project batch.
+  Only the orchestrator can request deletion. A confirmed batch is limited to
+  the current project.
+
 ## session-workspace 0.18.1 — 2026-11-22
 
 - Strict-v1 requires a literal installed helper invocation, including when a

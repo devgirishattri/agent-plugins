@@ -282,13 +282,12 @@ CHILD_TMUX_DENIED = {
     "set-environment",
     "pipe-pane",
 }
-# Outbound coordination helpers: for a child role these may ONLY appear as one
-# canonical trusted invocation (recipient == orchestrator); any other mention
-# (composed, wrapped, copied, relative) is a routing bypass.
+# Coordination still requires a trusted helper. Only chat can address
+# arbitrary named panes. Saved contexts and task assignment retain scope.
 OUTBOUND_HELPER_BASENAMES = {
     "send-message.sh",
     "dispatch-to-session.sh",
-    "broadcast-message.sh",
+    "broadcast-message.sh",  # Block copied helpers from pre-removal installs.
     "share-context.sh",
     "task-assign.sh",
     "task-new.sh",
@@ -303,6 +302,7 @@ ISO_UTC_RE = re.compile(r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2
 PATCH_FILE_RE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", re.M)
 PATCH_MOVE_RE = re.compile(r"^\*\*\* Move to: (.+)$", re.M)
 DRAFT_NAME_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:md|txt)\Z")
+CHAT_PANE_RE = re.compile(r"[A-Za-z0-9_-]+")
 MESSAGE_NAME_RE = re.compile(r"\A[0-9]+-[0-9]+-[a-f0-9]{8,16}-(.+)\.md\Z")
 
 
@@ -356,6 +356,8 @@ class Context:
     owner: str = ""
     peers_session: str = ""
     orchestrator_session_ids: frozenset = frozenset()
+    audit_ttl_minutes: int = 0
+    cleanup_mail_root: Optional[Path] = None
     worker_owners: tuple = ()  # (worker pane name, owner pane name) for every worker in the plan
     environment_ids: frozenset = frozenset()
     state_dir: Optional[Path] = None
@@ -576,20 +578,14 @@ def provider_homes() -> Tuple[Path, Path]:
     return claude_home, codex_home
 
 
-def scheduler_store_root(pane: dict, owned_panes: List[dict], semantic: str) -> Optional[Path]:
-    """The validated scheduler store this pane's contract checks read.
-
-    Children carry it as an explicit grant. The orchestrator works from the
-    project root and normally has no grants, but it coordinates the same single
-    store its children are granted, so it resolves to that shared grant. Two
-    different child scheduler grants are ambiguous and resolve to none.
-    """
+def coordination_store_root(pane: dict, owned_panes: List[dict], semantic: str, store: str) -> Optional[Path]:
+    """Use the pane's own grant, or its workers' one shared store for the coordinator."""
     def grant_of(entry: dict) -> List[Path]:
         return [canonical(Path(g["path"])) for g in entry.get("grants", []) or []
-                if isinstance(g, dict) and g.get("store") == "scheduler" and isinstance(g.get("path"), str) and g["path"]]
-    own = grant_of(pane)
+                if isinstance(g, dict) and g.get("store") == store and isinstance(g.get("path"), str) and g["path"]]
+    own = set(grant_of(pane))
     if own:
-        return own[0]
+        return next(iter(own)) if len(own) == 1 else None
     if semantic != "orchestrator":
         return None
     shared = {path for entry in owned_panes for path in grant_of(entry)}
@@ -913,6 +909,7 @@ def load_context() -> Tuple[Optional[Context], Optional[Decision]]:
         claude_home=claude_home,
         codex_home=codex_home,
         guards=guards,
+        audit_ttl_minutes=(plan["harness"].get("gates") or {}).get("audit_ttl_minutes") or 0,
         environment=environment,
         route_peers=route_peers,
         scoped=scoped,
@@ -926,7 +923,8 @@ def load_context() -> Tuple[Optional[Context], Optional[Decision]]:
                                 if isinstance(e, dict) and isinstance(e.get("branch"), str)) if semantic == "orchestrator" else frozenset(),
         # An orchestrator with no workers yet still resolves the one scheduler
         # grant any pane of the plan carries.
-        scheduler_root=scheduler_store_root(pane, owned_panes, semantic) or (
+        cleanup_mail_root=coordination_store_root(pane, owned_panes, semantic, "messages"),
+        scheduler_root=coordination_store_root(pane, owned_panes, semantic, "scheduler") or (
             peer_fields.get("scheduler_fallback") if semantic == "orchestrator" else None),
         **{k: v for k, v in peer_fields.items() if k != "scheduler_fallback"},
     )
@@ -1982,16 +1980,16 @@ def own_message_readable(ctx: Context, raw: Path, path: Path) -> bool:
     if match is None:
         return False
     tail = match.group(1)
+    # A contact need not be part of this workspace. For ambiguous legacy
+    # labels, retain the unique plan-pair check. Never match a mere suffix.
+    if tail.find("-to-") == tail.rfind("-to-"):
+        sender, _, recipient = tail.partition("-to-")
+        return (ctx.pane_name in (sender, recipient) and
+                all(CHAT_PANE_RE.fullmatch(name) for name in (sender, recipient)))
     pairs = [(tail[:m.start()], tail[m.start() + 4:]) for m in re.finditer(r"(?=-to-)", tail)]
     pairs = [(sender, recipient) for sender, recipient in pairs
              if sender in ctx.plan_panes and recipient in ctx.plan_panes]
-    if len(pairs) != 1:
-        return False
-    if ctx.peers and ctx.semantic_role in WORKER_ROLES:
-        # A worker reads only messages between itself and its owner, so a
-        # worker name reused under a new owner cannot read the old owner's.
-        return set(pairs[0]) == {ctx.pane_name, ctx.owner}
-    return ctx.pane_name in pairs[0]
+    return len(pairs) == 1 and ctx.pane_name in pairs[0]
 
 
 def file_list_read(tokens: List[str]) -> bool:
@@ -2573,13 +2571,12 @@ def parse_chat_options(args: List[str]) -> List[str]:
 
 
 def require_route_target(ctx: Context, target: str) -> None:
-    """Master-only routing: a child may address only the orchestrator; the
-    orchestrator may address only its configured executor/reviewer panes."""
+    """Saved context sharing follows workspace ownership."""
     if not LABEL_RE.fullmatch(target):
         raise PolicyFailure("helper.argv", "recipient must be a literal pane name")
     if ctx.peers:
-        # An orchestrator addresses its own workers and the other orchestrators;
-        # a worker addresses only its owner.
+        # A saved context can go to owned workers or peer orchestrators.
+        # Workers share saved contexts only with their owner.
         if ctx.semantic_role == "orchestrator":
             if target in ctx.executor_panes | ctx.reviewer_panes | ctx.route_peers:
                 return
@@ -2587,13 +2584,19 @@ def require_route_target(ctx: Context, target: str) -> None:
                 raise PolicyFailure("routing.owner", "%s belongs to another orchestrator; address that orchestrator instead" % target)
             raise PolicyFailure("routing.master", "orchestrator may route only to its own workers and the other orchestrators")
         if target != ctx.orchestrator_pane:
-            raise PolicyFailure("routing.owner", "a worker's outbound coordination must target its owner %s" % ctx.orchestrator_pane)
+            raise PolicyFailure("routing.owner", "a worker may share a saved context only with its owner %s" % ctx.orchestrator_pane)
         return
     if ctx.semantic_role == "orchestrator":
         if target not in ctx.executor_panes | ctx.reviewer_panes | ctx.route_peers:
             raise PolicyFailure("routing.master", "orchestrator may route only to configured executor/reviewer panes")
     elif target != ctx.orchestrator_pane:
-        raise PolicyFailure("routing.master", "executor/reviewer outbound coordination must target the orchestrator pane")
+        raise PolicyFailure("routing.master", "workers may share saved contexts only with the orchestrator pane")
+
+
+def require_chat_target(target: str) -> None:
+    # The transport resolves an exact, unique name to a live agent pane.
+    if not CHAT_PANE_RE.fullmatch(target):
+        raise PolicyFailure("helper.argv", "recipient must be a literal pane name")
 
 
 def chat_send(ctx: Context, script: str, args: List[str]) -> Optional[frozenset]:
@@ -2603,7 +2606,7 @@ def chat_send(ctx: Context, script: str, args: List[str]) -> Optional[frozenset]
     positional = parse_chat_options(args)
     if len(positional) < 2:
         raise PolicyFailure("helper.argv", "%s requires a literal target and a message" % script)
-    require_route_target(ctx, positional[0])
+    require_chat_target(positional[0])
     target_index = len(args) - len(positional)
     return frozenset(range(target_index + 1, len(args)))
 
@@ -2612,7 +2615,7 @@ def chat_dispatch(ctx: Context, script: str, args: List[str]) -> None:
     positional = parse_chat_options(args)
     if len(positional) != 2:
         raise PolicyFailure("helper.argv", "%s requires a literal target and one prompt-file operand" % script)
-    require_route_target(ctx, positional[0])
+    require_chat_target(positional[0])
     literal_file(ctx, positional[1], "dispatch prompt file")
 
 
@@ -2645,28 +2648,75 @@ def check_replies(ctx: Context, script: str, args: List[str]) -> None:
             raise PolicyFailure("helper.argv", "--task must be a literal task id")
 
 
-def messages_list(ctx: Context, script: str, args: List[str]) -> None:
+def inherited_store(variable: str, granted: Optional[Path]) -> Path:
+    """A launch environment may select an already granted store, never grant one."""
+    raw = os.environ.get(variable, "")
+    path = Path(raw)
+    try:
+        if (granted and path.is_absolute() and path != Path("/") and ".." not in path.parts
+                and not path.is_symlink() and canonical(path) == granted):
+            return granted
+    except (OSError, RuntimeError, ValueError):
+        pass
+    raise PolicyFailure("task.scope", variable + " must match the configured grant. Relaunch the pane.")
+
+
+def mailbox(ctx: Context) -> Path:
+    grant = ctx.message_roots[0] if len(ctx.message_roots) == 1 else None
+    if not ctx.message_roots and ctx.semantic_role == "orchestrator":
+        grant = ctx.cleanup_mail_root
+    return inherited_store("SESSION_CHAT_TARGET_MESSAGES_DIR", grant)
+
+
+def selection_args(script: str, args: List[str], labels: tuple, cleanup: bool) -> None:
+    """Validate the documented filters. Strict deletes bind the exact preview."""
+    # The other installable basename accepts days only on cleanup and
+    # cannot enforce a fingerprint. Keep that route preview-only.
+    if script == "messages-clean.sh" and any(flag in args for flag in ("--apply", "--preview-sha256")):
+        raise PolicyFailure("helper.argv", "messages-clean.sh is preview-only here. Use the Codex cleanup skill for a new preview.")
+    filters = {}
     remaining = list(args)
     while remaining:
         flag = remaining.pop(0)
-        if flag not in {"--from", "--to"} or not remaining or not LABEL_RE.fullmatch(remaining[0]):
-            raise PolicyFailure("helper.argv", "%s accepts [--from NAME] [--to NAME]" % script)
-        remaining.pop(0)
+        if script == "list-messages.sh":
+            flag = {"--from": "--sender", "--to": "--recipient"}.get(flag, flag)
+        if flag in filters:
+            raise PolicyFailure("helper.argv", "duplicate filter: " + flag)
+        if cleanup and flag == "--apply":
+            filters[flag] = True
+            continue
+        value = remaining.pop(0) if remaining else ""
+        if flag in labels and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*", value):
+            pass
+        elif flag == "--older-than" and script == "messages-list.sh":
+            raise PolicyFailure("helper.argv", "messages-list.sh accepts only --from and --to")
+        elif flag == "--older-than" and script == "messages-clean.sh":
+            if not re.fullmatch(r"[1-9][0-9]{0,8}", value):
+                raise PolicyFailure("helper.argv", "messages-clean.sh previews whole days only. Keep units on the Codex cleanup helper.")
+        elif flag == "--older-than" and re.fullmatch(r"[1-9][0-9]{0,8}[smhd]?", value):
+            pass
+        elif cleanup and flag == "--preview-sha256" and re.fullmatch(r"[a-f0-9]{64}", value):
+            pass
+        else:
+            age = {"messages-list.sh": "", "messages-clean.sh": "--older-than DAYS and "}.get(script, "--older-than 7d and ")
+            raise PolicyFailure("helper.argv", "%s accepts %s%s filters" % (script, age, ", ".join(labels)))
+        filters[flag] = value
+    if ("--apply" in filters) != ("--preview-sha256" in filters):
+        raise PolicyFailure("helper.argv", "preview first, then confirm and supply --apply --preview-sha256 HASH")
+    if "--apply" in filters and filters.get("--older-than", "7d")[-1] not in "smhd":
+        raise PolicyFailure("helper.argv", "cleanup needs explicit units (s, m, h or d). Preview again.")
+
+
+def messages_list(ctx: Context, script: str, args: List[str]) -> None:
+    labels = ("--sender", "--recipient") if script == "list-messages.sh" else ("--from", "--to")
+    selection_args(script, args, labels, False)
 
 
 def messages_clean(ctx: Context, script: str, args: List[str]) -> None:
-    remaining = list(args)
-    while remaining:
-        flag = remaining.pop(0)
-        if flag == "--apply":
-            continue
-        if flag == "--older-than" and remaining and POSITIVE_RE.fullmatch(remaining[0]):
-            remaining.pop(0)
-            continue
-        if flag in {"--from", "--to"} and remaining and LABEL_RE.fullmatch(remaining[0]):
-            remaining.pop(0)
-            continue
-        raise PolicyFailure("helper.argv", "%s accepts [--older-than DAYS] [--from NAME] [--to NAME] [--apply]" % script)
+    if script == "clean-messages.sh":
+        mailbox(ctx)
+    labels = ("--sender", "--recipient") if script == "clean-messages.sh" else ("--from", "--to")
+    selection_args(script, args, labels, True)
 
 
 def message_search(ctx: Context, script: str, args: List[str]) -> None:
@@ -2683,9 +2733,19 @@ def message_search(ctx: Context, script: str, args: List[str]) -> None:
             raise PolicyFailure("helper.argv", "message-search.sh accepts <pattern> [--days N] [--peer NAME]")
 
 
-def incoming_mode(ctx: Context, script: str, args: List[str]) -> None:
-    if len(args) > 1 or (args and args[0] not in {"notify", "assist", "auto", "off"}):
-        raise PolicyFailure("helper.argv", "incoming-mode.sh accepts at most one reviewed mode")
+def review_delivery(ctx: Context, data: dict, name: str, request: str) -> None:
+    delivery = re.fullmatch(r"[0-9]+-[0-9]+-([a-f0-9]{8,16})-([a-zA-Z0-9_-]+)\.md", name)
+    if delivery:
+        uid, pair = delivery.groups()
+        # Overlapping delimiters (a-to-to-b) are ambiguous too.
+        if pair.find("-to-") == pair.rfind("-to-"):
+            if pair == f"{data['assignee']}-to-{ctx.pane_name}" and uid == request:
+                return  # The scheduler verifies its copy. No peer mailbox access.
+            if pair == f"{data['assigner']}-to-{ctx.pane_name}":
+                path = mailbox(ctx) / name
+                if own_message_readable(ctx, path, path):
+                    return
+    raise PolicyFailure("task.scope", "expected the current dispatch or a private copy from the assigned owner")
 
 
 def task_status(ctx: Context, script: str, args: List[str]) -> None:
@@ -2695,6 +2755,30 @@ def task_status(ctx: Context, script: str, args: List[str]) -> None:
         return
     if len(args) == 2 and args[0] == "--workflow" and LABEL_RE.fullmatch(args[1]):
         return
+    if len(args) in {4, 5} and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args[0]):
+        delivery = args[1] == "--review-delivery"
+        packet = ((delivery or args[1] == "--review-packet") and len(args) == 4 and
+                  re.fullmatch(r"[a-f0-9]{64}", args[3]))
+        approval = (args[1] == "--approval" and len(args) == 5 and
+                    re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", args[3]) and
+                    re.fullmatch(r"[1-9][0-9]{0,3}", args[4]) and int(args[4]) <= 1440)
+        if ((packet and ctx.semantic_role == "reviewer") or
+                (approval and ctx.semantic_role == "orchestrator")):
+            inherited_store("SESSION_SCHEDULER_HOME", ctx.scheduler_root)
+            data = contract_actor(ctx, "inspect", args[0])
+            current = data.get("meta", {}).get("review_request_msg_id")
+            if (data.get("id") != args[0] or data.get("status") != ("review" if packet else "done") or
+                    not isinstance(current, str) or not re.fullmatch(r"[a-f0-9]{8,16}", current) or
+                    (not delivery and current != args[2]) or
+                    (packet and data.get("reviewer") != ctx.pane_name) or
+                    (approval and data.get("assigner") != ctx.pane_name) or
+                    not data.get("assignee") or data.get("assignee") == data.get("reviewer")):
+                raise PolicyFailure("task.scope", "review evidence requires the current task, request, owner and reviewer")
+            if delivery:
+                review_delivery(ctx, data, args[2], current)
+            if approval and (type(ctx.audit_ttl_minutes) is not int or not 1 <= int(args[4]) <= ctx.audit_ttl_minutes):
+                raise PolicyFailure("task.scope", "requested approval lifetime exceeds the configured audit bound")
+            return
     raise PolicyFailure("helper.argv", "task-status.sh arguments are outside its reviewed grammar")
 
 
@@ -2856,18 +2940,8 @@ def task_assign(ctx: Context, script: str, args: List[str]) -> None:
 
 
 def tasks_clean(ctx: Context, script: str, args: List[str]) -> None:
-    remaining = list(args)
-    while remaining:
-        flag = remaining.pop(0)
-        if flag == "--apply":
-            continue
-        if flag == "--older-than" and remaining and POSITIVE_RE.fullmatch(remaining[0]):
-            remaining.pop(0)
-            continue
-        if flag == "--status" and remaining and LABEL_RE.fullmatch(remaining[0]):
-            remaining.pop(0)
-            continue
-        raise PolicyFailure("helper.argv", "tasks-clean.sh accepts [--older-than DAYS] [--status STATUS] [--apply]")
+    inherited_store("SESSION_SCHEDULER_HOME", ctx.scheduler_root)
+    selection_args(script, args, ("--status",), True)
 
 
 def one_label(ctx: Context, script: str, args: List[str]) -> None:
@@ -2920,8 +2994,8 @@ def share_context(ctx: Context, script: str, args: List[str]) -> None:
 
 
 def remove_context(ctx: Context, script: str, args: List[str]) -> None:
-    if len(args) != 2 or not LABEL_RE.fullmatch(args[0]) or args[1] != "--confirmed":
-        raise PolicyFailure("helper.argv", "remove-context.sh requires <name> --confirmed")
+    if len(args) != 2 or not LABEL_RE.fullmatch(args[0]) or args[1] not in {"--dry-run", "--confirmed"}:
+        raise PolicyFailure("helper.argv", "remove-context.sh requires <name> --dry-run or --confirmed")
 
 
 def take_knowledge_store(ctx: Context, args: List[str]) -> List[str]:
@@ -4573,9 +4647,31 @@ def sessions_filter(ctx: Context, script: str, args: List[str]) -> None:
         raise PolicyFailure("helper.argv", "%s accepts at most one literal project path, name, or all" % script)
 
 
-def session_search(ctx: Context, script: str, args: List[str]) -> None:
-    if len(args) != 1 or args[0].startswith("-"):
-        raise PolicyFailure("helper.argv", "search-sessions.sh requires exactly one literal query")
+def codex_session_list(ctx: Context, script: str, args: List[str]) -> None:
+    states = {"--archived", "--archived-only"}
+    # Keep the optional project operand first, as required by the CLI parser.
+    positional = args[:1] if args and not args[0].startswith("-") else []
+    flags = args[len(positional):]
+    if (len(flags) != len(set(flags)) or set(flags) - (states | {"--json"})
+            or states.issubset(flags) or (positional and not positional[0].strip())):
+        raise PolicyFailure("helper.argv", "use an optional project, one archive scope and optional --json")
+    sessions_filter(ctx, script, positional)
+
+
+def session_selection(ctx: Context, script: str, args: List[str]) -> None:
+    # The preview passes one literal target to the internal lookup. No bulk options.
+    if len(args) > 1 or (args and args[0] in ("--all", "--confirmed", "--plan")):
+        raise PolicyFailure("helper.argv", "prepare-delete.sh accepts one optional session name or ID")
+
+
+def codex_session_bulk(ctx: Context, script: str, args: List[str]) -> None:
+    if args != ["--plan"]:
+        session_bulk(ctx, script, args)
+
+
+def session_bulk(ctx: Context, script: str, args: List[str]) -> None:
+    if args != ["--confirmed"]:
+        raise PolicyFailure("helper.argv", "bulk deletion requires --confirmed for the current project")
 
 
 def session_delete(ctx: Context, script: str, args: List[str]) -> None:
@@ -4586,7 +4682,7 @@ def session_delete(ctx: Context, script: str, args: List[str]) -> None:
 # Helper table: basename -> (allowed roles, exact argv grammar). Roles:
 # o=orchestrator e=executor r=reviewer. EVERY entry carries a reviewed
 # grammar -- there is no grammar-less pass for any role. A helper absent from
-# this table (broadcast, internal helpers, unknown basenames)
+# this table (internal helpers, unknown basenames)
 # is denied for every role. Both providers' basenames are listed where the
 # Claude and Codex trees name the same helper differently.
 HELPERS = {
@@ -4600,7 +4696,6 @@ HELPERS = {
         "messages-list.sh": ("oer", messages_list),
         "list-messages.sh": ("oer", messages_list),
         "message-search.sh": ("oer", message_search),
-        "incoming-mode.sh": ("oer", incoming_mode),
         "messages-clean.sh": ("o", messages_clean),
         "clean-messages.sh": ("o", messages_clean),
     },
@@ -4660,10 +4755,9 @@ HELPERS = {
     },
     "session-manager": {
         "list-sessions.sh": ("o", sessions_filter),
-        "session-stats.sh": ("o", sessions_filter),
-        "search-sessions.sh": ("o", session_search),
+        "prepare-delete.sh": ("o", session_selection),
         "delete-session.sh": ("o", session_delete),
-        "delete-all-sessions.sh": ("o", sessions_filter),
+        "delete-all-sessions.sh": ("o", session_bulk),
     },
 }
 ROLE_LETTER = {"orchestrator": "o", "executor": "e", "reviewer": "r"}
@@ -4687,10 +4781,10 @@ def is_helper_attempt(tokens: List[str]) -> bool:
     return False
 
 
-def helper_invocation(ctx: Context, tokens: List[str], raw: str) -> Optional[Tuple[str, str, List[str]]]:
+def helper_invocation(ctx: Context, tokens: List[str], raw: str) -> Optional[Tuple[str, str, List[str], str]]:
     """If the command is (or pretends to be) an installed-helper invocation,
     validate it as ONE literal `bash <selected script> args...` segment and
-    return (plugin, script, args). Returns None when no cache script is
+    return (plugin, script, args, provider). Returns None when no cache script is
     executed at all. Raises PolicyFailure on any malformed attempt."""
     if not is_helper_attempt(tokens):
         lines = parse_shell(command_lines(raw)) if "\n" in raw else tokens
@@ -4701,14 +4795,14 @@ def helper_invocation(ctx: Context, tokens: List[str], raw: str) -> Optional[Tup
         raise PolicyFailure("helper.segment", "installed helpers require one literal, uncomposed Bash segment")
     if len(tokens) < 2 or tokens[0] != "bash" or "/plugins/cache/" not in tokens[1]:
         raise PolicyFailure("helper.launch", "installed helpers require literal `bash` followed by one canonical script path")
-    _, plugin, script_name = trusted_script(ctx, tokens[1])
+    provider, plugin, script_name = trusted_script(ctx, tokens[1])
     _note_parsed_helper(plugin, script_name)
     args = tokens[2:]
     if any("\n" in arg or "\r" in arg or "\x00" in arg for arg in args):
         raise PolicyFailure("helper.argv", "helper arguments must be single-line literal argv")
     # The "/plugins/cache/" substring check runs in validate_helper, after the
     # helper's grammar has classified which argv indices are inert free text.
-    return plugin, script_name, args
+    return plugin, script_name, args, provider
 
 
 def peers_task_file(ctx: Context, task_id: str) -> dict:
@@ -4778,7 +4872,7 @@ def scoped_task(ctx: Context, script: str, args: List[str]) -> None:
         raise PolicyFailure("task.scope", "task does not belong to this environment")
 
 
-def validate_helper(ctx: Context, plugin: str, script: str, args: List[str]) -> None:
+def validate_helper(ctx: Context, plugin: str, script: str, args: List[str], provider: str = "") -> None:
     table = HELPERS.get(plugin)
     if not table or script not in table:
         raise PolicyFailure("helper.allowlist", "helper has no reviewed strict-v1 grammar: %s/%s" % (plugin, script))
@@ -4794,6 +4888,13 @@ def validate_helper(ctx: Context, plugin: str, script: str, args: List[str]) -> 
         environment_lifecycle_scope(ctx, script, args)
     if ctx.environment and (plugin, script) in {("session-scheduler", "tasks-clean.sh"), ("session-chat", "messages-clean.sh"), ("session-chat", "clean-messages.sh"), ("session-manager", "delete-all-sessions.sh"), ("session-manager", "delete-session.sh")}:
         raise PolicyFailure("routing.scope", "shared-store cleanup belongs to root coordinator")
+    if plugin == "session-manager":
+        if script == "prepare-delete.sh" and provider != "codex":
+            raise PolicyFailure("helper.allowlist", "only Codex supplies the deletion preview")
+        if provider == "codex" and script == "list-sessions.sh":
+            grammar = codex_session_list
+        if provider == "codex" and script == "delete-all-sessions.sh":
+            grammar = codex_session_bulk
     inert = grammar(ctx, script, args)
     # H4: no argument may name another installed script, except argv indices
     # the helper's own VALIDATED grammar returned as inert free text (a task
@@ -6775,8 +6876,7 @@ def validate_bash(ctx: Context, command: str, tool_input: dict, hook_cwd: Option
 
     # Installed-helper invocations are gated identically for EVERY role: exact
     # selected provenance, one literal segment, reviewed argv grammar, and
-    # master-only routing (children -> orchestrator; orchestrator -> its
-    # configured executor/reviewer panes).
+    # per-operation scope. Chat recipients are independent of task ownership.
     helper = helper_invocation(ctx, tokens, command)
     if helper is None:
         for shell_cwd in bases:
@@ -7131,11 +7231,11 @@ _FLOOR_GH = (("gh", "reviewed read forms only", ("orchestrator.gh_mutation", "or
               (("GH_READ_OPTIONS", "gh read forms"),)),)
 _FLOOR_TMUX = ("routing", "direct tmux transport denied", ("routing.master",), (("CHILD_TMUX_DENIED", "tmux verbs"),))
 _FLOOR_TO_MASTER = (
-    ("routing", "outbound coordination only through the selected helper, to the orchestrator", ("routing.master",),
+    ("routing", "chat with any named agent via selected helpers, scoped tasks and context sharing", ("routing.master",),
      (("OUTBOUND_HELPER_BASENAMES", "outbound helpers"),)),
     _FLOOR_TMUX,
 )
-_FLOOR_TO_PANES = ("routing", "outbound coordination only through the selected helper, to configured panes",
+_FLOOR_TO_PANES = ("routing", "chat with any named agent via selected helpers, scoped tasks and context sharing",
                    ("routing.master",), (("OUTBOUND_HELPER_BASENAMES", "outbound helpers"),))
 # Child panes never run start/stop/restart/reconcile/install/browser-config,
 # whether through a helper, the `workspace` dispatcher on PATH or a copy.
@@ -7148,7 +7248,7 @@ _FLOOR_LEDGER = ("state", "no direct scheduler ledger edits or writes, or ledger
 _FLOOR_PEERS = (
     ("peer_lifecycle", "no start, stop, restart or reconcile of an orchestrator session; no --force or --owner; no bare start",
      ("orchestrator.peer_lifecycle",), ()),
-    ("peer_lifecycle", "no addressing, stopping, showing or hiding of another orchestrator's workers",
+    ("peer_lifecycle", "no assigning tasks to, stopping, showing or hiding another orchestrator's workers",
      ("routing.owner",), ()),
     ("tmux", "raw tmux limited to read verbs, no command chains", ("orchestrator.tmux",), ()),
     ("state", "no edit or mutating command against the engine state directory", ("orchestrator.state_write",), ()),
@@ -7635,6 +7735,8 @@ def main(argv: List[str]) -> int:
         return 0
     if decision.decision == "deny":
         print("BLOCKED by session-workspace strict-v1 [%s]: %s" % (decision.rule, decision.reason), file=sys.stderr)
+        if decision.role == "reviewer" and decision.rule in {"reviewer.search", "reviewer.form", "reviewer.sed", "reviewer.git"}:
+            print("Read examples: rg --no-config -n -e PATTERN PATH, sed -n '10,30p' FILE, git diff -- PATH", file=sys.stderr)
         emit_diagnostic(decision)
         return 2
     if decision.decision == "audit":

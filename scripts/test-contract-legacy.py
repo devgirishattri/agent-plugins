@@ -23,6 +23,8 @@ class Cases:
         self.base=Path(self.temp.name).resolve();self.scripts=self.base/'scripts';self.scripts.mkdir()
         source=Path(os.environ.get('CONTRACT_LEGACY_'+self.provider.upper()+'_SCRIPTS',str(ROOT/self.tree/'session-scheduler/scripts')))
         for path in source.glob('*.sh'): shutil.copy(path,self.scripts/path.name)
+        if self.provider == 'codex' and (source/'cleanup').is_dir():
+            shutil.copytree(source/'cleanup', self.scripts/'cleanup')
         self.home=self.base/'store';self.states=self.base/'states';self.states.mkdir()
         self.engine=self.scripts/'task-contract.sh';self.engine.write_text(STUB)
         self.chat=self.base/'chat';(self.chat/'scripts').mkdir(parents=True)

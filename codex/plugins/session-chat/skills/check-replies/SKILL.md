@@ -1,6 +1,6 @@
 ---
 name: check-replies
-description: "Show which session-chat messages this pane sent have confirmed correlated replies and which remain unconfirmed. Use when the user asks who replied or whether a response was correlated; this is not task-liveness status."
+description: "Check which sent messages have a correlated reply and which remain unconfirmed."
 ---
 
 # Check Replies

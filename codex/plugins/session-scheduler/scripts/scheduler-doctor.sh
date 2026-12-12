@@ -24,9 +24,6 @@ else
   session_chat_root >/dev/null || true
 fi
 
-echo "incoming mode: ${SESSION_CHAT_INCOMING_MODE:-notify}"
-echo "executor panes should use SESSION_CHAT_INCOMING_MODE=auto or assist to act on assigned dispatches."
-
 # Date arithmetic check: ETA/overdue/stale flags need ISO<->epoch round-trips.
 now_iso_val=$(now_iso)
 now_epoch_val=$(iso_to_epoch "$now_iso_val")

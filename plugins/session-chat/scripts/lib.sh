@@ -264,10 +264,7 @@ _pane_name_scratch_dir() {
   fi
 }
 
-# Per-tag stderr capture file inside the private scratch dir — one file per
-# (tag, process) so unrelated tmux calls in the same process (e.g. the
-# session query in broadcast vs. the pane search in resolve_pane) don't
-# clobber each other's captured stderr.
+# Isolate captured tmux errors by process and operation.
 _tmux_err_file() {
   local tag="${1:-tmux}"
   local dir
@@ -1329,9 +1326,7 @@ log_sent_message() {
   local id="$1" from="$2" to="$3" type="$4" delivery="$5"
   local excerpt slf task=""
   excerpt=$(log_excerpt "$6")
-  # The task association is whatever the message's LEADING envelope carries (so
-  # --task, a hand-typed leading [task:ID], and broadcast all record the same
-  # way); a refused/absent envelope records no task.
+  # Read task association from the leading envelope, including --task.
   if parse_reply_envelope "$6"; then task="$ENV_TASK"; fi
   ensure_messages_dir || return 0
   slf=$(sent_log_file)
