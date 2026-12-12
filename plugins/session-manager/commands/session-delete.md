@@ -26,9 +26,9 @@ Target: **$ARGUMENTS**
 
 1. **If $ARGUMENTS is empty**: Show the available sessions from above as a numbered table. Use AskUserQuestion to let the user pick the session to delete. Include session name and ID in each option. After the selection, show the session details. Then ask for final confirmation with AskUserQuestion. List **"No, cancel (Recommended)"** FIRST as the default, then "Yes, delete it". Any answer other than an explicit "Yes, delete it" cancels.
 
-2. **If no sessions matched**: Report that no session was found and suggest `/session-search` or `/session-list`.
+2. **If no sessions matched**: Report that no session was found and suggest `/session-manager:session-list` to check the full ID.
 
-3. **If multiple sessions matched**: Show the matching sessions as a table and ask the user to provide the full UUID to identify exactly one session.
+3. **If multiple sessions matched**: Show the matching sessions in a table. Ask for the full UUID of one session.
 
 4. **If exactly one session matched**: Show the session details (name, ID, project, size). Ask the user for confirmation before deleting. Use AskUserQuestion. List **"No, cancel (Recommended)"** FIRST as the default, then "Yes, delete it". Any answer other than an explicit "Yes, delete it" cancels.
 
@@ -40,4 +40,4 @@ Target: **$ARGUMENTS**
 
 6. **If the user cancels**: Report that deletion was cancelled.
 
-Pass only a full 36-character UUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx) to the delete script. It rejects names and partial IDs, so resolve the UUID with the search/list scripts first.
+Pass only a full 36-character UUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx) to the delete script. It rejects names and partial IDs, so resolve the UUID from the matches or the session list first.

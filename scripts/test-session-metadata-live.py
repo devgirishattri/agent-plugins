@@ -104,6 +104,18 @@ def main():
             before = {path: path.read_bytes() for directory in ("sessions", "archived_sessions")
                       for path in (codex_home / directory).rglob("*.jsonl")}
             M.collect(codex_home, "native", True)
+            # Exercise the command in the skill with the active and archived
+            # threads in the same project. Never fall back to a real home.
+            reader = ROOT / "codex/plugins/session-manager/scripts/list-sessions.sh"
+            for options, expected in (([], {identifiers[0]}), (["--archived-only"], {identifiers[1]}),
+                                      (["--archived"], set(identifiers))):
+                response = subprocess.run(["bash", str(reader), str(home), *options, "--json"],
+                                          cwd=home, env=dict(fixture_env, SESSION_MANAGER_BACKEND="native"),
+                                          capture_output=True, text=True, timeout=25, check=True)
+                found = json.loads(response.stdout)["sessions"]
+                assert {row["id"] for row in found} == expected, "wrong session-list archive selection"
+                assert all(row["source"] == "both" for row in found), "missing native provenance"
+            print("PASS: session-list preserves active, archived-only and combined scopes", flush=True)
             assert all(path.read_bytes() == data for path, data in before.items()), "listing modified history"
             # The native transport itself never invents physical sizes; the
             # adapter adds sizes only for histories observed on the filesystem.

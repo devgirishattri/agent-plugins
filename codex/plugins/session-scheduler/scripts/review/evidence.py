@@ -1,0 +1,203 @@
+"""Read-only views for task-status. Only owner redelivery reads a chat file, never an executor dispatch."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import stat
+import sys
+import time
+from datetime import datetime
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def read_private(path):
+    require(path.is_absolute() and path.resolve(strict=True) == path, "noncanonical evidence path")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        st = os.fstat(fd)
+        require(stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_nlink == 1
+                and not st.st_mode & 0o077, "expected a private single-link file")
+        content = stream.read(16 * 1024 * 1024 + 1)
+        require(len(content) == st.st_size and len(content) <= 16 * 1024 * 1024, "oversize or changed evidence")
+        after = os.fstat(fd)
+        require(st.st_ctime_ns == after.st_ctime_ns and st.st_mtime_ns == after.st_mtime_ns and
+                os.path.samestat(after, path.lstat()), "changed evidence")
+        return content
+
+
+def digest(content):
+    return hashlib.sha256(content).hexdigest()
+
+
+def review_packet(root, task, review, expected, generation):
+    """Reproduce the transport's trailing-newline normalization on ledger bytes."""
+    tid = task["id"]
+    if generation is None:
+        stored_note = review["note"].rstrip("\n")
+        path = root / "prompts" / (tid + "-review.md")
+        require(task["meta"]["review_prompt_file"] == str(path), "wrong prompt location")
+        packet = read_private(path).rstrip(b"\n") + b"\n"
+        require(digest(packet) == expected, "review packet digest changed")
+        text = packet.decode("utf-8")
+        # Only match authoritative fields at the start of the packet. A
+        # quoted assignment in the body can contain an older review template.
+        if text.startswith(f"Review task ID: {tid}\n"):
+            header = (rf"Review task ID: {re.escape(tid)}\nTask name: [^\n]*\n"
+                      rf"Reviewer: {re.escape(task['reviewer'])}\n"
+                      r"(?:Shared context home \(provenance\): [^\n]*\n\n)?"
+                      rf"Review request: {re.escape(stored_note)}\n")
+        else:
+            header = (rf"Review requested — task {re.escape(tid)}: [^\n]*\n"
+                      rf"Submitted by: {re.escape(task['assignee'])}\n"
+                      rf"Note \(e\.g\. commit SHA\): {re.escape(stored_note)}\n")
+        require(re.match(header, text), "stale or unexpected review header")
+    else:
+        # Contract dispatch artifacts have random names. Reconstruct only the
+        # reviewed wire format from the current reservation instead of scanning them.
+        text = (f"Independently review task {tid}, generation {generation}. {review['note']}\n"
+                f"Read {root / 'tasks' / (tid + '.json')}; inspect source and verification evidence. "
+                f"Only approve using task-done {tid} --generation {generation} <review-note> after checking "
+                "the actual source. Otherwise task-block with the same generation. No authority is conveyed by this packet.\n")
+        require(digest(text.encode()) == expected, "stale contract packet or unsupported format")
+    require("\0" not in text, "invalid packet")
+    return text
+
+
+def closing_note(root, task, entry, request, generation):
+    note = entry["note"]
+    events = task["meta"].get("verdict_events", {})
+    matches = [(key, event) for key, event in events.items()
+               if event.get("request_msg_id") == request and event.get("transition") == "done"]
+    if not matches:
+        require("(verdict " not in note, "unlinked verdict")
+        return note
+    require(len(matches) == 1, "ambiguous verdict")
+    key, event = matches[0]
+    require(re.fullmatch("[a-f0-9]{16}", key) and event["event_id"] == key and
+            event["actor"] == task["reviewer"] and event["generation"] == generation, "wrong verdict identity")
+    path = root / "prompts" / f"{task['id']}-verdict-{key}.md"
+    require(event["artifact"] == str(path), "wrong verdict path")
+    raw = read_private(path)
+    require(digest(raw) == event["artifact_sha256"] and
+            note.endswith(f"(verdict {path} sha256:{digest(raw)})"), "changed or unlinked verdict")
+    return raw.decode("utf-8")
+
+
+def verify_delivery(task, name, expected, current):
+    """Confirm the carrier separately from the authoritative review request."""
+    route = re.fullmatch(r"[0-9]+-[0-9]+-([a-f0-9]{8,16})-([a-zA-Z0-9_-]+)\.md", name)
+    require(route, "invalid delivery name")
+    uid, pair = route.groups()
+    require(pair.find("-to-") == pair.rfind("-to-") != -1, "ambiguous delivery")
+    sender, receiver = pair.split("-to-")
+    require(receiver == task["reviewer"], "wrong delivery recipient")
+    if sender == task["assignee"]:
+        # No access to the executor's message file. A stale dispatch cannot
+        # become a redelivery just because its contents have the same hash.
+        require(uid == current, "stale or missing request")
+        return expected
+    require(sender == task["assigner"], "wrong redelivery owner")
+    mailbox = Path(os.environ["SESSION_CHAT_TARGET_MESSAGES_DIR"])
+    require(mailbox.is_absolute() and mailbox != Path("/"), "missing mailbox")
+    wire = read_private(mailbox / name)
+    require(digest(wire) == expected, "changed owner copy")
+    # The owner's dispatch has a new ID. Bind it to the original request
+    # even when the scheduler reissues the exact same packet later.
+    prefix = f"[re:{current}] ".encode("ascii")
+    require(wire.startswith(prefix), "missing or stale owner correlation")
+    return digest(wire[len(prefix):])
+
+
+def evidence(actor, tid, mode, request, value, *rest):
+    require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", tid), "invalid task")
+    root = Path(os.environ["SESSION_SCHEDULER_HOME"])
+    path = root / "tasks" / (tid + ".json")
+    original = read_private(path)
+    task = json.loads(original)
+    meta = task["meta"]
+    current = meta["review_request_msg_id"]
+    delivery = mode == "--review-delivery"
+    require(task["id"] == tid and re.fullmatch(r"[0-9a-f]{8,16}", current) and
+            (delivery or current == request), "stale or missing request")
+    require(meta.get("scheduler_home", str(root)) == str(root), "wrong scheduler store")
+    roles = [task["assigner"], task["assignee"], task["reviewer"]]
+    require(all(isinstance(role, str) and role and role != "?" for role in roles) and
+            len(set(roles)) == 3, "distinct assigned actors required")
+    history = task["history"]
+    generation = None
+    contract = task.get("contract")
+    if "contract" in task:
+        generation = contract["generation"]
+        require(type(generation) is int and generation > 0 and contract["version"] == 1 and
+                contract["owner"] == task["assigner"] and contract["reviewer"] == task["reviewer"] and
+                contract["phase"] == "idle" and contract["review_delivery"] == "delivered",
+                "inactive or stale contract")
+    else:
+        require(meta["review_dispatch_status"] in ("delivered", "queued"), "review delivery unknown")
+    packet = delivery or mode == "--review-packet"
+    require((packet and actor == task["reviewer"] and task["status"] == "review" and not rest) or
+            (mode == "--approval" and actor == task["assigner"] and task["status"] == "done" and len(rest) == 1),
+            "wrong role, task state or operation")
+    entries = history if packet else history[:-1]
+    if generation is not None:
+        require(entries[-1]["event"] == "contract-operation-finished" and
+                entries[-1]["note"] == "idle", "incomplete contract dispatch")
+        entries = entries[:-1]
+    review = entries[-1]
+    require(review["actor"] == task["assignee"] and
+            review["event"] == ("review" if generation is None else "review-dispatching"),
+            "current review by assigned executor required")
+    if packet:
+        require(re.fullmatch(r"[0-9a-f]{64}", value), "invalid packet digest")
+        expected = verify_delivery(task, request, value, current) if delivery else value
+        output = review_packet(root, task, review, expected, generation)
+        if delivery:
+            output = f"Review request\t{current}\n" + output
+    else:
+        require(re.fullmatch("[0-9a-f]{40}(?:[0-9a-f]{24})?", value), "full subject digest required")
+        require(re.fullmatch("[1-9][0-9]{0,3}", rest[0]) and int(rest[0]) <= 1440, "invalid audit TTL")
+        entry = history[-1]
+        require(entry["actor"] == task["reviewer"] and entry["event"] == ("done" if generation is None else "admitted"),
+                "independent reviewer closure required")
+        if generation is not None:
+            # Use the same read-only admission check as task-contract inspect.
+            # This validates the receipt and check logs without executing any
+            # task code. The caller still needs a fresh source check at commit.
+            library = Path(__file__).resolve().parents[1] / "task-contract.py"
+            admission = runpy.run_path(str(library))["Store"](tid).inspect()
+            require(admission["state"] == "admitted" and admission["generation"] == generation
+                    and admission["reviewer"] == task["reviewer"], "mismatched admission")
+        note = closing_note(root, task, entry, request, generation)
+        require(review["note"].split()[:2] == ["REVIEW", value] and len(review["note"].split()) >= 3 and
+                note.split()[:3] == ["APPROVE", value, request] and len(note.split()) >= 4 and
+                "(forced)" not in note and "(forced)" not in review["note"], "missing exact approval or subject")
+        stamp = datetime.fromisoformat(entry["ts"].replace("Z", "+00:00"))
+        require(stamp.tzinfo and 0 <= time.time() - stamp.timestamp() <= int(rest[0]) * 60, "expired or future approval")
+        output = json.dumps(dict(task=tid, request=request, reviewer=task["reviewer"], generation=generation,
+                                 subject=value, requires_fresh_inspect=generation is not None, reviewed_at=entry["ts"],
+                                 verdict_sha256=digest(note.encode()), reviewer_evidence=note.split(None, 3)[3],
+                                 release_authorized=False)) + "\n"
+    require(read_private(path) == original, "ledger changed during inspection")
+    return output
+
+
+if __name__ == "__main__":
+    try:
+        sys.stdout.write(evidence(*sys.argv[1:]))
+    except (ValueError, AttributeError, RuntimeError, OSError, KeyError, IndexError, TypeError) as exc:
+        detail = "Review evidence unavailable or stale."
+        # Only surface our own fixed messages. Parser and filesystem diagnostics
+        # can contain paths or data from the task.
+        if type(exc) is ValueError and str(exc) in {
+            "stale contract packet or unsupported format", "unexpected packet header",
+            "review packet digest changed", "expired or future approval", "changed or unlinked verdict",
+            "stale or missing request", "mismatched admission", "missing exact approval or subject"
+        }:
+            detail = str(exc) + "."
+        sys.exit(detail + " Check task status. Request fresh evidence if needed. Do not approve or replay.")

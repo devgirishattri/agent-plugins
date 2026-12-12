@@ -11,13 +11,13 @@ Every plugin below ships for both providers at the same version number.
 
 | Plugin | Version | Purpose |
 |--------|---------|---------|
-| `session-manager` | 1.8.1 | List, search, and delete local sessions. Codex also supports archive and unarchive. |
-| `session-chat` | 0.17.24 | Name tmux panes, send messages, and dispatch tasks between sessions |
-| `session-scheduler` | 0.7.14 | Track and assign tasks, retain decision notes, and route work to reviewers |
-| `knowledge` | 0.6.0 | Manage project docs, memory and handoffs with deterministic recall, consolidation, promotion, a backlink graph and a cross-store doctor. Explain code, summarize progress and propose safeguards for repeated mistakes |
-| `session-workspace` | 0.19.0 | Config-driven tmux workspace with strict-v1 role policy, reviewed Git orchestration, and peer orchestrators with on-demand workers |
-| `chronos` | 0.1.5 | Inject fresh current date/time context with every prompt for time/day-aware agents |
-| `session-walkthrough` | 0.3.1 | Walk users through session changes with a live in-browser overlay tour |
+| `session-manager` | 2.0.0 | List local sessions and delete sessions with explicit confirmation. |
+| `session-chat` | 0.19.1 | Name tmux panes, send messages, and dispatch tasks between sessions |
+| `session-scheduler` | 0.7.15 | Track and assign tasks, retain decision notes, and route work to reviewers |
+| `knowledge` | 0.6.1 | Manage project docs, memory and handoffs with deterministic recall, consolidation, promotion, a backlink graph and a cross-store doctor. Explain code, summarize progress and propose safeguards for repeated mistakes |
+| `session-workspace` | 0.20.1 | Config-driven tmux workspace with strict-v1 role policy, reviewed Git orchestration, and peer orchestrators with on-demand workers |
+| `chronos` | 0.1.6 | Inject fresh current date/time context with every prompt for time/day-aware agents |
+| `session-walkthrough` | 0.3.2 | Walk users through session changes with a live in-browser overlay tour |
 
 This table is the fifth place a plugin version is written down, after the two
 plugin manifests and the two marketplace files. `scripts/validate-release.sh`
@@ -45,10 +45,10 @@ rather than assumed: the `session-scheduler` Claude suite passes 81/81 under 3.2
 | `git` | `knowledge` | Hard. Store resolution and `init` both require a repository. |
 | `python3` | `knowledge` search and recall | Hard. `memory-search.sh` calls it unguarded, so `/knowledge:search`, `/knowledge:recall`, and auto-recall all need it. |
 | `python3` | `knowledge` v2 handoffs | Required to save or regenerate structured scope/items. Legacy v1 and plain snapshot writes retain their existing behavior. |
-| `python3` | `session-manager` on Codex | Required to read names from `session_index.jsonl` for listing, search, deletion selection, and statistics. |
+| `python3` | `session-manager` on Codex | Required for session listing and deletion previews, including names from `session_index.jsonl`. |
 | `python3` | `session-workspace` harness policy | Required when a schema 2–6 harness is active or the hook must validate a claimed reviewer identity. |
 | `python3` | `knowledge` doctor, `session-chat` message surfacing | Optional. Both degrade rather than fail. |
-| `codex` CLI | `session-manager` on Codex | Required for native deletion, archive and unarchive. Single-session delete, archive and unarchive exit 127 if the CLI is unavailable. Bulk deletion can return 1 when planning or deletion fails. |
+| `codex` CLI | `session-manager` on Codex | Required for native deletion. Single-session deletion exits 127 if the CLI is unavailable. Bulk deletion can return 1 when planning or deletion fails. |
 | GNU or BSD `date` plus a zoneinfo tree | `chronos` | Hard. It validates `AGENT_PLUGINS_TIME_ZONE` against the system zoneinfo. |
 
 Release validation uses Ruby. The source-checkout scheduler pilot also requires ripgrep. On Claude, `session-manager` and `chronos` need nothing beyond
@@ -173,6 +173,21 @@ these variable names and rejects overrides in `env.groups`.
 
 ### session-manager
 
+Both providers expose two operations.
+
+| Operation | Claude Code | Codex |
+|---|---|---|
+| List sessions in this project | `/session-manager:session-list` | `$session-manager:session-list` |
+| Select a session for deletion | `/session-manager:session-delete` | `$session-manager:session-delete` |
+
+Use `all` with `session-list` to include other projects. On Codex, the default
+list shows active sessions. Use `--archived-only` for archived sessions or
+`--archived` to include both. Listing is read-only.
+
+For `session-delete`, supply a name or ID, or select a session from the list.
+Check the full ID before confirming. Use `--all` only to delete sessions in
+the current project. Both paths require a separate final confirmation.
+
 On Claude, deleting one session removes everything Claude Code keeps for it:
 the transcript and any set-aside copies (`<session>.orphaned-*.jsonl`,
 `<session>.jsonl.superseded-*`), subagent data, session env, debug log, file
@@ -184,8 +199,7 @@ It checks each distinct `claude-<uid>` root under `CLAUDE_CODE_TMPDIR`,
 reached through a symlinked directory is refused, and so is a temp root that is
 a symlink or owned by another user.
 
-It reads the session data your runtime already writes. On Codex, install
-Python 3 to read session names. Deletion, archive and unarchive require the
+On Codex, install Python 3 to read session names. Deletion requires the
 native `codex` CLI on `PATH`. Native lookup tries an existing Codex daemon's
 WebSocket control socket, then a temporary stdio app server that it closes after
 lookup. No manual daemon startup is required; it never starts a persistent daemon.
@@ -204,26 +218,16 @@ reasons for failures. Skips or failures make a confirmed batch exit nonzero.
 Transcript fallback remains available for read-only listing; native deletion
 continues through `codex delete --force`.
 
-`SESSION_MANAGER_BACKEND=filesystem codex-ls` explicitly selects local files and
-skips the native connection attempt (when using the shell alias). The same
-environment setting applies to `scripts/list-sessions.sh` and
-`scripts/session-stats.sh`; `auto` is the default and `native` fails instead of
-falling back. The isolated real-daemon regression can be run with
-`python3 -B scripts/test-session-metadata-live.py`; CI pins Codex CLI 0.169.0,
+The default `SESSION_MANAGER_BACKEND=auto` allows filesystem fallback for
+listing and single-session lookup. Use `filesystem` to skip the native lookup
+or `native` to fail when native lookup is unavailable.
+
+Test metadata with a disposable daemon using
+`python3 -B scripts/test-session-metadata-live.py`. CI pins Codex CLI 0.169.0,
 uses synthetic histories, makes no model calls, and stops its disposable daemon.
 `python3 -B scripts/test-session-deletion-live.py` verifies preview and native
 deletion without a daemon in an isolated home, including preservation of another
 project's history. The temporary-connection deletion path is verified on 0.169.0.
-
-Codex also gets `session-archive` and `session-unarchive` (1.8.0), which have no
-Claude Code counterpart. Archiving is the reversible step before a delete: the
-native `codex archive` moves the session to `archived_sessions/` and out of the
-active list, and `codex unarchive` brings it back. `scripts/prepare-archive.sh
-archive|unarchive [target]` resolves the target read-only, among active sessions
-for archive and archived ones for unarchive, and `scripts/archive-session.sh`
-passes only a full UUID to the native command. `list-sessions.sh --archived-only`
-lists archived sessions. `python3 -B scripts/test-session-archive-live.py` runs the
-round trip without a daemon in an isolated home.
 
 ### session-walkthrough
 
@@ -339,12 +343,19 @@ title, but only when the pane has no name yet. Set or change one explicitly with
 /whoami <name>
 ```
 
-Delivery behavior on the receiving side is
-controlled by `SESSION_CHAT_INCOMING_MODE`, which defaults to `notify`;
-orchestration setups normally want `auto` or `assist`. All panes that need to
+From session-chat 0.19.1 and session-workspace 0.20.1, any uniquely named
+agent can send, reply or dispatch to another agent on the same tmux
+server across providers, roles and projects. No relay or mode setting is
+required. Hooks surface incoming messages directly. Each recipient keeps
+its own task, approval and file permissions. All panes that need to
 exchange messages must agree on one mailbox root, so if you override
 `SESSION_CHAT_TARGET_MESSAGES_DIR`, export the same absolute path in every pane
 before its agent starts.
+
+Use `pane-health` on request or to diagnose a stuck message. Check the
+affected pane by name. Routine sends, replies and dispatches need no health
+scan, and a queued receipt alone needs no retry. For workspace readiness
+and configuration, use `workspace-status` and `workspace-doctor`.
 
 New message IDs contain 16 lowercase hexadecimal characters from OS randomness.
 Existing 8–16 character IDs remain readable. Failed randomness aborts sending.
@@ -386,10 +397,9 @@ Attaching an explicit knowledge context (`--context NAME`) additionally requires
 `--context auto` writes a scheduler-owned handoff under the ledger home and
 needs nothing else.
 
-Run `/scheduler-doctor` first. It checks jq, tmux, the session-chat install and
-its version, ledger-home drift, and the current pane's incoming mode, and it
-warns when an executor sits in the default `notify` mode, where it will not act
-on dispatched tasks.
+Run `/scheduler-doctor` to check jq, tmux, the session-chat installation,
+its version and ledger-home drift. For an unconfirmed delivery, check the
+receiver hook, pane health and mailbox path.
 
 Scheduler 0.7.0 adds opt-in `task-contract` verification. Attach existing tracked
 checks to a new task with a distinct reviewer, show the check list, and verify
@@ -568,26 +578,24 @@ chmod 700 "$STORES_BASE"/{messages,scheduler,contexts}
 
 #### Message store access
 
-With session-workspace 0.10.0 and session-chat 0.17.13, executors and reviewers
+With session-workspace 0.20.1 and session-chat 0.19.1, executors and reviewers
 can read complete file dispatches using one literal command such as
 `cat '<absolute-message-path>'`. The incoming hook prints that command before
 the inline body, so the complete task remains available when either the
 `SESSION_CHAT_DISPATCH_INLINE_MAX` limit or the total hook-context limit is hit.
-The inline limit is a display tunable, not a task-size limit. Incoming
-`notify`/`assist` consent rules still apply.
+The inline limit affects only the preview.
 
 The trusted dispatch helper saves the complete transport copy directly in the
 validated messages grant as `<epoch>-<pid>-<id>-<sender>-to-<recipient>.md`.
 This is normally `<workspace>/.tmp/messages`; configured store overrides remain
 supported. Editable drafts stay in `drafts/<own-pane>/` beneath that root.
 The policy takes roots and pane identity from the validated plan, never from
-an inherited store or pane-name override. Sending still follows the existing
-coordinator routes; this read grant does not enable peer-to-peer sends.
+an inherited store or pane-name override.
 
 Child shell reads allow only existing own drafts or private, single-link,
-regular delivered files sent by or addressed to that pane. Both endpoints must
-form exactly one valid pair in the current plan, including when names contain
-`-to-`. Historical files involving removed panes or ambiguous pairs fail closed.
+regular delivered files sent by or addressed to that pane. The other
+endpoint can be outside the current plan. Multiple `-to-` separators require
+exactly one matching pair of plan names.
 Traversal, symlink components, other panes' messages/drafts, subdirectories,
 queue/archive/ledger state, and ungranted provider inboxes are denied. Reviewers
 previously had broader message-store reads; 0.10.0 deliberately narrows them.
@@ -734,7 +742,6 @@ or reload the session. Command-scoped exports affect only that invocation.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `SESSION_CHAT_INCOMING_MODE` | `notify` | Controls receiver behavior: `notify`, `assist`, `auto`, or `off`. Orchestration normally uses `auto` or `assist`. |
 | `SESSION_CHAT_VERIFY_TIMEOUT_MS` | `4000` | Maximum marker-verification wait for each live-send attempt. |
 | `SESSION_CHAT_SETTLE_MS` | `300` | Delay after Enter before another sender may use the target pane. |
 | `SESSION_CHAT_SUBMIT_VERIFY_MS` | `1000` | After Enter, how long to wait for the recipient's input line to clear. If the text is still staged, one extra Enter follows and is checked for the same window; still staged means exit 4 (unsubmitted) with the durable copy queued. `0` turns the check off. |
@@ -745,7 +752,7 @@ or reload the session. Command-scoped exports affect only that invocation.
 | `SESSION_CHAT_LOCK_TIMEOUT_MS` | Derived | Per-target send-lock wait budget. When unset, it is derived from the send budget and resets when the lock holder changes; an explicitly configured value is a hard cap. |
 | `SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS` | Derived | Delay before a recipient may surface a pre-live durable queue row. The default is the lock budget plus one send budget plus 1000 ms. |
 | `SESSION_CHAT_RECENT_ID_TTL_MS` | `600000` | How long surfaced message IDs suppress duplicate live and queued arrivals. |
-| `SESSION_CHAT_DISPATCH_INLINE_MAX` | `6000` | Maximum trusted dispatch-body characters inlined in `auto` mode. |
+| `SESSION_CHAT_DISPATCH_INLINE_MAX` | `6000` | Maximum trusted dispatch-body characters shown inline. |
 | `SESSION_CHAT_ARCHIVE_RETENTION_DAYS` | `30` | Retention for daily searchable message-archive files. |
 | `SESSION_CHAT_KEEP_DRAFTS` | `0` | Set to `1` to retain eligible own-pane drafts after durable dispatch. Otherwise, the transport checks source identity and SHA-256 before removing them. Other prompt files are retained. |
 | `SESSION_CHAT_SKIP_VERIFY` | Unset (`0`) | Set to `1` to skip live marker verification. This weakens delivery guarantees. |
@@ -829,8 +836,7 @@ rule as the scheduler's transport-bearing helpers.
 | `SESSION_CHAT_PLUGIN_ROOT` | No | Yes | Unset | Additional Codex-only explicit locator for `session-chat`. |
 | `SESSION_SCHEDULER_SKIP_VERSION_CHECK` | Yes | No | `0` | Set to `1` to bypass the Claude dispatch version check. Reading or consuming a verdict draft always requires a verified chat version. |
 
-The scheduler also reads the already-documented
-`SESSION_CHAT_INCOMING_MODE` in its doctor command. Scheduler storage, context
+Scheduler storage, context
 attachment, stale detection, and force behavior are shared; dependency-locator
 and version-check overrides are not fully aligned.
 
@@ -857,13 +863,9 @@ rerun and `--force` is never a notification repair.
 
 | Variable | Claude | Codex | Default | Purpose |
 |----------|--------|-------|---------|---------|
-| `CLAUDE_HOME` | Partial | Not applicable | `$HOME/.claude` | Claude `session-stats` uses it, but Claude list, search, and delete scripts currently use `$HOME/.claude` directly. Claude knowledge context cross-project search also honors it. |
+| `CLAUDE_HOME` | Partial | Not applicable | `$HOME/.claude` | Claude knowledge honors it for cross-project context search. Claude session management uses `$HOME/.claude` directly. |
 | `CODEX_HOME` | Not applicable | Yes | `$HOME/.codex` | Codex session-manager uses it for session and state storage. Codex knowledge (context surfaces) and session-scheduler also use it for session discovery, message storage, and plugin-cache lookup. |
 | `AGENT_PLUGINS_TIME_ZONE` | Yes | Yes | `Asia/Kolkata` | Validated IANA timezone used by Chronos and plugin-generated timestamps. Read by `chronos`, `session-scheduler`, and `knowledge`. `session-workspace` gives it no special handling: a project may pin it like any other value in its `workspace.json` env group, but the engine supplies no default and performs no timezone validation of its own. |
-
-Session-manager therefore has equivalent provider-home intent but not literal or
-behavioral parity: Codex consistently honors `CODEX_HOME`, while most Claude
-session-manager operations do not honor `CLAUDE_HOME`.
 
 ### Session workspace
 
@@ -1031,7 +1033,7 @@ codex/
     <plugin>/                   # Codex plugin implementations
       .codex-plugin/plugin.json
       skills/                   # Runtime-invocable $plugin:skill workflows
-      commands/                 # Provider-parity reference documents
+      commands/                 # Optional provider-parity reference documents
       scripts/
       hooks/                    # Optional lifecycle hooks
       templates/                # Optional user-copied starter files
@@ -1091,7 +1093,7 @@ These checks do not themselves enable repository merge protection.
 
 - Keep provider-specific manifests separate.
 - Keep Claude command behavior aligned with the corresponding Codex skills and
-  provider-parity command references.
+  any optional command references.
 - Codex exposes plugin skills as invocable `$plugin:skill` workflows. Treat
   `codex/plugins/<name>/commands/*.md` as provider-parity reference documents,
   and always ship a skill twin for runtime behavior.
@@ -1239,8 +1241,8 @@ The [shared-root fixture](codex/plugins/session-workspace/scripts/fixtures/valid
 and [template](codex/plugins/session-workspace/templates/workspace-shared-root.json)
 put two masters at `.` with separate workers in `component-a` and `component-b`.
 An unbound root master is optional; without one, every worker environment must
-name its own master. Each root-scoped master routes to its own workers and any
-other master, while workers route only to their owner. Root edits and the usual
+name its own master. All agents can chat directly.
+Saved contexts and task assignments still follow their scoped routes. Root edits and the usual
 root shell floor remain available; all child-checkout mutations and `git push`
 remain blocked, with existing guard packs applied.
 

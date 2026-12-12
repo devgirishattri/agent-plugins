@@ -1,6 +1,6 @@
 ---
 name: find
-description: "Search local docs, memory, and context together, with separate source, authority, and lifetime labels (read-only)."
+description: "Search project docs, memory, and saved handoffs together when the source of a fact is unknown."
 ---
 
 ## Instructions

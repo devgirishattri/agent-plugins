@@ -1,37 +1,33 @@
 ---
 name: session-list
-description: "List local Codex sessions for the current project or all projects. Use when the user asks to list sessions or inspect recent Codex sessions."
+description: "List recent or archived Codex conversations, including session IDs, for the current project, another project or all projects. Use for general session discovery."
 ---
 
-# Session List
+# Session list
 
-When this skill is invoked, do not add a preamble or narrate the plan. Run the relevant script directly, then return only the formatted result or the shortest actionable message.
+Default to this project and active conversations. Use the named project or `all` only when requested.
+For tmux targets use `$session-chat:panes`. For saved handoffs use `$knowledge:context-list`.
 
-Resolve `PLUGIN_ROOT` from the selected skill's absolute path: it is the session-manager directory containing `skills/` and `scripts/`. Never hard-code a marketplace cache version.
-
-Run one of:
+In strict-v1 only the orchestrator can run the listing helper.
+Resolve `PLUGIN_ROOT` two directories above this installed skill. Use a single literal command.
 
 ```bash
-bash "$PLUGIN_ROOT/scripts/list-sessions.sh"
-bash "$PLUGIN_ROOT/scripts/list-sessions.sh" "<project-path>"
-bash "$PLUGIN_ROOT/scripts/list-sessions.sh" all
+bash "$PLUGIN_ROOT/scripts/list-sessions.sh" [<project-path>|all] [--archived-only|--archived] [--json]
 ```
 
-Present tab-separated output as:
+Quote a project path as one argument. Omit unused options.
+"Show archived sessions" means `--archived-only`. Use `--archived` for active and archived together.
+Use `--json` for machine-readable rows. Never drop a requested filter after an error.
+Listing sessions never authorizes deletion.
+
+Return the matching rows with full IDs and a count. For a time window, filter by local last
+modification time. Mark the date range. Keep `(untitled)` and unknown sizes. Never infer a title
+from message text or count an unknown size as zero.
 
 ```text
 | Thread | Session ID | Project | Size | Last Modified |
 ```
 
-Show full session IDs and a total count. Native metadata supplies the title when
-available; the compatibility backend uses the latest indexed name. Missing
-names remain `(untitled)`; never substitute a description or first user message.
-The helper tries the existing local Codex daemon, then a temporary stdio app
-server that it closes after lookup. It never starts a persistent daemon. If both
-native connections fail, auto mode falls back to filesystem metadata. Relay
-backend diagnostics from stderr. `unknown` size
-means native history has no known local file size, not zero storage.
-For explicit archive requests append `--archived`; for machine-readable requests
-append `--json` (includes per-row source and nullable physical bytes). The
-launch environment may select `SESSION_MANAGER_BACKEND=auto|native|filesystem`;
-do not change it implicitly. Native deletion remains a separate workflow.
+Relay backend diagnostics. Preserve the inherited `SESSION_MANAGER_BACKEND`.
+Auto mode tries the running service, a temporary server, then filesystem metadata.
+JSON rows include the source and nullable physical bytes.

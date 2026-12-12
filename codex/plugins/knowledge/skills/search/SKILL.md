@@ -1,6 +1,6 @@
 ---
 name: search
-description: "Deterministic lexical ranked search over the memory store (read-only)."
+description: "Rank entries in the project memory store for an explicit memory search."
 ---
 
 # Search

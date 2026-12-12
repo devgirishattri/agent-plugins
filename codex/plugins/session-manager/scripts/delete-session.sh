@@ -15,7 +15,7 @@ fi
 if ! printf '%s\n' "$SESSION_ID" | grep -qE '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; then
     echo "ERROR: Invalid session ID format."
     echo "Must be a full UUID (e.g., 019dd49e-8bfc-7952-ac17-bc0aa9ebd8ce)."
-    echo "Use \$session-manager:session-search or \$session-manager:session-list to find the full UUID."
+    echo "Use \$session-manager:session-list to find the full UUID."
     exit 1
 fi
 

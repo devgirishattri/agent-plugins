@@ -91,11 +91,11 @@ make_helper_tree() {
     chmod 644 "$dir/$helper"
   done
 }
-CHAT_HELPERS="send-message.sh dispatch-to-session.sh check-replies.sh list-panes.sh pane-health.sh get-my-name.sh messages-list.sh message-search.sh broadcast-message.sh"
+CHAT_HELPERS="send-message.sh dispatch-to-session.sh check-replies.sh list-panes.sh pane-health.sh get-my-name.sh messages-list.sh message-search.sh"
 SCHED_HELPERS="task-status.sh task-board.sh task-review.sh task-done.sh task-block.sh task-new.sh task-assign.sh tasks-clean.sh scheduler-doctor.sh task-contract.sh"
 KNOW_HELPERS="save-context.sh load-context.sh list-contexts.sh share-context.sh search-contexts.sh memory-search.sh memory-remember.sh docs-write.sh doctor.sh memory-lint.sh memory-backlinks.sh memory-write.sh memory-index.sh init.sh remove-context.sh memory-auto-capture.sh validate-links.sh check-todos.sh check-freshness.sh"
 WS_HELPERS="workspace.sh workspace-plan.sh workspace-status.sh harness-status.sh workspace-start.sh workspace-stop.sh workspace-restart.sh workspace-reconcile.sh workspace-install.sh workspace-browser-config.sh"
-SM_HELPERS="list-sessions.sh search-sessions.sh session-stats.sh delete-session.sh delete-all-sessions.sh find-or-skip.sh"
+SM_HELPERS="list-sessions.sh search-sessions.sh delete-session.sh delete-all-sessions.sh find-or-skip.sh"
 # shellcheck disable=SC2086
 make_helper_tree "$FAKE_CLAUDE" session-chat 1.2.3 $CHAT_HELPERS
 # shellcheck disable=SC2086
@@ -876,7 +876,7 @@ expect "executor explicit grant read control" executor "$EXEC_PANE" "$CHILD" "$P
 
 echo "== trusted helpers: exact selected provenance (Claude cache) =="
 as_exec "executor selected helper send to orchestrator is allowed" "$(bash_payload "bash $SEND $MASTER_PANE 'done: abc123'")" '.decision == "allow"'
-as_exec "executor helper send to a sibling reviewer is denied (child routing is master-only)" "$(bash_payload "bash $SEND $REVIEW_PANE hi")" '.decision == "deny" and .rule == "routing.master"'
+as_exec "executor can contact a sibling reviewer" "$(bash_payload "bash $SEND $REVIEW_PANE hi")" '.decision == "allow"'
 as_exec "executor helper send with reply correlation is allowed" "$(bash_payload "bash $SEND --reply-to deadbeef $MASTER_PANE 'ack'")" '.decision == "allow"'
 as_exec "executor helper with unknown option is denied" "$(bash_payload "bash $SEND --loud $MASTER_PANE hi")" '.decision == "deny" and .rule == "helper.argv"'
 as_exec "executor helper with malformed reply id is denied" "$(bash_payload "bash $SEND --reply-to xyz $MASTER_PANE hi")" '.decision == "deny" and .rule == "helper.argv"'
@@ -982,10 +982,12 @@ as_review "reviewer glob path operand is denied" "$(bash_payload 'cat ../*/secre
 as_review "reviewer argv-list read command is allowed" '{"tool_name":"shell","tool_input":{"command":["git","status"]}}' '.decision == "allow"'
 as_review "reviewer bash -lc read command is allowed" '{"tool_name":"shell","tool_input":{"command":["bash","-lc","git status --short"]}}' '.decision == "allow"'
 as_review "reviewer helper send to the orchestrator is allowed" "$(bash_payload "bash $SEND --reply-to cafe1234 $MASTER_PANE 'APPROVE abc123'")" '.decision == "allow"'
-as_review "reviewer helper send to the executor is denied" "$(bash_payload "bash $SEND $EXEC_PANE hi")" '.decision == "deny" and .rule == "routing.master"'
+as_review "reviewer can contact an executor" "$(bash_payload "bash $SEND $EXEC_PANE hi")" '.decision == "allow"'
+as_review "reviewer replies directly outside the plan" "$(bash_payload "bash $SEND --reply-to cafe1234 other-agent hi")" '.decision == "allow"'
+as_review "reviewer can dispatch to a sibling" "$(bash_payload "bash $DISPATCH $EXEC_PANE $FAKE_CLAUDE/messages/task.md")" '.decision == "allow"'
+as_review "recipient must be a name, not a pane selector" "$(bash_payload "bash $SEND %1 hi")" '.decision == "deny" and .rule == "helper.argv"'
 as_review "reviewer dispatch of an existing file to the orchestrator is allowed" "$(bash_payload "bash $DISPATCH $MASTER_PANE $FAKE_CLAUDE/messages/task.md")" '.decision == "allow"'
 as_review "reviewer dispatch of a missing prompt file is denied" "$(bash_payload "bash $DISPATCH $MASTER_PANE /nonexistent/prompt.md")" '.decision == "deny" and .rule == "helper.argv"'
-as_review "reviewer broadcast is denied (master-only helper, no child grammar)" "$(bash_payload "bash $CLAUDE_CACHE/session-chat/1.2.3/scripts/broadcast-message.sh hi")" '.decision == "deny" and .rule == "helper.allowlist"'
 as_review "reviewer task-done with note is allowed" "$(bash_payload "bash $SCHED/task-done.sh t-1234 'approved at abc123'")" '.decision == "allow"'
 as_review "reviewer task-block with reason is allowed" "$(bash_payload "bash $SCHED/task-block.sh t-1234 'missing tests'")" '.decision == "allow"'
 as_review "reviewer task-block without reason is denied" "$(bash_payload "bash $SCHED/task-block.sh t-1234")" '.decision == "deny" and .rule == "helper.argv"'
@@ -1166,7 +1168,6 @@ as_exec "executor memory remember --list is allowed" "$(bash_payload "bash $KNOW
 as_exec "executor memory remember with free text is denied (exact grammar only)" "$(bash_payload "bash $KNOW/memory-remember.sh 'remember this'")" '.decision == "deny" and .rule == "helper.argv"'
 as_exec "executor memory remember of a missing staged file is denied" "$(bash_payload "bash $KNOW/memory-remember.sh --staged /nonexistent/c.md")" '.decision == "deny" and .rule == "helper.argv"'
 as_exec "executor docs write is denied (no child grammar)" "$(bash_payload "bash $KNOW/docs-write.sh docs/x.md")" '.decision == "deny" and .rule == "coordination.write"'
-as_exec "executor broadcast is denied (master-owned)" "$(bash_payload "bash $CLAUDE_CACHE/session-chat/1.2.3/scripts/broadcast-message.sh hi")" '.decision == "deny" and .rule == "helper.allowlist"'
 
 echo "== orchestrator: child-repo floor =="
 as_master "orchestrator root edit is allowed" "$(edit_payload 'AGENTS.md')" '.decision == "allow" and .role == "orchestrator"'
@@ -1274,7 +1275,7 @@ as_master "orchestrator push hidden behind && is denied" "$(bash_payload 'git co
 as_master "orchestrator git commit on its own root is allowed" "$(bash_payload 'git commit -m "docs: x"')" '.decision == "allow"'
 as_master "orchestrator root mutation is allowed" "$(bash_payload 'rm -f notes.tmp')" '.decision == "allow"'
 as_master "orchestrator task-assign naming a child path in the prompt is allowed (helper argv is data)" "$(bash_payload "bash $SCHED/task-assign.sh $EXEC_PANE t-9 --eta 30 'Edit component-a/src/file.ts and run tests'")" '.decision == "allow"'
-as_master "orchestrator routing outside its configured topology is denied" "$(bash_payload "bash $SEND some-other-project-pane hi")" '.decision == "deny" and .rule == "routing.master"'
+as_master "orchestrator can contact an external agent" "$(bash_payload "bash $SEND some-other-project-pane hi")" '.decision == "allow"'
 as_master "orchestrator send to its executor is allowed" "$(bash_payload "bash $SEND $EXEC_PANE 'go'")" '.decision == "allow"'
 as_master "orchestrator dispatch to its reviewer is allowed" "$(bash_payload "bash $DISPATCH $REVIEW_PANE $FAKE_CLAUDE/messages/task.md")" '.decision == "allow"'
 as_master "orchestrator stale helper version is denied" "$(bash_payload "bash $STALE_SEND $EXEC_PANE hi")" '.decision == "deny" and .rule == "helper.selection"'
@@ -1412,9 +1413,11 @@ as_master "orchestrator workspace install --target is allowed" "$(bash_payload "
 as_master "orchestrator browser-config with a bad provider is denied" "$(bash_payload "bash $WS/workspace-browser-config.sh --provider vim")" '.decision == "deny" and .rule == "helper.argv"'
 as_master "orchestrator session delete requires --confirmed" "$(bash_payload "bash $SM/delete-session.sh 123e4567-e89b-12d3-a456-426614174000")" '.decision == "deny" and .rule == "helper.argv"'
 as_master "orchestrator session delete with uuid and --confirmed is allowed" "$(bash_payload "bash $SM/delete-session.sh 123e4567-e89b-12d3-a456-426614174000 --confirmed")" '.decision == "allow"'
+as_master "internal deletion lookup cannot run as a standalone operation" "$(bash_payload "bash $SM/search-sessions.sh sample")" '.decision == "deny" and .rule == "helper.allowlist"'
+as_master "confirmed bulk deletion is scoped to this project" "$(bash_payload "bash $SM/delete-all-sessions.sh --confirmed")" '.decision == "allow"'
+as_master "bulk deletion requires confirmation" "$(bash_payload "bash $SM/delete-all-sessions.sh")" '.decision == "deny" and .rule == "helper.argv"'
 as_review "reviewer session-manager helper is denied" "$(bash_payload "bash $SM/list-sessions.sh")" '.decision == "deny" and .rule == "coordination.write"'
 as_review "reviewer memory-lint --fix is denied" "$(bash_payload "bash $KNOW/memory-lint.sh --fix")" '.decision == "deny" and .rule == "helper.argv"'
-as_master "orchestrator broadcast is denied (no topology-bound routing possible)" "$(bash_payload "bash $CLAUDE_CACHE/session-chat/1.2.3/scripts/broadcast-message.sh --all 'standup'")" '.decision == "deny" and .rule == "helper.allowlist"'
 as_master "orchestrator helper chained with a child mutation is still refused" "$(bash_payload "bash $SEND $EXEC_PANE hi && rm component-a/src/file.ts")" '.decision == "deny" and .rule == "helper.segment"'
 
 echo "== orchestrator: wrapped push and attached child cwd options =="
@@ -1529,8 +1532,8 @@ as_master "orchestrator nested env hops still compose (wrap then safe -> child) 
 
 echo "== delivered-message reads: own dispatches/drafts only, no aliases or store traversal =="
 # A delivered dispatch is <epoch>-<pid>-<id>-<from>-to-<to>.md written 0600 at
-# the top of the granted messages root. Endpoints must resolve to exactly one
-# pair of validated plan panes; this pane must be one of them.
+# the top of the granted messages root. This pane must be an endpoint.
+# The other pane can be outside the current workspace.
 MSG="$ROOT/.tmp/messages"
 mkmsg() { printf 'task body %s\n' "$1" > "$MSG/$1"; chmod "${2:-600}" "$MSG/$1"; }
 TO_EXEC="1700000000-101-abcdef01-$MASTER_PANE-to-$EXEC_PANE.md"
@@ -1558,7 +1561,7 @@ as_exec "executor wc of its dispatch is allowed" "$(bash_payload "wc -l $MSG/$TO
 as_exec "executor rg of an explicit dispatch file is allowed" "$(bash_payload "rg --no-config -n body $MSG/$TO_EXEC")" "$M_READ"
 as_exec "executor Codex argv-shaped dispatch read is allowed" "$(jq -cn --arg f "$MSG/$TO_EXEC" '{tool_name:"shell",tool_input:{command:["cat",$f]}}')" "$M_READ"
 as_exec "executor read of a peer-to-peer dispatch is denied" "$(bash_payload "cat $MSG/$TO_REVIEW")" "$M_DENY"
-as_exec "executor read of a dispatch from an off-plan sender is denied" "$(bash_payload "cat $MSG/$OFF_PLAN")" "$M_DENY"
+as_exec "executor read of a dispatch from an off-plan sender is allowed" "$(bash_payload "cat $MSG/$OFF_PLAN")" "$M_READ"
 as_exec "executor read of a group/other-readable dispatch is denied" "$(bash_payload "cat $MSG/$LOOSE")" "$M_DENY"
 as_exec "executor read of a hardlinked dispatch is denied" "$(bash_payload "cat $MSG/$HARD")" "$M_DENY"
 as_exec "executor read of a symlinked dispatch name is denied" "$(bash_payload "cat $MSG/$LINKED")" "$M_DENY"

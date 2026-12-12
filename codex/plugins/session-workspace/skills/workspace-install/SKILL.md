@@ -1,6 +1,6 @@
 ---
 name: workspace-install
-description: "Install the machine-wide `workspace` dispatcher onto PATH. Use when the user asks to set up the workspace command on a new machine, install or refresh the workspace dispatcher, or make `ws`/`workspace` available outside a project."
+description: "Install or refresh the machine-wide workspace dispatcher so workspace and ws work outside a project."
 ---
 
 # workspace-install

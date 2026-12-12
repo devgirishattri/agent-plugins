@@ -1,5 +1,5 @@
 ---
-description: Diagnostic check for scheduler dirs (tasks, prompts, handoffs, locks), session-chat, context home, jq, tmux, incoming-mode, and date math
+description: Diagnostic check for scheduler dirs (tasks, prompts, handoffs, locks), session-chat, context home, jq, tmux, and date math
 allowed-tools: Bash(bash:*)
 ---
 
@@ -11,7 +11,7 @@ allowed-tools: Bash(bash:*)
 
 `SESSION_SCHEDULER_HOME` must already be present in this session's environment. It is inherited when the agent process started. If the output above reports that it is not set, stop. Ask the user to relaunch this pane/session with the correct environment. Do not export the variable or derive another ledger.
 
-Relay the diagnostic output and highlight `WARN` or `MISSING`. Explain the matching dependency or configuration issue. For an incoming-mode warning, `/session-chat:incoming-mode auto` prints the export. Apply it in the executor's launcher and relaunch the executor.
+Relay the diagnostic output and highlight `WARN` or `MISSING`. Explain the matching dependency or configuration issue.
 
 The diagnostic has these blocks and lines:
 

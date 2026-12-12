@@ -845,7 +845,7 @@
       "outcomes": [
         "refused"
       ],
-      "description": "A message, task, stop, show or hide named a worker that another orchestrator owns, or a worker addressed someone other than its owner."
+      "description": "Saved context sharing, a task assignment or worker management fell outside the caller's ownership scope."
     },
     {
       "code": "hook.routing.scope",

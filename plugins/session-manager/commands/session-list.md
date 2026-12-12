@@ -16,9 +16,8 @@ Present the tab-separated data above as a clean markdown table with these column
 
 Rules:
 - Sort by Last Modified (most recent first) - data is already sorted
-- Show full Session IDs (so users can copy them for /session-delete)
+- Show full Session IDs (so users can copy them for /session-manager:session-delete)
 - If a session has no name, show "(untitled)"
 - Show the total count of sessions at the bottom
 - If the output is empty or says "No sessions found", report that no sessions were found
-- Mention: use `/session-list all` to see sessions across all projects
-- Suggest using `/session-search <query>` to filter results
+- Use `/session-manager:session-list all` to see sessions across all projects.

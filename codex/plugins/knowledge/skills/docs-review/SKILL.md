@@ -1,30 +1,29 @@
 ---
 name: docs-review
-description: This skill should be used to independently verify the accuracy of documentation after it has been written or updated — it checks that every referenced file path, function, table, endpoint, and cross-link actually exists in the codebase, and runs the plugin's validation scripts. Trigger it after creating or editing docs (e.g. "review the docs I just wrote", "verify docs/ARCHITECTURE.md is accurate", "check the documentation for stale references") or as the verification step of the docs-create workflow. It reads and reports only; it does not edit files.
+description: "Check project documentation against its sources. Use an independent reviewer when requested or required."
 ---
 
-# Documentation Review
+# Documentation review
 
-An independent verification pass over documentation. The goal is to confirm that a documentation file (or a docs directory) tells the truth about the codebase. This is a **read-and-report** task — never edit any file while performing this review.
+Keep the target read-only. For a factual question, check the disputed claims directly.
+Choose the smallest decisive evidence and report any limits. For a document audit, cover
+the requested scope and run the validators below.
 
-## Required delegation
+## Independent review
 
-When a native `doc_reviewer` role is already configured, prefer its read-only
-sandbox. An optional [role template](assets/doc-reviewer.toml) ships with this
-skill; it is not automatically registered and this workflow does not install
-project configuration. Otherwise use the available delegation tool with the
-read-only worker instructions below. Give a bounded target and report any
-budget-limited or incomplete coverage instead of retrying without limit.
-
-The initially invoked agent must delegate the worker process below to a fresh subagent, wait for it to finish, and relay its report. Use isolated/no inherited conversation context when supported. Give the worker only the target path, resolved absolute plugin root, and worker process below—not prior conclusions or an intended verdict—and explicitly say: `You are the independent reviewer worker; do not delegate again and do not edit files.`
-
-If the task prompt already identifies you as that independent reviewer worker, do not spawn another agent; perform the worker process directly. If and only if the runtime exposes no subagent/delegation capability, the initially invoked agent may perform the worker process directly, but it must state that the result is a non-independent fallback. A busy or inconvenient delegation path is not a reason to skip delegation.
+When the caller, release policy or creation workflow requires independence, use a fresh subagent
+with the configured read-only `doc_reviewer` role when available. The [role template](assets/doc-reviewer.toml)
+is optional. Give only the scope, installed plugin root and checks. Tell the worker
+`Review independently, do not delegate again and do not edit files.`
+If already assigned as that reviewer, perform the checks directly.
+If delegation is unavailable, label local checks non-independent. Leave the independence requirement open.
+Never represent incomplete or budget-limited verification as a pass.
 
 ## Inputs
 
 The target is a single doc path (e.g. `docs/AUTH_FLOW.md`) or a directory (e.g. `docs/`). If none is given, default to `docs/`.
 
-## Worker process
+## Audit checks
 
 1. **Read the target docs.** Read every `.md` file in scope. Build a list of the
    concrete claims they make about the code: file paths, function/class/method
@@ -43,7 +42,7 @@ The target is a single doc path (e.g. `docs/AUTH_FLOW.md`) or a directory (e.g. 
      citation that no longer matches the source (these rot fast; reference-based
      notation is preferred).
 
-3. **Run the plugin's validation scripts.** Use the absolute `PLUGIN_ROOT` supplied by the caller. The caller resolves it from this selected skill's source path by going up two directories from `<plugin-root>/skills/docs-review/SKILL.md`; never derive it from the project working directory or a versioned cache path. For a file target, set `DOCS_DIR` to its parent; for a directory target, use that directory. With multiple files, run once per unique parent. Never silently substitute a hard-coded `docs/` directory.
+3. **Run the plugin's validation scripts.** Use the absolute `PLUGIN_ROOT` of this installed skill. Resolve it from this selected skill's source path by going up two directories from `<plugin-root>/skills/docs-review/SKILL.md`; never derive it from the project working directory or a versioned cache path. For a file target, set `DOCS_DIR` to its parent; for a directory target, use that directory. With multiple files, run once per unique parent. Never silently substitute a hard-coded `docs/` directory.
 
    Replace `<PLUGIN_ROOT>` and `<DOCS_DIR>` with the resolved literal paths before each separate invocation. Strict-v1 requires the target directory to be inside the pane's working directory.
 
@@ -64,7 +63,7 @@ The target is a single doc path (e.g. `docs/AUTH_FLOW.md`) or a directory (e.g. 
 
 Return a concise, structured report:
 
-- **Verdict:** ACCURATE / ISSUES FOUND
+- **Verdict:** ACCURATE / ISSUES FOUND / INCOMPLETE
 - **Broken references:** bullet list of `doc → reference (why)`, with the correct
   location if found. Empty list if none.
 - **Stale / risky:** copied code, line-number citations, or freshness-flagged docs.

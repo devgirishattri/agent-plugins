@@ -330,7 +330,7 @@ def claude_events(events, include_attempts=False):
     """Adapt correlated native tool results; proposed or failed calls do not pass."""
     calls={};normalized=[]
     for event in events:
-        content=event.get('message',{}).get('content',[])
+        message=event.get('message');content=message.get('content',[]) if isinstance(message,dict) else []
         if not isinstance(content,list): continue
         if event.get('type')=='assistant':
             for item in content:

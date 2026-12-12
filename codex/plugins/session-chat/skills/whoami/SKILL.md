@@ -11,6 +11,8 @@ Resolve `PLUGIN_ROOT` from this selected skill's installed source path: it is
 the directory two levels above this `SKILL.md`. Use that absolute path; never
 infer it from cwd or hardcode a marketplace cache version.
 
+SessionStart can infer an unnamed pane's label from the transcript's first user message. An explicit name takes precedence.
+
 Show the current pane name:
 
 ```bash

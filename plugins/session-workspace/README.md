@@ -596,9 +596,8 @@ role floor is off. The floor:
   forms behind a launch prefix (`timeout`, `nice`, `stdbuf`, `ionice`,
   `setsid`, `taskset`, `chrt`, shell keywords such as `then`/`do`/`!`, and
   `find -exec`), and a command on the next line of a multi-line command), and any
-  sandbox/approval-escape flag are refused. Outbound
-  coordination may only target
-  the orchestrator; direct `tmux send-keys`/`paste-buffer`/... and copied or
+  sandbox/approval-escape flag are refused. Any named agent may be contacted
+  via the selected helpers. Direct `tmux send-keys`/`paste-buffer` and copied or
   relative session-chat helpers are refused as routing bypasses. Executors
   additionally get `task-review` and `memory-remember` (including the
   read-only `--list --dismissed`, from 0.7.2); reviewers get neither.
@@ -721,10 +720,9 @@ role floor is off. The floor:
   without `--store` still works for a pane without a memory grant (the
   script resolves its own store); only an explicit `--store` outside the
   granted roots is refused.
-- **Child routing is master-only.** Children address only the orchestrator;
-  the orchestrator addresses only its configured executor/reviewer panes;
-  `broadcast-message.sh` has no topology-bound form and is not allowed in
-  strict-v1.
+- **Chat is direct.** Every role can send, reply or dispatch directly to
+  named agents on the same tmux server. Task assignment and saved context
+  sharing continue to follow ownership.
 
 ### Message store access
 
@@ -733,18 +731,16 @@ and executors can read complete file dispatches; before this, an executor
 could not read a task body past the inline cap, and a reviewer could read the
 whole store.
 
-- **How to read.** In `auto` the session-chat incoming hook prints the
+- **How to read.** The session-chat incoming hook prints the
   literal `Full task read command: cat '<absolute-path>'` before the inline
   body; run it verbatim. The inline copy is capped by
   `SESSION_CHAT_DISPATCH_INLINE_MAX` (default 6000 characters) and the hook's
   total context cap; the file is not, so never split a task into parts to
-  fit. `assist` shows no body and gives the same command only for use after
-  the local user approves; `notify` offers no command.
+  fit.
 - **What is readable** (`coordination.message_read`, allow): a file directly
   in this pane's plan `messages` grant named
-  `<epoch>-<pid>-<id>-<sender>-to-<recipient>.md`, where the name splits into
-  exactly one pair of validated plan pane names (every `-to-` split is tried,
-  including overlapping ones) with this pane as sender or recipient; the file
+  `<epoch>-<pid>-<id>-<sender>-to-<recipient>.md`, with this pane as sender
+  or recipient. Multiple separators require one matching plan pair. The file
   is private (no group/other bits), owned by this user, regular, single-link,
   and reached with no symlink component and no `..`. Existing own drafts
   (`drafts/<own-pane>/<name>.md|.txt`) are readable too.
@@ -776,8 +772,7 @@ whole store.
   and child tool workdirs inside a store. Name explicit subdirectories
   outside the store; glob exclusions do not grant an exception. Executor
   operands resolve against the effective tool workdir.
-- **Unchanged.** Own-draft native writes, send routing, incoming-mode
-  consent, and coordinator (orchestrator) behavior.
+- Own-draft writes and coordinator privileges remain unchanged.
 - **Known limits.** strict-v1 does not gate Claude's native `Read`; operand
   checks cannot see what an arbitrary program opens (an executor's general
   shell floor can still recurse through `cp -r` or a script); the checks are
@@ -1185,7 +1180,7 @@ updating. Downgrading restores the earlier, broader reviewer exception.
   pane. `hook.registration` checks the bundled `PreToolUse`, `SessionStart`,
   `UserPromptSubmit` and `Stop` lists. Confirm activation in the provider.
 - Outside the global gates (escape flags, exact trusted-helper provenance
-  and grammar, master-only routing), arbitrary orchestrator shell is gated
+  and grammar, scoped context sharing), arbitrary orchestrator shell is gated
   only by the child-root floor, the `git push` denial, and (0.9.0) the
   closed `gh` grammar; project release/build rules stay in `AGENTS.md` and
   project hooks.

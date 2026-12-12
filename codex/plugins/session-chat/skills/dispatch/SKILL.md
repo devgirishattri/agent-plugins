@@ -1,11 +1,11 @@
 ---
 name: dispatch
-description: "Dispatch a task prompt to another named tmux pane through session-chat. Use when the user asks to assign work, dispatch a task, or send a tracked task to another Codex session."
+description: "Send one tracked, file-backed task or multiline message to a named tmux pane."
 ---
 
 # Dispatch
 
-When this skill is invoked, do not add a preamble or narrate the plan. Run the relevant script directly, then return only the formatted result or the shortest actionable message.
+Use the transport directly for a known target. Skip routine health checks and report the result or shortest actionable error.
 
 Accept optional `--task <task-id>` before the positional arguments. Preserve
 this association when calling the helper; do not infer a task ID. Task IDs use
@@ -16,15 +16,21 @@ Resolve `PLUGIN_ROOT` from this selected skill's installed source path: it is
 the directory two levels above this `SKILL.md`. Use that absolute path; never
 infer it from cwd or hardcode a marketplace cache version.
 
-Parse the first argument as the target pane name and the rest as the task prompt. If either is missing, tell the user:
+After options, parse the first argument as the target pane name and the rest as the task prompt. If either is missing, tell the user:
 
 ```text
 Usage: $session-chat:dispatch <pane-name> <task prompt>
 ```
 
-If this is a response to an incoming session-chat message or dispatch, use
+For authorized scheduler review recovery only, the owner may forward the exact current packet
+as a file dispatch once. Use `--reply-to <original-request-id>` from single-task status.
+Omit `--task`. Let the helper add the correlation prefix. Stop if the packet or ID is missing.
+
+For ordinary responses to an incoming session-chat message or dispatch, use
 `$session-chat:reply <pane> <incoming-id> <message>` instead so reply
 correlation cannot be omitted.
+
+A named agent can receive a dispatch directly across roles and projects. The recipient keeps its own permissions. For large files and custom mailboxes see [message files](references/message-files.md).
 
 Stage the prompt as data, never as shell source:
 
@@ -41,14 +47,11 @@ Writes to transport messages, other panes' drafts, queue/archive/ledger state, s
 hardlinks, moves, and patches mixing drafts with other files are forbidden.
 If the messages grant or native writer is unavailable, report the missing
 capability; do not truncate the reply or fall back to shell interpolation.
-With session-workspace 0.10.0, the recipient can read the complete delivered
-copy using the literal `cat '<absolute-path>'` command shown by the incoming
-hook. The helper saves it directly in the validated messages grant as
-`<epoch>-<pid>-<id>-<sender>-to-<recipient>.md`. Inline truncation never requires
-splitting a task. Executor/reviewer reads require self as sender or recipient,
-unique validated topology endpoints, and a private regular file without
-symlinks or traversal. Existing own drafts are readable; sending routes and
-incoming-mode consent remain unchanged.
+Any named agent can receive a dispatch. To read beyond a preview use the
+literal `cat '<absolute-path>'` from the hook. A file must be your own draft
+or a private single-link file directly in the validated messages grant with
+your pane as sender or recipient. Avoid symlinks, traversal and ambiguous
+names. Use the scheduler's verified copy for review decisions.
 Outside this harness, create a temporary directory with `mktemp -d` in a separate
 shell call and use a native tool to write the file there.
 
@@ -75,10 +78,10 @@ delivery: changed or ineligible source files remain for explicit later cleanup.
 
 If tmux is not active, explain that dispatch requires running Codex inside tmux.
 If the target is not found, suggest `$session-chat:panes`. If this pane has no name, suggest `$session-chat:whoami <name>`.
-Relay the script's `Dispatched task ...` or `Queued dispatch ...` result accurately. For either successful result, mention that the recipient must use `SESSION_CHAT_INCOMING_MODE=auto` or `assist` to read and act on the task; default `notify` only reports that a dispatch arrived.
+Relay the script's `Dispatched task ...` or `Queued dispatch ...` result accurately. Delivery alone does not establish completion.
 If the output reports multiple panes named the same target, tell the user to rename one pane with `$session-chat:whoami <name>`.
 If a live timeout is followed by `Queued dispatch ...`, report durable queued success and do not retry. Raise `SESSION_CHAT_VERIFY_TIMEOUT_MS` only when immediate live delivery matters. Retry only a hard failure that did not queue, after fixing its cause.
-If the output is `Unsubmitted dispatch ...` (exit `4`), report it as **not** delivered: the notification sits unsubmitted in the recipient's input line and its durable copy stays queued. Do not re-dispatch. Ask the user to press Enter in that pane, then run `$session-chat:pane-health <target>`.
+If the output is `Unsubmitted dispatch ...` (exit `4`), report it as **not** delivered: the notification sits unsubmitted in the recipient's input line and its durable copy stays queued. Do not re-dispatch. Ask the user to verify the staged text and press Enter once if it matches. Use `$session-chat:pane-health <target>` only if delivery remains uncertain.
 
 After a delivered, durably queued or unsubmitted result, the helper prints
 `Message id: <hex>` with the transport ID. Hard failures print no ID.

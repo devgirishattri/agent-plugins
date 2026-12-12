@@ -1,6 +1,6 @@
 ---
 name: session-delete
-description: "Permanently delete one local Codex session by name, ID, or project query, or bulk-delete the current project's sessions with --all. Use only for user-requested deletion and require a separate explicit final confirmation before any destructive command."
+description: "Permanently delete a requested local Codex session or use --all for this project. Require separate final confirmation."
 ---
 
 # Session Delete
@@ -42,10 +42,10 @@ bash "$PLUGIN_ROOT/scripts/delete-all-sessions.sh" --confirmed
 
 Report the native Codex results. On any other answer, report `Deletion cancelled.`
 
-Bulk deletion performs a native preflight before beginning the batch, then
-rechecks each eligible UUID immediately before deletion and requires an exact
-match to the approved project. Filesystem-only rows are skipped, with reasons;
-they never authorize deletion. Missing native metadata and a changed project
+Bulk deletion checks native metadata before starting the batch. It rechecks each
+eligible UUID immediately before deletion and requires an exact match to the
+approved project. Filesystem-only rows never authorize deletion. Report why
+the helper skipped them. Missing native metadata and a changed project
 binding have distinct errors. Report the final deleted, failed, and skipped
 counts and failed UUIDs; do not describe skipped sessions as deleted.
 
@@ -66,7 +66,7 @@ bash "$PLUGIN_ROOT/scripts/prepare-delete.sh" "<session-id-or-name>"
 Interpret its first line:
 
 - `STATUS<TAB>SELECT`: show the sessions as a numbered table with name and full UUID. Ask the user to select one. If structured input cannot fit all choices, ask for the number or full UUID directly. After selection, resolve the chosen UUID again and continue only if it returns `ONE`.
-- `STATUS<TAB>NONE`: report the message and suggest `$session-manager:session-list` or `$session-manager:session-search <query>`.
+- `STATUS<TAB>NONE`: report the message and suggest `$session-manager:session-list` to check the full ID.
 - `STATUS<TAB>MULTIPLE`: show the matches and ask for a more specific name or full UUID. Do not delete.
 - `STATUS<TAB>ONE`: show the name, full UUID, project, and size, then ask the separate final confirmation question.
 

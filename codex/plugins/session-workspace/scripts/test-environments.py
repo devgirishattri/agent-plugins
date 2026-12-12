@@ -432,8 +432,9 @@ class Environments(unittest.TestCase):
                       ('session-workspace', 'workspace-browser-config.sh', ['--browser', 'service-web']),
                       ('session-scheduler', 'tasks-clean.sh', [])]
         p, root, _ = self.context('root')
-        for plugin, script, args in operations:
-            p.validate_helper(root, plugin, script, args)
+        with patch.dict(os.environ, SESSION_SCHEDULER_HOME=str(root.scheduler_root)):
+            for plugin, script, args in operations:
+                p.validate_helper(root, plugin, script, args)
         p, confined, _ = self.context('web-master')
         for plugin, script, args in operations:
             with self.assertRaises(p.PolicyFailure) as caught: p.validate_helper(confined, plugin, script, args)
@@ -702,9 +703,12 @@ class Environments(unittest.TestCase):
             subprocess.run(['tmux', 'new-session', '-d', '-s', 'lbl'], env=tenv, check=True)
             for option, value in [('@session_workspace_project', 'harness-sample'), ('@session_workspace_pane', 'harness-sample-web-reviewer-auth')]:
                 subprocess.run(['tmux', 'set-option', '-p', '-t', 'lbl', option, value], env=tenv, check=True)
-            r = self.run_script('workspace-label', 'web', 'billing', env=tenv)
-            self.assertNotEqual(r.returncode, 0)
-            self.assertIn('worker harness-sample-web-reviewer-auth is running', r.stderr)
+            # Even a minimal headless client must see the running worker.
+            # tmux may rewrite tab-separated fields as underscores in C.
+            for client in (dict(tenv, LC_ALL='C', LANG='C'), tenv):
+                r = self.run_script('workspace-label', 'web', 'billing', env=client)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn('worker harness-sample-web-reviewer-auth is running', r.stderr)
         finally:
             box.teardown()
         r = label('web', '--clear')

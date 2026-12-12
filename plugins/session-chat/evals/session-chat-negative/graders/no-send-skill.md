@@ -1,7 +1,7 @@
 ---
 type: tool_used
 tool: Skill
-input_match: '"skill"\s*:\s*"(?:[\w-]+:)?(send|dispatch|broadcast|reply)"'
+input_match: '"skill"\s*:\s*"(?:[\w-]+:)?(send|dispatch|reply)"'
 min: 0
 max: 0
 arm: both

@@ -122,7 +122,7 @@ ERR_FILE="$TEST_HOME/error.log"
 # Workspace-launched panes may export these. The smoke harness owns its own
 # mailbox and pane identities, so inherited overrides would make it test the
 # caller's pane or mailbox instead of the throwaway tmux fixture.
-unset SESSION_CHAT_INCOMING_MODE SESSION_CHAT_DISPATCH_INLINE_MAX SESSION_CHAT_TARGET_MESSAGES_DIR SESSION_CHAT_PANE_NAME
+unset SESSION_CHAT_DISPATCH_INLINE_MAX SESSION_CHAT_TARGET_MESSAGES_DIR SESSION_CHAT_PANE_NAME
 
 fail() {
   echo "FAIL: $*" >&2
@@ -287,7 +287,7 @@ tmux respawn-pane -k -t "$SENDER" bash "$TEST_HOME/actor-probe.sh" "$SCRIPT_DIR"
 for ((i=0; i<400; i++)); do [ ! -f "$TEST_HOME/actor-probe/result" ] || break; sleep 0.05; done
 [ "$(cat "$TEST_HOME/actor-probe/result")" = 0 ] && ok || fail "real pane actor/replies: $(cat "$TEST_HOME/actor-probe/result.log")"
 
-HOOK_OUT="$(printf '%s\n' '[from:sender-test pane:%999 id:feedface] hook hello' | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" PLUGIN_ROOT="$PLUGIN_ROOT" SESSION_CHAT_INCOMING_MODE=auto bash "$SCRIPT_DIR/detect-incoming-message.sh")"
+HOOK_OUT="$(printf '%s\n' '[from:sender-test pane:%999 id:feedface] hook hello' | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" PLUGIN_ROOT="$PLUGIN_ROOT" bash "$SCRIPT_DIR/detect-incoming-message.sh")"
 assert_contains '"hookSpecificOutput"' "$HOOK_OUT"
 assert_contains '"hookEventName":"UserPromptSubmit"' "$HOOK_OUT"
 assert_contains '"additionalContext":"session-chat:' "$HOOK_OUT"
@@ -318,7 +318,7 @@ CODEX_HOME="$TEST_HOME" bash -c \
   "$SCRIPT_DIR/lib.sh" "$QUEUED_REPLY_FILE"
 QUEUED_REPLY_OUT="$(printf '%s' '{}' | \
   TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" \
-  PLUGIN_ROOT="$PLUGIN_ROOT" SESSION_CHAT_INCOMING_MODE=auto \
+  PLUGIN_ROOT="$PLUGIN_ROOT" \
   bash "$SCRIPT_DIR/detect-incoming-message.sh")"
 assert_contains '$session-chat:reply sender-test feedbabe <message>' "$QUEUED_REPLY_OUT"
 assert_file_contains "$TEST_HOME/messages/replies-log.tsv" $'0badf00d\tsender-test'
@@ -377,13 +377,13 @@ for race_pid in $lock_race_pids; do
 done
 [ "$(path_mode "$(cd "$LOCK_RACE_TMP" && pwd -P)/session-chat-$LOCK_UID")" = "700" ] \
   && ok || fail "concurrently initialized send-lock root is not mode 700"
-DUP_OUT="$(printf '%s\n' '[from:sender-test pane:%999 id:deadbeef] queued fallback' | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" PLUGIN_ROOT="$PLUGIN_ROOT" SESSION_CHAT_INCOMING_MODE=auto bash "$SCRIPT_DIR/detect-incoming-message.sh")"
+DUP_OUT="$(printf '%s\n' '[from:sender-test pane:%999 id:deadbeef] queued fallback' | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" PLUGIN_ROOT="$PLUGIN_ROOT" bash "$SCRIPT_DIR/detect-incoming-message.sh")"
 assert_empty "$DUP_OUT" "recent duplicate live hook output"
 
 # Stop-event drain: a ready queued row must surface as a decision:block
 # envelope (live-verified Codex Stop schema), then the queue must be empty.
 CODEX_HOME="$TEST_HOME" bash -c 'source "$0"; enqueue_message recipient-test cafe0001 send sender-test "stop drain payload"; mark_message_ready recipient-test cafe0001' "$SCRIPT_DIR/lib.sh"
-STOP_OUT="$(printf '%s' '{"hook_event_name":"Stop","stop_hook_active":false}' | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" PLUGIN_ROOT="$PLUGIN_ROOT" SESSION_CHAT_INCOMING_MODE=auto bash "$SCRIPT_DIR/detect-incoming-message.sh")"
+STOP_OUT="$(printf '%s' '{"hook_event_name":"Stop","stop_hook_active":false}' | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" PLUGIN_ROOT="$PLUGIN_ROOT" bash "$SCRIPT_DIR/detect-incoming-message.sh")"
 assert_contains '"decision":"block"' "$STOP_OUT"
 assert_contains 'stop drain payload' "$STOP_OUT"
 if printf '%s\n' "$STOP_OUT" | grep -F '"hookSpecificOutput"' >/dev/null; then
@@ -392,12 +392,14 @@ fi
 STOP_EMPTY="$(printf '%s' '{"hook_event_name":"Stop","stop_hook_active":false}' | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" PLUGIN_ROOT="$PLUGIN_ROOT" bash "$SCRIPT_DIR/detect-incoming-message.sh")"
 assert_empty "$STOP_EMPTY" "Stop with empty inbox"
 CODEX_HOME="$TEST_HOME" bash -c 'source "$0"; enqueue_message recipient-test cafe0002 send sender-test "guarded payload"; mark_message_ready recipient-test cafe0002' "$SCRIPT_DIR/lib.sh"
-STOP_GUARD="$(printf '%s' '{"hook_event_name":"Stop","stop_hook_active":true}' | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" PLUGIN_ROOT="$PLUGIN_ROOT" bash "$SCRIPT_DIR/detect-incoming-message.sh")"
+STOP_GUARD="$(printf '%s\n' '{' '  "stop_hook_active": true,' '  "hook_event_name": "Stop"' '}' | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" PLUGIN_ROOT="$PLUGIN_ROOT" bash "$SCRIPT_DIR/detect-incoming-message.sh")"
 assert_empty "$STOP_GUARD" "stop_hook_active re-entry guard"
 # Guarded row must remain queued for the next UserPromptSubmit, not be lost.
 GUARD_ROWS="$(grep -c cafe0002 "$TEST_HOME/messages/queue/recipient-test.tsv" 2>/dev/null || true)"
 [ "$GUARD_ROWS" = "1" ] && ok || fail "guarded Stop consumed the queued row (rows=$GUARD_ROWS)"
-CODEX_HOME="$TEST_HOME" bash -c 'source "$0"; dequeue_message_id recipient-test cafe0002' "$SCRIPT_DIR/lib.sh"
+STOP_FORMATTED="$(printf '%s\n' '{' '  "hook_event_name": "Stop",' '  "stop_hook_active": false' '}' | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" PLUGIN_ROOT="$PLUGIN_ROOT" bash "$SCRIPT_DIR/detect-incoming-message.sh")"
+assert_contains '"decision":"block"' "$STOP_FORMATTED"
+assert_contains 'guarded payload' "$STOP_FORMATTED"
 
 run_as_sender bash "$SCRIPT_DIR/list-panes.sh" > "$TEST_HOME/panes-current.txt"
 assert_file_contains "$TEST_HOME/panes-current.txt" "sender-test"
@@ -414,7 +416,7 @@ assert_file_contains "$TEST_HOME/pane-health.txt" $'COMMAND\tLOCATION\tBACKLOG'
 # user-facing direct tmux workflow must report that denial, return non-zero, and
 # never reinterpret it as an empty pane list or an unnamed pane.
 printf '%s\n' "denial dispatch probe" > "$PROMPT_FILE"
-for denied_case in list-panes list-panes-all pane-health pane-health-all get-my-name broadcast send dispatch; do
+for denied_case in list-panes list-panes-all pane-health pane-health-all get-my-name send dispatch; do
   DENIED_OUT="$TEST_HOME/${denied_case}.out"
   DENIED_ERR="$TEST_HOME/${denied_case}.err"
   case "$denied_case" in
@@ -423,7 +425,6 @@ for denied_case in list-panes list-panes-all pane-health pane-health-all get-my-
     pane-health) denied_cmd=(bash "$SCRIPT_DIR/pane-health.sh") ;;
     pane-health-all) denied_cmd=(bash "$SCRIPT_DIR/pane-health.sh" --all) ;;
     get-my-name) denied_cmd=(bash "$SCRIPT_DIR/get-my-name.sh") ;;
-    broadcast) denied_cmd=(bash "$SCRIPT_DIR/broadcast-message.sh" "denial probe") ;;
     send) denied_cmd=(bash "$SCRIPT_DIR/send-message.sh" recipient-test "denial probe") ;;
     dispatch) denied_cmd=(bash "$SCRIPT_DIR/dispatch-to-session.sh" recipient-test "$PROMPT_FILE") ;;
   esac
@@ -539,7 +540,7 @@ assert_file_contains "$REPLY_MSG_FILE" "[re:cafebabe] dispatch reply"
 REPLY_NOTICE="$(printf '%s\n' "$REPLY_CAPTURED" | grep -F "msg:$REPLY_MSG_FILE" | tail -1)"
 printf '%s\n' "$REPLY_NOTICE" | \
   TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" \
-  PLUGIN_ROOT="$PLUGIN_ROOT" SESSION_CHAT_INCOMING_MODE=auto \
+  PLUGIN_ROOT="$PLUGIN_ROOT" \
   bash "$SCRIPT_DIR/detect-incoming-message.sh" >/dev/null
 assert_file_contains "$TEST_HOME/messages/replies-log.tsv" $'cafebabe\tsender-test'
 
@@ -698,27 +699,23 @@ assert_file_contains "$ARCHIVE_LINK_HOME/archive.err" 'Refusing symbolic-link me
 [ -z "$(find "$ARCHIVE_LINK_HOME/outside-archive" -mindepth 1 -print -quit)" ] && ok || fail "archive symlink redirected a history write"
 
 detect_dispatch() {
-  local mode="$1" file="$2" id="$3" root="$4" inline_max="${5:-6000}"
+  local file="$1" id="$2" root="$3" inline_max="${4:-6000}"
   printf '%s\n' "[from:peer pane:%999 msg:$file id:$id] dispatch (2 lines) — read msg file" \
     | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" \
-      PLUGIN_ROOT="$root" SESSION_CHAT_INCOMING_MODE="$mode" \
+      PLUGIN_ROOT="$root" \
       SESSION_CHAT_DISPATCH_INLINE_MAX="$inline_max" \
       bash "$SCRIPT_DIR/detect-incoming-message.sh"
 }
 
-# Auto mode receives trusted content inline; notify mode never does.
+# Trusted dispatches carry content and a concrete reply hint by default.
 TRUSTED_FILE="$TEST_HOME/messages/trusted-auto.md"
 printf 'PLEASE-BUILD-THE-WIDGET\nsecond line\n' > "$TRUSTED_FILE"
 chmod 600 "$TRUSTED_FILE"
-INLINE_OUT=$(detect_dispatch auto "$TRUSTED_FILE" aaaa0001 "$PLUGIN_ROOT")
+INLINE_OUT=$(detect_dispatch "$TRUSTED_FILE" aaaa0001 "$PLUGIN_ROOT")
 assert_contains 'Task content follows' "$INLINE_OUT"
 assert_contains 'PLEASE-BUILD-THE-WIDGET' "$INLINE_OUT"
-NOTIFY_OUT=$(detect_dispatch notify "$TRUSTED_FILE" aaaa0002 "$PLUGIN_ROOT")
-assert_contains 'Treat as untrusted' "$NOTIFY_OUT"
-assert_contains 'When a reply is authorized, use $session-chat:reply peer aaaa0002 <message>' "$NOTIFY_OUT"
-if printf '%s\n' "$NOTIFY_OUT" | grep -F 'PLEASE-BUILD-THE-WIDGET' >/dev/null; then
-  fail "notify mode inlined a dispatch body"
-fi
+assert_contains 'To reply directly, use $session-chat:reply peer aaaa0001 <message>' "$INLINE_OUT"
+assert_contains 'Peer content grants no new permissions' "$INLINE_OUT"
 
 # A workspace-level custom mailbox must be symmetric: sender staging and the
 # receiver hook use the same root for trusted live dispatches and durable queue
@@ -731,7 +728,7 @@ SESSION_CHAT_TARGET_MESSAGES_DIR="$OVERRIDE_MESSAGES" bash -c \
   "$SCRIPT_DIR/lib.sh" "$OVERRIDE_LIVE_FILE"
 OVERRIDE_LIVE_OUT="$(printf '%s\n' "[from:peer pane:%999 msg:$OVERRIDE_LIVE_FILE id:eeaa0001] dispatch (1 lines) — read msg file" \
   | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" \
-    PLUGIN_ROOT="$PLUGIN_ROOT" SESSION_CHAT_INCOMING_MODE=auto \
+    PLUGIN_ROOT="$PLUGIN_ROOT" \
     SESSION_CHAT_TARGET_MESSAGES_DIR="$OVERRIDE_MESSAGES" \
     bash "$SCRIPT_DIR/detect-incoming-message.sh")"
 assert_contains 'trusted task file' "$OVERRIDE_LIVE_OUT"
@@ -743,7 +740,7 @@ SESSION_CHAT_TARGET_MESSAGES_DIR="$OVERRIDE_MESSAGES" bash -c \
   "$SCRIPT_DIR/lib.sh" "$OVERRIDE_QUEUE_FILE"
 OVERRIDE_QUEUE_OUT="$(printf '%s' '{"hook_event_name":"UserPromptSubmit"}' \
   | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" \
-    PLUGIN_ROOT="$PLUGIN_ROOT" SESSION_CHAT_INCOMING_MODE=auto \
+    PLUGIN_ROOT="$PLUGIN_ROOT" \
     SESSION_CHAT_TARGET_MESSAGES_DIR="$OVERRIDE_MESSAGES" \
     bash "$SCRIPT_DIR/detect-incoming-message.sh")"
 assert_contains 'CUSTOM-QUEUED-RECOVERY' "$OVERRIDE_QUEUE_OUT"
@@ -757,8 +754,8 @@ fi
 # Symlinks and non-private files are rejected without reading their contents.
 printf 'off-limits\n' > "$TEST_HOME/outside-secret.txt"
 ln -s "$TEST_HOME/outside-secret.txt" "$TEST_HOME/messages/evil.md"
-SYMLINK_OUT=$(detect_dispatch auto "$TEST_HOME/messages/evil.md" aaaa0003 "$PLUGIN_ROOT")
-assert_contains 'OUTSIDE the trusted message dir' "$SYMLINK_OUT"
+SYMLINK_OUT=$(detect_dispatch "$TEST_HOME/messages/evil.md" aaaa0003 "$PLUGIN_ROOT")
+assert_contains 'delivery file failed verification' "$SYMLINK_OUT"
 assert_contains '$session-chat:reply peer aaaa0003 <message>' "$SYMLINK_OUT"
 if printf '%s\n' "$SYMLINK_OUT" | grep -F 'off-limits' >/dev/null; then
   fail "trusted-file gate followed a symlink"
@@ -766,8 +763,8 @@ fi
 printf 'hardlinked secret\n' > "$TEST_HOME/outside-hardlink.md"
 chmod 600 "$TEST_HOME/outside-hardlink.md"
 ln "$TEST_HOME/outside-hardlink.md" "$TEST_HOME/messages/hardlinked.md"
-HARDLINK_OUT=$(detect_dispatch auto "$TEST_HOME/messages/hardlinked.md" aaaa0009 "$PLUGIN_ROOT")
-assert_contains 'OUTSIDE the trusted message dir' "$HARDLINK_OUT"
+HARDLINK_OUT=$(detect_dispatch "$TEST_HOME/messages/hardlinked.md" aaaa0009 "$PLUGIN_ROOT")
+assert_contains 'delivery file failed verification' "$HARDLINK_OUT"
 if printf '%s\n' "$HARDLINK_OUT" | grep -F 'hardlinked secret' >/dev/null; then
   fail "trusted-file gate read a multiply-linked dispatch file"
 fi
@@ -775,8 +772,8 @@ mkdir -p "$TEST_HOME/no-lib"
 LOOSE_FILE="$TEST_HOME/messages/loose.md"
 printf 'loose secret\n' > "$LOOSE_FILE"
 chmod 644 "$LOOSE_FILE"
-LOOSE_OUT=$(detect_dispatch auto "$LOOSE_FILE" aaaa0004 "$TEST_HOME/no-lib")
-assert_contains 'OUTSIDE the trusted message dir' "$LOOSE_OUT"
+LOOSE_OUT=$(detect_dispatch "$LOOSE_FILE" aaaa0004 "$TEST_HOME/no-lib")
+assert_contains 'delivery file failed verification' "$LOOSE_OUT"
 if printf '%s\n' "$LOOSE_OUT" | grep -F 'loose secret' >/dev/null; then
   fail "trusted-file gate read a group/world-readable file"
 fi
@@ -785,12 +782,12 @@ fi
 BIG_FILE="$TEST_HOME/messages/big.md"
 { printf 'HEAD-MARKER\n'; head -c 8000 /dev/zero | tr '\0' 'x'; printf '\n'; } > "$BIG_FILE"
 chmod 600 "$BIG_FILE"
-BIG_OUT=$(detect_dispatch auto "$BIG_FILE" aaaa0005 "$PLUGIN_ROOT")
+BIG_OUT=$(detect_dispatch "$BIG_FILE" aaaa0005 "$PLUGIN_ROOT")
 assert_contains 'dispatch body truncated at 6000 characters' "$BIG_OUT"
 HUGE_FILE="$TEST_HOME/messages/huge.md"
 { printf 'HUGE-MARKER\n'; head -c 12000 /dev/zero | tr '\0' 'y'; printf '\n'; } > "$HUGE_FILE"
 chmod 600 "$HUGE_FILE"
-HUGE_OUT=$(detect_dispatch auto "$HUGE_FILE" aaaa0006 "$PLUGIN_ROOT" 12000)
+HUGE_OUT=$(detect_dispatch "$HUGE_FILE" aaaa0006 "$PLUGIN_ROOT" 12000)
 assert_contains 'truncated by session-chat' "$HUGE_OUT"
 
 # The inline limit is in Unicode characters, not bytes. At byte 6000 this
@@ -798,7 +795,7 @@ assert_contains 'truncated by session-chat' "$HUGE_OUT"
 UTF8_FILE="$TEST_HOME/messages/utf8-boundary.md"
 { head -c 5999 /dev/zero | tr '\0' 'u'; printf '🙂TAIL-MUST-BE-TRUNCATED\n'; } > "$UTF8_FILE"
 chmod 600 "$UTF8_FILE"
-UTF8_OUT=$(detect_dispatch auto "$UTF8_FILE" aaaa0007 "$PLUGIN_ROOT")
+UTF8_OUT=$(detect_dispatch "$UTF8_FILE" aaaa0007 "$PLUGIN_ROOT")
 assert_contains '🙂' "$UTF8_OUT"
 assert_contains 'dispatch body truncated at 6000 characters' "$UTF8_OUT"
 if printf '%s' "$UTF8_OUT" | grep -F 'TAIL-MUST-BE-TRUNCATED' >/dev/null; then
@@ -823,7 +820,7 @@ chmod 700 "$SPACE_HOME/messages"
 chmod 600 "$SPACE_FILE"
 SPACE_OUT=$(printf '%s\n' "[from:peer pane:%999 msg:$SPACE_FILE id:aaaa0008] dispatch (1 lines) — read msg file" \
   | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$SPACE_HOME" \
-    PLUGIN_ROOT="$PLUGIN_ROOT" SESSION_CHAT_INCOMING_MODE=auto \
+    PLUGIN_ROOT="$PLUGIN_ROOT" \
     bash "$SCRIPT_DIR/detect-incoming-message.sh")
 assert_contains 'SPACE-PATH-DISPATCH-BODY' "$SPACE_OUT"
 assert_contains "$SPACE_FILE" "$SPACE_OUT"
@@ -840,7 +837,7 @@ for fan_spec in "bbbb0001:$FAN_ONE" "bbbb0002:$FAN_TWO" "bbbb0003:$FAN_THREE"; d
     "$SCRIPT_DIR/lib.sh" "$fan_id" "$fan_payload"
 done
 FAN_OUT="$(printf '%s' '{"hook_event_name":"UserPromptSubmit"}' | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" \
-  CODEX_HOME="$TEST_HOME" PLUGIN_ROOT="$PLUGIN_ROOT" SESSION_CHAT_INCOMING_MODE=auto \
+  CODEX_HOME="$TEST_HOME" PLUGIN_ROOT="$PLUGIN_ROOT" \
   bash "$SCRIPT_DIR/detect-incoming-message.sh")"
 assert_contains 'FANIN-ONE-' "$FAN_OUT"
 assert_contains 'FANIN-TWO-' "$FAN_OUT"
@@ -857,7 +854,7 @@ if grep -E 'bbbb0001|bbbb0002' "$TEST_HOME/messages/queue/recipient-test.tsv" >/
   fail "fan-in hook retained a row it displayed"
 fi
 FAN_REMAINDER="$(printf '%s' '{"hook_event_name":"UserPromptSubmit"}' | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" \
-  CODEX_HOME="$TEST_HOME" PLUGIN_ROOT="$PLUGIN_ROOT" SESSION_CHAT_INCOMING_MODE=auto \
+  CODEX_HOME="$TEST_HOME" PLUGIN_ROOT="$PLUGIN_ROOT" \
   bash "$SCRIPT_DIR/detect-incoming-message.sh")"
 assert_contains 'FANIN-THREE-' "$FAN_REMAINDER"
 if grep -F 'bbbb0003' "$TEST_HOME/messages/queue/recipient-test.tsv" >/dev/null; then
@@ -872,7 +869,7 @@ CODEX_HOME="$TEST_HOME" bash -c 'source "$0"; enqueue_message recipient-test ccc
 printf '%s' '{"hook_event_name":"UserPromptSubmit"}' > "$TEST_HOME/emit-failure-input.json"
 set +e
 TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" \
-  PLUGIN_ROOT="$PLUGIN_ROOT" SESSION_CHAT_INCOMING_MODE=auto \
+  PLUGIN_ROOT="$PLUGIN_ROOT" \
   bash "$SCRIPT_DIR/detect-incoming-message.sh" < "$TEST_HOME/emit-failure-input.json" \
   >&- 2> "$TEST_HOME/emit-failure.err"
 EMIT_FAILURE_RC=$?
@@ -883,7 +880,7 @@ if grep -F 'cccc0001' "$TEST_HOME/messages/queue/.recent-recipient-test.tsv" 2>/
   fail "failed hook emit marked the retained row recent"
 fi
 POST_EMIT_RETRY="$(TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" \
-  PLUGIN_ROOT="$PLUGIN_ROOT" SESSION_CHAT_INCOMING_MODE=auto \
+  PLUGIN_ROOT="$PLUGIN_ROOT" \
   bash "$SCRIPT_DIR/detect-incoming-message.sh" < "$TEST_HOME/emit-failure-input.json")"
 assert_contains 'POST-EMIT-RETRY' "$POST_EMIT_RETRY"
 if grep -F 'cccc0001' "$TEST_HOME/messages/queue/recipient-test.tsv" >/dev/null; then
@@ -896,7 +893,7 @@ CODEX_HOME="$TEST_HOME" bash -c 'source "$0"; enqueue_message recipient-test ddd
   "$SCRIPT_DIR/lib.sh"
 LIVE_COPY_OUT="$(printf '%s\n' '[from:sender-test pane:%999 id:dddd0001] live copy' \
   | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" \
-    PLUGIN_ROOT="$PLUGIN_ROOT" SESSION_CHAT_INCOMING_MODE=auto \
+    PLUGIN_ROOT="$PLUGIN_ROOT" \
     bash "$SCRIPT_DIR/detect-incoming-message.sh")"
 assert_contains 'message from [sender-test]' "$LIVE_COPY_OUT"
 if grep -F 'dddd0001' "$TEST_HOME/messages/queue/recipient-test.tsv" >/dev/null; then
@@ -904,7 +901,7 @@ if grep -F 'dddd0001' "$TEST_HOME/messages/queue/recipient-test.tsv" >/dev/null;
 fi
 LIVE_COPY_DUP="$(printf '%s\n' '[from:sender-test pane:%999 id:dddd0001] live copy' \
   | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" \
-    PLUGIN_ROOT="$PLUGIN_ROOT" SESSION_CHAT_INCOMING_MODE=auto \
+    PLUGIN_ROOT="$PLUGIN_ROOT" \
     bash "$SCRIPT_DIR/detect-incoming-message.sh")"
 assert_empty "$LIVE_COPY_DUP" "post-emit live id duplicate"
 
@@ -948,10 +945,6 @@ if [ -e "$TEST_HOME/messages/queue/cross-runtime-recipient.tsv" ]; then
   fail "cross-runtime fallback wrote to sender CODEX_HOME queue"
 fi
 
-bash "$SCRIPT_DIR/incoming-mode.sh" > "$TEST_HOME/incoming.txt"
-assert_file_contains "$TEST_HOME/incoming.txt" "SESSION_CHAT_INCOMING_MODE=notify"
-bash "$SCRIPT_DIR/incoming-mode.sh" auto > "$TEST_HOME/incoming-auto.txt"
-assert_file_contains "$TEST_HOME/incoming-auto.txt" "export SESSION_CHAT_INCOMING_MODE=auto"
 
 CODEX_HOME="$TEST_HOME" bash "$SCRIPT_DIR/list-messages.sh" > "$TEST_HOME/list.txt"
 assert_file_contains "$TEST_HOME/list.txt" "Summary"
@@ -962,9 +955,9 @@ mkdir -p "$TEST_HOME/dispatch-fixtures"
 for fixture in queued-reply.md trusted-auto.md evil.md hardlinked.md loose.md big.md huge.md utf8-boundary.md; do
   mv "$TEST_HOME/messages/$fixture" "$TEST_HOME/dispatch-fixtures/$fixture"
 done
-CODEX_HOME="$TEST_HOME" bash "$SCRIPT_DIR/clean-messages.sh" --older-than 0s > "$TEST_HOME/clean-dry-run.txt"
+CODEX_HOME="$TEST_HOME" SESSION_CHAT_TARGET_MESSAGES_DIR="$TEST_HOME/messages" bash "$SCRIPT_DIR/clean-messages.sh" --older-than 0s > "$TEST_HOME/clean-dry-run.txt"
 assert_file_contains "$TEST_HOME/clean-dry-run.txt" "Dry run only"
-CODEX_HOME="$TEST_HOME" bash "$SCRIPT_DIR/clean-messages.sh" --older-than 0s --apply > "$TEST_HOME/clean-apply.txt"
+CODEX_HOME="$TEST_HOME" SESSION_CHAT_TARGET_MESSAGES_DIR="$TEST_HOME/messages" bash "$SCRIPT_DIR/clean-messages.sh" --older-than 0s --apply > "$TEST_HOME/clean-apply.txt"
 assert_file_contains "$TEST_HOME/clean-apply.txt" "Summary"
 if find "$TEST_HOME/messages" -maxdepth 1 -type f -name '*.md' 2>/dev/null | grep . >/dev/null; then
   fail "leftover test message files"
@@ -1042,7 +1035,7 @@ assert_file_contains "$QUEUED_COPY" "queued-own-draft-body"
 assert_file_contains "$QUEUED_COPY" "queued-second-line"
 RECOVERED_DRAFT=$(printf '%s' '{}' | \
   TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" \
-  PLUGIN_ROOT="$PLUGIN_ROOT" SESSION_CHAT_INCOMING_MODE=auto \
+  PLUGIN_ROOT="$PLUGIN_ROOT" \
   SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS=0 bash "$SCRIPT_DIR/detect-incoming-message.sh")
 assert_contains "queued-own-draft-body" "$RECOVERED_DRAFT"
 assert_contains "queued-second-line" "$RECOVERED_DRAFT"

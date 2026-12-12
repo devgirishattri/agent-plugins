@@ -1,6 +1,6 @@
 ---
 name: adversarial-review
-description: Run an optional, budgeted independent review that tries to break a specific diff or subject and records an evidence-based disposition for every finding. Use when a risky change warrants a second, adversarial pass beyond the configured reviewer, or when explicitly asked for an adversarial review.
+description: "Run a budgeted independent second review of a risky change or specific diff and record a disposition for each finding."
 ---
 
 # Adversarial review

@@ -1,27 +1,20 @@
 ---
 name: workspace-orchestrator
-description: Coordinate a schema-v4/v5/v6 session-workspace reviewed Git lifecycle across orchestrator, executor, and reviewer panes. Use for workspace status, plan review, executor dispatch, post-execution review, commit, push, deploy, selftest, prompt preview, or when replacing equivalent project-local orchestration commands.
+description: "Coordinate the reviewed Git workflow across orchestrator, executor and reviewer panes for schema 4–6, from plan review through dispatch, commit and deploy."
 ---
 
 # Workspace Orchestrator
 
-Use this skill only from the configured semantic orchestrator pane. It turns a
-validated `schema_version: 4` or `5` `orchestration` block into one provider-neutral
-workflow; every repository mutation still runs in the target's configured
-executor pane.
+Use this skill only from the configured semantic orchestrator pane. It uses
+the validated `orchestration` block for schema versions 4, 5 or 6.
+Run every repository mutation in the target's configured executor pane.
 
 ## Start here
 
-1. Resolve the normalized plan with `--json`: Claude uses
-   `/session-workspace:workspace-plan --json`; Codex uses
-   `$session-workspace:workspace-plan --json`.
-2. Require `.orchestration.active == true`, `.harness.active == true`, and a
-   matching live identity. Claude uses `/session-workspace:harness-status`;
-   Codex uses `$session-workspace:harness-status`.
-3. Select exactly one normalized target by `id`. Use only its resolved `cwd`,
-   `executor`, `reviewer`, remote, branches, deploy strategy, and harness TTLs.
-4. Read [references/lifecycle.md](references/lifecycle.md) and execute the
-   workflow matching the user's intent.
+Use `$session-workspace:workspace-plan --json` and `$session-workspace:harness-status`.
+Require `.orchestration.active == true`, `.harness.active == true` and a matching live identity.
+Select one target by `id`. Use its resolved `cwd`, executor, reviewer, remote, branches, deploy strategy
+and harness TTLs. Follow [the lifecycle gates](references/lifecycle.md) for the requested action.
 
 Stop if the target is absent/ambiguous, identity does not match, a configured
 pane is unhealthy, or the plan/config changed after evidence was collected.
@@ -32,6 +25,13 @@ down until you need it, and that is not unhealthy. Start it with `--pane`
 before its first packet and close it once its part is done, as in
 [references/lifecycle.md](references/lifecycle.md) "On-demand workers". Never
 stop or restart the session that holds your own pane.
+
+## Showing UI changes
+
+After a substantial change to a user-facing flow, summarize what changed and offer
+a clickable tour once. Skip the offer for backend-only work, a declined tour or a text-only request.
+For a requested demo, use `$session-walkthrough:session-walkthrough` in the running managed browser.
+An offer never launches a tour. Keep reviewer approval and release decisions separate.
 
 ## Immutable boundary
 

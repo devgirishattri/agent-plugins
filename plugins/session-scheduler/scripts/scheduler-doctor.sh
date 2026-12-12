@@ -28,22 +28,6 @@ fi
 echo "TMUX_PANE:      ${TMUX_PANE:-(not in tmux)}"
 echo
 
-echo "incoming-mode:  ${SESSION_CHAT_INCOMING_MODE:-notify (default)}"
-case "${SESSION_CHAT_INCOMING_MODE:-notify}" in
-  notify)
-    echo "  WARN: executor panes in 'notify' mode will NOT act on dispatched tasks."
-    echo "  Set SESSION_CHAT_INCOMING_MODE=auto (or assist) in executor shells."
-    echo "  See: /session-chat:incoming-mode"
-    ;;
-  auto|assist)
-    echo "  OK: executor will act on incoming tasks."
-    ;;
-  off)
-    echo "  WARN: incoming hook disabled; executors won't even see dispatches."
-    ;;
-esac
-echo
-
 if root=$(session_chat_root); then
   if ver=$(session_chat_version "$root"); then
     echo "session-chat:   $root (version $ver)"

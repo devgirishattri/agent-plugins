@@ -25,7 +25,7 @@ uses the configured orchestrator role and is non-optional. Its cwd may be the
 workspace root (root-scoped), or a distinct control directory outside all child
 repositories (for example `control-web`). Zero or one unbound root orchestrator
 may remain at workspace root. Without one, every environment with workers must
-declare an orchestrator; otherwise workers without a local coordinator route to root.
+declare an orchestrator; otherwise root coordinates workers without a local coordinator.
 Command-bearing service panes stay inside their environment checkout. Command-less
 service shells and selected browser panes may live anywhere inside the project
 root. They carry no harness policy, so checkout containment protects no role boundary.
@@ -50,8 +50,8 @@ stop/restart). Failure identifies the session and leaves earlier operations appl
 there is no automatic rollback that could kill pre-existing work. Recheck status.
 `behavior.stop_scope` must be `selected` when environments exist.
 
-Root routes to local coordinators; local coordinators route to root and their own
-workers; workers route only to their coordinator. Root may manage all sessions;
+Saved contexts follow coordinator and worker ownership. Chat can reach any
+named agent. Root may manage all sessions;
 environment coordinators manage only their explicit environment/session ids, on
 every route: the helper, `workspace` on PATH, `workspace.sh` and a lifecycle
 script run by name (0.13.2). Control-directory
@@ -104,16 +104,16 @@ remain unchanged.
 
 A root-scoped master retains the root orchestrator shell/edit floor and guard
 packs: root edits are allowed, all child checkout mutations and `git push` are
-blocked. It routes to its own workers and any other orchestrator; workers route
-only to their owning master. The owning environment is pinned in launch scope
+blocked. For saved contexts, it can address its workers and fellow orchestrators.
+Workers share saved contexts only with their owner. The owning environment is pinned in launch scope
 identity. `task-new` requires `--meta environment=<own-id>`; `task-assign` checks
 that stored metadata and permits only its own workers (it has no `--meta` flag).
 `environment=root` is reserved for an unbound root coordinator. Root-scoped
 masters share root stores and memory; there is no additional coordination lock,
 so users coordinate concurrent root writes. Control-directory policy is unchanged.
-Mixed routing is asymmetric: root-scoped masters can address control-directory
-masters, but confined masters cannot reply directly to them. Use the unbound root
-as relay when configured; without one there is no reverse coordinator route.
+Chat is symmetric across environments. A worker, root-scoped master or
+control-directory master can send, dispatch or reply directly to any named
+agent. No coordinator relay is needed. Saved contexts retain their scoped routes.
 
 Root-scoped masters still cannot run workspace installation, browser MCP config
 or shared-store cleanup helpers. In the shared-root template, which has no unbound
@@ -132,7 +132,7 @@ Environments with their own orchestrator still use `environment=<id>`. Under
 the configured scheduler grant. Root delegates to local coordinators through messages; coordinator panes cannot
 be scheduler assignees or close tasks. Local coordinators create and assign tasks
 to their own executor/reviewer pair, then report their results to root through
-messages. Cross-environment work uses linked tasks and permitted coordinator messages; shared storage or dependencies do not grant authority.
+messages. Cross-environment work uses linked tasks and direct messages. Shared storage or dependencies do not grant authority.
 Unbound existing tasks require deliberate recreation/migration, never auto-retagging.
 
 Reviewed Git targets expose `environment` and owning `orchestrator`. Root delegates
@@ -400,9 +400,9 @@ These are the rule ids (an orchestrator is the caller unless it says otherwise):
 
 | Rule | Refuses |
 |---|---|
-| `routing.owner` | Addressing, assigning to, stopping, showing or hiding a worker another orchestrator owns. A worker addressing anyone but its owner. |
+| `routing.owner` | Out-of-scope saved context sharing, task assignment or worker lifecycle management. |
 | `task.scope` | `task-assign` on a task whose `assigner` is another orchestrator. A worker `task-review`, `task-done` or `task-block` on a task whose `assigner` is not its owner, that does not name the worker as assignee or reviewer, or whose reviewer is its assignee. `task-assign --reviewer` equal to the assignee. |
-| `coordination.message_read` | A worker reading a delivered message that is not between itself and its owner. |
+| `coordination.message_read` | A worker reading unrelated mail or an unsafe or ambiguous delivery file. |
 | `orchestrator.peer_lifecycle` | Start, stop, restart or `reconcile --apply` of an orchestrator session. A bare `start` or `start all`. `--force`. `--owner`. |
 | `orchestrator.self_stop` | Stop or restart of the caller's own session, as before. |
 | `orchestrator.tmux` | Raw tmux except the read verbs (`list-panes`, `list-windows`, `list-sessions`, `list-clients`, `display-message`, `capture-pane`, `show-options`, `show-window-options`, `show-environment`, `has-session` and their short forms, and bare `-V`). Any word containing `;`, `$`, a backslash, a backtick or `#(`, which also refuses a `\;` chain. A format modifier (`#{E:...}`, `#{T:...}`, `#{S:...}`, `#{s/.../...:...}` and any other `#{...:...}`). A `tmux` word in a segment run by `eval`, `xargs`, `find`, `parallel`, `watch`, `script`, `expect`, `su`, `sudo`, `doas`, `ssh`, `at`, `batch`, `awk` (and `gawk`, `mawk`, `nawk`), `sed`, `busybox`, `make`, an editor (`vi`, `vim`, `nvim`, `ex`, `emacs`), `tclsh`, `wish` or a process wrapper (`timeout`, `nice`, `setsid`, `stdbuf`, `flock`, `ionice`, `chroot`, `caffeinate`, `unbuffer`, `nohup`, ...); in a command whose shell or interpreter reads its code from a pipe, a here-string or a here-document; in the inline code of a shell (`sh -c`, `bash -lc`, ...) or an interpreter (`python3 -c`, `perl -e`, `node --eval`, `php -r`, `osascript -e`, any version suffix); or in a `git -c` value. A script file's arguments are data, so a message that mentions tmux is allowed. Tmux's own leading options (`-L`, `-S`, `-f`, `-c`, `-T`, `-2`, `-u`, `-v`, `-N`, `-l`, `-C`, `-D`) are skipped. |

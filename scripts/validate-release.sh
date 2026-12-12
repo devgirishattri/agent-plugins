@@ -345,11 +345,6 @@ if slash_guidance.search("Use /reload-plugins after publishing."):
 print("OK: fixed Codex cache-root detector fixtures are valid")
 
 
-# Codex-only public capabilities: native Codex surfaces with no Claude Code
-# equivalent. Each must exist on the Codex side and never on the Claude side.
-CODEX_ONLY_CAPABILITIES = {"session-manager": {"session-archive", "session-unarchive"}}
-
-
 def command_names(path: pathlib.Path) -> set[str]:
     # Hook-only plugins (e.g. chronos) legitimately ship no commands; the
     # cross-provider parity check still fails one-sided absence, and the
@@ -533,18 +528,30 @@ for name in sorted(claude_plugins):
     # Canonical authored skills may replace commands without losing an invocation.
     overview_names = {name, "context"} if name == "knowledge" else {name}
     claude_capabilities = (claude_commands | skill_names(claude_dir)) - overview_names
-    codex_capabilities = (codex_commands | skill_names(codex_dir)) - overview_names - CODEX_ONLY_CAPABILITIES.get(name, set())
+    codex_capabilities = (codex_commands | skill_names(codex_dir)) - overview_names
     if claude_capabilities != codex_capabilities:
         fail(
             f"public capability parity mismatch for {name}: "
             f"claude={sorted(claude_capabilities)} codex={sorted(codex_capabilities)}"
         )
 
-    codex_only = CODEX_ONLY_CAPABILITIES.get(name, set())
-    if codex_only - (codex_commands & skill_names(codex_dir)):
-        fail(f"Codex-only capability missing its Codex command or skill for {name}: {sorted(codex_only - (codex_commands & skill_names(codex_dir)))}")
-    if codex_only & (claude_commands | skill_names(claude_dir)):
-        fail(f"Codex-only capability also ships on Claude for {name}; drop it from CODEX_ONLY_CAPABILITIES")
+    if name == "session-chat":
+        # Parity alone ignores same-name overview skills and symmetric removals.
+        expected = {"send", "dispatch", "reply", "check-replies", "panes", "whoami",
+                    "pane-health", "messages-list", "message-search", "messages-clean"}
+        for directory in (claude_dir, codex_dir):
+            public = command_names(directory) | skill_names(directory)
+            if public != expected:
+                fail(f"{directory} chat operations differ from the supported set: {sorted(public ^ expected)}")
+            if (directory / "scripts/broadcast-message.sh").exists():
+                fail(f"{directory} contains a retired group messaging helper")
+
+    if name == "session-manager":
+        expected = {"session-list", "session-delete"}
+        for directory in (claude_dir, codex_dir):
+            public = command_names(directory) | skill_names(directory)
+            if public != expected:
+                fail(f"{directory} must expose only list and delete, got {sorted(public)}")
 
     codex_skills = skill_names(codex_dir)
     missing_command_skills = codex_commands - codex_skills
@@ -766,7 +773,7 @@ for _bad_table, _label in (
 ):
     if not readme_version_problems(_bad_table, _readme_fixture):
         fail(f"internal README version checker missed {_label}")
-if readme_plugin_row.search("| `session-manager` | 1.7.4 | List, search |") is None:
+if readme_plugin_row.search("| `session-manager` | 2.0.0 | List and delete |") is None:
     fail("internal README row parser failed to match a well-formed table row")
 if readme_plugin_row.search("| Plugin | Version | Purpose |") is not None:
     fail("internal README row parser matched the table header")
@@ -784,9 +791,6 @@ print("OK: README plugin table versions match the marketplaces")
 # High-risk semantic contracts that basename parity cannot prove.
 require_tokens(root / "plugins/session-manager/commands/session-delete.md", "AskUserQuestion", "final confirmation")
 require_tokens(root / "codex/plugins/session-manager/skills/session-delete/SKILL.md", "request_user_input", "--confirmed", "codex delete --force")
-for _verb in ("archive", "unarchive"):
-    require_tokens(root / f"codex/plugins/session-manager/skills/session-{_verb}/SKILL.md",
-                   f"prepare-archive.sh\" {_verb}", f"archive-session.sh\" {_verb}", "full UUID")
 require_tokens(root / "plugins/session-manager/scripts/delete-session.sh", "--confirmed", "REFUSED")
 require_tokens(root / "plugins/session-manager/scripts/delete-all-sessions.sh", "--confirmed", "REFUSED")
 require_tokens(
@@ -853,11 +857,8 @@ require_tokens(
 require_tokens(root / "README.md", "run `/reload-plugins` in open Claude Code sessions")
 reject_pattern(root / "README.md", r"claude plugin upgrade", "unsupported Claude plugin command")
 require_tokens(root / ".shellcheckrc", "CI gates on --severity=warning")
-require_tokens(
-    root / "codex/plugins/session-chat/skills/session-chat/SKILL.md",
-    "transcript's first user message",
-    "do not retry a queued result",
-)
+require_tokens(root / "codex/plugins/session-chat/skills/whoami/SKILL.md", "transcript's first user message")
+require_tokens(root / "codex/plugins/session-chat/skills/send/SKILL.md", "do not retry a queued result")
 for _doc in (
     "codex/plugins/session-scheduler/commands/task-assign.md",
     "codex/plugins/session-scheduler/skills/session-scheduler/SKILL.md",
@@ -968,7 +969,7 @@ require_tokens(
 require_tokens(root / "plugins/session-chat/commands/send.md", "do not retry it")
 require_tokens(root / "plugins/session-chat/commands/reply.md", "do not resend")
 require_tokens(
-    root / "plugins/session-chat/skills/session-chat/SKILL.md",
+    root / "plugins/session-chat/commands/send.md",
     "public `/send` and `/dispatch` wrappers translate that to a normal success exit",
 )
 require_tokens(
@@ -1068,7 +1069,7 @@ for provider_root in (root / "plugins", root / "codex/plugins"):
     require_tokens(chat / "detect-incoming-message.sh", "%h")
     require_tokens(chat / "detect-incoming-message.sh", "log_reply_ids")
     require_one_of(chat / "detect-incoming-message.sh", "head -c 512", "log_reply_ids_from_file")
-    require_tokens(chat / "detect-incoming-message.sh", "When a reply is authorized")
+    require_tokens(chat / "detect-incoming-message.sh", "To reply directly, use")
     require_tokens(chat / "pane-health.sh", "pane_current_path")
     require_tokens(chat / "check-replies.sh", "unconfirmed")
     require_one_of(chat / "check-replies.sh", "task-liveness", "task progress")
@@ -1076,7 +1077,7 @@ for provider_root in (root / "plugins", root / "codex/plugins"):
     # User-facing discovery scripts must preserve tmux stderr and fail loudly.
     # A direct `2>/dev/null` here previously turned Codex sandbox denial into a
     # successful empty list, empty name, or healthy-fleet report.
-    for script_name in ("list-panes.sh", "pane-health.sh", "get-my-name.sh", "broadcast-message.sh"):
+    for script_name in ("list-panes.sh", "pane-health.sh", "get-my-name.sh"):
         script_path = chat / script_name
         require_one_of(script_path, "tmux_capture_checked", "_tmux_err_file", "resolve_pane_actor", "get_my_name --read-only")
         reject_pattern(
@@ -1089,9 +1090,9 @@ for provider_root in (root / "plugins", root / "codex/plugins"):
     require_tokens(
         chat_test,
         "Operation not permitted", "Permission denied", "escalated/approved",
-        "list-panes.sh", "pane-health.sh", "get-my-name.sh", "broadcast-message.sh",
+        "list-panes.sh", "pane-health.sh", "get-my-name.sh",
         "--reply-to", "unconfirmed",
-        "When a reply is authorized",
+        "To reply directly, use",
     )
     require_one_of(chat_test, "CONFLICT=ok", "conflicting correlation token")
     require_tokens(chat_test, "hardlink")
@@ -1105,18 +1106,18 @@ for provider_root in (root / "plugins", root / "codex/plugins"):
             "trust_reject_hardlink",
         )
         chat_docs = provider_root / "session-chat" / "commands"
-        for doc_name in ("panes.md", "pane-health.md", "whoami.md", "broadcast.md"):
+        for doc_name in ("panes.md", "pane-health.md", "whoami.md"):
             require_tokens(chat_docs / doc_name, "Operation not permitted", "escalated/approved")
         require_tokens(chat_docs / "reply.md", "/reply", "--reply-to", "exactly once")
-        require_tokens(provider_root / "session-chat" / "skills" / "session-chat" / "SKILL.md", "/reply", "unconfirmed")
+        require_tokens(chat_docs / "check-replies.md", "/reply", "unconfirmed")
         require_tokens(chat / "detect-incoming-message.sh", "/reply")
     else:
         require_tokens(chat_test, "dangling marker symlink", "post-marker queue directory")
         chat_docs = provider_root / "session-chat" / "skills"
-        for skill_name in ("panes", "pane-health", "whoami", "broadcast"):
+        for skill_name in ("panes", "pane-health", "whoami"):
             require_tokens(chat_docs / skill_name / "SKILL.md", "sandbox denied", "escalated/approved")
         require_tokens(chat_docs / "reply" / "SKILL.md", "$session-chat:reply", "--reply-to", "exactly once", "apply_patch")
-        require_tokens(chat_docs / "session-chat" / "SKILL.md", "$session-chat:reply", "unconfirmed")
+        require_tokens(chat_docs / "check-replies" / "SKILL.md", "$session-chat:reply", "unconfirmed")
         require_tokens(chat / "detect-incoming-message.sh", "$session-chat:reply")
 
     context = provider_root / "knowledge" / "scripts"
@@ -1262,8 +1263,7 @@ list_runtime_scripts() {
   fi
   if [ "$plugin" = "session-manager" ] && [ "$provider" = "codex" ]; then
     # Native Codex deletion and its session index have provider-specific helpers.
-    # Archive and unarchive are Codex-only (native `codex archive`/`unarchive`).
-    names="$(printf '%s\n' "$names" | grep -vE '^((delete-resolved-session|prepare-delete|prepare-archive|archive-session)\.sh|session-(names|metadata)\.py)$' || true)"
+    names="$(printf '%s\n' "$names" | grep -vE '^((delete-resolved-session|prepare-delete)\.sh|session-(names|metadata)\.py)$' || true)"
   fi
   printf '%s\n' "$names" | sed '/^$/d' | sort -u
 }

@@ -1,6 +1,6 @@
 ---
 name: catch-up
-description: Catch the user up on what changed in this conversation, what is verified, and what needs their decision. Use for a status brief since their last request.
+description: "Summarize progress, checks and open decisions since a point in the current conversation."
 ---
 
 # Catch up

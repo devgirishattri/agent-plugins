@@ -59,7 +59,7 @@ Lead with the result. Add text only for errors or the follow-ups below.
      - the reviewer is read-only
      - the executor is confined to its checkout
      - the orchestrator stays out of child checkouts
-     - routing is master-only
+     - chat is direct between named agents. Context sharing and task assignment stay scoped
      - trusted-helper provenance is exact
 
      Inactive configs are a true no-op for panes launched with an empty harness

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # task-status.sh — Show scheduler task status
 # Usage: task-status.sh [id|--all|--pending|--mine|--by-stage|--by-workflow|--workflow ID]
+# Evidence views: task-status.sh ID --review-delivery BASENAME DELIVERY_SHA256
+#                 task-status.sh ID --review-packet REQUEST PACKET_SHA256
+#                 task-status.sh ID --approval REQUEST SUBJECT AUDIT_TTL_MINUTES
 # Flags column: OVERDUE (past eta_at while still actionable — not done, not
 # blocked), STALE (assigned/review with no update for
 # SESSION_SCHEDULER_STALE_MINUTES, default 30).
@@ -13,6 +16,17 @@ require_jq || exit 1
 ensure_dirs || exit 1
 
 MODE="${1:---active}"
+if [ "${2:-}" = "--review-delivery" ] || [ "${2:-}" = "--review-packet" ] || [ "${2:-}" = "--approval" ]; then
+  validate_task_id "$MODE" || exit 1
+  # These views disclose a packet or check the owner's audit evidence. Require
+  # live ancestry even when a read-only status lookup could use the claimed name.
+  actor=$(resolve_pane_actor) || exit 1
+  exec python3 -I -B "$SCHEDULER_SCRIPTS_DIR/review/evidence.py" "$actor" "$@"
+fi
+if [ "$#" -gt 1 ] && { [ "$MODE" != "--workflow" ] || [ "$#" -ne 2 ]; }; then
+  echo "ERROR: unexpected task-status arguments." >&2
+  exit 1
+fi
 WORKFLOW_FILTER=""
 if [ "$MODE" = "--workflow" ]; then
   require_flag_value "$@" || exit 1
@@ -93,6 +107,8 @@ case "$MODE" in
     [ "$flags" != "-" ] && printf 'Flags\t%s\n' "$flags"
     home=$(jq -r '.meta.scheduler_home // .scheduler_home // empty' "$task")
     [ -n "$home" ] && printf 'Scheduler home\t%s\n' "$home"
+    jq -r '.meta | objects | .review_request_msg_id | strings
+      | select(test("^[a-f0-9]{8,16}\\z")) | "Review request\t" + .' "$task"
     jq -r '.history | arrays | .[] | objects
       | select(.event == "review" or .event == "review-dispatching" or .event == "reconciled")
       | select((.note | type) == "string")

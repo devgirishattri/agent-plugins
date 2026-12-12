@@ -12,6 +12,7 @@ FILTER_RECIPIENT=""
 
 usage() {
   echo "Usage: list-messages.sh [--older-than 7d] [--sender name] [--recipient name]"
+  echo "Listing also accepts --from for --sender and --to for --recipient."
 }
 
 duration_to_seconds() {
@@ -38,20 +39,29 @@ parse_message_name() {
   MSG_RECIPIENT="$MF_TO"
 }
 
+seen=" "
 while [ "$#" -gt 0 ]; do
-  case "$1" in
+  flag="$1"
+  case "$flag" in
+    --from) flag=--sender ;;
+    --to) flag=--recipient ;;
+  esac
+  case "$seen" in *" $flag "*) usage >&2; exit 1 ;; esac
+  seen="$seen$flag "
+  case "$flag" in
     --older-than)
       [ "$#" -ge 2 ] || { usage >&2; exit 1; }
+      [[ "$2" =~ ^(0|[1-9][0-9]{0,8})[smhd]?$ ]] || { usage >&2; exit 1; }
       OLDER_THAN="$2"
       shift 2
       ;;
     --sender)
-      [ "$#" -ge 2 ] || { usage >&2; exit 1; }
+      [ "$#" -ge 2 ] && [[ "$2" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]] || { usage >&2; exit 1; }
       FILTER_SENDER="$2"
       shift 2
       ;;
     --recipient)
-      [ "$#" -ge 2 ] || { usage >&2; exit 1; }
+      [ "$#" -ge 2 ] && [[ "$2" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]] || { usage >&2; exit 1; }
       FILTER_RECIPIENT="$2"
       shift 2
       ;;
