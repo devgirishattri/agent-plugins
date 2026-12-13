@@ -1,66 +1,47 @@
 ---
 name: session-walkthrough
-description: Live, self-driven walkthrough tour of a session's application changes in the already-running managed browser. Use for any request to walk the user through a change ("walk me through", "walkthrough", "tour", "show me the changes", or /session-walkthrough). The tour is an overlay the user clicks through; it is read-mostly, never saves, and makes no recording.
+description: "Guide the user through a running app with a live, clickable tour of its changed controls. Use for an interactive UI demo, including a mobile layout."
 ---
 
-# session-walkthrough
+# Session walkthrough
 
-After a coding session, walk the user through what changed in the running
-application with a live tour. A live tour is an overlay injected into the app
-in the browser that is already running. It highlights each new or changed
-element and explains it in a small card that quotes the request line it
-covers. The user clicks through it.
+Choose the outcome the user asked for.
 
-The contract, the step shape and the full procedure are in
-[references/live-tour.md](references/live-tour.md). A walkable example is in
-`${CLAUDE_PLUGIN_ROOT}/examples/live-tour/`.
+| Request | Response |
+| --- | --- |
+| Walk me through the form in the running app. | Live tour |
+| Walk me through the parser. | Explain in chat |
+| What changed since my request? | Summarize in chat |
+| Check that the filter works. | Verify |
+| Show me the changes. | Summarize and offer |
+| Send me a recording. | Separate request |
 
-Every walkthrough request means the live tour. Never answer one with
-screenshots, a recording or an improvised static screenshot page. This plugin
-makes no recordings. When the user asks for a recorded walkthrough or an
-evidence bundle, say that the plugin offers only the live tour and offer it.
+For an unclear request, summarize first and offer a tour. Wait for acceptance
+before opening a tab. Use the relevant checks for a verification request.
+A tour neither proves correctness nor authorizes a change. Handle screenshots
+and recordings separately. This skill makes no recordings or uploads.
 
-## Authority
+## Run the tour
 
-- The orchestrating agent builds and runs the tour in the managed browser that
-  is already running. Executors and reviewers do not drive it.
-- The tour is read-mostly. It never commits, pushes or deploys, and never edits
-  application code.
-- Annotations live only in the page DOM. Close removes them.
-- Tour actions only set controls. The user performs any real save themselves.
-- A tour never discards or resets the user's unsaved edits.
+Use one driver per tab. Any pane with browser access, including a reviewer,
+can drive a requested tour within the project’s permissions. Default project layouts
+require no separate reviewer grant. Prefer a running managed browser and
+demo app. Follow the [live tour reference](references/live-tour.md) for
+startup, injection and recovery. If access is unclear or an OS prompt appears,
+stop and tell the user. Open a fresh tab with `new_page`. Preserve working tabs.
 
-## Procedure
+Choose the shortest sequence that demonstrates the request. Use demo records.
+Start with observation. Avoid actions on controls that autosave or have
+unknown effects. Only a user action may change a field. Leave submit, save,
+reset and discard to the user. Never remove an unsaved edit.
 
-The orchestrating agent follows these steps.
+Resolve these paths in the selected plugin's installed directory.
 
-1. Check the preconditions. The managed browser and the app server must
-   already run. Never start, restart or replace either; if one is down, ask the
-   user. The session must be authorized; otherwise mark role-gated steps "not
-   verified".
-2. Open a fresh ordinary tab with chrome-devtools `new_page`. Never navigate a
-   tab the user is working in.
-3. Read `window.innerWidth` and `window.devicePixelRatio`. For phone layouts
-   use `emulate`, never `resize_page`, and reset it afterwards.
-4. Write the tour file in your scratch area, with one step per new or changed
-   element. Each step quotes its request line or is labelled "Design decision".
-   Order: overview, changed surfaces, blocked or disabled states, the result,
-   and a final "Not shown" step. Prefer synthetic or demo records; never write
-   customer data into the file.
-5. Read the full text of the overlay and the tour file. Inject both, overlay
-   first, in one `evaluate_script` function. The overlay is at:
+- `${CLAUDE_PLUGIN_ROOT}/scripts/tour/overlay.js`
+- `${CLAUDE_PLUGIN_ROOT}/examples/live-tour/`
 
-   ```
-   ${CLAUDE_PLUGIN_ROOT}/scripts/tour/overlay.js
-   ```
-
-6. Dry-run every step with `SessionWalkthroughTour.goTo(i)`. Check that the
-   returned `styles` is not `blocked`. Check placement with the returned
-   geometry (`targetRect`, `cardRect`, `overlaps`) or
-   `getBoundingClientRect()`, not element-scoped screenshots. Confirm that no
-   save happened: only GET requests in the network list, page data unchanged.
-   Return to step 1.
-7. Hand over. Once the user starts clicking, stop driving the tab: no
-   navigation and no re-injection over their work.
-8. Optionally write a short local note with the steps, the records used and
-   the unverified items.
+Review the overlay and your tour definition. Dry-run the steps without taking
+actions. Check the target, styling and `overlaps` on the intended viewport.
+If the user closes or replaces the tour, stop. Report anything you could not
+show. Return to the first step and explain the controls. Once the user takes
+over, leave the tab alone until asked.

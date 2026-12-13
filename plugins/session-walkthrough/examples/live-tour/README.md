@@ -19,7 +19,7 @@ Every name and figure on the page is invented.
 | Company field that loads after a delay in the Associations panel | `setup` starts the load, `poll` waits for the field |
 | Form with an unsaved-changes guard; Create Ticket disabled with a visible reason while dirty | "Design decision" step; action "Make the form dirty" sets a control only |
 | Ticket list filtered by a field | Actions set the filter; body text reads the live count |
-| 1800px line-item table in a horizontal scroller | Target clamped to its scroller and the viewport |
+| 1800px line-item table in a horizontal scroller | Table header clipped to its scroller and the viewport |
 | Refund button hidden for the member role | `poll.hiddenReason` explains the missing target |
 | Mock auto-refresh every 20 seconds | `guard.setInterval` pauses it; `guard.reArm` re-registers it |
 | Save button | `watch` reports when the user's own save lands |
@@ -28,13 +28,14 @@ The last step lists what the tour did not show, with reasons.
 
 ## Way (a): chrome-devtools in the managed browser
 
-This is how an agent runs a tour on a real app.
+Use an authorized demo browser. Check the [live tour prerequisites](../../skills/session-walkthrough/references/live-tour.md#authority-and-startup)
+first. Stop on any sign-in or system prompt.
 
 1. Open the page in a new tab with chrome-devtools `new_page`, using a
    `file://` URL to this directory's `demo.html`, for example
    `file:///<PLUGIN_ROOT>/examples/live-tour/demo.html`. If the browser
-   refuses `file://` URLs, serve this directory with any static file server
-   and open that URL instead.
+   refuses `file://` URLs, use an authorized local demo server serving only
+   this directory. If none is available, report the missing prerequisite.
 2. Read the full text of `scripts/tour/overlay.js` and of `demo-tour.js`.
 3. Call `evaluate_script` with one function that contains both, overlay first:
 
@@ -48,24 +49,26 @@ This is how an agent runs a tour on a real app.
 
 4. Dry-run: for each step `i` from 0 to 8, call
    `async () => SessionWalkthroughTour.goTo(i)` and check that the returned
-   `styles` is `adopted`, `overlaps` is false and `targetRect` matches the
+   `styles` is `adopted` or `element`, `overlaps` is false and `targetRect` matches the
    element. Step 7 (index 6)
    reports `missing: true` with the admin-only reason. That is expected.
 5. Return to the start with `goTo(0)` and hand over.
 
-To test recovery, reload the tab and run:
+To test recovery, advance a step and reload the demo without `?manual=1`.
+Re-inject the reviewed overlay and a scratch copy of the example with
+`root.SessionWalkthroughTour.start(defineTour, {resume: true})` in place of
+the normal start call. Confirm that the same step ID returns. A normal start
+begins at the first step. Never run code from browser storage.
 
-```js
-() => (0, eval)(JSON.parse(sessionStorage.getItem('session-walkthrough-tour')).program)
-```
-
-The tour returns at the step it was on. Close (button, × or Esc) removes every
-trace: run `() => [document.getElementById('session-walkthrough-tour-root'), sessionStorage.length, typeof SessionWalkthroughTour, document.adoptedStyleSheets.length]`
-and expect `[null, 0, "undefined", 0]`.
+Close with the button, × or Esc. Check that the overlay root, its stylesheet,
+the `session-walkthrough-tour` storage key and the global API are gone.
+Leave any unrelated storage and styles intact.
 
 To check 67% zoom, set the browser zoom to 67% (`devicePixelRatio` about
 0.667) and repeat the dry run. For a phone layout use `emulate` with a mobile
-viewport, never `resize_page`, and reset it afterwards.
+viewport, never `resize_page`, and reset it afterwards. Check 320 × 568,
+390 × 844 and 844 × 390. Confirm the ticket filter and the table header
+remain visible, the text scrolls when needed and navigation stays reachable.
 
 ## Way (b): open it locally for manual testing
 

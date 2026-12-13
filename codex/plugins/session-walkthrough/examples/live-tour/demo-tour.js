@@ -8,9 +8,7 @@
  *    admin-only."
  *
  * In a browser this file starts the tour with the overlay that was injected
- * just before it. In Node it exports the tour factory for the fixture tests.
- * The factory is self-contained: its source is stored in sessionStorage for
- * reload recovery, so it must not refer to anything outside itself.
+ * just before it. In Node it exports the tour factory for fixture tests.
  */
 (function (root, defineTour) {
   'use strict';
@@ -113,7 +111,7 @@
         id: 'ticket-filter',
         title: 'Tickets with a status filter',
         quote: 'List the order’s tickets with a status filter.',
-        target: '#ticket-panel',
+        target: '#ticket-filter',
         setup: function (ctx) { app(ctx).closeMenu(); },
         body: function (ctx) {
           var counts = app(ctx).ticketCounts();
@@ -128,7 +126,7 @@
         id: 'line-items-scroll',
         title: 'Line items keep every column',
         quote: 'Keep every line-item column; scroll sideways on narrow screens.',
-        target: '#line-items-table',
+        target: '#line-items-table thead',
         body: function (ctx) {
           var columns = ctx.$$('#line-items-table th').length;
           return 'All ' + columns + ' columns stay; the table scrolls sideways inside its panel instead of dropping columns.';

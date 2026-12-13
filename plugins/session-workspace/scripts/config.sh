@@ -86,7 +86,7 @@ Searched, in order:
   3. .agent-workspace/workspace.json in the current directory and each parent
 
 To initialize this project, create .agent-workspace/workspace.json
-at the project root, e.g. {"project":"x","orchestrator":".","repos":{"web":"web"}}. See workspace.schema.json in this plugin's scripts/ directory
+at the project root, e.g. {"project":"x"}. See workspace.schema.json in this plugin's scripts/ directory
 for the accepted shape, or copy one of the fixtures/ examples as a starting point.
 EOF
   return 1
@@ -138,15 +138,15 @@ load_workspace_config_raw() {
     return 1
   fi
 
-  # The compact format is a frontend only. Versioned files may never set
+  # The project format expands to one engine plan. Legacy files may never set
   # the engine's advisory marker, even in combination with a strict harness.
   local compact=0 here
-  if printf '%s' "$raw" | jq -e 'type == "object" and has("repos")' >/dev/null; then
+  if printf '%s' "$raw" | jq -e 'type == "object" and (has("repos") or (.project | type) == "string")' >/dev/null; then
     here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     raw="$(printf '%s' "$raw" | python3 "$here/workspace-layout.py" "$(config_base_dir "$path")")" || return 1
     compact=1
   elif printf '%s' "$raw" | jq -e 'try (.peers | has("advisory")) catch false' >/dev/null; then
-    echo "ERROR: peers.advisory is internal to compact layouts" >&2
+    echo "ERROR: peers.advisory is set by the project loader" >&2
     return 1
   fi
 
@@ -173,7 +173,7 @@ load_workspace_config_raw() {
 
   local interpolated
   if [ "$compact" -eq 1 ]; then
-    interpolated="$raw"  # Paths in compact layouts are literal.
+    interpolated="$raw"  # Paths in project layouts are literal.
   else
     interpolated="$(printf '%s' "$raw" | jq -c --arg pid "$pid" --arg root "$proot_abs" '
       def interp:
@@ -186,6 +186,14 @@ load_workspace_config_raw() {
         elif type == "array" then map(interp)
         else . end;
       interp
+      # Mode survives only in the launch identity for existing hook clients.
+      | if ((.harness | type) == "object" and .harness.enabled == true and (.harness | has("mode"))) then
+          if .harness.mode == "audit" then
+            ("Workspace: legacy harness.mode=audit now enforces strict-v1. Remove mode and restart old panes.\n" | stderr | empty),
+            del(.harness.mode)
+          elif .harness.mode == "enforce" then del(.harness.mode)
+          else error("unsupported legacy harness.mode") end
+        else . end
     ')" || return 1
   fi
   # A third argument replaces the stored instances in the same way. The state
@@ -249,7 +257,7 @@ sw_instances_path() {
 
 # sw_read_instances PROJECT_ID — the shape-valid records of instances.json as
 # {"version":1,"orchestrators":[{index}],"workers":[{checkout,role,label,owner,visible,selection?}]}.
-# Only a compact workspace can apply the optional runtime, model and effort.
+# Only a project layout can apply the optional runtime, model and effort.
 # A missing, symlinked, unreadable or malformed file gives the empty form, and
 # a record keeps only its known keys, so nothing else passes through.
 sw_read_instances() {
@@ -293,7 +301,7 @@ sw_apply_instances() {
     include "runtime";
     . as $original
     | if (try .peers.advisory catch null) == true then
-        (.roles | to_entries[] | select((compact_choice(.value; {}) | valid_choice) | not)
+        (.roles | del(.service) | to_entries[] | select((compact_choice(.value; {}) | valid_choice) | not)
          | error("invalid model or effort in defaults." + .key)),
         (($inst.workers // [])[]? | objects | select(has("selection") and (.selection | valid_choice | not))
          | error("invalid worker selection in instances.json")),

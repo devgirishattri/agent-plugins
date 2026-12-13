@@ -163,7 +163,7 @@ sw_inst_peers "$CONFIG_JSON" && PEERS=1
 # One state home for the lock and the registry (instances.sh).
 [ "$PEERS" -eq 1 ] && sw_inst_normalize_state_home
 if [ -n "$WORKER_ARG" ] && [ "$PEERS" -eq 0 ]; then
-  echo "ERROR: --worker needs a schema-6 config with peers or a compact layout" >&2
+  echo "ERROR: --worker needs a schema-6 config with peers or a project layout" >&2
   exit 1
 fi
 # Reject an unconfirmed versioned request before registry maintenance.

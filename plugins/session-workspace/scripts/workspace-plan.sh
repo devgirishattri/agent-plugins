@@ -148,6 +148,9 @@ PLAN_JSON="$(printf '%s' "$CONFIG_JSON" | jq -c \
 if [ "$TARGET" != "all" ]; then
   PLAN_JSON="$(printf '%s' "$PLAN_JSON" | jq -c --arg t "$TARGET" '
     .sessions |= map(select(.id == $t))
+    | if has("browsers") then
+        .browsers |= map(select(.session_id == $t)) | .browser = (.browsers[0] // null)
+      elif .browser.session_id != $t then .browser = null else . end
     | if has("workers") then .workers |= map(select(.session == $t)) else . end')"
 fi
 
@@ -196,7 +199,7 @@ printf '%s\n' "$PLAN_JSON" | jq -r '
      "harness: inactive"
    end),
   (if .peers.advisory then
-     "compact layout: advisory roles, independent workers",
+     "project: advisory roles, independent workers",
      (.peers.defaults | to_entries[] | "  default \(.key): runtime=\(.value.runtime) model=\(.value.model) effort=\(.value.effort)"),
      (.environments[] | "  repo \(.id): \(.cwd)")
    elif has("peers") then

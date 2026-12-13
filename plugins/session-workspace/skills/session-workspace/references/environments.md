@@ -56,8 +56,8 @@ environment coordinators manage only their explicit environment/session ids, on
 every route: the helper, `workspace` on PATH, `workspace.sh` and a lifecycle
 script run by name (0.13.2). Control-directory
 coordinators keep native writes and ordinary shell paths inside that directory. Trusted helpers supply
-bounded coordination. Existing Codex audit-mode recommendations still apply;
-these are tool policies, not OS isolation or complete Codex path containment.
+bounded coordination. Keep native sandboxing in place. Codex hooks cannot
+guarantee complete path containment.
 
 The launcher pins `SESSION_WORKSPACE_SCOPE_JSON`. Never repair/export identity
 manually. Since 0.13.2 it holds only the pane's own scope: its environment, the

@@ -4,11 +4,10 @@ Read when selecting command flags, context naming/evidence rules, or memory rank
 
 ## Which command, when
 
-`$knowledge:explain` traces current code or answers why a design was chosen.
-`$knowledge:catch-up` briefs the user on progress in this conversation.
-`$knowledge:reflect` can propose a guard for a repeated mistake. Each
-responds in the conversation. Select `reflect` for a repeated mistake. Use
-`explain` and `catch-up` only on explicit invocation.
+Answer code and progress questions in chat. See the optional
+[briefing guide](briefing.md) for uncertain evidence.
+
+`$knowledge:reflect` can propose a guard for a repeated mistake without writing.
 
 `$knowledge:distill` (or “wrap up this session”) prepares session documents,
 memory, configured ticket updates and context as one batch, then applies only

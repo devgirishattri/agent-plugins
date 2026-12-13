@@ -1,4 +1,4 @@
-"""Expand a compact project layout for the existing peer engine."""
+"""Expand the default project settings for the existing peer engine."""
 import json
 import os
 from pathlib import Path
@@ -6,18 +6,127 @@ import re
 import sys
 
 ROLES = ("orchestrator", "executor", "reviewer")
+ID = re.compile(r"[a-z0-9][a-z0-9-]*")
+COMMON = {"repo", "session_id", "pane_name", "port", "idle_stop_minutes"}
+
+
+def add_resources(layout, cfg):
+    """Translate managed resources into ordinary service sessions, separate from agents."""
+    envs = {e["id"]: e for e in cfg["environments"]}
+    project = layout["project"]
+    groups = {}
+
+    def pane(spec, repo, default_name):
+        if repo is not None and (not isinstance(repo, str) or repo not in envs):
+            raise ValueError("resource repo must name a configured repository")
+        sid = spec.get("session_id", repo + "-services" if repo else "browser")
+        if (not isinstance(sid, str) or not ID.fullmatch(sid)
+                or sid == "all" or re.fullmatch(r"development(?:-[0-9]+)?", sid)):
+            raise ValueError("invalid or reserved service session_id")
+        if sid not in groups:
+            group = {"id": sid, "name": project + "-" + sid, "panes": []}
+            groups[sid] = (repo, group)
+            cfg["sessions"].append(group)
+            if repo:
+                envs[repo]["services"].append(sid)
+        owner, group = groups[sid]
+        if owner != repo:
+            raise ValueError("a service session cannot belong to different repositories")
+        name = spec.get("pane_name", project + "-" + default_name)
+        if not isinstance(name, str) or not ID.fullmatch(name):
+            raise ValueError("invalid service pane_name")
+        p = {"name": name, "role": "service", "cwd": envs[repo]["cwd"] if repo else "."}
+        if "idle_stop_minutes" in spec:
+            p["idle_stop_minutes"] = spec["idle_stop_minutes"]
+        group["panes"].append(p)
+        return sid, p
+
+    services = layout.get("services", {})
+    if not isinstance(services, dict):
+        raise ValueError("services must map service IDs to definitions")
+    for key, spec in services.items():
+        if (not ID.fullmatch(key) or not isinstance(spec, dict)
+                or set(spec) - COMMON - {"command", "idle_activity"}):
+            raise ValueError("invalid service ID or unknown service fields")
+        argv = spec.get("command")
+        if (not isinstance(argv, list) or not argv
+                or any(not isinstance(arg, str) or "\0" in arg or "\n" in arg or "\r" in arg for arg in argv)
+                or not argv[0].strip()):
+            raise ValueError(f"services.{key}.command must be a nonempty argv array of single-line strings")
+        if "port" in spec and (type(spec["port"]) is not int or not 1 <= spec["port"] <= 65535):
+            raise ValueError(f"services.{key}.port must be an integer in 1..65535")
+        repo = spec.get("repo", key)
+        if repo is None:
+            raise ValueError("service repo must name a configured repository")
+        _, p = pane(spec, repo, "service-" + key)
+        p.update({k: spec[k] for k in ("command", "port", "idle_activity") if k in spec})
+
+    if "browser" in layout and "browsers" in layout:
+        raise ValueError("use browser or browsers, never both")
+    browsers = [layout["browser"]] if "browser" in layout else layout.get("browsers", [])
+    if not isinstance(browsers, list) or ("browsers" in layout and not browsers):
+        raise ValueError("browsers must be a nonempty array")
+    for spec in browsers:
+        if (not isinstance(spec, dict) or set(spec) - COMMON - {"chrome_program", "mcp_package", "mcp_server_name"}
+                or not {"port", "chrome_program", "mcp_package"} <= set(spec)
+                or ("repo" in spec and not isinstance(spec["repo"], str))):
+            raise ValueError("browser requires port, chrome_program and mcp_package and only supported fields")
+        program = spec["chrome_program"]
+        if (not isinstance(program, str) or not program.strip() or any(ord(c) < 32 for c in program)
+                or type(spec["port"]) is not int):
+            raise ValueError("browser requires a single-line program and integer port")
+        sid, p = pane(spec, spec.get("repo"), "browser")
+        if "pane_name" not in spec and sid != "browser":
+            p["name"] += "-" + sid
+        b = {k: v for k, v in spec.items() if k not in ("repo", "idle_stop_minutes")}
+        b.update(session_id=sid, pane_name=p["name"])
+        # One profile per session even when the user starts with a single
+        # browser. Adding a second browser must preserve the first profile.
+        cfg.setdefault("browsers", []).append(b)
+    if groups:
+        cfg["roles"]["service"] = {"runtime": "shell", "env_group": "none"}
+
+
+def add_reviewed_git(layout, cfg):
+    """Bind review instructions to named checkouts, independently of role enforcement."""
+    if "reviewed_git" not in layout:
+        return
+    review = layout["reviewed_git"]
+    if (not isinstance(review, dict) or set(review) - {"targets", "gates"}
+            or not isinstance(review.get("targets"), dict) or not review["targets"]):
+        raise ValueError("reviewed_git requires a nonempty targets map and accepts optional gates")
+    gates = {"plan_review_ttl_minutes": 60, "audit_ttl_minutes": 60}
+    windows = review.get("gates", {})
+    if (not isinstance(windows, dict) or windows.keys() - gates.keys()
+            or any(type(t) is not int or not 1 <= t <= 1440 for t in windows.values())):
+        raise ValueError("reviewed_git.gates expects plan_review_ttl_minutes and audit_ttl_minutes in 1..1440")
+    gates.update(windows)
+    repos = {e["id"]: e["cwd"] for e in cfg["environments"]}
+    targets = []
+    for key, spec in review["targets"].items():
+        required = {"remote", "work_branch", "release_branch"}
+        if (key not in repos or not isinstance(spec, dict) or not required <= spec.keys()
+                or spec.keys() - required - {"align_work_after_release"}):
+            raise ValueError("each reviewed_git target needs a known repo ID, remote, work_branch and release_branch")
+        if list(repos.values()).count(repos[key]) != 1:
+            raise ValueError(f"reviewed_git target {key} must identify one unambiguous checkout")
+        targets.append({"id": key, "cwd": repos[key], **{k: spec[k] for k in sorted(required)},
+                        "deploy": {"strategy": "merge-no-ff-v1",
+                                   "align_work_after_release": spec.get("align_work_after_release", False)}})
+    cfg["orchestration"] = {"enabled": True, "profile": "reviewed-git-v1",
+                            "targets": targets, "gates": gates}
 
 
 def expand(layout, base):
-    if set(layout) - {"project", "orchestrator", "repos", "runtimes", "defaults"}:
-        raise ValueError("use either a compact layout (project, orchestrator, repos, runtimes, defaults) or a versioned workspace")
+    if set(layout) - {"project", "orchestrator", "repos", "runtimes", "defaults", "services", "browser", "browsers", "reviewed_git"}:
+        raise ValueError("unsupported project field or mixed schemas. Use project, orchestrator, repos, runtimes, defaults, services, browser or browsers, reviewed_git")
     project = layout.get("project")
-    repos = layout.get("repos")
+    repos = layout.get("repos", {"main": "."})
     runtimes = layout.get("runtimes", {})
     if not isinstance(repos, dict) or not repos:
         raise ValueError("repos must map at least one repository ID to its directory")
     for name in (project, *repos):
-        if not isinstance(name, str) or not re.fullmatch("[a-z0-9][a-z0-9-]*", name):
+        if not isinstance(name, str) or not ID.fullmatch(name):
             raise ValueError("project and repo IDs must match [a-z0-9][a-z0-9-]*")
     if (not isinstance(runtimes, dict) or set(runtimes) - set(ROLES)
             or any(r not in ("codex", "claude") for r in runtimes.values())):
@@ -46,7 +155,7 @@ def expand(layout, base):
                  "grants": stores + ["memory"]} for r in ROLES}
     for role, settings in defaults.items():
         roles[role]["agent"] = settings
-    return {
+    cfg = {
         "schema_version": 6,
         "project": {"id": project, "display_name": project, "root": "."},
         "runtimes": {r: {"program": r, "args": []} for r in sorted({v["runtime"] for v in roles.values()})},
@@ -63,6 +172,9 @@ def expand(layout, base):
         "behavior": {"default_start_target": "development", "stop_scope": "selected", "attach": "if_terminal"},
         "harness": {"enabled": False, "roles": {r: r for r in ROLES}},
     }
+    add_resources(layout, cfg)
+    add_reviewed_git(layout, cfg)
+    return cfg
 
 
 if __name__ == "__main__":

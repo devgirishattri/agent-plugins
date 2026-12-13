@@ -57,12 +57,13 @@ A project opts in by creating `.agent-workspace/workspace.json`. Set
 ### Harness and orchestration settings
 
 - `harness` (schema v2–v6) — opt-in strict-v1 role policy: `enabled`,
-  `mode` (`audit`|`enforce`), `profile`, the three semantic `roles`, and
+  `profile`, the three semantic `roles`, and
   `gates`, plus optional schema-v3–v6 `guards`.
   - Absent or `enabled: false` is a true no-op for panes whose launcher mode
     is empty.
-  - A pane launched under audit/enforce keeps that mode. It blocks as drift
-    until restarted.
+  - An enabled harness always enforces the policy. Legacy `mode: "audit"`
+    migrates to enforcement on load. Remove the old field to silence the
+    notice. Stale launcher identity blocks until restart.
 - `orchestration` (schemas 4–6) — optional closed `reviewed-git-v1`
   targets. Each target identifies a child checkout, remote, branches, and merge strategy.
   It uses a configured worker pair or, with `peers`, the caller's workers on that checkout. It

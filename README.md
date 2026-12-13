@@ -17,10 +17,10 @@ Every plugin below ships for both providers at the same version number.
 | `session-manager` | 2.0.0 | List local sessions and delete sessions with explicit confirmation. |
 | `session-chat` | 0.19.1 | Name tmux panes, send messages, and dispatch tasks between sessions |
 | `session-scheduler` | 0.8.0 | Track and assign tasks, retain decision notes, and route work to reviewers |
-| `knowledge` | 0.8.0 | Manage project docs, memory and handoffs with deterministic recall, reviewed consolidation, a backlink graph and a cross-store doctor. Explain code, summarize progress and propose safeguards for repeated mistakes |
-| `session-workspace` | 0.25.0 | Configurable tmux projects, autonomous executor and reviewer panes, and optional strict-v1 reviewed Git workflows |
-| `chronos` | 0.1.6 | Inject fresh current date/time context with every prompt for time/day-aware agents |
-| `session-walkthrough` | 0.3.2 | Walk users through session changes with a live in-browser overlay tour |
+| `knowledge` | 0.9.0 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
+| `session-workspace` | 0.26.0 | Tmux projects with autonomous workers, managed applications, Chrome DevTools and optional reviewed Git |
+| `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
+| `session-walkthrough` | 0.4.0 | Guide users through changed controls with a live, clickable tour in a running app |
 
 This table is the fifth place a plugin version is written down, after the two
 plugin manifests and the two marketplace files. `scripts/validate-release.sh`
@@ -40,8 +40,8 @@ rather than assumed: the `session-scheduler` Claude suite passes 81/81 under 3.2
 | `node`, `python3` | `session-walkthrough` tests | Required to run the plugin suite and the live tour overlay tests (`node:test`, no packages). The tour itself runs in the browser and needs neither. |
 | `python3`, `gh` | `session-workspace` PR status | Python is required; live GitHub reads additionally require authenticated `gh`. |
 | `python3`, `bash`, `tmux`, `jq`, `git`, `rg` | Scheduler verification pilot | Required by the source-checkout runner; not an installed helper. |
-| `jq` | `chronos` | Optional. Claude falls back to hand-built JSON; the Codex build never uses jq. |
-| `curl` | `session-workspace` browser integration | Required for DevTools readiness when starting a selected managed browser from `browser` or schema-v5 `browsers[]`. |
+| `jq` | `chronos` | Optional. Older Claude clients use it to recover the session ID for refreshes. Codex runs without it. |
+| `curl` | `session-workspace` browser integration | Required for DevTools readiness when starting a selected managed browser from `browser` or `browsers[]` in new and existing projects. |
 | `tmux` | `session-chat`, `session-workspace` | Hard. `session-chat` additionally requires that the agent itself be running inside a tmux pane, not merely that tmux be installed. |
 | `tmux`, `ps` | `session-scheduler` verdicts | Review, done and block require a named tmux pane and access to its process ancestry. Notifications use `session-chat`. |
 | `tmux` | `knowledge` | Optional for pane identity. Outside tmux, use the launcher's `KNOWLEDGE_PANE_NAME` for role checks. |
@@ -234,21 +234,30 @@ project's history. The temporary-connection deletion path is verified on 0.169.0
 
 ### session-walkthrough
 
-A walkthrough request ("walk me through the change", "show me the changes",
-`/session-walkthrough`) runs a live tour. The orchestrating agent injects
-`scripts/tour/overlay.js` and a tour definition into the already-running
-managed browser through chrome-devtools `evaluate_script`. Each step highlights
-a new or changed element and quotes the request line it covers, or labels a
-design decision. Steps can change control values. The user performs any save.
-Close removes the tour overlay, listeners and saved tour state. Preserve user edits if an `onClose` callback undoes a value the tour itself set. See the
-[live tour reference](plugins/session-walkthrough/skills/session-walkthrough/references/live-tour.md)
-and the walkable [example](plugins/session-walkthrough/examples/live-tour/README.md),
-a synthetic demo page with a nine-step tour.
+Ask for a live tour of the changed controls in a running app. For example,
+“Walk me through the new filter in the running dashboard.” To select the
+skill directly, use `$session-walkthrough:session-walkthrough` on Codex or
+`/session-walkthrough:session-walkthrough` on Claude Code.
 
-The plugin makes no recordings: no screenshots, clips, manifests or report
-pages. It has no settings, registers no hooks and uploads nothing. See the
-[walkthrough skill](plugins/session-walkthrough/skills/session-walkthrough/SKILL.md)
-for the procedure and authority boundaries.
+One agent with browser access drives a fresh tab. A reviewer can drive
+the requested demo without an extra role grant in the default workspace layout.
+Prefer an existing managed demo. Start a service or browser only
+when its startup is documented and authorized. Stop if a sign-in or system
+prompt appears. Leave personal profiles and existing tabs alone.
+
+Each step highlights a control and connects it to the request or a design
+decision. You choose when to interact. Avoid autosaving fields and leave
+saving to the user. On smaller screens, the body can scroll between the
+title bar and navigation. Close removes the overlay and its saved position.
+After a reload, the agent can resume a matching step on request by running
+the reviewed tour again. The browser stores only a format version and the
+tour and step IDs.
+
+Ask code or progress questions in chat. “Show me the changes” gets a summary
+and an offer to demonstrate. Ask separately for verification or recording.
+The tour makes no recordings or uploads and registers no plugin hooks.
+See the [live tour guide](plugins/session-walkthrough/skills/session-walkthrough/references/live-tour.md)
+and [nine-step example](plugins/session-walkthrough/examples/live-tour/README.md).
 
 ### chronos
 
@@ -267,12 +276,15 @@ actual outcomes. It does not ask you to invoke each writer separately.
 occurrences show the same mistake, it can propose a guard and a regression
 check for the owning plugin.
 
-Ordinary questions about code or progress can be answered directly.
-For an evidence-backed walkthrough or a structured progress brief, invoke
-`/knowledge:explain` or `/knowledge:catch-up` on Claude, or
-`$knowledge:explain` or `$knowledge:catch-up` on Codex.
+Knowledge 0.9.0 retires `knowledge:explain` and `knowledge:catch-up` on
+both providers. Ask “How does this work?” or “What changed and what did
+you verify?” directly in chat. For uncertain evidence, see the optional
+[Codex briefing guide](codex/plugins/knowledge/skills/knowledge/references/briefing.md)
+or [Claude briefing guide](plugins/knowledge/skills/knowledge/references/briefing.md).
+Use [Session Walkthrough](#session-walkthrough) for an interactive UI tour.
+`search --explain` still explains search results.
 
-Knowledge 0.8.0 removes five standalone skills on both providers. Existing
+Knowledge 0.8.0 retired five standalone skills on both providers. Existing
 snapshots, history and memory stay in place. Update Workspace to 0.23.0 or later
 at the same time so strict-mode policy matches the new commands.
 
@@ -496,13 +508,18 @@ uncertain transition. Contract-engine and other helper diagnostics remain deferr
 
 ### session-workspace
 
-Workspace 0.25.0 supports a [compact project layout](plugins/session-workspace/README.md#quick-start-with-a-compact-project).
-Define `project`, `orchestrator` and `repos` in `.agent-workspace/workspace.json`.
+Workspace 0.26.0 uses [one project layout](plugins/session-workspace/README.md#quick-start).
+Start with `{"project":"x"}` in `.agent-workspace/workspace.json`. Choose a
+unique ID. The orchestrator and checkout `main` default to `.`. Set `orchestrator`
+and `repos` to choose other directories. No mode selection is needed.
 The orchestrator decides how many workers to start and can stop individual
 workers immediately. Set [role defaults](plugins/session-workspace/README.md#model-and-effort)
 for the orchestrator, executors and reviewers. Each worker can override its
-runtime, model and effort at launch. Reviewer read-only behavior is guidance. Existing
-versioned configurations retain their settings. See the [layout template](plugins/session-workspace/templates/workspace-layout.json)
+runtime, model and effort at launch. Reviewer read-only behavior is guidance. Add [managed apps and Chrome DevTools](plugins/session-workspace/README.md#managed-services-and-chrome-devtools)
+and [optional reviewed Git](plugins/session-workspace/README.md#optional-reviewed-git)
+without enabling strict roles. Enabled versioned harnesses enforce by default.
+[Legacy audit configurations migrate on load](plugins/session-workspace/README.md#migrating-a-project).
+Restart old panes. See the [layout template](plugins/session-workspace/templates/workspace-layout.json)
 and use `workspace plan --json` to check the resolved paths. Prepare the
 [coordination directories](#coordination-directories) before the first launch.
 Choosing a worker model does not change which account pays for that provider.
@@ -735,7 +752,7 @@ to every session marked for this project. `/workspace-restart` passes confirmati
 to its own stop phase. With `behavior.stop_scope: all`, a targeted restart can stop other project-marked sessions and start only the named one.
 See the [workspace configuration](plugins/session-workspace/README.md).
 
-Schemas 4–6 support the `workspace-orchestrator` skill and its fixed
+The default project layout and schemas 4–6 support `workspace-orchestrator` and its fixed
 `reviewed-git-v1` lifecycle. The orchestrator assigns work, the executor implements
 it and performs authorized Git operations, and the reviewer records the audit.
 Commit, push and deploy have separate gates. For ordinary targets the executor
@@ -744,8 +761,7 @@ bound to one branch may commit and push that work branch. For those lanes,
 the separately authorized release merge runs in the main checkout.
 
 Since session-workspace 0.9.0, strict-v1 classifies remote-mutating `gh` commands by
-root and confined orchestrators even without a child-checkout operand. Audit mode
-warns and enforce mode blocks. Route authorized mutations through the executor. Reviewed
+root and confined orchestrators even without a child-checkout operand. The active harness blocks these commands. Route authorized mutations through the executor. Reviewed
 single-command reads remain available: `run list/view`, `pr list/view/diff/checks`,
 `workflow list/view`, `release list/view` with `--repo`/`-R OWNER/NAME`,
 `repo view OWNER/NAME`, and `api repos/OWNER/NAME/...` or
@@ -783,7 +799,7 @@ loop handling are unchanged.
 
 `chronos`, `knowledge`, and `session-chat` register lifecycle hooks;
 `session-manager`, `session-scheduler`, and `session-walkthrough` register none. `session-workspace`
-registers opt-in harness hooks for schemas v2–v5. An ordinary unbound pane
+registers opt-in harness hooks for schemas v2–v6. An ordinary unbound pane
 runs with the harness inactive. A pane launched with an active harness fails
 closed when its validated mode, identity, read grants, guards or own environment scope drift. A pane claiming a reviewer identity also
 requires a readable workspace config before the hook can establish its mode.
@@ -1000,14 +1016,21 @@ or change the configuration and restart. Launch refuses unavailable grants.
 
 | Variable | Claude | Codex | Default | Purpose |
 |----------|--------|-------|---------|---------|
-| `CHRONOS_INTERVAL_MIN` | Yes | No | `5` | Throttle window in minutes for the Claude-only PostToolBatch refresh hook. Within the window, PostToolBatch emits nothing; UserPromptSubmit always injects a fresh timestamp regardless. |
+| `CHRONOS_INTERVAL_MIN` | Yes | No | `5` | Throttle window in minutes for the Claude-only PostToolBatch refresh hook. Set `0` to refresh every batch. Each prompt gets a fresh timestamp. |
 
-Chronos injects a single compact `Current time: …` line in the configured
-timezone (weekday, time, zone, and numeric UTC offset computed from one captured
-epoch) as model context. The default is IST (`Asia/Kolkata`). The Claude implementation injects on every user prompt and refreshes
-mid-turn via the throttled PostToolBatch hook (once per batch of tool calls); the Codex implementation is
-per-prompt only (UserPromptSubmit), so it has no throttle variable.
-Claude stores throttle state in an owner-only directory at `$XDG_RUNTIME_DIR/chronos`, falling back to `$XDG_CACHE_HOME/chronos` and then `~/.cache/chronos`; the Codex build keeps no state.
+Chronos adds one `Current time` line per prompt with the weekday, local time,
+zone and UTC offset. A single `date` call uses `AGENT_PLUGINS_TIME_ZONE`
+(default `Asia/Kolkata`). Invalid zones emit a diagnostic without echoing
+the supplied value or advancing the refresh time.
+
+Codex is stateless and runs only on `UserPromptSubmit`. Claude also refreshes
+on `PostToolBatch` after the configured interval. A registered event and
+`CLAUDE_CODE_SESSION_ID` let it drain tool results without parsing them.
+Older clients can supply the ID via stdin with `jq`. Without an ID, prompts
+and zero-interval refreshes still work. Other batches skip the refresh.
+Claude stores the last timestamp per session in an owner-only directory
+under `$XDG_RUNTIME_DIR/chronos`, falling back to `$XDG_CACHE_HOME/chronos`
+and then `~/.cache/chronos`.
 
 ### Knowledge (docs and memory)
 
@@ -1261,7 +1284,7 @@ These checks do not themselves enable repository merge protection.
   appropriate to the reviewed fixture. Generated `evals/results/` reports stay
   local and are gitignored.
 - `session-scheduler` is intentionally a file-backed ledger layered on `session-chat`; keep scheduling state out of the transport plugin.
-- `session-workspace` owns tmux lifecycle, the optional role-policy harness and the `reviewed-git-v1` workflow in schemas 4–6. The project's root `workspace.sh` is a bootstrap. `workspace.json` supplies validated pane and Git coordinates. Correlated session-chat replies and the pinned scheduler ledger record gate evidence. Product-specific checks belong in `AGENTS.md`, and the user gives the required confirmations in conversation.
+- `session-workspace` owns tmux lifecycle, the optional role-policy harness and the `reviewed-git-v1` workflow in default projects and schemas 4–6. The project's root `workspace.sh` is a bootstrap. `workspace.json` supplies validated pane and Git coordinates. Correlated session-chat replies and the pinned scheduler ledger record gate evidence. Product-specific checks belong in `AGENTS.md`, and the user gives the required confirmations in conversation.
 
 ### Peer orchestrators (schema 6)
 

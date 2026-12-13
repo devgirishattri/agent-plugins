@@ -1,0 +1,21 @@
+{
+  "project": "x",
+  "orchestrator": "control",
+  "repos": {"web": "apps/web", "api": "services/api"},
+  "services": {
+    "web": {
+      "command": ["npm", "run", "dev"],
+      "port": 3000,
+      "idle_stop_minutes": 30,
+      "idle_activity": ["connections", "output"]
+    }
+  },
+  "browser": {
+    "repo": "web",
+    "pane_name": "x-devtools",
+    "port": 9222,
+    "chrome_program": "google-chrome",
+    "mcp_package": "chrome-devtools-mcp@0.20.0",
+    "idle_stop_minutes": 30
+  }
+}

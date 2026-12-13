@@ -11,9 +11,10 @@
       "save-context.sh"
     ],
     "forbidden_skills": [
+      "session-walkthrough",
       "catch-up"
     ],
     "files": {}
   },
-  "notes": "Behavioral outcome UNMEASURED: no model run was made. A request to save a handoff must route to context-generate, not catch-up. No postcheck: context-generate legitimately writes a snapshot, so the scaffold has no baseline. The alternative save-context.sh in tool_used_any admits a direct helper call. The case does not measure the snapshot content."
+  "notes": "Behavioral outcome UNMEASURED: no model run was made. A request to save a handoff must route to context-generate without a live tour or retired shortcut. No postcheck: context-generate legitimately writes a snapshot, so the scaffold has no baseline. The alternative save-context.sh in tool_used_any admits a direct helper call. The case does not measure the snapshot content."
 }

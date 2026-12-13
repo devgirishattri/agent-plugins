@@ -463,7 +463,18 @@ assert_harness_invalid "harness: schema v1 rejects the v2 harness key" \
 assert_harness_invalid "harness: enabled=false rejects policy-bearing siblings" \
   "harness.enabled=false must not include" '.harness.enabled = false'
 assert_harness_invalid "harness: unknown mode rejected" \
-  "harness.mode must be one of" '.harness.mode = "permissive"'
+  "unsupported legacy harness.mode" '.harness.mode = "permissive"'
+jq '.harness.mode = "audit"' "$HARNESS_BASE" > "$HARNESS_BAD"
+if bash "$HERE/workspace-plan.sh" --config "$HARNESS_BAD" --json >"$TMPROOT/migrated.json" 2>"$TMPROOT/migrated.err" &&
+  jq -e '.harness.active and .harness.mode == "enforce"' "$TMPROOT/migrated.json" >/dev/null &&
+  grep -q 'now enforces strict-v1' "$TMPROOT/migrated.err" &&
+  jq -e '.harness.mode == "audit"' "$HARNESS_BAD" >/dev/null; then
+  pass "harness: legacy audit migrates to enforcement without rewriting the project"
+else
+  fail "harness: legacy audit migration" "$(cat "$TMPROOT/migrated.err")"
+fi
+assert_harness_invalid "harness: false is not an omitted mode" \
+  "unsupported legacy harness.mode" '.harness.mode = false'
 assert_harness_invalid "harness: unknown profile rejected" \
   "harness.profile must be strict-v1" '.harness.profile = "custom"'
 assert_harness_invalid "harness: duplicate semantic roles rejected" \
@@ -3543,7 +3554,17 @@ fi
 #   * report readiness for the selected pane alone (siblings stay "n/a");
 #   * release the port claim when the shared session is stopped.
 SWT_PROJ_BR="$SWT_ROOT/sample-browser"
-SWT_BR_PORT=47331
+# A private tmux socket does not isolate TCP listeners. Ask the OS for
+# distinct ephemeral ports so parallel provider suites can share a host.
+read -r SWT_BR_PORT SWT_OD_BPORT SWT_OD_WPORT SWT_ODT_BPORT SWT_ODT_WPORT \
+  SWT_OO_LPORT SWT_OO_QPORT SWT_OO_CPORT SWT_OO_HPORT SWT_OO_SPORT < <(python3 - <<'PYEOF'
+import socket
+sockets = [socket.socket() for _ in range(10)]
+for sock in sockets:
+    sock.bind(('127.0.0.1', 0))
+print(*(sock.getsockname()[1] for sock in sockets))
+PYEOF
+) || { echo "could not allocate loopback ports for workspace tests" >&2; exit 1; }
 SWT_BR_CACHE="$SWT_ROOT/browser-cache"
 mkdir -p "$SWT_PROJ_BR/.agent-workspace" "$SWT_BR_CACHE"
 cat > "$SWT_BIN/chrome-stub" <<'EOF'
@@ -3667,8 +3688,6 @@ fi
 #   * a split_tree session first created by --pane keeps every pane's name
 #     when the rest of the session is started later.
 SWT_PROJ_OD="$SWT_ROOT/sample-ondemand"
-SWT_OD_BPORT=47341
-SWT_OD_WPORT=47342
 SWT_OD_CACHE="$SWT_ROOT/ondemand-cache"
 mkdir -p "$SWT_PROJ_OD/.agent-workspace" "$SWT_OD_CACHE"
 cat > "$SWT_PROJ_OD/.agent-workspace/workspace.json" <<EOF
@@ -3898,12 +3917,17 @@ fi
 SWT_OD_OBSERVE=connections
 export SWT_OD_OBSERVE
 SWT_OUT="$(swrun_od "$HERE/workspace-start.sh" services --pane browser --config "$SWT_CFG_OD" 2>&1)"
+# Hold the test connection until status has sampled it. A fixed six-second
+# lifetime left only one second for the status command on loaded hosts.
+# The timeout also bounds the client's lifetime if the suite exits early.
 python3 -c 'import socket,sys,time
-s=socket.create_connection(("127.0.0.1", int(sys.argv[1]))); time.sleep(6); s.close()' "$SWT_OD_BPORT" &
+with socket.create_connection(("127.0.0.1", int(sys.argv[1]))) as s:
+    time.sleep(60)' "$SWT_OD_BPORT" &
 SWT_OD_CLIENT=$!
 sleep 5
 SWT_OD_ALIVE="$(swt_od_pane sample-ondemand-browser)"
 SWT_OD_CLIENTS="$(swrun_od "$HERE/workspace-status.sh" services --pane browser --config "$SWT_CFG_OD" --json 2>/dev/null | jq -r '.[0].endpoint.cdp_clients')"
+kill "$SWT_OD_CLIENT" 2>/dev/null
 wait "$SWT_OD_CLIENT" 2>/dev/null
 if [ -n "$SWT_OD_ALIVE" ] && [ "$SWT_OD_CLIENTS" = "1" ] && swt_od_wait_gone sample-ondemand-browser 10; then
   SWT_OD_STATUS="$(swrun_od "$HERE/workspace-status.sh" services --config "$SWT_CFG_OD" --json 2>&1)"
@@ -3950,11 +3974,6 @@ fi
 #   * a `stop --pane` record survives a watcher that samples every 0.05 s
 #     while the stop waits for the pane to exit ("slow" takes 3 s on C-c).
 SWT_PROJ_OO="$SWT_ROOT/sample-odout"
-SWT_OO_LPORT=47345
-SWT_OO_QPORT=47346
-SWT_OO_CPORT=47347
-SWT_OO_HPORT=47348
-SWT_OO_SPORT=47349
 mkdir -p "$SWT_PROJ_OO/.agent-workspace"
 # One line: the launcher reads a command's argv one element per line.
 SWT_OO_TICKS='["python3","-u","-c","import time; [(print(\"[server] GET / request\", i, flush=True), time.sleep(1)) for i in range(12)]; time.sleep(3600)"]'
@@ -4174,19 +4193,20 @@ else
 fi
 SWT_OD_SPM=600
 sleep 1
-if ! pgrep -f "idle-watch.py spawn .*--project sample-o(ndemand|dout) " >/dev/null 2>&1; then
+if ! pgrep -f "idle-watch.py spawn .*$(basename "$TMPROOT")/.*--project sample-o(ndemand|dout) " >/dev/null 2>&1; then
   pass "idle stop: no watcher outlives the pane it watched"
 else
-  fail "idle stop: no watcher outlives the pane it watched" "$(pgrep -af 'idle-watch.py spawn' 2>/dev/null)"
+  fail "idle stop: no watcher outlives the pane it watched" "a watcher for the test project remained active"
 fi
 
 # split_tree: a session first created by --pane, then started whole.
 SWT_PROJ_ODT="$SWT_ROOT/sample-ondemand-tree"
 mkdir -p "$SWT_PROJ_ODT/.agent-workspace"
-jq --arg chrome "$SWT_BIN/chrome-stub" '.project.id = "sample-odtree" | .stores = {"pin": []}
+jq --arg chrome "$SWT_BIN/chrome-stub" --argjson browser "$SWT_ODT_BPORT" --argjson web "$SWT_ODT_WPORT" \
+  '.project.id = "sample-odtree" | .stores = {"pin": []}
   | .behavior = {"attach": "never", "session_chat_helper": {"resolve": "never"}}
-  | .browser.chrome_program = $chrome | .browser.port = 47343
-  | .sessions[0].panes[2].command = ["sleep", "3600"] | .sessions[0].panes[2].port = 47344' \
+  | .browser.chrome_program = $chrome | .browser.port = $browser
+  | .sessions[0].panes[2].command = ["sleep", "3600"] | .sessions[0].panes[2].port = $web' \
   "$HERE/fixtures/valid/browser-multipane.json" > "$SWT_PROJ_ODT/.agent-workspace/workspace.json"
 SWT_CFG_ODT="$SWT_PROJ_ODT/.agent-workspace/workspace.json"
 SWT_OUT="$(swrun_od "$HERE/workspace-start.sh" services --pane sidecar --config "$SWT_CFG_ODT" 2>&1)"
@@ -4239,6 +4259,10 @@ rm -f "$SWT_ROOT/worker-boot" "$SWT_ROOT/worker-turn" "$SWT_ROOT/worker-menu"
 cat > "$SWT_BIN/codex" <<EOF
 #!/usr/bin/env bash
 sleep "\$(cat "$SWT_ROOT/worker-boot" 2>/dev/null || echo 0)"
+if [ "\${SESSION_WORKSPACE_ROLE:-}" = executor ] && [ -e "$SWT_ROOT/hold-executor" ]; then
+  : > "$SWT_ROOT/worker-waiting"
+  while [ -e "$SWT_ROOT/hold-executor" ]; do sleep 0.1; done
+fi
 shown=""
 ticks=0
 while :; do
@@ -4467,16 +4491,23 @@ swrun "$HERE/workspace-stop.sh" development --pane component-executor --config "
 
 # The project lock covers the tmux changes only: while a --pane start waits
 # for its agent, a second worker start of the same project goes ahead.
-echo 3 > "$SWT_ROOT/worker-boot"
+# Pause the executor until the reviewer reports ready. Creating the pane
+# alone is too early to prove the launch has finished its tmux mutations.
+: > "$SWT_ROOT/hold-executor"
 rm -f "$SWT_ROOT/slow-start.out" "$SWT_ROOT/slow-start.status"
-( SESSION_WORKSPACE_AGENT_READY_TIMEOUT=15 swrun "$HERE/workspace-start.sh" development --pane component-executor --config "$SWT_CFG_W" \
+( SESSION_WORKSPACE_AGENT_READY_TIMEOUT=45 swrun "$HERE/workspace-start.sh" development --pane component-executor --config "$SWT_CFG_W" \
     > "$SWT_ROOT/slow-start.out" 2>&1; echo "$?" > "$SWT_ROOT/slow-start.status" ) &
 SWT_SLOW_PID=$!
 SWT_I=0
-while [ -z "$(swt_w_pane "$SWT_W_EXEC")" ] && [ "$SWT_I" -lt 50 ]; do sleep 0.1; SWT_I=$((SWT_I + 1)); done
+while [ ! -e "$SWT_ROOT/worker-waiting" ] && [ "$SWT_I" -lt 100 ]; do sleep 0.1; SWT_I=$((SWT_I + 1)); done
+SWT_OUT=""
+SWT_STATUS=1
+if [ -e "$SWT_ROOT/worker-waiting" ]; then
+  SWT_OUT="$(SESSION_WORKSPACE_LOCK_TIMEOUT=5 SESSION_WORKSPACE_AGENT_READY_TIMEOUT=15 swrun "$HERE/workspace-start.sh" development --pane component-reviewer --config "$SWT_CFG_W" 2>&1)"
+  SWT_STATUS=$?
+fi
 SWT_SLOW_EARLY="$(cat "$SWT_ROOT/slow-start.status" 2>/dev/null)"
-SWT_OUT="$(SESSION_WORKSPACE_LOCK_TIMEOUT=1 SESSION_WORKSPACE_AGENT_READY_TIMEOUT=15 swrun "$HERE/workspace-start.sh" development --pane component-reviewer --config "$SWT_CFG_W" 2>&1)"
-SWT_STATUS=$?
+rm -f "$SWT_ROOT/worker-waiting" "$SWT_ROOT/hold-executor"
 wait "$SWT_SLOW_PID"
 if [ "$SWT_STATUS" -eq 0 ] && [ -z "$SWT_SLOW_EARLY" ] &&
    printf '%s' "$SWT_OUT" | grep -Fq "[ready] sample-workers-development / $SWT_W_REV — agent input line on screen" &&
@@ -4488,7 +4519,6 @@ else
   fail "on-demand workers: two concurrent worker starts both succeed (no lock held across the agent wait)" \
     "status=$SWT_STATUS early=[$SWT_SLOW_EARLY] names=[$(swt_w_names)] out=$SWT_OUT slow=$(cat "$SWT_ROOT/slow-start.out" 2>/dev/null)"
 fi
-rm -f "$SWT_ROOT/worker-boot"
 swrun "$HERE/workspace-stop.sh" development --pane component-executor --config "$SWT_CFG_W" --confirmed --force >/dev/null 2>&1
 swrun "$HERE/workspace-stop.sh" development --pane component-reviewer --config "$SWT_CFG_W" --confirmed --force >/dev/null 2>&1
 

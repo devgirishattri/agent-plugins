@@ -5,7 +5,7 @@
       "matcher": "",
       "hooks": [{
         "type": "command",
-        "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/inject-current-time.sh\"",
+        "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/inject-current-time.sh\" --event prompt",
         "timeout": 60
       }]
     }],
@@ -13,7 +13,7 @@
       "matcher": "",
       "hooks": [{
         "type": "command",
-        "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/inject-current-time.sh\"",
+        "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/inject-current-time.sh\" --event batch",
         "timeout": 60
       }]
     }]

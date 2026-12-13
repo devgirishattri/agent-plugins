@@ -14,15 +14,26 @@ values from your project.
 | Track work through review | [Session Scheduler](#track-an-assignment) records the task, assignee and reviewer. |
 | Save a handoff or recall a decision | [Knowledge](#preserve-project-context) manages context, memory and docs. |
 | Resume a conversation | [Session Manager](README.md#session-manager) lists session names and IDs. Use the provider's resume action for the chosen session. |
-| See a changed interface | [Session Walkthrough](README.md#session-walkthrough) guides you through an app running in a connected browser. |
+| Understand code or get a progress update | Ask in chat. Request sources or verified results as needed. |
+| Try a changed interface | Ask [Session Walkthrough](README.md#session-walkthrough) for a live tour of the changed controls in a running app. |
+| Check a change | Request verification and its evidence. Ask separately for a guided tour. |
 | Keep time context current | [Chronos](README.md#chronos) supplies the time through hooks. It has no command to invoke. |
+
+For example, “Walk me through the parser” calls for a written explanation.
+“Give me a clickable tour of the new filter in the running app” uses a new
+tab in an authorized browser. Keep your working tabs open. Use Next and
+Previous to navigate and Close to finish. After a reload, ask to resume the
+same tour. If a sign-in or system prompt appears, the agent stops.
 
 ## Launch a project
 
 Install the shell command once with `$session-workspace:workspace-install`
 or `/session-workspace:workspace-install`. From the project root, create
-`.agent-workspace/workspace.json`. This example assumes the three working
-directories exist. A repository can also use an absolute path.
+`.agent-workspace/workspace.json`. For a single repository, use `{"project":"x"}`
+with a unique project ID. The orchestrator and `--checkout main` use the
+project root by default. There is no mode to select. With multiple repositories,
+provide the complete `repos` map. It replaces the default checkout. The paths
+below must already exist. Absolute paths work too.
 
 ```json
 {
@@ -76,16 +87,40 @@ workspace status --json
   same live label fails. Check status before retrying a timeout. A worker can
   still be waiting for provider trust or sign-in.
 - Ask reviewers to read relevant files and report findings without editing.
-  Compact roles are guidance. Provider permissions remain in force.
+  Worker roles are guidance in the default layout. Provider permissions remain in force.
   Parallel executors in one checkout share the same files.
 - Use `workspace show NAME` or `workspace hide NAME` to change visibility.
   `workspace stop --worker NAME` immediately interrupts even a busy worker.
   Its task remains on the board. `workspace stop development --confirmed`
   ends the whole session. Restart is a session operation.
 
-Already using a versioned file? Keep it for configured services, browser
-bindings or strict review controls. Read the [migration steps](plugins/session-workspace/README.md#migrating-a-project)
-before replacing it. Compact worker overrides apply only to the compact format.
+### Start an app or a managed browser
+
+Use the [managed project example](plugins/session-workspace/templates/workspace-managed.json)
+for both providers. Change its paths, executable, port numbers, command
+and exact MCP package version for your project. A normal start opens
+development. Apps and browsers are shared across orchestrators.
+
+```sh
+workspace plan --environment web --services --json
+workspace start web-services --pane x-service-web --no-attach
+workspace browser-config --json
+workspace start web-services --pane x-devtools --no-attach
+workspace status web-services --json
+workspace stop web-services --pane x-devtools --confirmed
+```
+
+The browser command opens Chrome. The client preview writes nothing. To start
+the entire group, use `workspace start --environment web --services`.
+To stop it, use `workspace stop --environment web --services --confirmed`.
+See [resource configuration](plugins/session-workspace/README.md#managed-services-and-chrome-devtools)
+for idle stop, multiple browsers and global browser sessions.
+
+For independent Git review, add [`reviewed_git`](plugins/session-workspace/README.md#optional-reviewed-git).
+The orchestrator follows the configured workflow with advisory roles.
+Keep a versioned file for strict-v1, secret delivery or fixed panes.
+An enabled harness enforces by default. [Legacy audit configurations](plugins/session-workspace/README.md#migrating-a-project)
+migrate to enforcement on load. Restart affected panes after upgrading.
 
 ## Send a request
 

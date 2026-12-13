@@ -43,7 +43,8 @@ if ! validate_workspace_config "$CONFIG_JSON" "$CONFIG_PATH"; then
   exit 1
 fi
 if printf '%s' "$CONFIG_JSON" | jq -e 'has("browsers")' >/dev/null; then
-  selected="$(printf '%s' "$CONFIG_JSON" | jq -c --arg sid "$BROWSER_SESSION" '[.browsers[] | select(.session_id == $sid)]')"
+  selected="$(printf '%s' "$CONFIG_JSON" | jq -c --arg sid "$BROWSER_SESSION" 'if .peers.advisory and $sid == "" and (.browsers | length) == 1
+      then .browsers else [.browsers[] | select(.session_id == $sid)] end')"
   [ "$(printf '%s' "$selected" | jq length)" = "1" ] || { echo "ERROR: select a configured browser session with --browser SESSION_ID" >&2; exit 1; }
   CONFIG_JSON="$(printf '%s' "$CONFIG_JSON" | jq -c --argjson b "$selected" '.browser = $b[0]')"
 fi

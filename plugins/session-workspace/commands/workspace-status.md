@@ -1,6 +1,6 @@
 ---
 description: Show current session-workspace lifecycle state
-argument-hint: "[TARGET|all] [--config PATH] [--json] [--pane NAME...]"
+argument-hint: "[TARGET|all] [--config PATH] [--json] [--pane NAME...] | --environment ID [--services|--development] [--json]"
 allowed-tools: Bash(bash:*)
 ---
 
@@ -37,6 +37,7 @@ Positional gap and adoption-candidate analysis belongs to `start`/`reconcile`, n
 
 `TARGET` restricts the report to one `sessions[].id`. An unknown target fails fast with a clear error. It does not silently return an empty report. `--json` emits the machine-readable rows.
 
-Schema v5 accepts `--environment ID` with optional `--services` or `--development`.
+Use `--environment ID --services` for a repository's service group.
+Schemas 5 and 6 also support `--environment ID` with optional `--services` or `--development`.
 Group selection cannot be combined with a positional session or `--all`; it never
 attaches automatically. See the session-workspace environment reference.

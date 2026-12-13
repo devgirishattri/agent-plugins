@@ -12,7 +12,7 @@ when a user hits them.
 
 - A session not launched by `workspace-start`, a schema-v1 project, or
   `enabled: false` is a true no-op — nothing is gated — as long as the pane
-  was not launched under an earlier `audit`/`enforce` mode (stale mode is
+  was not launched under an earlier active harness (stale mode is
   drift and blocks until the configured session containing the pane is
   restarted via `$session-workspace:workspace-restart <session-id>`).
 ### Session discovery
@@ -76,7 +76,7 @@ is no config/store migration. These paths affect shell reads and reviewer
 tool workdirs only: they do not grant helper-store access, native Read/Grep/Glob
 permissions, `--add-dir`, or writes. Provider permissions still apply.
 `SESSION_WORKSPACE_READ_PATHS_JSON` is engine-owned launch identity, never a
-user tunable; changes/removal or filesystem drift fail closed in both modes
+user tunable; changes/removal or filesystem drift fail closed
 for the affected pane. Restore an unavailable path, or update the config
 and restart its session. Plan/status retain unavailable entries for diagnosis;
 other panes and stop remain usable. Launch refuses unavailable read paths.
@@ -254,21 +254,17 @@ For a proposed verifier that needs separate execution authority, read
 [owner-reviewed verifier guidance](verifier-capability.md). The
 guidance adds no permission rule or executable capability.
 
-### Audit and enforce modes
+### Enforcement and recovery
 
-| Mode | Policy denial | Identity/config/drift integrity failure |
-|---|---|---|
-| `audit` | Reports `AUDIT by session-workspace strict-v1 [...]`. Never blocks. | Blocks |
-| `enforce` | Blocks policy denials. The three worker rules below are advisory. | Blocks |
+Enabling the harness activates strict-v1. It blocks policy denials and
+identity or configuration drift. Legacy `audit` configurations migrate to enforcement on load.
+Three worker notices remain advisory when the hook receives the call.
+Claude reports `EnterWorktree` on stderr. Codex reports `spawn_agent`
+and MCP calls through `systemMessage`. These notices use the decision
+label `audit`. They do not authorize additional operations.
 
-Worker advisories warn in both modes when their provider hook receives the call. Claude registers `EnterWorktree` (`worker.enter_worktree`). Codex registers `spawn_agent` (`worker.spawn_agent`) and MCP calls (`worker.mcp`).
-
-- In `audit` mode, Claude reports the policy denial as one stderr line.
-- Codex discards stderr for successful hooks. There, `audit` reports one inert
-  top-level `systemMessage` JSON object.
-- On Codex the runtime does not expose a per-call shell workdir. Do not present
-  Codex `enforce` as complete path containment. `audit` is the recommended
-  Codex mode for now.
+- Shell working directories can differ per call. Codex enforcement cannot
+  guarantee path containment when a hook lacks that directory.
 - Remedy for an integrity failure: run `$session-workspace:workspace-restart <session-id>`
   for the configured session containing that pane.
 - Check `behavior.stop_scope` first. If it is `all`, a targeted restart stops all project-marked sessions and starts only the named session. A full start leaves on-demand workers down.
@@ -301,7 +297,7 @@ Worker advisories warn in both modes when their provider hook receives the call.
 - `--decision-json` (test mode) always adds a `diagnostic` key: the same object for a
   deny, `null` for every other decision.
 - Read `diagnostics/registry.json` in this plugin for every `reason` code and its meaning.
-- `audit` reports, allowed calls, and inactive sessions emit no `DIAG` line.
+- Advisory notices, allowed calls, and inactive sessions emit no `DIAG` line.
 - The `DIAG` line never changes the exit code or the `BLOCKED` text.
 - A missing `python3` also gives `hook.runtime.python`.
 - The line holds no command, path, argument, or error text.

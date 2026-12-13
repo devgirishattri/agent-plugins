@@ -198,23 +198,7 @@ else
 	fail "no state is written under the shared temp root any more" "$TMPROOT/chronos-* exists"
 fi
 
-# --- 10. the no-jq fallback still emits parseable JSON -------------------------
-# The script has a printf branch for when jq is absent. /usr/bin:/bin carries
-# every other binary it needs, so this exercises the branch without the
-# sanitized-PATH trap of stripping the interpreter itself.
-if PATH=/usr/bin:/bin command -v jq >/dev/null 2>&1; then
-	printf 'SKIP: jq is present in /usr/bin:/bin; cannot exercise the no-jq branch\n' >&2
-else
-	out=$(printf '{"hook_event_name":"UserPromptSubmit","session_id":"nojq"}' |
-		env -i PATH=/usr/bin:/bin TMPDIR="$TMPROOT" XDG_RUNTIME_DIR="$TMPROOT/xdg" HOME="$TMPROOT" bash "$SCRIPT" 2>/dev/null)
-	rc=$?
-	check "no-jq fallback exits 0" "0" "$rc"
-	if printf '%s' "$out" | jq -e . >/dev/null 2>&1; then
-		pass
-	else
-		fail "no-jq fallback still emits valid JSON" "$out"
-	fi
-fi
+# The stripped-PATH tests below cover machines with jq in /usr/bin as well.
 
 # --- 11. the charset guard exists (source-level, and here is why) --------------
 # Behavioural tests above cannot observe this guard: the zoneinfo existence check
@@ -293,39 +277,55 @@ else
 	pass
 fi
 
-# (c) malformed JSON still exits 0 and falls back to today's defaults
-# (UserPromptSubmit, last-default) rather than breaking the turn.
+# Legacy unlabelled input still emits a prompt with no shared throttle state.
 malformed='{"hook_event_name":"PostToolBatch", "session_id":'
 out=$(printf '%s' "$malformed" | env TMPDIR="$TMPROOT" XDG_RUNTIME_DIR="$TMPROOT/xdg" bash "$SCRIPT" 2>"$TMPROOT/err")
 rc=$?
 check "malformed JSON exits 0" "0" "$rc"
 check "malformed JSON falls back to the default event" "UserPromptSubmit" \
 	"$(printf '%s' "$out" | jq -r '.hookSpecificOutput.hookEventName // empty')"
-if [ -f "$TMPROOT/xdg/chronos/last-default" ]; then
-	pass
-else
-	fail "malformed JSON falls back to the default state file" "no last-default state file"
-fi
+if [ ! -e "$TMPROOT/xdg/chronos/last-default" ]; then pass; else fail "no shared state for malformed input"; fi
 
-# --- 15. control: jq hidden AND there is no session_id to read at all ---------
+# Registered events can skip parsing even a large batch. Hide jq deterministically.
 mkdir -p "$TMPROOT/nojqbin"
-for bin in date cat mkdir; do
+for bin in date cat mkdir chmod mv mktemp rm; do
 	ln -sf "$(command -v "$bin")" "$TMPROOT/nojqbin/$bin"
 done
-if ( hash -r; PATH="$TMPROOT/nojqbin" command -v jq >/dev/null 2>&1 ); then
-	fail "control setup: jq unexpectedly reachable on the stripped PATH" ""
-else
-	out=$(printf '{"hook_event_name":"PostToolBatch"}' |
-		env PATH="$TMPROOT/nojqbin" TMPDIR="$TMPROOT" XDG_RUNTIME_DIR="$TMPROOT/xdg" "$(command -v bash)" "$SCRIPT" 2>"$TMPROOT/err")
-	rc=$?
-	check "jq-hidden, no-session_id control exits 0" "0" "$rc"
-	if [ -n "$out" ]; then pass; else fail "jq-hidden control still emits" "empty"; fi
-	if [ -f "$TMPROOT/xdg/chronos/last-default" ]; then
-		pass
-	else
-		fail "jq-hidden control uses the default state file" "no last-default state file"
-	fi
-fi
+fast_hook() {
+	printf '%s' 'ignored payload' | env -i PATH="$TMPROOT/nojqbin" HOME="$TMPROOT" \
+		XDG_RUNTIME_DIR="$TMPROOT/fast" CLAUDE_CODE_SESSION_ID="$2" CHRONOS_INTERVAL_MIN="${3:-5}" \
+		AGENT_PLUGINS_TIME_ZONE="${4:-UTC}" "$(command -v bash)" "$SCRIPT" --event "$1" 2>"$TMPROOT/err"
+}
+fast_event() {
+	fast_hook "$@" | jq -r '.hookSpecificOutput.hookEventName'
+}
+check "no jq: fresh prompt" UserPromptSubmit "$(fast_event prompt alpha)"
+check "no jq: same session suppressed" "" "$(fast_hook batch alpha)"
+check "no jq: different session" PostToolBatch "$(fast_event batch beta)"
+check "no jq: interval 0" PostToolBatch "$(fast_event batch alpha 0)"
+check "no jq: missing ID on batch" "" "$(fast_hook batch '')"
+check "no jq: unthrottled anonymous batch" PostToolBatch "$(fast_event batch '' 0)"
+check "no jq: missing ID on prompt" UserPromptSubmit "$(fast_event prompt '')"
+check "invalid session identifier" "" "$(fast_hook batch '../other')"
+check "unknown event ignored" "" "$(fast_hook other alpha)"
+check "no state for invalid zone" "" "$(fast_hook prompt zone 5 Invalid/Example)"
+if grep -q 'Invalid/Example' "$TMPROOT/err"; then fail "invalid timezone value leaked"; else pass; fi
+check "fixed timezone can refresh immediately" PostToolBatch "$(fast_event batch zone)"
+if [ ! -e "$TMPROOT/fast/chronos/last-default" ]; then pass; else fail "no shared throttle state without ID"; fi
+for interval in 08 09; do
+	printf '%s' "$(( $(date +%s) - 390 ))" >"$TMPROOT/fast/chronos/last-alpha"
+	check "decimal $interval" "" "$(fast_hook batch alpha "$interval")"
+	check "decimal $interval has no arithmetic error" "" "$(cat "$TMPROOT/err")"
+done
+for last in invalid 0 99999999999999999999999999 "$(( $(date +%s) + 120 ))"; do
+	printf '%s' "$last" >"$TMPROOT/fast/chronos/last-alpha"
+	check "invalid, expired or future state refreshes" PostToolBatch "$(fast_event batch alpha)"
+done
+out=$(printf '%s' '{"session_id":"payload-only","hook_event_name":""}' |
+	env CLAUDE_CODE_SESSION_ID='' XDG_RUNTIME_DIR="$TMPROOT/fast" bash "$SCRIPT" --event batch)
+check "older clients supply the session ID on stdin" PostToolBatch "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.hookEventName')"
+out=$(printf '%s' "$malformed" | env CLAUDE_CODE_SESSION_ID='' XDG_RUNTIME_DIR="$TMPROOT/fast" bash "$SCRIPT" --event batch)
+check "malformed tagged batch is silent" "" "$out"
 
 # --- 16. security: the state write must never follow a planted symlink --------
 # Attack model: another local user pre-creates the (old, predictable) state
@@ -383,7 +383,7 @@ printf '0' >"$TMPROOT/xdg/chronos/last-ctrl-a"
 run PostToolBatch ctrl-a
 if [ -n "$(ctx)" ]; then pass; else fail "control throttle: PostToolBatch after the window emits" "empty"; fi
 
-# --- 14. PostToolBatch wiring and legacy PreToolUse ----------------------------
+# --- 17. PostToolBatch wiring and legacy PreToolUse ----------------------------
 # The refresh is registered on PostToolBatch (once per batch of tool calls), not
 # on a PreToolUse "*" matcher (once per tool call).
 HOOKS="$HERE/../hooks/hooks.json"

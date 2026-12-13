@@ -250,13 +250,24 @@ class Deny(Fixture):
         self.contract(repo_name='component-b')
         self.assertIn('executor.containment', self.assert_refused_unexecuted('inner check denied by harness policy'))
 
-    def test_2e_audit_mode_cannot_downgrade_enforce_launcher(self):
-        # Control for deny tests: the same benign contract passes under the positive identity,
-        # and a launcher/config mode mismatch is an integrity denial, not an audit pass.
-        self.contract()
+    def legacy_audit_contract(self, **kwargs):
+        self.contract(**kwargs)
         cfg = json.loads(self.config.read_text())
         cfg['harness']['mode'] = 'audit'
         self.config.write_text(json.dumps(cfg, indent=2))
+
+    def test_2e_legacy_config_uses_enforcement(self):
+        self.legacy_audit_contract()
+        self.assertEqual(self.verify()['state'], 'passed')
+        self.assertEqual(self.receipt()['policy_decisions'], ['harness-decided'])
+
+    def test_2f_legacy_config_cannot_downgrade_enforcement(self):
+        self.legacy_audit_contract(args=['../component-b/check.sh'])
+        self.assertIn('executor.containment', self.assert_refused_unexecuted('inner check denied by harness policy'))
+
+    def test_2g_legacy_launcher_requires_restart(self):
+        self.legacy_audit_contract()
+        os.environ['SESSION_WORKSPACE_HARNESS_MODE'] = 'audit'
         self.assert_refused_unexecuted('harness identity unavailable')
 
 

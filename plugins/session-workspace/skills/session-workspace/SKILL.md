@@ -1,7 +1,7 @@
 ---
 name: session-workspace
 disable-model-invocation: true
-description: "Workspace overview and configuration reference for compact project layouts, tmux sessions and optional strict orchestration."
+description: "Workspace overview and configuration reference for project layouts, tmux sessions and optional strict orchestration."
 ---
 
 # session-workspace: config-driven tmux workspace engine
@@ -11,10 +11,11 @@ description: "Workspace overview and configuration reference for compact project
 lifecycle from it. The engine covers config load/validation, mutation-free
 planning, runtime argv/env construction, and create/adopt/reconcile/stop/restart.
 
-## Compact layout
+## Project setup
 
-In `.agent-workspace/workspace.json`, set `project` to a short ID, `orchestrator`
-to its directory (default `.`), and `repos` to a map of checkout IDs to directories.
+Start with `{"project":"x"}` in `.agent-workspace/workspace.json`. Choose a
+unique project ID. The orchestrator and checkout `main` default to `.`. Set
+`orchestrator` to choose its directory. Set `repos` to replace the default map.
 The [example layout](../../templates/workspace-layout.json) uses paths relative
 to the project directory. Absolute paths also work. Roles default to Codex.
 For a mixed project add `"runtimes": {"executor":"claude"}`.
@@ -28,6 +29,11 @@ Inspect `workspace status --json`, then `workspace show NAME`, `workspace hide N
 or `workspace stop --worker NAME`. Worker stop is immediate, even when busy.
 Reviewers should read anywhere relevant and report findings without editing.
 Roles guide the agents. The optional strict harness applies to versioned projects.
+To manage apps or Chrome DevTools, see [the managed example](../../templates/workspace-managed.json).
+`services` maps app IDs to command arrays with an optional `repo` (defaults to
+the ID). Set `browser.repo` to group Chrome with that repository. Without it,
+Chrome runs in a separate session. Set `browsers` for multiple sessions.
+Preview resolved names and ports with `workspace plan --json`.
 
 ## Commands
 
@@ -35,9 +41,9 @@ Roles guide the agents. The optional strict harness applies to versioned project
 |---|---|
 | `/session-workspace:workspace-doctor` | Read-only dependency/config health check |
 | `/session-workspace:workspace-plan` | Dry-run plan (human + JSON); mutates nothing |
-| `/session-workspace:workspace-start` | Start sessions or create a worker. Each unlabeled compact start adds a new worker. |
+| `/session-workspace:workspace-start` | Start sessions or create a worker. Each unlabeled worker start in the default layout adds a new worker. |
 | `/session-workspace:workspace-status` | Current lifecycle state; mutates nothing |
-| `/session-workspace:workspace-stop` | Stop a compact worker directly. Check scope before confirmed session stops. |
+| `/session-workspace:workspace-stop` | Stop a worker directly in the default layout. Check scope before confirmed session stops. |
 | `/session-workspace:workspace-restart` | Restart sessions or an environment after checking both scopes. |
 | `/session-workspace:workspace-reconcile` | Dry-run by default; `--apply` repairs drift; `--adopt --confirmed` claims unmanaged panes |
 | `/session-workspace:workspace-install` | Install/refresh the machine-wide `workspace` dispatcher on PATH; no config, no tmux, idempotent |

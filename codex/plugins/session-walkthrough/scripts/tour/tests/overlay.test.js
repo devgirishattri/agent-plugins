@@ -8,7 +8,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
-const vm = require('node:vm');
 
 const api = require('../overlay.js');
 const { createWindow, snapshot, FakeEvent } = require('./fake-dom.js');
@@ -376,47 +375,159 @@ test('cleanup: re-injecting replaces the previous instance', async () => {
   assert.equal(win.document.querySelectorAll('#' + api.ROOT_ID).length, 0);
 });
 
-test('sessionStorage: the stored program restores the tour at the same step after a reload', async () => {
+test('reload stores only IDs and resumes a matching reviewed step on request', async () => {
   const win = createWindow();
   pageWith(win, RECTS);
-  // Stored tours must be self-contained: their source is re-evaluated after a reload.
-  function selfContained() {
-    return {
-      id: 'simple',
-      steps: [
-        { id: 'one', title: 'One', target: '#a', quote: 'first line' },
-        { id: 'two', title: 'Two', target: '#b', designDecision: 'chosen' }
-      ]
-    };
-  }
-  const c = api.start(selfContained, { window: win });
+  const c = api.start(simpleTour(), { window: win });
   await c.ready();
   await c.goTo(1);
-  const record = api.readRecord(win.sessionStorage);
-  assert.equal(record.tourId, 'simple');
-  assert.equal(record.step, 1);
-  assert.match(record.program, /sessionWalkthroughTourFactory/);
+  const saved = win.sessionStorage.getItem(api.STORAGE_KEY);
+  assert.deepEqual(JSON.parse(saved), { version: 2, tourId: 'simple', stepId: 'two' });
+  c.close();
+  const definition = simpleTour()();
+  // A reordered definition must select by identity, never by array index.
+  definition.steps.push(definition.steps.splice(1, 1)[0]);
+  const cases = [
+    [saved, true, 'two'],
+    [saved, false, 'one'],
+    [JSON.stringify({version: 2, tourId: 'other', stepId: 'two'}), true, 'one'],
+    [JSON.stringify({version: 2, tourId: 'simple', stepId: 'removed'}), true, 'one'],
+    [JSON.stringify({version: 1, tourId: 'simple', step: 1, program: 'unused'}), true, 'one'],
+    ['invalid', true, 'one']
+  ];
+  for (const [record, resume, expected] of cases) {
+    const reloaded = createWindow();
+    reloaded.sessionStorage.setItem(api.STORAGE_KEY, record);
+    pageWith(reloaded, RECTS);
+    const opts = { window: reloaded };
+    if (resume) opts.resume = true;
+    const restored = api.start(() => definition, opts);
+    assert.equal((await restored.ready()).stepId, expected);
+    restored.close();
+    assert.equal(reloaded.sessionStorage.getItem(api.STORAGE_KEY), null);
+  }
+});
 
-  // Simulate a full reload: a new window whose sessionStorage survived.
-  const reloaded = createWindow();
-  reloaded.sessionStorage = win.sessionStorage;
-  pageWith(reloaded, RECTS);
-  const context = vm.createContext({
-    window: reloaded, globalThis: undefined, Promise, Date, Math, JSON, Object, Array, String, Number, Error, TypeError
-  });
-  context.globalThis = context;
-  context.window = reloaded;
-  context.document = reloaded.document;
-  // The program assigns the API onto globalThis; point globalThis's window at the fake.
-  const out = vm.runInContext(record.program, context);
-  assert.equal(out, 'session-walkthrough tour restored');
-  const restored = reloaded[api.CONTROLLER_KEY];
-  assert.ok(restored, 'controller installed on the reloaded window');
-  const st = await restored.ready();
-  assert.equal(st.step, 2);
-  assert.equal(st.stepId, 'two');
-  restored.close();
-  assert.equal(reloaded.sessionStorage.getItem(api.STORAGE_KEY), null, 'Close removes the key');
+test('scrolling the tour keeps its place through page scrolling and remeasurement', async () => {
+  const win = createWindow({width: 320, height: 568});
+  pageWith(win, {a: {left: 8, top: 264, width: 304, height: 40},
+    b: {left: 8, top: 160, width: 100, height: 40}});
+  const c = api.start(simpleTour(), {window: win});
+  const card = win.document.querySelector('.swt-card');
+  const text = card.querySelector('.swt-content');
+  card.fixedHeight = 366;
+  await c.ready();
+  assert.ok(card.style.maxHeight);
+  const measure = card.getBoundingClientRect.bind(card);
+  let measurements = 0;
+  card.getBoundingClientRect = () => {
+    measurements++;
+    // The browser clamps scrollTop when all the text fits at full height.
+    if (!card.style.maxHeight) text.scrollTop = 0;
+    return measure();
+  };
+  text.scrollTop = 42;
+  const frames = [];
+  win.requestAnimationFrame = (fn) => frames.push(fn);
+  win.dispatchEvent(new FakeEvent('scroll', {target: text}));
+  assert.equal(frames.length, 0, 'inner scrolling does not move the target');
+  win.dispatchEvent(new FakeEvent('scroll', {target: win.document}));
+  assert.equal(frames.length, 1);
+  frames.shift()();
+  assert.ok(measurements > 0, 'the page still drives positioning');
+  assert.equal(text.scrollTop, 42, 'the same step keeps its scroll position');
+  await c.goTo(1);
+  assert.equal(text.scrollTop, 0, 'navigation starts at the top');
+  c.close();
+});
+
+test('compact layouts keep the highlighted control clear and navigation outside scrolling text', async () => {
+  const steps = require(DEMO_TOUR)(api).steps;
+  assert.equal(steps[4].target, '#ticket-filter');
+  assert.equal(steps[5].target, '#line-items-table thead');
+  // Real card heights, with a centered field, filter or single header row.
+  for (const [width, height, cardHeight, targetHeight] of [
+    [320, 568, 366, 39], [320, 568, 272, 36], [320, 568, 255, 32], [320, 568, 328, 37],
+    [844, 390, 251, 36], [844, 390, 235, 32], [844, 390, 336, 79]
+  ]) {
+    const win = createWindow({width, height});
+    pageWith(win, {a: {left: 8, top: (height - targetHeight) / 2, width: width - 16, height: targetHeight}});
+    const c = api.start(simpleTour(), {window: win});
+    const card = win.document.querySelector('.swt-card');
+    card.fixedHeight = cardHeight;
+    const s = await c.ready();
+    assert.equal(s.overlaps, false, 'target covered at ' + width + 'x' + height);
+    assert.ok(s.targetRect);
+    const r = s.cardRect;
+    const full = api.computePlacement(s.targetRect, {width, height}, {width: r.width, height: cardHeight},
+      {padding: 4, gap: 12, margin: 8});
+    if (full.overlaps) assert.ok(r.height >= 120 && r.height < cardHeight);
+    else assert.equal(r.height, cardHeight, 'no shrink when a corner fits');
+    assert.ok(r.top >= 0 && r.left >= 0 && r.top + r.height <= height && r.left + r.width <= width);
+    const body = card.querySelector('.swt-content');
+    assert.ok(body.contains(card.querySelector('.swt-title')));
+    assert.ok(!body.contains(card.querySelector('.swt-nav')));
+    body.scrollTop = 80;
+    win.innerHeight = 1250;
+    const large = await c.goTo(0);
+    assert.equal(large.cardRect.height, cardHeight, 'restore full-size card');
+    assert.equal(body.scrollTop, 0);
+    c.close();
+  }
+});
+
+for (const move of ['goTo', 'next', 'prev']) {
+  for (const end of ['close', 'replace']) {
+    test('navigation: ' + move + ' resolves on ' + end + ' during polling', { timeout: 2000 }, async () => {
+      const win = createWindow();
+      pageWith(win, RECTS);
+      let entered;
+      const polling = new Promise(resolve => { entered = resolve; });
+      win.setTimeout = (fn, ms) => {
+        const id = setTimeout(fn, ms);
+        if (ms === 37) entered();
+        return id;
+      };
+      const tour = simpleTour()();
+      tour.steps[2].poll = { timeout: 200, interval: 37 };
+      tour.steps.splice(1, 0, tour.steps.pop());
+      const c = api.start(() => tour, { window: win, startAt: move === 'prev' ? 2 : 0 });
+      await c.ready();
+      const navigation = c[move](1);
+      const ready = c.ready();
+      await polling;
+      let other;
+      if (end === 'replace') other = api.start(simpleTour(), { window: win });
+      else c.close();
+      assert.equal((await ready).open, false);
+      assert.equal((await navigation).open, false);
+      if (other) {
+        assert.equal((await other.ready()).stepId, 'one');
+        other.close();
+      }
+    });
+  }
+}
+
+test('replacement releases a pending setup before its late callback runs', { timeout: 2000 }, async () => {
+  const win = createWindow();
+  pageWith(win, RECTS);
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  const tour = simpleTour()();
+  tour.steps[1].setup = () => waiting;
+  const c = api.start(() => tour, {window: win});
+  await c.ready();
+  const blocked = c.next();
+  const replacement = api.start(simpleTour(), {window: win});
+  assert.equal((await blocked).open, false);
+  await replacement.ready();
+  release();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(win[api.CONTROLLER_KEY], replacement);
+  assert.equal(replacement.status().stepId, 'one');
+  assert.equal(api.readRecord(win.sessionStorage).stepId, 'one');
+  replacement.close();
 });
 
 test('sessionStorage: a fresh start after Close begins at step 1', async () => {
@@ -503,6 +614,78 @@ test('runtime: setup retries until the component is mounted, then poll finds the
   assert.equal(attempts, 3);
   assert.equal(st.missing, false);
   assert.equal(st.error, '');
+  c.close();
+});
+
+for (const end of ['close', 'replace']) {
+  test('a pending action releases the submit guard on ' + end, { timeout: 2000 }, async () => {
+    const win = createWindow();
+    pageWith(win, RECTS);
+    const form = win.document.createElement('form');
+    win.document.body.appendChild(form);
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    const tour = simpleTour()();
+    tour.steps[0].actions = [{ label: 'Preview', run: async ctx => {
+      await pending;
+      ctx.setValue('#a', 'stale');
+    } }];
+    const c = api.start(() => tour, { window: win });
+    await c.ready();
+    function blocked() {
+      const event = new FakeEvent('submit', { bubbles: true });
+      form.dispatchEvent(event);
+      return event.defaultPrevented;
+    }
+    win.document.querySelector('.swt-actions').childNodes[0].click();
+    assert.equal(blocked(), true);
+    let replacement;
+    if (end === 'replace') replacement = api.start(simpleTour(), { window: win });
+    else c.close();
+    assert.equal(blocked(), false);
+    const field = win.document.querySelector('#a');
+    field.value = 'user edit';
+    release();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(blocked(), false);
+    assert.equal(field.value, 'user edit');
+    if (replacement) {
+      assert.equal((await replacement.ready()).stepId, 'one');
+      replacement.close();
+    }
+  });
+}
+
+test('late route failure leaves the newer step alone', { timeout: 2000 }, async () => {
+  const win = createWindow();
+  pageWith(win, RECTS);
+  let rejectRoute;
+  const route = new Promise((resolve, reject) => { rejectRoute = reject; });
+  const tour = simpleTour({ navigate: () => route })();
+  tour.steps[1].route = '/pending';
+  const c = api.start(() => tour, { window: win });
+  await c.ready();
+  const move = c.next();
+  await c.prev();
+  rejectRoute(new Error('expired route'));
+  await move;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(c.status().stepId, 'one');
+  assert.equal(c.status().error, '');
+  c.close();
+});
+
+test('a route rejected without an error object reports failure and releases ready', { timeout: 2000 }, async () => {
+  const win = createWindow();
+  pageWith(win, RECTS);
+  const tour = simpleTour({ navigate: () => Promise.reject(null) })();
+  tour.steps[1].route = '/unavailable';
+  const c = api.start(() => tour, { window: win });
+  await c.ready();
+  const [navigation, ready] = await Promise.all([c.next(), c.ready()]);
+  assert.match(navigation.error, /Navigation did not complete/);
+  assert.equal(ready.error, navigation.error);
+  assert.equal((await c.prev()).stepId, 'one');
   c.close();
 });
 

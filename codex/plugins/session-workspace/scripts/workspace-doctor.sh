@@ -354,7 +354,8 @@ check_pane_cwds() {
     return 0
   fi
 
-  local rows status="OK" details="" pane_name cwd_rel optional
+  local rows status="OK" details="" pane_name cwd_rel optional advisory
+  advisory="$(printf '%s' "$CONFIG_JSON" | jq -r '.peers.advisory // false')"
   local n_ok=0 n_skip=0 n_bad=0 remediation=""
   rows="$(printf '%s' "$CONFIG_JSON" | jq -r '
     (.sessions // [])[] | (.panes // [])[]
@@ -370,7 +371,10 @@ check_pane_cwds() {
 
   while IFS=$'\t' read -r pane_name cwd_rel optional; do
     [ -z "$pane_name" ] && continue
-    if _resolve_cwd_within_root "$ROOT_ABS" "$cwd_rel" >/dev/null; then
+    # Compact directories have already been resolved by the layout loader.
+    # A checkout can be next to its control repository.
+    if { [ "$advisory" = true ] && [ -d "$ROOT_ABS/$cwd_rel" ]; } ||
+      _resolve_cwd_within_root "$ROOT_ABS" "$cwd_rel" >/dev/null; then
       n_ok=$((n_ok + 1))
       continue
     fi
@@ -872,6 +876,18 @@ check_browser_binding() {
   add_check "$check_prefix.profile" "browser profile" "OK" "$profile (derived, project-isolated)"
 }
 
+# A per-session profile also creates the parent directory. A parent
+# containing only sessions/ has no legacy profile to migrate.
+has_legacy_browser_profile() {
+  local path
+  [ -d "$1" ] || return 1
+  [ -d "$1/sessions" ] || return 0
+  for path in "$1"/*; do
+    [ "$path" = "$1/sessions" ] || return 0
+  done
+  return 1
+}
+
 check_browser() {
   [ "$CONFIG_VALID" -eq 1 ] || return 0
   local original_config="$CONFIG_JSON" browser_json sid project_id legacy_profile session_profile migration_command
@@ -883,7 +899,7 @@ check_browser() {
       check_browser_binding "$project_id/sessions/session-$sid" "browser.$sid"
       legacy_profile="$(sw_browser_profile_dir "$project_id")"
       session_profile="$(sw_browser_profile_dir "$project_id/sessions/session-$sid")"
-      if [ -d "$legacy_profile" ] && [ ! -e "$session_profile" ]; then
+      if [ ! -e "$session_profile" ] && has_legacy_browser_profile "$legacy_profile"; then
         # Destination is below source: exclude sessions to avoid recursive copies.
         printf -v migration_command 'mkdir -p %q && rsync -a --exclude=/sessions/ -- %q/ %q/' "$session_profile" "$legacy_profile" "$session_profile"
         add_check "browser.$sid.profile_migration" "browser profile migration" "INFO" \

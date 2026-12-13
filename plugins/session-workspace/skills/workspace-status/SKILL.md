@@ -15,7 +15,7 @@ never infer it from cwd or hardcode a marketplace cache version.
 Run:
 
 ```bash
-bash "$PLUGIN_ROOT/scripts/workspace-status.sh" $ARGUMENTS
+bash "$PLUGIN_ROOT/scripts/workspace.sh" status $ARGUMENTS
 ```
 
 Real flags:
@@ -32,11 +32,11 @@ runtime, configured model and effort, cwd, foreground process, and health (`miss
 `dead`, `healthy`, or `unmanaged-occupant`). An unknown target fails with
 an error that lists the known session ids.
 
-Compact worker settings are recorded at launch. `inherit` means the provider
+Worker settings are recorded at launch. `inherit` means the provider
 chooses. For the orchestrator, status shows project settings. In-session
 model changes are outside this report.
 
-In a compact layout or schema 6 with `peers`, a worker's row in `--json` carries
+In a project layout or schema 6 with `peers`, a worker's row in `--json` carries
 `worker: {name, role, checkout, owner, visible, running}`. Read these fields.
 Never parse pane names. `visible` comes from tmux while the pane runs. To find
 your own workers, select rows whose `worker.owner` is your pane name.
@@ -53,9 +53,9 @@ line. While it is down, that line names the `workspace start SESSION --pane
 NAME` command that starts it. A down on-demand worker is expected, not a
 fault.
 
-For schema-v5 `--environment ID` selection, invoke the installed dispatcher as
-`bash <PLUGIN_ROOT>/scripts/workspace.sh status --environment ID [flags]`
-instead of the direct session script. Optional `--services` or `--development`
-limits the group; no positional session or `--all` may accompany it. Read
+For a repository, use `--environment ID --services` to select the
+service group. In schemas 5 and 6, `--environment ID` selects an environment.
+Limit it with `--services` or `--development`. Omit positional targets and
+`--all` for group operations. Read
 `../session-workspace/references/environments.md` for scope and partial-failure
 behavior.

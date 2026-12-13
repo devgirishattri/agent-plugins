@@ -176,7 +176,6 @@
   },
   "harness": {
     "enabled": true,
-    "mode": "enforce",
     "profile": "strict-v1",
     "roles": {
       "orchestrator": "master",

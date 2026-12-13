@@ -367,9 +367,9 @@ validate_workspace_config() {
     # directories, which may be siblings of the control repository.
     if ! printf '%s' "$json" | jq -e '.peers.advisory == true' >/dev/null; then
       _validate_cwds "$json" "$root_abs"
+      _validate_orchestration_resolved_targets "$json" "$root_abs"
     fi
     _validate_harness_resolved_cwds "$json" "$root_abs"
-    _validate_orchestration_resolved_targets "$json" "$root_abs"
     _validate_stores "$json" "$root_abs"
     _validate_secrets_file "$json" "$root_abs"
     # Only opt-in configs require the Python path resolver. Reuse this exact
