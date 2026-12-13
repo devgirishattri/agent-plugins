@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2015  # assertions read `CHECK && ok || fail ...`; ok() always
 # returns 0, so fail can only run when CHECK itself failed.
-# Hermetic smoke tests for knowledge-context lifecycle, hook, and share transport.
+# Hermetic smoke tests for knowledge-context lifecycle and startup hooks.
 set -euo pipefail
 
 # --- test isolation (do not remove) ---------------------------------------
@@ -139,7 +139,6 @@ bash "$SCRIPT_DIR/save-context.sh" alpha "$TMP/input.md" > "$TMP/save-1.out"
 [ -f "$SESSION_CONTEXT_HOME/alpha.md" ] && ok || fail "save did not create alpha.md"
 assert_mode 700 "$SESSION_CONTEXT_HOME"
 assert_mode 600 "$SESSION_CONTEXT_HOME/alpha.md"
-STORE_ABS=$(cd "$SESSION_CONTEXT_HOME" && pwd -P)
 
 bash "$SCRIPT_DIR/list-contexts.sh" > "$TMP/list.out"
 assert_contains "$TMP/list.out" $'alpha\t3 lines'
@@ -471,113 +470,6 @@ assert_contains "$TMP/hook.out" '$knowledge:context-load'
 grep -Fq 'bash \"$PLUGIN_ROOT/scripts/detect-snapshots.sh\"' "$PLUGIN_ROOT/hooks/hooks.json" \
   && ok || fail "SessionStart hook does not use the runtime-provided PLUGIN_ROOT"
 
-MOCK_BIN="$TMP/bin"
-mkdir -p "$MOCK_BIN"
-cat > "$MOCK_BIN/tmux" <<'MOCK_TMUX'
-#!/usr/bin/env bash
-case "${1:-}" in
-  display-message) printf '%s\n' "${MOCK_SENDER:-sender-test}" ;;
-  list-panes) printf '%%2 target-test\n' ;;
-  send-keys)
-    printf '%s\n' "$*" >> "${TMUX_CAPTURE:?}"
-    ;;
-esac
-MOCK_TMUX
-chmod +x "$MOCK_BIN/tmux"
-
-# The raw tmux fallback refuses externally assigned sender/target labels before
-# resolving panes or emitting any keys.
-: > "$TMP/invalid-label.capture"
-if TMUX_CAPTURE="$TMP/invalid-label.capture" MOCK_SENDER='bad sender' \
-  PATH="$MOCK_BIN:$PATH" TMUX=mock TMUX_PANE=%1 \
-  bash -c 'source "$1"; kc_send_message target-test hello' _ "$SCRIPT_DIR/lib.sh" \
-    > "$TMP/invalid-sender.out" 2>&1; then
-  fail "fallback accepted an invalid externally assigned sender label"
-fi
-assert_contains "$TMP/invalid-sender.out" "unsafe characters"
-if TMUX_CAPTURE="$TMP/invalid-label.capture" \
-  PATH="$MOCK_BIN:$PATH" TMUX=mock TMUX_PANE=%1 \
-  bash -c 'source "$1"; kc_send_message "bad target" hello' _ "$SCRIPT_DIR/lib.sh" \
-    > "$TMP/invalid-target.out" 2>&1; then
-  fail "fallback accepted an invalid target label"
-fi
-[ ! -s "$TMP/invalid-label.capture" ] && ok || fail "invalid fallback label emitted tmux keys"
-
-CHAT_STUB="$TMP/session-chat-stub"
-mkdir -p "$CHAT_STUB/scripts"
-cat > "$CHAT_STUB/scripts/send-message.sh" <<'CHAT_STUB_SCRIPT'
-#!/usr/bin/env bash
-printf '%s\n%s\n' "$1" "$2" > "${SESSION_CHAT_CAPTURE:?}"
-CHAT_STUB_SCRIPT
-chmod +x "$CHAT_STUB/scripts/send-message.sh"
-
-SESSION_CHAT_CAPTURE="$TMP/session-chat.capture" \
-  TMUX_CAPTURE="$TMP/tmux.capture" \
-  PATH="$MOCK_BIN:$PATH" TMUX=mock TMUX_PANE=%1 \
-  SESSION_CHAT_ROOT_OVERRIDE="$CHAT_STUB" \
-  bash "$SCRIPT_DIR/share-context.sh" target-test alpha > "$TMP/share-chat.out"
-assert_contains "$TMP/share-chat.out" 'Transport: session-chat'
-assert_contains "$TMP/session-chat.capture" 'target-test'
-assert_contains "$TMP/session-chat.capture" "store (provenance): $STORE_ABS"
-assert_contains "$TMP/session-chat.capture" "inherited SESSION_CONTEXT_HOME must already match"
-assert_contains "$TMP/session-chat.capture" "request a relaunch instead of exporting"
-assert_contains "$TMP/session-chat.capture" '/knowledge:context-load alpha'
-assert_contains "$TMP/session-chat.capture" '$knowledge:context-load alpha'
-if grep -Fq 'export SESSION_CONTEXT_HOME=' "$TMP/session-chat.capture"; then
-  fail "share notification still instructs an already-running agent to export SESSION_CONTEXT_HOME"
-fi
-
-# A relative override must be canonicalized before it is sent to another pane.
-(cd "$TMP" && SESSION_CHAT_CAPTURE="$TMP/session-chat-relative.capture" \
-  TMUX_CAPTURE="$TMP/tmux.capture" PATH="$MOCK_BIN:$PATH" TMUX=mock TMUX_PANE=%1 \
-  SESSION_CONTEXT_HOME=contexts SESSION_CHAT_ROOT_OVERRIDE="$CHAT_STUB" \
-  bash "$SCRIPT_DIR/share-context.sh" target-test alpha > "$TMP/share-relative.out")
-assert_contains "$TMP/session-chat-relative.capture" "store (provenance): $STORE_ABS"
-
-# The canonical inherited-home provenance remains exact for spaces and apostrophes.
-SPECIAL_STORE="$TMP/context store's"
-mkdir -p "$SPECIAL_STORE"
-cp "$SESSION_CONTEXT_HOME/alpha.md" "$SPECIAL_STORE/alpha.md"
-SPECIAL_ABS=$(cd "$SPECIAL_STORE" && pwd -P)
-SESSION_CHAT_CAPTURE="$TMP/session-chat-special.capture" \
-  TMUX_CAPTURE="$TMP/tmux.capture" PATH="$MOCK_BIN:$PATH" TMUX=mock TMUX_PANE=%1 \
-  SESSION_CONTEXT_HOME="$SPECIAL_STORE" SESSION_CHAT_ROOT_OVERRIDE="$CHAT_STUB" \
-  bash "$SCRIPT_DIR/share-context.sh" target-test alpha > "$TMP/share-special.out"
-assert_contains "$TMP/session-chat-special.capture" "store (provenance): $SPECIAL_ABS"
-
-: > "$TMP/tmux.capture"
-cat > "$CHAT_STUB/scripts/send-message.sh" <<'CHAT_FAIL_SCRIPT'
-#!/usr/bin/env bash
-exit 1
-CHAT_FAIL_SCRIPT
-chmod +x "$CHAT_STUB/scripts/send-message.sh"
-if TMUX_CAPTURE="$TMP/tmux.capture" \
-  PATH="$MOCK_BIN:$PATH" TMUX=mock TMUX_PANE=%1 \
-  SESSION_CHAT_ROOT_OVERRIDE="$CHAT_STUB" \
-  bash "$SCRIPT_DIR/share-context.sh" target-test alpha > "$TMP/share-chat-fail.out" 2>&1; then
-  fail "share succeeded after the hardened session-chat transport failed"
-fi
-[ ! -s "$TMP/tmux.capture" ] && ok || fail "share bypassed a session-chat failure through raw tmux"
-
-ISOLATED_ROOT="$TMP/knowledge-context-isolated"
-mkdir -p "$ISOLATED_ROOT"
-cp -R "$PLUGIN_ROOT/scripts" "$ISOLATED_ROOT/scripts"
-CACHE_HOME="$TMP/cache-codex"
-mkdir -p "$CACHE_HOME/plugins/cache/legacy/session-chat/0.9.9/scripts"
-mkdir -p "$CACHE_HOME/plugins/cache/current/session-chat/0.16.5/scripts"
-printf '#!/usr/bin/env bash\nexit 0\n' > "$CACHE_HOME/plugins/cache/legacy/session-chat/0.9.9/scripts/send-message.sh"
-printf '#!/usr/bin/env bash\nexit 0\n' > "$CACHE_HOME/plugins/cache/current/session-chat/0.16.5/scripts/send-message.sh"
-CACHE_ROOT=$(CODEX_HOME="$CACHE_HOME" bash -c 'source "$1"; session_chat_root' _ "$ISOLATED_ROOT/scripts/lib.sh")
-[ "$CACHE_ROOT" = "$CACHE_HOME/plugins/cache/current/session-chat/0.16.5" ] \
-  && ok || fail "session-chat cache resolver did not select the newest provider-independent version"
-
-TMUX_CAPTURE="$TMP/tmux.capture" \
-  PATH="$MOCK_BIN:$PATH" TMUX=mock TMUX_PANE=%1 \
-  CODEX_HOME="$TMP/empty-codex" SESSION_CHAT_ROOT_OVERRIDE='' SESSION_CHAT_PLUGIN_ROOT='' \
-  bash "$ISOLATED_ROOT/scripts/share-context.sh" target-test alpha > "$TMP/share-fallback.out"
-assert_contains "$TMP/share-fallback.out" 'Transport: tmux-fallback'
-assert_contains "$TMP/tmux.capture" '[context:alpha]'
-
 # Dry-run regression fixtures are isolated from all other lifecycle tests.
 DRY_STORE="$TMP/dry-contexts"
 mkdir -p "$DRY_STORE/.history"
@@ -736,11 +628,6 @@ rg -q 'trap handle_signal HUP INT TERM' "$SCRIPT_DIR/save-context.sh" \
   && ok || fail "save-context signal handler can continue after releasing its lock"
 rg -q 'trap handle_signal HUP INT TERM' "$SCRIPT_DIR/remove-context.sh" \
   && ok || fail "remove-context signal handler can continue after releasing its lock"
-rg -q 'does \*\*not\*\* copy' "$PLUGIN_ROOT/skills/knowledge/SKILL.md" \
-  && ok || fail "knowledge overview does not document notification-only sharing"
-if grep -Fq 'export SESSION_CONTEXT_HOME=' "$SCRIPT_DIR/share-context.sh"; then
-  fail "share-context runtime still emits executable export guidance"
-fi
 for remove_doc in \
   "$PLUGIN_ROOT/commands/context-remove.md" \
   "$PLUGIN_ROOT/skills/context-remove/SKILL.md"; do
@@ -778,15 +665,6 @@ for doc in "$PLUGIN_ROOT"/commands/context-*.md "$PLUGIN_ROOT"/skills/context-*/
     && ok || fail "context doc omits relaunch guidance: $doc"
 done
 
-for share_doc in \
-  "$PLUGIN_ROOT/commands/context-share.md" \
-  "$PLUGIN_ROOT/skills/context-share/SKILL.md"; do
-  grep -Fq 'on the first attempt' "$share_doc" \
-    && ok || fail "context-share doc omits first-attempt escalation guidance: $share_doc"
-  grep -Fq 'one literal Bash segment' "$share_doc" \
-    && ok || fail "context-share doc omits the literal Bash segment contract: $share_doc"
-done
-
 grep -Fq 'inherited when the agent process started' "$PLUGIN_ROOT/skills/knowledge/SKILL.md" \
   && ok || fail "knowledge overview omits inherited-at-startup guidance"
 grep -Fq 'fail closed' "$PLUGIN_ROOT/skills/knowledge/SKILL.md" \
@@ -795,36 +673,6 @@ grep -Fq 'Direct callers of every script must set the variable explicitly' "$PLU
   && ok || fail "knowledge overview lost its direct-caller requirement"
 grep -Fq 'inherited from the environment this agent process started with' "$SCRIPT_DIR/lib.sh" \
   && ok || fail "knowledge lib (context surface) omits inherited-at-startup guidance"
-
-# --- context-search: read-only integrity gate ------------------------------
-# search used to resolve the current store through get_contexts_dir (which
-# bootstraps and chmods) and harden other projects' stores outright -- a
-# cross-project read-only command must never mutate what it reads, and one bad
-# store must not abort the whole sweep. It now validates read-only and skips.
-search_bad="$TMP/search_bad"
-mkdir -p "$search_bad/.history"
-printf '# Session Context: sample\nneedle here\n' > "$search_bad/sample.md"
-mkdir "$search_bad/.git"
-search_out="$TMP/search_bad.out"
-SESSION_CONTEXT_HOME="$search_bad" bash "$SCRIPT_DIR/search-contexts.sh" needle > "$search_out" 2>&1 || true
-grep -Fq 'skipping unsafe context store' "$search_out" \
-  && ok || fail "context-search did not skip a store the validator rejects"
-grep -Fq 'needle here' "$search_out" \
-  && fail "context-search returned hits from a condemned store" || ok
-
-search_ok="$TMP/search_ok"
-mkdir -p "$search_ok/.history"
-printf '# Session Context: sample\nneedle here\n' > "$search_ok/sample.md"
-chmod 755 "$search_ok"
-chmod 644 "$search_ok/sample.md"
-search_ok_out="$TMP/search_ok.out"
-SESSION_CONTEXT_HOME="$search_ok" bash "$SCRIPT_DIR/search-contexts.sh" needle > "$search_ok_out" 2>&1 || true
-grep -Fq 'needle here' "$search_ok_out" \
-  && ok || fail "context-search stopped finding hits in a healthy store"
-search_dir_mode=$(stat -c '%a' "$search_ok" 2>/dev/null || stat -f '%Lp' "$search_ok")
-search_file_mode=$(stat -c '%a' "$search_ok/sample.md" 2>/dev/null || stat -f '%Lp' "$search_ok/sample.md")
-[ "$search_dir_mode" = "755" ] && [ "$search_file_mode" = "644" ] \
-  && ok || fail "context-search mutated store permissions (dir=$search_dir_mode file=$search_file_mode, expected 755/644)"
 
 # --- validator: the retry contract that makes a concurrent writer safe -----
 # _context_validate_tree_walk is three-valued so _context_validate_tree can

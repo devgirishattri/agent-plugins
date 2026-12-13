@@ -38,6 +38,7 @@ The Versions column counts archived history entries (created each time a snapsho
 
 A structured handoff row carries exactly two additional fields after Versions: `handoff` and its UTC `expires` timestamp. If at least one row has them, render two additional columns, **Kind** and **Expires**; leave those cells blank for plain snapshots. Plain-only output keeps the original four-column table unchanged.
 
-Treat a past Expires value as stale and eligible for separately confirmed cleanup through `$knowledge:promote`; it is never auto-deleted. Point this out for each expired row.
-
-If no snapshots are found, suggest `$knowledge:context-generate`. If snapshots are listed, use the first-column snapshot names in suggestions and mention `$knowledge:context-load <snapshot-name>`, `$knowledge:context-diff <snapshot-name>`, `$knowledge:context-share <session> <snapshot-name>`, and `$knowledge:context-remove <snapshot-name>`. For a handoff ready to become durable memory or a proposed docs patch, suggest `$knowledge:promote context <snapshot-name>`.
+Mark expired handoffs as stale. Listing never changes a snapshot.
+Expiry does not authorize promotion or deletion. If the store is empty,
+say so. When the user wants to resume work, identify the relevant snapshot
+by its first-column name. Skip unrelated command suggestions.

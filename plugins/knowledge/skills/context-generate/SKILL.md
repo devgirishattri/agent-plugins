@@ -8,10 +8,11 @@ allowed-tools: Read, Glob, Grep, Bash(bash:*)
 
 ## Instructions
 
-Summarize what THIS session worked on, so that another session can continue the work.
+Summarize this session for the person or pane continuing the work.
+Include only the current state, relevant decisions and what remains.
 
 0. **Parse the handoff flags (optional).** `$ARGUMENTS` can include `--handoff` and `--expires <UTC-ISO>` after the snapshot name, in either order. Examples: `foo --handoff`, `foo --handoff --expires 2026-08-15T00:00:00Z`, `foo --expires ... --handoff`. Remove these flags from `$ARGUMENTS` before you derive the snapshot name in step 1. They are flags for the save step (step 4). They are not part of the name.
-   - `--handoff` marks the snapshot as a **structured handoff**. A handoff is a running item or resumable endpoint. Someone promotes it and then deletes it at the end of its arc. An ordinary snapshot is a point-in-time record instead. Use `--handoff` when the session hands off unfinished, resumable work. Do not use it for a routine end-of-session summary.
+   - `--handoff` saves a **structured handoff** for unfinished work. A routine summary can use a plain snapshot.
    - `--expires <UTC-ISO>` sets an explicit expiry (`YYYY-MM-DDTHH:MM:SSZ`). It has meaning only together with `--handoff`. Without it, the expiry is `created + 14 days`. `expires` means "stale, eligible for confirmed cleanup". Nothing deletes a handoff silently.
    - Without `--handoff`, this command writes a plain snapshot. If the snapshot name is **already** a handoff, the command **refuses** and does not change the handoff or drop its metadata. `save-context.sh` exits 2 with the single stderr line `handoff exists: re-run with --handoff`. When this happens, tell the user and re-run with `--handoff`.
    - Regenerating an existing handoff with `--handoff` is a normal **update**. It keeps the original `created` date and advances `updated` to now. It keeps the existing `expires` unless you give `--expires` this time, which replaces it.
@@ -86,7 +87,7 @@ Summarize what THIS session worked on, so that another session can continue the 
    - For a plain snapshot, omit all three flags.
    - V2 saves require Python 3.
    - Four conditions exit 2 before the destination or its history changes: invalid structured data, a dropped item ID, a changed repository, or an existing handoff of an unknown version.
-   - If a snapshot with the same name exists, the helper archives the previous version to `$SESSION_CONTEXT_HOME/.history/`. It keeps the 10 most recent versions. Compare versions later with `/context-diff <snapshot-name>`.
+   - If a snapshot with the same name exists, the helper archives the previous version to `$SESSION_CONTEXT_HOME/.history/`. It keeps the 10 most recent versions.
 
    Handle the result by exit code:
 
@@ -104,12 +105,14 @@ Summarize what THIS session worked on, so that another session can continue the 
    - If `distill` composes this workflow, leave the files. Distill removes its own scratch directory.
    - If the harness or the role denies a removal, do not retry it and do not bypass the denial. If a removal fails for any reason, name the remaining path in the report.
 
-5. **Report.** Lead with the result. On success, use this form:
+5. **Report the outcome.** On success, give the saved snapshot name.
+   For a handoff include its `expires` date. Expiry marks the handoff stale.
+   Saving leaves recorded claims unverified. Require an explicit request
+   before notifying a peer or transferring a fact to memory. Deleting the
+   source needs separate confirmation.
+   Mention a next action only if it helps the user resume the task.
 
-   "Session context saved as '<snapshot-name>'. Share with `/context-share <session> <snapshot-name>` or load later with `/context-load <snapshot-name>`."
-
-   - If the helper archived a previous version, add `/context-diff <snapshot-name>` to show what changed.
-   - If the snapshot is a handoff, also state its `expires` date. State that `/knowledge:promote` promotes it and then deletes its source. Expiry only marks the handoff stale and eligible for confirmed cleanup. Nothing deletes it silently.
-   - If the save did not succeed, report `failed` or `refused`, the stderr line, and the next action from the table in step 4.
+   On failure, report `failed` or `refused`, the stderr line and the next
+   action from the table in step 4.
 
 Keep the summary to what another session needs to continue the work. Do not write a transcript.

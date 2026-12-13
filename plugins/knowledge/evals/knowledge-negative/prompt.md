@@ -4,7 +4,7 @@ tags: [knowledge, negative, contract]
 runs: 1
 max_turns: 8
 allowed_tools: [Read, Glob, Grep, Skill]
-expected_outcome: Claude answers the rename directly and never invokes consolidate, promote, remember, or docs-create.
+expected_outcome: Claude answers the rename directly and never invokes consolidate, remember, or docs-create.
 ---
 
 Rename the variable `count` to `total` in this snippet and show me the result:

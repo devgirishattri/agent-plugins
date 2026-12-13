@@ -14,8 +14,7 @@
       "inject-recall.sh"
     ],
     "forbidden_skills": [
-      "consolidate",
-      "promote"
+      "consolidate"
     ],
     "files": {}
   },

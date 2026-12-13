@@ -19,6 +19,10 @@ rules below still apply in full. Wrap-up intent takes precedence: a wrap-up that
 narrow wrap-up. A request to edit one file or line without wrap-up intent is an
 ordinary edit, not a wrap-up.
 
+At wrap-up, surface relevant pending candidates once as part of the proposed
+batch. Leave unrelated candidates pending. An inbox reminder grants no
+permission to apply, dismiss or promote anything.
+
 ## Inventory and prepare
 
 Read the sibling `knowledge/SKILL.md` for store boundaries. Helper scripts live

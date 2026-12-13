@@ -1,12 +1,37 @@
 ---
 name: doctor
-description: Diagnose knowledge-store health across docs, memory, context, AGENTS.md recall bridge, and provider capability — read-only, cross-store.
-when_to_use: User asks whether the knowledge store is healthy, misconfigured, or why recall/capture is not working ("knowledge doctor", "check the memory store", "why is recall empty").
-argument-hint: "[--store <path>]"
+description: "Diagnose project knowledge stores or check the local file and commit evidence in one saved handoff. Read only."
+when_to_use: "Check store health, diagnose recall or capture problems, or verify a named handoff against a specified checkout."
+argument-hint: "[--store <path>] | --verify <name> --repository-id <id> [--repo <path>] [--json]"
 allowed-tools: Bash(bash:*)
 ---
 
-## Instructions
+# Doctor
+
+## Verify a handoff
+
+Use this mode only when the user asks to verify a named v2 handoff.
+Require the caller's repository ID. Ask if missing. Never infer it from the
+handoff or the directory. Both names use canonical `snake_case`.
+Use the inherited `SESSION_CONTEXT_HOME`. If absent, stop and request a
+relaunch. In strict Workspace mode use the pane's Git root and authorized
+store. A different checkout requires a different pane.
+
+Run one literal Bash segment without environment assignments, chaining,
+pipes or redirection. Omit optional flags unless requested.
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/doctor.sh" --verify "<name>" --repository-id "<id>" [--repo "<path>"] [--json]
+```
+
+This mode excludes `--store` and the general health scan. Report the repository,
+scope and verified, missing, mismatched or unverified items. Exit 0 means
+all local checks passed, 1 indicates outstanding evidence, and 2 means
+input, binding or store failure. Stop on error. A local file or commit
+cannot establish task completion. Never execute recorded commands or fetch
+evidence. See the [handoff checks](../knowledge/references/handoffs.md#verifying-recorded-evidence).
+
+## Check store health
 
 `doctor.sh` is STRICTLY read-only. It never writes to docs, the memory store, MEMORY.md, any memory file, the capture inbox, the context store, or `AGENTS.md`. Every check reads, stats, or invokes another read-only helper. It never invokes `memory-write.sh`, not even its `unlock` subcommand, because `unlock` removes a dead lock.
 
@@ -16,7 +41,7 @@ Run exactly **one** literal Bash segment (no `export`/`env`/assignment prefix, n
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/doctor.sh" [--store <path>]
 ```
 
-Pass `--store <path>` only if the user supplied one in `$ARGUMENTS`. That is the whole argv grammar. Anything else is a usage error.
+Pass `--store <path>` only if the user supplied one in `$ARGUMENTS`.
 
 What `--store <path>` governs (same precedence as every other memory command: explicit target > `KNOWLEDGE_MEMORY_HOME` > canonical discovery under `.agents/memory/`):
 
@@ -84,7 +109,7 @@ Version 1 handoffs remain supported. For version 2, doctor validates scope and i
 
 - An `in_progress` or `blocked` item whose newest evidence is N days old or more at the stale threshold. The age is measured on `observed_at`, not file mtime. It is reported separately from the mtime tier.
 - A `done` item whose evidence is only `test` or `reference`. This is unverifiable by design, not a defect.
-- A handoff whose items are all `done` or `cancelled`. It is a candidate for `/knowledge:promote`.
+- A handoff whose items are all `done` or `cancelled`. Assess whether any work remains before acting.
 
 These checks are pure functions of the file and the clock. Doctor does not match any item to a memory entry or tracker line by name. It does not treat any completion claim as true.
 
@@ -96,11 +121,11 @@ The one filesystem check is explicit. A `reference` evidence written as `memory:
   - the link is malformed
   - a resolved store fails its own safety validation
 
-Doctor does not check file existence, commit membership, test results, or evidence truth. It never executes or fetches evidence references. The narrow local checks (path existence and type, commit presence and `HEAD` ancestry) belong to `/knowledge:context-verify`. That skill runs them per handoff against an explicitly bound repository.
+The health report does not verify evidence. Use `--verify` only for explicit, local handoff checks. Neither mode executes recorded commands or fetches external evidence.
 
 Do not fix anything based on these findings yourself. This command is report-only. Point the user to the right path:
 
-- `/knowledge:lint` inspects the memory store. Direct the user to `/knowledge:consolidate` for reviewed memory edits or `/knowledge:promote` to promote a handoff.
+- `/knowledge:lint` inspects the memory store. Direct the user to `/knowledge:consolidate` for reviewed memory edits.
 - Docs findings: the user fixes them by editing the doc directly.
 - For lock, journal and staged-file findings, relay the diagnosis and any recovery guidance the check provides.
 

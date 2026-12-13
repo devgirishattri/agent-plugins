@@ -1,26 +1,24 @@
 ---
-description: Stop then start session-workspace sessions/panes (destructive — kills and recreates panes)
+description: "Restart complete workspace sessions or an environment group after checking stop and start scope."
 argument-hint: "[TARGET|all] [--config PATH] [--no-save] [--no-agents] [--no-services] [--no-attach]"
 allowed-tools: Bash(bash:*)
 ---
 
-## Result
+Restart affects complete sessions or an environment group. For a single pane
+or worker request, use the specific stop and start operations. Never remove an
+unsupported `--pane`, `--worker` or `--confirmed` flag and restart a session.
 
-!`bash "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.sh" restart $ARGUMENTS`
+Before execution, check the requested target, the live project sessions and
+`behavior.stop_scope` in the project file. With `all`, even a named restart
+can stop every project-marked session and then start only the named target.
+A session restart drops its dynamic workers. Confirm the effective stop and
+start sets are authorized before proceeding. An omitted target means `all`.
 
-## Instructions
+Follow the `session-workspace:workspace-restart` skill for the selected scope.
+Pass only the requested arguments to the dispatcher after resolving scope.
 
-Lead with the result. Add text only for errors or the follow-ups below. Report the result above.
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.sh" restart $ARGUMENTS
+```
 
-`restart` is `stop` immediately followed by `start`, for the same target. The stop confirmation is implicit. This command does not take `--confirmed` itself.
-
-Before you run this, confirm that the user wants a live pane killed and recreated.
-
-- The command kills only sessions that carry THIS project's managed marker. It leaves a same-named session that this engine does not own untouched.
-- The layout/resurrect save before stopping happens only when `behavior.save_before_stop` is `true`. It defaults to `false`.
-- The window layout is saved and restored only for a session with `retain_layout: true`.
-- `--no-save` overrides both and skips the save.
-
-Schema v5 accepts `--environment ID` with optional `--services` or `--development`.
-Group selection cannot be combined with a positional session or `--all`; it never
-attaches automatically. See the session-workspace environment reference.
+Report the result, including any skipped or failed operations.

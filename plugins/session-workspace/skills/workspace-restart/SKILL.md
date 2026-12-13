@@ -1,12 +1,19 @@
 ---
 name: workspace-restart
-description: "Stop then start session-workspace sessions/panes. Destructive. Use when the user asks to restart or recycle the configured workspace."
+description: "Restart complete workspace sessions or an environment group after checking stop and start scope."
 ---
 
 # workspace-restart
 
-When this skill is invoked, run the script below and report its result,
-leading with the outcome.
+Restart affects complete sessions or an environment group. For a single pane
+or worker request, use the specific stop and start operations. Never remove an
+unsupported `--pane`, `--worker` or `--confirmed` flag and restart a session.
+
+Before execution, check the requested target, the live project sessions and
+`behavior.stop_scope` in the project file. With `all`, even a named restart
+can stop every project-marked session and then start only the named target.
+A session restart drops its dynamic workers. Confirm the effective stop and
+start sets are authorized before proceeding. An omitted target means `all`.
 
 Resolve `PLUGIN_ROOT` from this selected skill's installed source path: it
 is the directory two levels above this `SKILL.md`. Use that absolute path;

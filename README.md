@@ -5,6 +5,9 @@
 
 This repository contains provider-specific plugins for Claude Code and Codex. The plugin implementations are intentionally separated by provider so each runtime reads only the configuration format it understands.
 
+Start with the [usage guide](USAGE.md) for a multi-repository workspace,
+worker selection, messaging, tracked review and handoffs.
+
 ## Plugins
 
 Every plugin below ships for both providers at the same version number.
@@ -14,8 +17,8 @@ Every plugin below ships for both providers at the same version number.
 | `session-manager` | 2.0.0 | List local sessions and delete sessions with explicit confirmation. |
 | `session-chat` | 0.19.1 | Name tmux panes, send messages, and dispatch tasks between sessions |
 | `session-scheduler` | 0.8.0 | Track and assign tasks, retain decision notes, and route work to reviewers |
-| `knowledge` | 0.6.1 | Manage project docs, memory and handoffs with deterministic recall, consolidation, promotion, a backlink graph and a cross-store doctor. Explain code, summarize progress and propose safeguards for repeated mistakes |
-| `session-workspace` | 0.21.0 | Config-driven tmux workspace with strict-v1 role policy, reviewed Git orchestration, and peer orchestrators with on-demand workers |
+| `knowledge` | 0.8.0 | Manage project docs, memory and handoffs with deterministic recall, reviewed consolidation, a backlink graph and a cross-store doctor. Explain code, summarize progress and propose safeguards for repeated mistakes |
+| `session-workspace` | 0.25.0 | Configurable tmux projects, autonomous executor and reviewer panes, and optional strict-v1 reviewed Git workflows |
 | `chronos` | 0.1.6 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.3.2 | Walk users through session changes with a live in-browser overlay tour |
 
@@ -41,7 +44,7 @@ rather than assumed: the `session-scheduler` Claude suite passes 81/81 under 3.2
 | `curl` | `session-workspace` browser integration | Required for DevTools readiness when starting a selected managed browser from `browser` or schema-v5 `browsers[]`. |
 | `tmux` | `session-chat`, `session-workspace` | Hard. `session-chat` additionally requires that the agent itself be running inside a tmux pane, not merely that tmux be installed. |
 | `tmux`, `ps` | `session-scheduler` verdicts | Review, done and block require a named tmux pane and access to its process ancestry. Notifications use `session-chat`. |
-| `tmux` | `knowledge` | Required for `context-share`, inside an active tmux session. Otherwise optional for pane identity, where `KNOWLEDGE_PANE_NAME` substitutes. |
+| `tmux` | `knowledge` | Optional for pane identity. Outside tmux, use the launcher's `KNOWLEDGE_PANE_NAME` for role checks. |
 | `git` | `knowledge` | Hard. Store resolution and `init` both require a repository. |
 | `python3` | `knowledge` search and recall | Hard. `memory-search.sh` calls it unguarded, so `/knowledge:search`, `/knowledge:recall`, and auto-recall all need it. |
 | `python3` | `knowledge` v2 handoffs | Required to save or regenerate structured scope/items. Legacy v1 and plain snapshot writes retain their existing behavior. |
@@ -149,10 +152,10 @@ what each one needs after installation. Full variable reference is in
 ### Shared environment
 
 Configure store paths in the launcher before starting the agent. Scheduler operations
-require `SESSION_SCHEDULER_HOME`. Single-project context operations and tasks that
-attach a named snapshot require `SESSION_CONTEXT_HOME`. The Codex context-search
-skill also requires it. Claude’s cross-project search can discover stores without it.
-`knowledge:doctor` can inspect `<repo-root>/.tmp/contexts` when the variable is unset.
+require `SESSION_SCHEDULER_HOME`. Snapshot operations, explicit handoff verification
+and tasks that attach a named snapshot require `SESSION_CONTEXT_HOME`.
+The general `knowledge:doctor` health report can inspect the repository's
+`.tmp/contexts` when the variable is unset.
 
 ```bash
 export SESSION_CONTEXT_HOME="$HOME/.agent-context"     # knowledge context snapshots
@@ -255,7 +258,7 @@ default.
 
 ### knowledge
 
-Knowledge 0.5.0 adds `distill`: say “wrap up this session” or invoke
+Use `distill` to wrap up a session. Say “wrap up this session” or invoke
 `/knowledge:distill` (Codex: `$knowledge:distill`) to prepare relevant docs,
 memory, configured tickets and context as one concrete batch. After approval,
 it applies the changes through existing writers and saves context last with
@@ -264,18 +267,33 @@ actual outcomes. It does not ask you to invoke each writer separately.
 occurrences show the same mistake, it can propose a guard and a regression
 check for the owning plugin.
 
-Ask “How does this work, and why was it designed this way?” to select
-`explain`. It traces the current code and cites the recorded rationale.
-Ask “Catch me up since my last request” to select `catch-up`. It reports
-verified outcomes, open work and any decisions that need you. Both answer
-in the conversation. Explicit entry points include `/knowledge:explain`
-and `/knowledge:catch-up` on Claude, or `$knowledge:explain` and
-`$knowledge:catch-up` on Codex.
+Ordinary questions about code or progress can be answered directly.
+For an evidence-backed walkthrough or a structured progress brief, invoke
+`/knowledge:explain` or `/knowledge:catch-up` on Claude, or
+`$knowledge:explain` or `$knowledge:catch-up` on Codex.
+
+Knowledge 0.8.0 removes five standalone skills on both providers. Existing
+snapshots, history and memory stay in place. Update Workspace to 0.23.0 or later
+at the same time so strict-mode policy matches the new commands.
+
+| Retired skill | What to use now |
+| --- | --- |
+| `context-diff` | Ask to compare versions of a named snapshot. The internal `diff-context.sh` reader keeps archive support. |
+| `context-search` | Use `find` in the current project. Cross-project discovery is removed. |
+| `context-share` | For a requested notification use Session Chat. For an assignment use Scheduler `task-assign --context <name>` with the same store, or `--context auto` for a scheduler-owned handoff. |
+| `context-verify` | Request `/knowledge:doctor --verify <name> --repository-id <id>` on Claude or `$knowledge:doctor --verify <name> --repository-id <id>` on Codex. |
+| `promote` | Explicitly invoke `consolidate` and name the source. Review each diff. Any source retirement requires separate approval after verification. |
+
+In strict mode, run `find` and `doctor --verify` from the pane's Git root
+with authorized stores. Supply an independently known repository ID for
+verification. `search` accepts `--explain`. Only the orchestrator can
+preview or remove a snapshot. Stop if preview fails and confirm the target
+before deleting.
 
 Distill uses existing, configured tracker tools; it does not ship a Jira client
 or configure credentials. Missing tracker access yields drafts. It avoids
 duplicate posts after ambiguous results, leaves unrelated candidates pending,
-and excludes deletion, promotion and status transitions. One batch is capped
+and excludes deletion, source transfers and status transitions. One batch is capped
 at 10 mutations / 30,000 UTF-8 bytes of proposed diffs/payloads; larger work is
 reviewed in separate batches. Approval is of exact content, not skill selection
 or a tool-permission prompt. Document pre-write checks are not atomic CAS.
@@ -284,7 +302,7 @@ or a tool-permission prompt. Document pre-write checks are not atomic CAS.
 the inbox, with evidence and writer-assigned session/pane provenance.
 `recall` can perform bounded targeted lookups when a new topic emerges.
 Implicit selection is best effort, not a guarantee on every task. Durable
-memory promotion remains reviewed. Under strict-v1, capture needs
+memory changes still require review. Under strict-v1, capture needs
 session-workspace 0.11.1 or later; old harnesses refuse the new helper path.
 
 The memory store is per repository and must be created once, from inside the
@@ -305,8 +323,17 @@ Documentation and context commands work without a memory store. Configure
 Prompt-hook recall remains **off** on a fresh plugin install:
 `KNOWLEDGE_AUTO_RECALL=1` enables session-start and prompt injection;
 `session` or `prompt` selects one. `KNOWLEDGE_AUTO_RECALL_GRAPH=1`
-additionally enables selective outgoing-link expansion. A launcher or workspace
-configuration may set `KNOWLEDGE_AUTO_RECALL` for its sessions.
+additionally enables selective outgoing-link expansion. Workspace enables recall by default. Its
+environment groups can override that setting. Standalone installs and
+Workspace both leave Stop reminders off by default. Set
+`KNOWLEDGE_CONSOLIDATE_NUDGE=1` in the launch environment or the pane's
+environment group to request a reminder at each eligible Stop.
+
+A standalone Session Chat file notice triggers no memory search. Once
+the receiving agent reads the task, it can look up relevant decisions.
+Inline chat messages use the body for matching. If the full startup index
+exceeds the byte budget, Knowledge shows a link count and lookup hint
+when space permits. The complete index stays in the store.
 
 Implicit `remember` and `recall` skill selection is available without a
 hook or repeated user commands. Automatic capture uses
@@ -370,7 +397,7 @@ establish task completion. Live hook JSON needs Python or jq to decode its
 
 ### session-scheduler
 
-Scheduler 0.8.0 and workspace 0.21.0 support the same reviewed workflow on
+Scheduler 0.8.0 and Workspace 0.25.0 support the same reviewed workflow on
 both providers. Upgrade the participating panes together. Use `task-new` for
 new work, `task-assign` to resume an existing task and `task-status` to inspect
 it. The former overview lives in the [Codex](codex/plugins/session-scheduler/skills/task-assign/references/workflow.md)
@@ -469,6 +496,17 @@ uncertain transition. Contract-engine and other helper diagnostics remain deferr
 
 ### session-workspace
 
+Workspace 0.25.0 supports a [compact project layout](plugins/session-workspace/README.md#quick-start-with-a-compact-project).
+Define `project`, `orchestrator` and `repos` in `.agent-workspace/workspace.json`.
+The orchestrator decides how many workers to start and can stop individual
+workers immediately. Set [role defaults](plugins/session-workspace/README.md#model-and-effort)
+for the orchestrator, executors and reviewers. Each worker can override its
+runtime, model and effort at launch. Reviewer read-only behavior is guidance. Existing
+versioned configurations retain their settings. See the [layout template](plugins/session-workspace/templates/workspace-layout.json)
+and use `workspace plan --json` to check the resolved paths. Prepare the
+[coordination directories](#coordination-directories) before the first launch.
+Choosing a worker model does not change which account pays for that provider.
+
 Version 0.11.7 permits quoted literal paths such as `src/app/[id]/page.tsx`
 while retaining containment and symlink checks. For supported Git pathspec
 commands, use `git --literal-pathspecs <command> -- '<path>'`; the new permission
@@ -490,10 +528,10 @@ fixtures, retained evidence, and explicit coverage limits. The second reviews
 indirect consumers and tests the assumptions that make a change safe. Both use
 existing role and authorization boundaries; neither creates an approval ledger
 or changes the workspace schema. `adversarial-review` adds bounded independent
-critique with explicit finding dispositions; `benchmark-check` checks correctness,
-comparable repeated measurements, and end-to-end effects. `behavioral-eval`
-grades observable actions and artifacts, with model runs still requiring an
-explicit spending ceiling. `pr-status` performs one structured, read-only GitHub
+critique with explicit finding dispositions. In 0.25.0 the former
+`benchmark-check` and `behavioral-eval` entry points move into `verification-recipe`.
+Use it to check comparable timings and correctness or to grade completed
+runs and artifacts. `pr-status` performs one structured, read-only GitHub
 check for CI, review, thread and merge blockers; unknown data never becomes ready.
 
 Ask “Which interface fits these callers?” to select `design-sketch`. It
@@ -830,7 +868,7 @@ data file for `save-context.sh --handoff --handoff-data <file>`; direct legacy
 calls without data still produce v1. Doctor checks the structure, timestamp consistency, expired open work, and
 recorded evidence age. Explicit `reference` evidence of the form `memory:<slug>`
 also lets doctor flag missing, stale, superseded, or archived memory entries in the resolved memory
-store. These are review cues; evidence remains unverified. `context-verify <name> --repository-id <id>`
+store. These are review cues; evidence remains unverified. `doctor --verify <name> --repository-id <id>`
 checks local paths and commit ancestry against an explicitly bound repository;
 recorded test results and external references remain unverified. See the handoff contracts for
 [Claude](plugins/knowledge/skills/knowledge/references/handoffs.md) and
@@ -841,19 +879,12 @@ These variables keep the `SESSION_CONTEXT_*` names they had under the retired
 
 | Variable | Claude | Codex | Default | Purpose |
 |----------|--------|-------|---------|---------|
-| `SESSION_CONTEXT_HOME` | Yes | Yes | Inherited for single-project commands and the Codex search skill | Snapshot store root. Both cross-project search helpers can discover stores without it. When set, it overrides the current project's search store. Claude's search command uses that discovery directly. The SessionStart banner can initialize, lock and harden a git-root fallback store. |
+| `SESSION_CONTEXT_HOME` | Yes | Yes | Inherited | Snapshot store root. The SessionStart banner can initialize, lock and harden a Git-root fallback. Explicit handoff verification requires the inherited store. |
 | `SESSION_CONTEXT_STALE_DAYS` | Yes | Yes | `7` | Age at which `context-load` warns that a snapshot is stale. Doctor also uses it for file age and newest evidence age on in-progress/blocked handoff items; doctor accepts 0-999999 and warns/falls back to 7 for invalid values. |
-| `SESSION_CHAT_ROOT_OVERRIDE` | Yes | Yes | Unset | Development/integration override for locating the `session-chat` dependency used by `context-share`. |
-| `SESSION_CHAT_PLUGIN_ROOT` | No | Yes | Unset | Additional Codex-only explicit locator for the `session-chat` dependency. |
 
-Cross-project search reads existing stores without creating directories or changing their permissions.
-`SESSION_CHAT_PLUGIN_ROOT` is a Codex-only locator; both providers support
-`SESSION_CHAT_ROOT_OVERRIDE`. As with the scheduler homes below,
-launcher/parent-shell configuration establishes `SESSION_CONTEXT_HOME` before
-an agent starts; agent-facing context instructions never combine environment
-setup with helper execution, and `context-share` (which performs nested
-session-chat/tmux transport) follows the same first-attempt scoped-escalation
-rule as the scheduler's transport-bearing helpers.
+Set `SESSION_CONTEXT_HOME` in the launcher before the agent starts.
+Run each helper with that inherited value. Changing directories alone
+does not switch stores.
 
 ### Session scheduler
 
@@ -895,8 +926,7 @@ rerun and `--force` is never a notification repair.
 
 | Variable | Claude | Codex | Default | Purpose |
 |----------|--------|-------|---------|---------|
-| `CLAUDE_HOME` | Partial | Not applicable | `$HOME/.claude` | Claude knowledge honors it for cross-project context search. Claude session management uses `$HOME/.claude` directly. |
-| `CODEX_HOME` | Not applicable | Yes | `$HOME/.codex` | Codex session-manager uses it for session and state storage. Codex knowledge (context surfaces) and session-scheduler also use it for session discovery, message storage, and plugin-cache lookup. |
+| `CODEX_HOME` | Yes | Yes | `$HOME/.codex` | Knowledge health checks can inspect Codex configuration. Codex session-manager and session-scheduler use this location for session and state data or plugin lookup. |
 | `AGENT_PLUGINS_TIME_ZONE` | Yes | Yes | `Asia/Kolkata` | Validated IANA timezone used by Chronos and plugin-generated timestamps. Read by `chronos`, `session-scheduler`, and `knowledge`. `session-workspace` gives it no special handling: a project may pin it like any other value in its `workspace.json` env group, but the engine supplies no default and performs no timezone validation of its own. |
 
 ### Session workspace
@@ -1033,7 +1063,7 @@ does not establish that a candidate was captured.
 | `KNOWLEDGE_AUTO_CAPTURE_MAX_PENDING` | Yes | Yes | `20` | Pending inbox capacity for automatic capture; checked again under the writer lock. |
 | `KNOWLEDGE_AUTO_CAPTURE_SESSION_LIMIT` | Yes | Yes | `5` | Pending automatic candidates per originating session, enforced under the writer lock. Unknown sessions share one bucket; consolidation or dismissal frees capacity. |
 | `KNOWLEDGE_AUTO_CAPTURE_MAX_BYTES` | Yes | Yes | `4096` | Hard per-candidate raw-byte cap. |
-| `KNOWLEDGE_CONSOLIDATE_NUDGE` | Yes | Yes | Unset (off) | Off unless set to a non-empty value other than `0`, `no`, `off`, or `false`. When on, shows the user a reminder (a Stop `systemMessage`) to run `/knowledge:consolidate` while pending candidates remain; the turn ends normally. Reviewed dismissals are retained separately and do not trigger reminders. Silent on any error. |
+| `KNOWLEDGE_CONSOLIDATE_NUDGE` | Yes | Yes | Unset (off) | Off unless set to a non-empty value other than `0`, `no`, `off`, or `false`. When on, shows the user a reminder (a Stop `systemMessage`) to review pending candidates with `/knowledge:consolidate` or `$knowledge:consolidate`. The turn ends normally. Reviewed dismissals are retained separately and do not trigger reminders. Silent on any error. |
 | `KNOWLEDGE_PANE_NAME` | Yes | Yes | Auto-detected | First entry in the writer's pane-identity resolution chain, used for role detection and write provenance. Set it where tmux pane lookup is unavailable; writers fail closed with `unresolved pane identity` rather than guessing. |
 
 `memory-write.sh` also reads several `KNOWLEDGE_TEST_*` fault-injection

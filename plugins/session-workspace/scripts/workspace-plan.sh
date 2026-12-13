@@ -195,7 +195,11 @@ printf '%s\n' "$PLAN_JSON" | jq -r '
    else
      "harness: inactive"
    end),
-  (if has("peers") then
+  (if .peers.advisory then
+     "compact layout: advisory roles, independent workers",
+     (.peers.defaults | to_entries[] | "  default \(.key): runtime=\(.value.runtime) model=\(.value.model) effort=\(.value.effort)"),
+     (.environments[] | "  repo \(.id): \(.cwd)")
+   elif has("peers") then
      "peers: session=\(.peers.session)  orchestrators=\([.sessions[] | select(has("instance"))] | length)  workers=\(.workers | length)  limits=\(.peers.limits | tojson)"
    else empty end),
   (if (.orchestration.active // false) then

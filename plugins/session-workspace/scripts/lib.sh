@@ -264,6 +264,13 @@ tmux() {
         ;;
     esac
   fi
+  # In a C locale tmux can render tab delimiters as underscores. Preserve
+  # the fields of structured queries without changing any pane's locale.
+  case "${1:-}" in
+    list-panes|list-sessions)
+      if [[ "$*" == *$'\t'* ]]; then set -- -u "$@"; fi
+      ;;
+  esac
   env -u SESSION_WORKSPACE_TMUX_SOCKET tmux -N -S "$SESSION_WORKSPACE_TMUX_SOCKET" "$@"
 }
 

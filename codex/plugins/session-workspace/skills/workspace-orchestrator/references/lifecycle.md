@@ -32,6 +32,9 @@ reply is pending.
    you own on that checkout (`status --json` rows whose `worker.owner` is your
    pane and `worker.checkout` is the target's `environment`), and start missing
    ones with `workspace start --checkout ENVIRONMENT --role executor|reviewer`.
+   Use `workspace show NAME` or `workspace hide NAME` to change visibility.
+   Stop an idle worker with `workspace stop --worker NAME --confirmed`.
+   On `[busy]` leave it running until the reported condition changes.
 2. Verify harness status/identity and run harness doctor when identity or hook
    health is uncertain.
 3. Inspect the root read-only. When the orchestrator may read the target checkout,

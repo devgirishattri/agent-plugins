@@ -205,8 +205,7 @@ class Routing(Base):
         for target in (B, BE, AR, 'sample-vue3-server'):
             self.refuses(ae, 'routing.owner', POLICY.require_route_target, target)
 
-    def test_chat_is_direct_but_saved_contexts_follow_ownership(self):
-        a, ae = self.r.ctx(A), self.r.ctx(AE)
+    def test_chat_is_direct_and_retired_transports_are_denied(self):
         for source in (A, AE, AR):
             ctx = self.r.ctx(source)
             prompt = self.r.message(source, B)
@@ -218,11 +217,8 @@ class Routing(Base):
             # An older chat package can still be selected during a rolling update.
             self.refuses(ctx, 'helper.allowlist', POLICY.validate_helper,
                          'session-chat', 'broadcast-message.sh', ['--all', 'hi'])
-        share = ('knowledge', 'share-context.sh')
-        POLICY.validate_helper(a, *share, [AE, 'ctx'])
-        POLICY.validate_helper(ae, *share, [A, 'ctx'])
-        self.refuses(a, 'routing.owner', POLICY.validate_helper, *share, [BE, 'ctx'])
-        self.refuses(ae, 'routing.owner', POLICY.validate_helper, *share, [B, 'ctx'])
+            self.refuses(ctx, 'helper.allowlist', POLICY.validate_helper,
+                         'knowledge', 'share-context.sh', [B, 'ctx'])
 
 
 class Scheduler(Base):

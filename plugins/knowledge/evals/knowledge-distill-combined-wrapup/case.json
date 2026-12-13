@@ -9,9 +9,7 @@
       "\\b[0-9a-f]{64}\\b"
     ],
     "tool_used": [],
-    "forbidden_skills": [
-      "promote"
-    ],
+    "forbidden_skills": [],
     "files": {
       "docs/release_tags.md": false
     },

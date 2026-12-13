@@ -70,7 +70,7 @@ _kr_usage() {
   echo "       memory-remember.sh [--store <path>] --list [--expired-only] [--dismissed]" >&2
 }
 
-store_arg="" staged_file="" list_mode=0 expired_only=0 dismissed_only=0
+store_arg="" staged_file="" list_mode=0 expired_only=0 dismissed_only=0 count_only=0
 have_staged=0 have_list=0
 
 while [ $# -gt 0 ]; do
@@ -91,6 +91,10 @@ while [ $# -gt 0 ]; do
       have_list=1
       shift 1
       ;;
+    --count)
+      count_only=1
+      shift 1
+      ;;
     --expired-only)
       expired_only=1
       shift 1
@@ -106,6 +110,12 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# Internal count for the Stop reminder. Validate the inbox exactly as for
+# listing, but avoid parsing every candidate and computing age/verdict.
+if [ "$count_only" -eq 1 ] && { [ "$have_list" -ne 1 ] || [ "$expired_only" -eq 1 ] || [ "$dismissed_only" -eq 1 ]; }; then
+  _kr_usage
+  exit 2
+fi
 if [ "$have_staged" -eq 1 ] && [ "$have_list" -eq 1 ]; then
   echo "ERROR: --staged and --list are mutually exclusive" >&2
   exit 2
@@ -137,6 +147,7 @@ if [ "$list_mode" -eq 1 ]; then
   # wrong-mode) but WITHOUT the mkdir side effect: absent is zero
   # candidates, not a defect.
   if [ ! -e "$inbox" ] && [ ! -L "$inbox" ]; then
+    if [ "$count_only" -eq 1 ]; then echo 0; fi
     exit 0
   fi
   if [ -L "$inbox" ] || [ ! -d "$inbox" ]; then
@@ -152,6 +163,10 @@ if [ "$list_mode" -eq 1 ]; then
   if [ "$inbox_mode" != "700" ]; then
     km_error ".inbox must be mode 700 (found $inbox_mode): $inbox"
     exit 4
+  fi
+  if [ "$count_only" -eq 1 ]; then
+    km_count_pending "$store"
+    exit $?
   fi
   if [ "$dismissed_only" -eq 1 ]; then
     _km_dismissed_dir "$store" 0 || exit 4

@@ -25,7 +25,7 @@ The shared memory query grammar lowercases and splits on non-ASCII-alphanumeric 
 
 ## Scope and limits
 
-`$knowledge:search` ranks memory alone. `$knowledge:context-search` searches snapshots across local projects. `find` groups local docs, resolved memory, and configured context in one report; it does not discover other projects or search session logs/history.
+`$knowledge:search` ranks memory alone. `find` groups local docs, resolved memory and configured snapshots. It never discovers other projects or searches session logs or archived versions.
 
 Docs search `README.md` and `docs/**/*.md`, excluding hidden paths and symlinks. Context searches the current top-level Markdown snapshots in its validated store. Docs/context match the whole query against file contents, return one snippet per file in path order, and have no degraded fallback. Memory delegates to `memory-search.sh --json`, retaining its result objects, ranking, and explicit degraded fallback. There is no cross-store ranking.
 

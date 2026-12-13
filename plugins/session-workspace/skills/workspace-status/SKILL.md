@@ -28,11 +28,15 @@ Real flags:
 Status is read-only. It validates config and reads tmux state, but does not
 create sessions, write state files, repair panes, or kill anything. For each
 planned pane it reports session existence/managed status, pane id, role,
-runtime, configured model, cwd, foreground process, and health (`missing`,
+runtime, configured model and effort, cwd, foreground process, and health (`missing`,
 `dead`, `healthy`, or `unmanaged-occupant`). An unknown target fails with
 an error that lists the known session ids.
 
-Under schema 6 with `peers`, a worker's row in `--json` carries
+Compact worker settings are recorded at launch. `inherit` means the provider
+chooses. For the orchestrator, status shows project settings. In-session
+model changes are outside this report.
+
+In a compact layout or schema 6 with `peers`, a worker's row in `--json` carries
 `worker: {name, role, checkout, owner, visible, running}`. Read these fields.
 Never parse pane names. `visible` comes from tmux while the pane runs. To find
 your own workers, select rows whose `worker.owner` is your pane name.

@@ -54,7 +54,7 @@ class VerifyTests(unittest.TestCase):
         (self.store / "arc.md").write_text(text)
 
     def run_verify(self, *args, env=None):
-        return subprocess.run(["bash", str(HERE / "verify-context.sh"), "arc",
+        return subprocess.run(["bash", str(HERE / "doctor.sh"), "--verify", "arc",
                                "--repository-id", "project_a", "--repo", str(self.repo),
                                "--json", *args], env=env or self.env,
                               capture_output=True, text=True, timeout=20)
@@ -103,6 +103,16 @@ class VerifyTests(unittest.TestCase):
     def test_empty_evidence(self):
         self.save([], status="pending")
         self.assertEqual(self.report(1)["summary"]["unverified"], 1)
+
+    def test_verification_is_separate_from_general_health_checks(self):
+        self.save()
+        for args in (["--verify"], ["--verify", "arc"], ["--verify", "arc", "--repository", "project_a"],
+                     ["--verify", "arc", "--repository-id", "project_a", "--store", str(self.store)],
+                     ["--store", str(self.store), "--verify", "arc", "--repository-id", "project_a"]):
+            run = subprocess.run(["bash", str(HERE / "doctor.sh"), *args], cwd=self.repo,
+                                 env=self.env, capture_output=True, text=True, timeout=20)
+            self.assertEqual(run.returncode, 2, args)
+            self.assertEqual(run.stdout, "", args)
 
     def test_binding_schema_legacy_and_absent_inputs(self):
         self.save()

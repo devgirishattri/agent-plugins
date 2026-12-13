@@ -133,7 +133,7 @@ def verify(data, repo, repository_id, name, shallow, head):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(prog="doctor.sh --verify", description=__doc__, allow_abbrev=False)
     parser.add_argument("name")
     parser.add_argument("--repository-id", required=True, help="explicit logical ID binding this repository to the handoff")
     parser.add_argument("--repo", type=Path, default=Path.cwd(), help="local Git working tree (default: current directory)")
@@ -159,7 +159,7 @@ def main():
         if args.json:
             print(json.dumps(report, ensure_ascii=True, sort_keys=True))
         else:
-            print("# context-verify: recorded claims are fallible")
+            print("# doctor --verify: recorded claims are fallible")
             print(report["notice"])
             print("Repository: " + json.dumps(report["repository"], ensure_ascii=True))
             print(f"HEAD: {head or '(unborn or unavailable)'}; shallow: {report['shallow']}")
@@ -169,7 +169,7 @@ def main():
             print("Summary: " + ", ".join(f"{n} {s}" for s, n in report["summary"].items()))
         return 0 if all(c["status"] == "verified" for c in report["checks"]) else 1
     except (ValueError, TypeError, OSError, UnicodeError, RecursionError, subprocess.TimeoutExpired) as error:
-        print("ERROR: context-verify: " + " ".join(str(error).splitlines()), file=sys.stderr)
+        print("ERROR: doctor --verify: " + " ".join(str(error).splitlines()), file=sys.stderr)
         return 2
 
 

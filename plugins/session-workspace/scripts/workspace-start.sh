@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # workspace-start.sh — session-workspace 'start' verb (Phase D).
-# Creates only MISSING managed topology; a second run against a healthy
+# Compact --checkout starts allocate a fresh worker unless labeled.
+# For fixed slots, a second run against a healthy
 # workspace is a no-op (no respawn of healthy panes). An unmanaged pane
 # occupying a planned slot is never renamed/repurposed — that slot fails
 # with actionable guidance unless --adopt --confirmed is also passed.
@@ -33,9 +34,9 @@
 #   copies back; a copy starts by name.
 #   `start --checkout ID --role executor|reviewer [--label L] [--show]
 #   [--owner PANE]` starts one worker of a checkout for an orchestrator (the
-#   caller, or --owner for the user). The caller picks only checkout, role,
-#   label and visibility; runtime, cwd, grants, secrets and launch argv come
-#   from the configured role and checkout. A hidden worker (the default) gets a
+#   caller, or --owner for the user). Compact workers also accept --runtime,
+#   --model and --effort. Cwd, grants and secrets come from the configured
+#   role and checkout. A hidden worker (the default) gets a
 #   window of its own in its owner's tmux session, sized by
 #   SESSION_WORKSPACE_HIDDEN_SIZE (COLSxROWS, default 160x48); --show splits the
 #   orchestrator's window instead. Exit 3 with a `[held] ... owner X` line when
@@ -47,6 +48,7 @@
 #        workspace-start.sh SESSION --pane NAME [--pane NAME...] [--config PATH] [--no-attach]
 #        workspace-start.sh --checkout ID --role executor|reviewer [--label L] [--show]
 #          [--owner PANE] [--config PATH] [--no-attach]
+#          Compact workers: [--runtime codex|claude] [--model MODEL] [--effort LEVEL]
 # shellcheck disable=SC2034  # NO_AGENTS / NO_SERVICES / ALLOW_ADOPT / DRY_RUN / SW_PANE_SUBSET are
 # the documented caller contract that the sourced lifecycle.sh reads (see its
 # header); ShellCheck cannot see across the `source` boundary.
@@ -67,6 +69,7 @@ Usage: workspace-start.sh [TARGET|all] [--config PATH]
        workspace-start.sh SESSION --pane NAME [--pane NAME...] [--config PATH] [--no-attach]
        workspace-start.sh --checkout ID --role executor|reviewer [--label L] [--show]
          [--owner PANE] [--config PATH] [--no-attach]
+         Compact workers: [--runtime codex|claude] [--model MODEL] [--effort LEVEL]
 EOF
 }
 
@@ -80,6 +83,10 @@ ROLE_ARG=""
 LABEL_ARG=""
 SHOW_FLAG=0
 OWNER_ARG=""
+RUNTIME_ARG=""
+MODEL_ARG=""
+EFFORT_ARG=""
+WORKER_SELECTION=""
 NO_AGENTS=0
 NO_SERVICES=0
 NO_ATTACH=0
@@ -95,7 +102,7 @@ while [ $# -gt 0 ]; do
         echo "ERROR: --pane requires a pane name" >&2; usage; exit 1
       fi
       PANE_ARGS+=("$2"); shift 2 ;;
-    --checkout|--role|--label|--owner)
+    --checkout|--role|--label|--owner|--runtime|--model|--effort)
       if [ $# -lt 2 ] || [ -z "$2" ] || [ "${2#-}" != "$2" ]; then
         echo "ERROR: $1 requires a value" >&2; usage; exit 1
       fi
@@ -104,6 +111,9 @@ while [ $# -gt 0 ]; do
         --role) ROLE_ARG="$2" ;;
         --label) LABEL_ARG="$2" ;;
         --owner) OWNER_ARG="$2" ;;
+        --runtime) RUNTIME_ARG="$2" ;;
+        --model) MODEL_ARG="$2" ;;
+        --effort) EFFORT_ARG="$2" ;;
       esac
       shift 2 ;;
     --show) SHOW_FLAG=1; shift ;;
@@ -136,8 +146,13 @@ if [ "${#PANE_ARGS[@]}" -gt 0 ]; then
   SW_PANE_SUBSET=1
 fi
 
-# The worker form: the caller chooses a checkout, a role, a label and whether
-# the pane is shown, nothing else.
+# Launch settings belong only to compact workers. Check again after locking.
+check_worker_options() {
+  if [ -n "$RUNTIME_ARG$MODEL_ARG$EFFORT_ARG" ] && { [ -z "$CHECKOUT_ARG" ] || ! sw_advisory; }; then
+    echo "ERROR: --runtime, --model and --effort require a compact workspace and --checkout" >&2
+    exit 1
+  fi
+}
 WORKER_FORM=0
 if [ -n "$CHECKOUT_ARG" ]; then
   WORKER_FORM=1
@@ -175,13 +190,14 @@ if ! validate_workspace_config "$CONFIG_JSON" "$CONFIG_PATH"; then
   print_validation_errors
   exit 1
 fi
+check_worker_options
 PROJECT_ID="$(printf '%s' "$CONFIG_JSON" | jq -r '.project.id')"
 PEERS=0
 sw_inst_peers "$CONFIG_JSON" && PEERS=1
 # One state home for the lock and the registry (instances.sh).
 [ "$PEERS" -eq 1 ] && sw_inst_normalize_state_home
 if [ "$WORKER_FORM" -eq 1 ] && [ "$PEERS" -eq 0 ]; then
-  echo "ERROR: --checkout needs a schema-6 config with peers" >&2
+  echo "ERROR: --checkout needs a schema-6 config with peers or a compact layout" >&2
   exit 1
 fi
 
@@ -235,6 +251,7 @@ ADDED_COPY=""        # index of a copy this run recorded
 COPY_SESSION_NAME="" # its tmux session name (the target id is not a tmux name)
 if [ "$PEERS" -eq 1 ]; then
   sw_inst_begin
+  check_worker_options
   if [ "$WORKER_FORM" -eq 1 ]; then
     sw_caller_check_worker_verb "start a worker" 0 "$OWNER_ARG"
   elif [ "${#PANE_ARGS[@]}" -gt 0 ]; then
@@ -275,7 +292,12 @@ fi
 
 # --- peers: one worker for an orchestrator -------------------------------------
 if [ "$WORKER_FORM" -eq 1 ]; then
-  if [ "$SW_CALLER_KIND" = "orchestrator" ]; then
+  if sw_advisory; then
+    WORKER_OWNER="${OWNER_ARG:-$(sw_default_owner)}"
+    if [ -z "$LABEL_ARG" ]; then
+      LABEL_ARG="$(sw_random_worker_label "$CHECKOUT_ARG" "$ROLE_ARG")" || exit 1
+    fi
+  elif [ "$SW_CALLER_KIND" = "orchestrator" ]; then
     WORKER_OWNER="$SW_CALLER_NAME"
   else
     WORKER_OWNER="$OWNER_ARG"
@@ -306,48 +328,58 @@ if [ "$WORKER_FORM" -eq 1 ]; then
     exit 1
   fi
   WORKER_NAME="$(sw_worker_name "$CONFIG_JSON" "$CHECKOUT_ARG" "$ROLE_ARG" "$LABEL_ARG")"
-  # The same worker: kept for its owner, held against any other orchestrator.
+  if sw_advisory; then
+    WORKER_SELECTION="$(sw_worker_selection "$ROLE_ARG" "$WORKER_NAME" "$RUNTIME_ARG" "$MODEL_ARG" "$EFFORT_ARG")" || exit 1
+  fi
+  # A versioned worker is kept for its owner, held against another orchestrator.
   EXISTING="$(printf '%s' "$CONFIG_JSON" | jq -c --arg c "$CHECKOUT_ARG" --arg r "$ROLE_ARG" --arg l "$LABEL_ARG" '
     [(.sessions // [])[] | . as $s | (.panes // [])[] | select(.worker != null and .worker.checkout == $c and .worker.role == $r and .worker["label"] == $l)
      | {name, session: $s.name, owner: .worker.owner}][0] // empty')"
   if [ -n "$EXISTING" ]; then
     EX_OWNER="$(printf '%s' "$EXISTING" | jq -r '.owner')"
-    if [ "$EX_OWNER" != "$WORKER_OWNER" ]; then
+    if sw_advisory; then
+      # An explicit label is an idempotency key even from a different pane.
+      OWNER_SESSION_ID="$(printf '%s' "$CONFIG_JSON" | jq -r --arg n "$WORKER_NAME" '.sessions[] | select(any(.panes[]; .name == $n)) | .id')"
+      WORKER_OWNER="$EX_OWNER"
+    elif [ "$EX_OWNER" != "$WORKER_OWNER" ]; then
       sw_inst_report "held" "$(printf '%s' "$EXISTING" | jq -r '.session')" "$WORKER_NAME" "owner $EX_OWNER"
       exit 3
     fi
   else
-    # A checkout that runs one executor at a time (the default).
-    if [ "$ROLE_ARG" = "executor" ]; then
-      ONE_EXEC="$(printf '%s' "$CONFIG_JSON" | jq -r --arg c "$CHECKOUT_ARG" '[(.environments // [])[] | select(.id == $c)][0].executors // "one"')"
-      OTHER="$(printf '%s' "$CONFIG_JSON" | jq -c --arg c "$CHECKOUT_ARG" '
-        [(.sessions // [])[] | . as $s | (.panes // [])[] | select(.worker != null and .worker.checkout == $c and .worker.role == "executor")
-         | {name, session: $s.name, owner: .worker.owner}][0] // empty')"
-      if [ "$ONE_EXEC" = "one" ] && [ -n "$OTHER" ]; then
-        sw_inst_report "held" "$(printf '%s' "$OTHER" | jq -r '.session')" "$WORKER_NAME"           "$CHECKOUT_ARG runs one executor at a time: $(printf '%s' "$OTHER" | jq -r '.name'), owner $(printf '%s' "$OTHER" | jq -r '.owner')"
-        exit 3
+    if ! sw_advisory; then
+      # A checkout that runs one executor at a time (the default).
+      if [ "$ROLE_ARG" = "executor" ]; then
+        ONE_EXEC="$(printf '%s' "$CONFIG_JSON" | jq -r --arg c "$CHECKOUT_ARG" '[(.environments // [])[] | select(.id == $c)][0].executors // "one"')"
+        OTHER="$(printf '%s' "$CONFIG_JSON" | jq -c --arg c "$CHECKOUT_ARG" '
+          [(.sessions // [])[] | . as $s | (.panes // [])[] | select(.worker != null and .worker.checkout == $c and .worker.role == "executor")
+           | {name, session: $s.name, owner: .worker.owner}][0] // empty')"
+        if [ "$ONE_EXEC" = "one" ] && [ -n "$OTHER" ]; then
+          sw_inst_report "held" "$(printf '%s' "$OTHER" | jq -r '.session')" "$WORKER_NAME"           "$CHECKOUT_ARG runs one executor at a time: $(printf '%s' "$OTHER" | jq -r '.name'), owner $(printf '%s' "$OTHER" | jq -r '.owner')"
+          exit 3
+        fi
       fi
-    fi
-    # Work another owner left under this name stays with that owner.
-    LEFT_PLAN="$(bash "$HERE/workspace-plan.sh" --config "$CONFIG_PATH" --json)" || exit 1
-    sw_worker_store_args "$LEFT_PLAN" "$WORKER_NAME"
-    if [ "${#SW_STORE_ARGS[@]}" -gt 0 ]; then
-      command -v python3 >/dev/null 2>&1 || { echo "ERROR: python3 is required to check for work another owner left under $WORKER_NAME" >&2; exit 1; }
-      if ! LEFT_OUT="$(python3 "$HERE/agent-pane.py" leftover --pane "$WORKER_NAME" --owner "$WORKER_OWNER" "${SW_STORE_ARGS[@]}")"; then
-        IFS=$'\t' read -r LEFT_REASON LEFT_OTHER <<<"$(printf '%s\n' "$LEFT_OUT" | head -n1)"
-        sw_inst_report "held" "$OWNER_SESSION_NAME" "$WORKER_NAME" "${LEFT_REASON:-unfinished work}; owner ${LEFT_OTHER:-unknown}"
-        exit 3
+      # Work another owner left under this name stays with that owner.
+      LEFT_PLAN="$(bash "$HERE/workspace-plan.sh" --config "$CONFIG_PATH" --json)" || exit 1
+      sw_worker_store_args "$LEFT_PLAN" "$WORKER_NAME"
+      if [ "${#SW_STORE_ARGS[@]}" -gt 0 ]; then
+        command -v python3 >/dev/null 2>&1 || { echo "ERROR: python3 is required to check for work another owner left under $WORKER_NAME" >&2; exit 1; }
+        if ! LEFT_OUT="$(python3 "$HERE/agent-pane.py" leftover --pane "$WORKER_NAME" --owner "$WORKER_OWNER" "${SW_STORE_ARGS[@]}")"; then
+          IFS=$'\t' read -r LEFT_REASON LEFT_OTHER <<<"$(printf '%s\n' "$LEFT_OUT" | head -n1)"
+          sw_inst_report "held" "$OWNER_SESSION_NAME" "$WORKER_NAME" "${LEFT_REASON:-unfinished work}; owner ${LEFT_OTHER:-unknown}"
+          exit 3
+        fi
       fi
-    fi
-    LIMIT_WORKERS="$(printf '%s' "$CONFIG_JSON" | jq -r '.peers.limits.workers_per_orchestrator // empty')"
-    OWNED="$(printf '%s' "$CONFIG_JSON" | jq --arg o "$WORKER_OWNER" '[(.sessions // [])[] | (.panes // [])[] | select(.worker != null and .worker.owner == $o)] | length')"
-    if [ -n "$LIMIT_WORKERS" ] && [ "$OWNED" -ge "$LIMIT_WORKERS" ]; then
-      echo "  [limit] $OWNER_SESSION_NAME / $WORKER_NAME — peers.limits.workers_per_orchestrator is $LIMIT_WORKERS and $WORKER_OWNER already owns $OWNED"
-      exit 1
+      LIMIT_WORKERS="$(printf '%s' "$CONFIG_JSON" | jq -r '.peers.limits.workers_per_orchestrator // empty')"
+      OWNED="$(printf '%s' "$CONFIG_JSON" | jq --arg o "$WORKER_OWNER" '[(.sessions // [])[] | (.panes // [])[] | select(.worker != null and .worker.owner == $o)] | length')"
+      if [ -n "$LIMIT_WORKERS" ] && [ "$OWNED" -ge "$LIMIT_WORKERS" ]; then
+        echo "  [limit] $OWNER_SESSION_NAME / $WORKER_NAME — peers.limits.workers_per_orchestrator is $LIMIT_WORKERS and $WORKER_OWNER already owns $OWNED"
+        exit 1
+      fi
     fi
     VISIBLE_JSON=false
     [ "$SHOW_FLAG" -eq 1 ] && VISIBLE_JSON=true
-    sw_inst_commit "$(sw_inst_with_worker "$CHECKOUT_ARG" "$ROLE_ARG" "$LABEL_ARG" "$WORKER_OWNER" "$VISIBLE_JSON")" || exit 1
+    NEW_INSTANCES="$(sw_inst_with_worker "$CHECKOUT_ARG" "$ROLE_ARG" "$LABEL_ARG" "$WORKER_OWNER" "$VISIBLE_JSON" "$WORKER_SELECTION")" || exit 1
+    sw_inst_commit "$NEW_INSTANCES" || exit 1
     if ! printf '%s' "$CONFIG_JSON" | jq -e --arg n "$WORKER_NAME" --arg o "$WORKER_OWNER" 'any((.sessions // [])[].panes[]?; .name == $n and .worker.owner == $o)' >/dev/null; then
       echo "ERROR: could not record worker $WORKER_NAME" >&2
       exit 1
@@ -434,6 +466,12 @@ else
   echo "session-workspace start — $CONFIG_PATH (project: $PROJECT_ID)"
 fi
 if [ "$WORKER_FORM" -eq 1 ]; then
+  if [ -n "$WORKER_SELECTION" ]; then
+    printf '%s' "$WORKER_SELECTION" | jq -r '"launch: runtime=\(.runtime) model=\(.model) effort=\(.effort)"'
+  fi
+  if sw_advisory && [ "$ROLE_ARG" = "reviewer" ]; then
+    echo "Reviewer guidance: inspect relevant files anywhere and report findings without editing. Workspace does not enforce read-only access."
+  fi
   printf 'worker: %s (checkout %s, role %s, owner %s, %s)\n' "$WORKER_NAME" "$CHECKOUT_ARG" "$ROLE_ARG" "$WORKER_OWNER" \
     "$(printf '%s' "$CONFIG_JSON" | jq -r --arg n "$WORKER_NAME" 'if any((.sessions // [])[].panes[]?; .name == $n and .worker.visible == true) then "shown" else "hidden" end')"
 fi

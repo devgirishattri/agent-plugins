@@ -52,7 +52,7 @@ store="$(km_resolve_store "" 2>/dev/null)" || exit 0
 [ -n "$store" ] && [ -d "$store" ] && [ ! -L "$store" ] || exit 0
 
 # Count pending inbox candidates via the read-only lister (never mutates).
-n="$(bash "$DIR/memory-remember.sh" --store "$store" --list 2>/dev/null | grep -c . || true)"
+n="$(bash "$DIR/memory-remember.sh" --store "$store" --list --count 2>/dev/null)" || exit 0
 case "$n" in ''|*[!0-9]*) exit 0 ;; esac
 [ "$n" -gt 0 ] || exit 0
 

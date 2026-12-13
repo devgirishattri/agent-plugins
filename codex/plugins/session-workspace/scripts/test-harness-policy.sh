@@ -93,7 +93,8 @@ make_helper_tree() {
 }
 CHAT_HELPERS="send-message.sh dispatch-to-session.sh check-replies.sh list-panes.sh pane-health.sh get-my-name.sh messages-list.sh message-search.sh"
 SCHED_HELPERS="task-status.sh task-board.sh task-review.sh task-done.sh task-block.sh task-new.sh task-assign.sh tasks-clean.sh scheduler-doctor.sh task-contract.sh"
-KNOW_HELPERS="save-context.sh load-context.sh list-contexts.sh share-context.sh search-contexts.sh memory-search.sh memory-remember.sh docs-write.sh doctor.sh memory-lint.sh memory-backlinks.sh memory-write.sh memory-index.sh init.sh remove-context.sh memory-auto-capture.sh validate-links.sh check-todos.sh check-freshness.sh"
+# Include the previous transport, search and verification names to check rolling upgrades.
+KNOW_HELPERS="save-context.sh load-context.sh list-contexts.sh share-context.sh search-contexts.sh verify-context.sh memory-search.sh memory-remember.sh docs-write.sh doctor.sh memory-lint.sh memory-backlinks.sh memory-write.sh memory-index.sh init.sh remove-context.sh memory-auto-capture.sh validate-links.sh check-todos.sh check-freshness.sh"
 WS_HELPERS="workspace.sh workspace-plan.sh workspace-status.sh harness-status.sh workspace-start.sh workspace-stop.sh workspace-restart.sh workspace-reconcile.sh workspace-install.sh workspace-browser-config.sh"
 SM_HELPERS="list-sessions.sh search-sessions.sh delete-session.sh delete-all-sessions.sh find-or-skip.sh"
 # shellcheck disable=SC2086
@@ -1129,8 +1130,9 @@ as_review "reviewer context save with dynamic handoff data is denied" "$(bash_pa
 as_review "reviewer context save with outside handoff data is denied" "$(bash_payload "bash $KNOW/save-context.sh review_arc $CHILD/README.md --handoff --handoff-data /etc/hosts")" '.decision == "deny" and .rule == "helper.argv"'
 as_review "reviewer context save with handoff data without handoff is denied" "$(bash_payload "bash $KNOW/save-context.sh review_arc $CHILD/README.md --handoff-data '$HANDOFF_DATA'")" '.decision == "deny" and .rule == "helper.argv"'
 as_review "reviewer context save with a bad --expires is denied" "$(bash_payload "bash $KNOW/save-context.sh review_arc $CHILD/README.md --expires tomorrow")" '.decision == "deny" and .rule == "helper.argv"'
-as_review "reviewer context share to the orchestrator is allowed" "$(bash_payload "bash $KNOW/share-context.sh $MASTER_PANE review_arc")" '.decision == "allow"'
-as_review "reviewer context share to the executor is denied" "$(bash_payload "bash $KNOW/share-context.sh $EXEC_PANE review_arc")" '.decision == "deny" and .rule == "routing.master"'
+as_review "retired context transport is denied even for the owner" "$(bash_payload "bash $KNOW/share-context.sh $MASTER_PANE review_arc")" '.decision == "deny" and .rule == "helper.allowlist"'
+as_review "retired cross-project snapshot search is denied" "$(bash_payload "bash $KNOW/search-contexts.sh iris")" '.decision == "deny" and .rule == "helper.allowlist"'
+as_review "verification requires the doctor entry point" "$(bash_payload "bash $KNOW/verify-context.sh iris --repository-id sample")" '.decision == "deny" and .rule == "helper.allowlist"'
 as_review "reviewer memory search is allowed" "$(bash_payload "bash $KNOW/memory-search.sh --limit 5 harness policy")" '.decision == "allow"'
 as_review "reviewer memory search with --store override is denied" "$(bash_payload "bash $KNOW/memory-search.sh --store /tmp/x harness")" '.decision == "deny" and .rule == "helper.argv"'
 as_review "reviewer workspace read verb via dispatcher is allowed" "$(bash_payload "bash $WS/workspace.sh harness-status --json")" '.decision == "allow"'

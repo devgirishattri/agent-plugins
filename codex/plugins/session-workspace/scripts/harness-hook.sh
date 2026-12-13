@@ -18,7 +18,7 @@ if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != "--codex-hook-output" ]; }; t
 fi
 
 # A pane whose engine role, engine pane name or tmux @name says "reviewer"
-# never takes a no-op path below: harness-policy.py decides it, and refuses it
+# uses the compact fast path only with a matching layout. Python refuses it
 # when no readable config backs it (identity.reviewer). Bash 3.2 safe, and
 # needs no external tool (the no-python3 path runs with a bare PATH).
 claims_reviewer() {
@@ -40,14 +40,19 @@ if [ -z "$CONFIG" ] && ! claims_reviewer; then
 fi
 
 if [ -n "$CONFIG" ] && [ -z "$MODE" ]; then
-  # jq is already a hard dependency of session-workspace. A v1 config or an
-  # explicit v2+ enabled=false config is a true hook no-op.
-  if [ ! -f "$CONFIG" ] || ! command -v jq >/dev/null 2>&1 || \
-     ! jq -e '(.schema_version == 2 or .schema_version == 3 or .schema_version == 4 or .schema_version == 5 or .schema_version == 6) and (.harness.enabled // false)' "$CONFIG" >/dev/null 2>&1; then
-    if ! claims_reviewer; then
-      cat >/dev/null 2>&1 || true
-      exit 0
-    fi
+  # Do not import the strict policy on each compact reviewer tool call.
+  # A mixed, missing or unknown file cannot take this fast path.
+  kind=""
+  if [ -f "$CONFIG" ] && command -v jq >/dev/null 2>&1; then
+    kind="$(jq -r '
+      if (.schema_version as $v | [2,3,4,5,6] | index($v)) and .harness.enabled then "active"
+      elif (.project | type) == "string" and (.repos | type) == "object" and (.repos | length) > 0
+           and (keys - ["project","orchestrator","repos","runtimes","defaults"] == []) then "compact"
+      else "inactive" end' "$CONFIG" 2>/dev/null)" || kind=""
+  fi
+  if [ "$kind" = "compact" ] || { [ "$kind" != "active" ] && ! claims_reviewer; }; then
+    cat >/dev/null 2>&1 || true
+    exit 0
   fi
 fi
 

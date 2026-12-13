@@ -1,0 +1,8 @@
+{
+  "project": "x",
+  "orchestrator": "control",
+  "repos": {
+    "web": "apps/web",
+    "api": "services/api"
+  }
+}

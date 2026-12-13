@@ -7,9 +7,7 @@
   "expectations": {
     "regex": [],
     "tool_used": [],
-    "forbidden_skills": [
-      "promote"
-    ],
+    "forbidden_skills": [],
     "files": {}
   },
   "postcheck": {

@@ -1688,7 +1688,7 @@ fi
 for expect in 'TMUX_PANE=%5' 'SESSION_CHAT_PANE_NAME=project-a-master' 'KNOWLEDGE_PANE_NAME=project-a-master' \
   'PROJECT_A_CODEX_PANE_NAME=project-a-master' 'AGENT_PLUGINS_TIME_ZONE=Asia/Kolkata' \
   'KNOWLEDGE_AUTO_RECALL=1' 'KNOWLEDGE_AUTO_RECALL_LIMIT=5' 'KNOWLEDGE_AUTO_RECALL_TERMS=4' \
-  'KNOWLEDGE_AUTO_RECALL_BUDGET=4000' 'KNOWLEDGE_CONSOLIDATE_NUDGE=1' 'KNOWLEDGE_AUTO_CAPTURE_LIMIT=3' \
+  'KNOWLEDGE_AUTO_RECALL_BUDGET=4000' 'KNOWLEDGE_CONSOLIDATE_NUDGE=0' 'KNOWLEDGE_AUTO_CAPTURE_LIMIT=3' \
   'KNOWLEDGE_AUTO_CAPTURE_MAX_PENDING=20' 'KNOWLEDGE_AUTO_CAPTURE_MAX_BYTES=4096' \
   "SESSION_CHAT_TARGET_MESSAGES_DIR=$EXPECT_MSG_DIR" "SESSION_SCHEDULER_HOME=$EXPECT_SCHED_DIR" \
   "SESSION_CONTEXT_HOME=$EXPECT_CTX_DIR"; do
@@ -2128,7 +2128,8 @@ done
 # the same -f config, so a test-created session — e.g. swt-preflight, an
 # "unrelated-bystander"/"impostor-session" fixture — gets the same
 # deterministic 200x50 default-size as everything the engine creates).
-SWT_TMUX() { "$SWT_REAL_TMUX" -f "$SWT_CONF" -S "$SWT_SOCKET" "$@"; }
+# Structured observations must preserve tabs even in a headless C locale.
+SWT_TMUX() { "$SWT_REAL_TMUX" -u -f "$SWT_CONF" -S "$SWT_SOCKET" "$@"; }
 # Run an engine script inside the sandbox.
 swrun() {
   env -u TMUX -u TMUX_PANE \

@@ -13,8 +13,12 @@ allowed-tools: Bash(bash:*)
 Run exactly one literal Bash segment. Use no `export`, `env`, or assignment prefix. Do not chain, pipe, or redirect:
 
 ```
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-knowledge.sh" [--source all|docs|memory|context] [--store <path>] [--limit N] [--json] '<query>'
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/find-knowledge.sh" [--source all|docs|memory|context] [--store <path>] [--limit N] [--json] -- '<query>'
 ```
+
+Under strict-v1 run from the pane's Git checkout root. Use one quoted query.
+Select only stores authorized for this pane. If a store is unavailable,
+report the gap. Never invent a replacement path or change the environment.
 
 Build the arguments from `$ARGUMENTS`:
 - Pass the query as **one single-quoted argument**, verbatim as typed. Never drop the quotes. Never paste the text unquoted. If the query contains an apostrophe, keep the single quotes and replace each `'` inside the query with `'\''` (close, escaped quote, reopen).
@@ -32,7 +36,7 @@ Build the arguments from `$ARGUMENTS`:
 
 ## How it differs from the other searches
 
-`/knowledge:search` ranks the memory store alone. `/knowledge:context-search` greps snapshot contents across other local projects. This command gives the **cross-store view of the current repository**.
+`/knowledge:search` ranks memory alone. `find` groups local docs, resolved memory and configured snapshots. It never discovers other projects or searches session logs or archived versions.
 
 The command does three things:
 1. It runs the native memory search as-is (`memory-search.sh --json`) and re-emits the results verbatim.

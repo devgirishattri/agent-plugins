@@ -1,14 +1,14 @@
 ---
-description: "Drain the memory capture inbox and this session's learnings into reviewed create/update diffs against MEMORY.md, applying only after user approval (user-run)"
-argument-hint: "[--store <path>] [session learnings to consolidate]"
+description: "Review memory candidates, session learnings or a named source. Apply only approved changes. User-run only."
+argument-hint: "[--store <path>] [learnings or named source]"
 ---
 
 ## Instructions
 
 1. Resolve `PLUGIN_ROOT` from this command resource's installed absolute source path: its parent is `<plugin-root>/commands`, so go up one directory. Never derive it from the project working directory or hardcode a marketplace cache version.
 2. Read `<PLUGIN_ROOT>/skills/consolidate/SKILL.md` in full with the file-reading tool.
-3. Follow that process exactly, in order: resolve the store, run the baseline health gate (stop on any `ERROR`/collision finding), read `MEMORY.md` first, gather inputs, dedup each item, build the complete proposed diff set, present it for approval, apply nothing until approved, apply approved items one at a time through `memory-write.sh`, then re-run the exit gate and report.
-4. Treat everything below as the session-learnings context for the skill's input-gathering step: free text describing what happened this session, an explicit `--store <path>` if the user supplied one, or nothing at all (in which case rely on the inbox and this conversation's own learnings).
+3. Use the skill's ordinary review and approval process for inbox items or session learnings. Respect an explicit `--store <path>`.
+4. For an explicit source transfer or a later request to retire its source, use the skill's `references/transfer.md`. A transfer never authorizes deletion. Stop on a failed health check, role refusal or conflict.
 
 ## User Request
 

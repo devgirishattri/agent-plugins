@@ -39,7 +39,8 @@ set -uo pipefail
 # this file is SOURCED, so $0 belongs to the caller — and for a `bash -c`
 # or `bash -s` caller $0 is literally "bash", which resolved the sibling
 # library against $PWD and broke depending on the working directory.
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
+SW_CONFIG_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SW_CONFIG_LIB_DIR/lib.sh"
 
 # resolve_project_config_path [OVERRIDE_PATH]
 # Prints the resolved config path on stdout, or prints a guidance error to
@@ -84,8 +85,8 @@ Searched, in order:
   2. $SESSION_WORKSPACE_CONFIG
   3. .agent-workspace/workspace.json in the current directory and each parent
 
-To initialize this project, create .agent-workspace/workspace.json (schema_version 1)
-at the project root. See workspace.schema.json in this plugin's scripts/ directory
+To initialize this project, create .agent-workspace/workspace.json
+at the project root, e.g. {"project":"x","orchestrator":".","repos":{"web":"web"}}. See workspace.schema.json in this plugin's scripts/ directory
 for the accepted shape, or copy one of the fixtures/ examples as a starting point.
 EOF
   return 1
@@ -137,6 +138,18 @@ load_workspace_config_raw() {
     return 1
   fi
 
+  # The compact format is a frontend only. Versioned files may never set
+  # the engine's advisory marker, even in combination with a strict harness.
+  local compact=0 here
+  if printf '%s' "$raw" | jq -e 'type == "object" and has("repos")' >/dev/null; then
+    here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    raw="$(printf '%s' "$raw" | python3 "$here/workspace-layout.py" "$(config_base_dir "$path")")" || return 1
+    compact=1
+  elif printf '%s' "$raw" | jq -e 'try (.peers | has("advisory")) catch false' >/dev/null; then
+    echo "ERROR: peers.advisory is internal to compact layouts" >&2
+    return 1
+  fi
+
   local pid proot_rel proot_abs cfg_dir
   pid="$(printf '%s' "$raw" | jq -r '.project.id // empty')"
   proot_rel="$(printf '%s' "$raw" | jq -r '.project.root // empty')"
@@ -159,18 +172,22 @@ load_workspace_config_raw() {
   fi
 
   local interpolated
-  interpolated="$(printf '%s' "$raw" | jq -c --arg pid "$pid" --arg root "$proot_abs" '
-    def interp:
-      if type == "string" then
-        (if $root != "" and startswith("${PROJECT_ROOT}")
-         then ($root + .[("${PROJECT_ROOT}" | length):])
-         else . end)
-        | (if $pid != "" then gsub("\\$\\{PROJECT_ID\\}"; $pid) else . end)
-      elif type == "object" then with_entries(.value |= interp)
-      elif type == "array" then map(interp)
-      else . end;
-    interp
-  ')" || return 1
+  if [ "$compact" -eq 1 ]; then
+    interpolated="$raw"  # Paths in compact layouts are literal.
+  else
+    interpolated="$(printf '%s' "$raw" | jq -c --arg pid "$pid" --arg root "$proot_abs" '
+      def interp:
+        if type == "string" then
+          (if $root != "" and startswith("${PROJECT_ROOT}")
+           then ($root + .[("${PROJECT_ROOT}" | length):])
+           else . end)
+          | (if $pid != "" then gsub("\\$\\{PROJECT_ID\\}"; $pid) else . end)
+        elif type == "object" then with_entries(.value |= interp)
+        elif type == "array" then map(interp)
+        else . end;
+      interp
+    ')" || return 1
+  fi
   # A third argument replaces the stored instances in the same way. The state
   # file is read only for a peers config, so every other config never looks
   # at the state directory for it.
@@ -231,7 +248,8 @@ sw_instances_path() {
 }
 
 # sw_read_instances PROJECT_ID — the shape-valid records of instances.json as
-# {"version":1,"orchestrators":[{index}],"workers":[{checkout,role,label,owner,visible}]}.
+# {"version":1,"orchestrators":[{index}],"workers":[{checkout,role,label,owner,visible,selection?}]}.
+# Only a compact workspace can apply the optional runtime, model and effort.
 # A missing, symlinked, unreadable or malformed file gives the empty form, and
 # a record keeps only its known keys, so nothing else passes through.
 sw_read_instances() {
@@ -256,7 +274,8 @@ sw_read_instances() {
              and (.role == "executor" or .role == "reviewer")
              and (.["label"] | type) == "string" and (.["label"] == "" or (.["label"] | test($re)))
              and (.visible | type) == "boolean")
-         | {checkout, role, "label": .["label"], owner, visible}]}
+         | {checkout, role, "label": .["label"], owner, visible}
+           + (if has("selection") then {selection: (.selection | if type == "object" then {runtime,model,effort} else null end)} else {} end)]}
     else {version: 1, orchestrators: [], workers: []} end
   ' "$path" 2>/dev/null || printf '%s' "$empty"
 }
@@ -270,8 +289,16 @@ sw_read_instances() {
 # names an unknown checkout or owner, or repeats a worker, is skipped
 # silently. Any other config is returned unchanged.
 sw_apply_instances() {
-  printf '%s' "$1" | jq -c --argjson inst "${2:-"{}"}" --arg re "$SW_WORKER_LABEL_RE" '
+  printf '%s' "$1" | jq -L "$SW_CONFIG_LIB_DIR" -c --argjson inst "${2:-"{}"}" --arg re "$SW_WORKER_LABEL_RE" '
+    include "runtime";
     . as $original
+    | if (try .peers.advisory catch null) == true then
+        (.roles | to_entries[] | select((compact_choice(.value; {}) | valid_choice) | not)
+         | error("invalid model or effort in defaults." + .key)),
+        (($inst.workers // [])[]? | objects | select(has("selection") and (.selection | valid_choice | not))
+         | error("invalid worker selection in instances.json")),
+        .
+      else . end
     | try ((.peers.session // null) as $ps
       | if .schema_version == 6 and ((.peers // null) | type) == "object" and ($ps | type) == "string"
          and ((.sessions // null) | type) == "array" and any(.sessions[]; type == "object" and .id == $ps)
@@ -309,11 +336,18 @@ sw_apply_instances() {
                       cwd: $cwds[$w.checkout],
                       launch: "on_demand",
                       worker: {checkout: $w.checkout, role: $w.role, "label": $w["label"], owner: $w.owner, visible: $w.visible}
-                    }]
+                    } + (if $original.peers.advisory and ($w | has("selection")) then
+                           {runtime: $w.selection.runtime, agent: ($w.selection | {model,effort})}
+                         else {} end)]
                   else . end)
               else . end))
           as $built
         | .sessions = $built.sessions
+        # An alternate provider is needed only while one of its workers exists.
+        | if .peers.advisory then
+            reduce (.sessions[].panes[] | .runtime // empty) as $rt
+              (.; .runtimes[$rt] = {program: $rt, args: []})
+          else . end
         | .environments |= map(if type == "object" and (has("development") | not) then . + {development: []} else . end)
       else . end)
       # A config too malformed to expand is passed on unchanged, so validation reports it.

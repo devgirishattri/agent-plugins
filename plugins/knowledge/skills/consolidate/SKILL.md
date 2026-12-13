@@ -1,10 +1,16 @@
 ---
+disable-model-invocation: true
 name: consolidate
 description: This skill drains the memory capture inbox and this session's learnings into reviewed create/update diffs against MEMORY.md, applying nothing until the user approves every diff. User-run only — the paired /knowledge:consolidate command carries disable-model-invocation because this performs durable store writes.
 user-invocable: true
 ---
 
 # Consolidate
+
+Use the [transfer reference](references/transfer.md) only for a named
+snapshot or memory the user explicitly wants to preserve or supersede,
+or for a separate request to retire that source after transfer. Keep the
+source by default. For an ordinary inbox review, skip that reference.
 
 `consolidate` is the memory module's core value. It turns an inbox of low-friction
 captures, plus whatever came up this session, into reviewed, deterministic
@@ -249,7 +255,7 @@ For **every** item, before presenting anything, work out:
   - Never drop it silently. Never "fix" it by guessing a target.
 - **Sequencing rule for any proposed move, relocation, or supersession.** Use this rule when a diff would make an existing file obsolete (for example, when two items merge into one).
   - Propose the CREATE or UPDATE of the destination. Include a `supersedes: <old-slug>` field where applicable. Stop there.
-  - **Never** stub, empty, or delete the old source file in this same run. That is a separate, separately-approved `retire` step. The `/knowledge:promote` surface or a manual `memory-write.sh retire` performs it. Both are out of scope for this skill. The `retire` step runs only **after** the `apply` of the destination has verified as installed.
+  - Keep the old source. Source retirement needs a separate request after verification. Follow the [transfer reference](references/transfer.md).
   - Write the destination before you touch any source. This avoids a transient "original vanished" state.
 
 ## 7. Present for approval — apply nothing yet
@@ -372,9 +378,8 @@ Keep it while a re-presented diff still waits for approval.
 - Never write to `docs/`, `docs/decisions/`, `AGENTS.md`, or `CLAUDE.md` — that
   is the docs surface's job (`/knowledge:docs-create`), not this skill's.
 - Never dismiss or restore a candidate without the explicit user approval of that disposition. Never delete a dismissed candidate. Dismissal is an archive, not a purge.
-- Never retire, purge, or bootstrap a store as a side effect of consolidation
-  — those are separate, explicitly user-invoked actions (`/knowledge:promote`,
-  `/knowledge:remember`'s purge workflow, `/knowledge:init`).
+- Never retire, purge, or bootstrap as a side effect of consolidation.
+  Use separate explicit requests for those actions.
 - Never call an external service, vector DB, or embeddings API — every dedup
   signal above is local and lexical.
 - Never mark this run "done" while a diff is still unapplied because of an exit `4`, `5`, or `6`. Resolve the exit with the user first. Otherwise say so explicitly.

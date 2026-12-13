@@ -18,16 +18,16 @@ class Packaging(unittest.TestCase):
             canonical.with_name("pane-actor.sh").write_text("resolve_pane_actor() {\n  return 0\n}\n")
             for prefix in ("plugins","codex/plugins"):
                 for plugin,names in (("session-chat", ("validate_label", "resolve_pane_actor")),
-                                     ("session-scheduler", ("resolve_pane_actor",)), ("knowledge", ("kc_validate_label",))):
+                                     ("session-scheduler", ("resolve_pane_actor",))):
                     path=root/prefix/plugin/"scripts/lib.sh"; path.parent.mkdir(parents=True)
                     path.write_text("# preserve\n" + "".join(f"{name}() {{\n  return 1\n}}\n" for name in names) + "# preserve end\n")
-            self.assertEqual(len(pack.package(root)),8)
+            self.assertEqual(len(pack.package(root)),6)
             pack.package(root,"codex",True)
-            self.assertEqual(len(pack.package(root)),4)
+            self.assertEqual(len(pack.package(root)),3)
             self.assertEqual(pack.package(root,"codex"),[])
             pack.package(root,"claude",True)
             self.assertEqual(pack.package(root),[])
-            self.assertIn("# preserve end",(root/"plugins/knowledge/scripts/lib.sh").read_text())
+            self.assertIn("# preserve end",(root/"plugins/session-chat/scripts/lib.sh").read_text())
 
     def test_labels(self):
         source=pack.ROOT/"shared/shell/validate-label.sh"

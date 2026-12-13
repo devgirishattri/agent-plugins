@@ -10,6 +10,6 @@ only after the user approves it. Verified, reusable lessons may
 also be queued implicitly as inbox-only candidates with `evidence:`; that never
 promotes anything, and `consolidate` is never run automatically. To wrap up a
 session (docs, memory, configured tickets, context) in one reviewed batch, ask
-for `distill`. Never hand-write memory files in the store — let the
-consolidate/promote flow own every durable write.
+for `distill`. Apply approved durable changes only through the guarded
+memory writer. Never hand-write memory files in the store.
 <!-- knowledge:capture:end -->

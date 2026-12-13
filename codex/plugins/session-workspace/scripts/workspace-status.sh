@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # workspace-status.sh — session-workspace 'status' verb (Phase D). Read-only:
-# reports session/pane/role/runtime/configured-model/cwd/process/health for
+# reports session/pane/role/runtime/configured-model/effort/cwd/process/health for
 # every planned pane. Never mutates tmux or any state file.
 #
 # Per pane it also reports `running` (a live, managed pane whose runtime or
@@ -169,7 +169,7 @@ while IFS= read -r session_json; do
     fi
     p_role="$(printf '%s' "$pane_json" | jq -r '.role')"
     p_runtime="$(printf '%s' "$pane_json" | jq -r '.runtime.name')"
-    p_model="$(printf '%s' "$pane_json" | jq -r '.agent.model // "inherit"')"
+    p_agent="$(printf '%s' "$pane_json" | jq -c '.agent')"
     p_cwd="$(printf '%s' "$pane_json" | jq -r '.cwd // "(unresolved)"')"
     p_browser="$(printf '%s' "$pane_json" | jq -r '.browser // false')"
     p_port="$(printf '%s' "$pane_json" | jq -r '.port // empty')"
@@ -243,7 +243,7 @@ while IFS= read -r session_json; do
     row="$(jq -n \
       --arg session "$s_id" --arg session_name "$s_name" \
       --arg pane "$p_name" --arg role "$p_role" --arg runtime "$p_runtime" \
-      --arg model "$p_model" --arg cwd "$p_cwd" --arg pane_id "${found_pane:-}" \
+      --argjson agent "$p_agent" --arg cwd "$p_cwd" --arg pane_id "${found_pane:-}" \
       --arg process "${cur_cmd:-}" --arg health "$health" --arg readiness "$readiness" --arg port "$p_port" \
       --argjson read_paths "$(printf '%s' "$pane_json" | jq -c '.read_paths // []')" \
       --argjson session_exists "$session_exists" --argjson session_managed "$session_managed" \
@@ -252,7 +252,7 @@ while IFS= read -r session_json; do
       --argjson idle_activity "$(printf '%s' "$pane_json" | jq -c '.idle_activity // null')" \
       --arg launch "$(printf '%s' "$pane_json" | jq -r '.launch // "always"')" \
       --arg started_by "${started_by:-}" --argjson worker "$worker_json" \
-      '{session:$session, session_name:$session_name, session_exists:($session_exists == 1), session_managed:($session_managed == 1), pane:$pane, role:$role, runtime:$runtime, model:$model, cwd:$cwd, read_paths:$read_paths, pane_id:$pane_id, process:$process, health:$health, running:$running, readiness:$readiness, port:(if $port == "" then null else ($port|tonumber) end), idle_stop_minutes:$idle_stop_minutes, idle_activity:$idle_activity, launch:$launch, started_by:(if $running and $started_by != "" then $started_by else null end), idle:$run_record.idle, last_stop:$run_record.last_stop}
+      '{session:$session, session_name:$session_name, session_exists:($session_exists == 1), session_managed:($session_managed == 1), pane:$pane, role:$role, runtime:$runtime, model:($agent.model // "inherit"), effort:($agent.effort // "inherit"), cwd:$cwd, read_paths:$read_paths, pane_id:$pane_id, process:$process, health:$health, running:$running, readiness:$readiness, port:(if $port == "" then null else ($port|tonumber) end), idle_stop_minutes:$idle_stop_minutes, idle_activity:$idle_activity, launch:$launch, started_by:(if $running and $started_by != "" then $started_by else null end), idle:$run_record.idle, last_stop:$run_record.last_stop}
        + (if $endpoint == null then {} else {endpoint:$endpoint} end)
        + (if $worker == null then {} else {worker:$worker} end)')"
     ROWS="$(printf '%s' "$ROWS" | jq -c --argjson r "$row" '. + [$r]')"
@@ -278,7 +278,7 @@ printf '%s\n' "$ROWS" | jq -r '
   def dur: if . == null then "?" else (. / 60 | floor | tostring) + "m" + (. % 60 | tostring) + "s" end;
   group_by(.session_name)[] |
   "== session: \(.[0].session_name) == (exists=\(.[0].session_exists) managed=\(.[0].session_managed))",
-  (.[] | "  pane: \(.pane)  role=\(.role) runtime=\(.runtime) model=\(.model)\n    cwd=\(.cwd)\n    pane_id=\(.pane_id // "(none)")  process=\(.process // "(n/a)")  health=\(.health)  running=\(if .running then "yes" else "no" end)  readiness=\(.readiness)",
+  (.[] | "  pane: \(.pane)  role=\(.role) runtime=\(.runtime) model=\(.model) effort=\(.effort)\n    cwd=\(.cwd)\n    pane_id=\(.pane_id // "(none)")  process=\(.process // "(n/a)")  health=\(.health)  running=\(if .running then "yes" else "no" end)  readiness=\(.readiness)",
     (if (.read_paths | length) > 0 then "    read_paths (shell only): " + (.read_paths | tojson) else empty end),
     (if .started_by != null then "    started by: \(.started_by)" else empty end),
     (if .worker != null then "    worker: checkout \(.worker.checkout), role \(.worker.role), owner \(.worker.owner), \(if .worker.visible then "shown" else "hidden" end)" else empty end),

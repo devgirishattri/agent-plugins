@@ -12,8 +12,7 @@
 #       sweep that covers every helper, including ones no phase-specific
 #       suite happened to list (check-freshness.sh, check-todos.sh,
 #       detect-snapshots.sh, diff-context.sh, docs-write.sh, list-contexts.sh,
-#       load-context.sh, remove-context.sh, search-contexts.sh,
-#       share-context.sh, validate-links.sh). Per the security and constraint
+#       load-context.sh, remove-context.sh, validate-links.sh). Per the security and constraint
 #       contract:
 #       "helper scripts contain no network client invocation ... asserted by
 #       static grep in the test suite, and the suite passes with network

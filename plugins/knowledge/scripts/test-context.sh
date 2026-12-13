@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
-# test-context.sh — hermetic tests for context sharing transport.
-# Covers: hardened session-chat transport is preferred (delivered/queued/hard-fail
-# return codes) and the builtin tmux fallback when session-chat is absent.
-# Uses an isolated tmux server (-L socket) for the fallback path so it never
-# touches the user's real tmux. Cleans up on exit.
-#
+# test-context.sh — context lifecycle, store integrity and writer locking.
 # Usage: bash test-context.sh [-v]
 set -uo pipefail
 
@@ -29,8 +24,6 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # Every remove-context invocation goes through this override so a rewritten
 # regression can be shown failing against the original script.
 REMOVE_SCRIPT="${KNOWLEDGE_TEST_REMOVE_CONTEXT_SCRIPT:-$HERE/remove-context.sh}"
-SOCKET="knowledge-context-test-$$"
-SESSION="sctx"
 PASS=0
 FAIL=0
 FAILURES=()
@@ -39,7 +32,6 @@ export SESSION_CONTEXT_HOME="$TMP/contexts"
 mkdir -p "$SESSION_CONTEXT_HOME"
 
 cleanup() {
-  tmux -L "$SOCKET" kill-server 2>/dev/null || true
   # The exact-root regression makes a parent directory read-only; restore write
   # permission even when a test failed mid-way so the temp tree is removable.
   chmod -R u+rwx "$TMP" 2>/dev/null || true
@@ -50,7 +42,7 @@ trap cleanup EXIT
 pass() { PASS=$((PASS + 1)); echo "  PASS  $1"; }
 fail() { FAIL=$((FAIL + 1)); FAILURES+=("$1: $2"); echo "  FAIL  $1 — $2"; }
 
-echo "=== context tests (socket: $SOCKET) ==="
+echo "=== context tests ==="
 
 printf 'invalid timezone\n' > "$TMP/invalid-timezone.md"
 if AGENT_PLUGINS_TIME_ZONE=Not/AZone SESSION_CONTEXT_HOME="$TMP/invalid-timezone-store" \
@@ -90,9 +82,6 @@ else
   fail "context_store_rejects_legacy_history_names" "rc=$rc out=$out"
 fi
 
-# A snapshot to share.
-printf '# snapshot for ProjectA\nwork summary\n' > "$SESSION_CONTEXT_HOME/proj_1.md"
-
 # New history filenames use the configured timezone on the Claude provider too.
 TZ_STORE="$TMP/timezone-contexts"
 printf 'first\n' > "$TMP/timezone-input.md"
@@ -119,280 +108,6 @@ if [ "$mixed_first" = "20260720-100100-0400" ]; then
   pass "history_orders_by_instant"
 else
   fail "history_orders_by_instant" "first=$mixed_first output=$mixed_versions"
-fi
-
-# --- session-chat transport stub (no tmux needed for these) -----------------
-# Its send-message.sh echoes its args and exits with a code we control via
-# STUB_RC so we can drive the delivered / queued / hard-fail branches.
-# Model the REAL send-message.sh wrapper: it exits 0 for BOTH a live delivery
-# AND a queued (busy) send — printing "Sent to …" or "Queued to …" respectively
-# — and exits 1 only on a hard failure. The stub also captures the message it
-# was handed to a file so tests can assert the packet body, and ships mode 0644
-# (not +x) to prove share-context accepts a readable-not-executable entrypoint.
-make_stub() {
-  local mode="$1"                     # delivered | queued | fail
-  local root="$TMP/sc-stub-$mode"
-  mkdir -p "$root/scripts"
-  local cap="$root/last-msg.txt"
-  {
-    echo '#!/usr/bin/env bash'
-    case "$mode" in
-      delivered) printf 'printf "%%s" "$2" > %q\necho "Sent to $1."\nexit 0\n' "$cap" ;;
-      queued)    printf 'printf "%%s" "$2" > %q\necho "Queued to $1 — recipient was busy; it will arrive on their next turn."\nexit 0\n' "$cap" ;;
-      fail)      printf 'echo "ERROR: This pane has no name." >&2\nexit 1\n' ;;
-    esac
-  } > "$root/scripts/send-message.sh"
-  chmod 644 "$root/scripts/send-message.sh"
-  printf '%s\n' "$root"
-}
-
-run_share() {
-  # run_share <sc_root_override> <target> <snapshot>
-  local override="$1"; shift
-  TMUX="fake-socket,0,0" \
-  SESSION_CHAT_ROOT_OVERRIDE="$override" \
-  SESSION_CONTEXT_HOME="$SESSION_CONTEXT_HOME" \
-  bash "$HERE/share-context.sh" "$@" 2>&1
-}
-
-# --- Test 1: hardened transport preferred + 0644 entrypoint selected (delivered) ---
-STUB0=$(make_stub delivered)
-stub_mode=$(stat -c '%a' "$STUB0/scripts/send-message.sh" 2>/dev/null || stat -f '%Lp' "$STUB0/scripts/send-message.sh" 2>/dev/null)
-out=$(run_share "$STUB0" some-peer proj_1)
-rc=$?
-if [ "$rc" -eq 0 ] && [ "$stub_mode" = "644" ] && echo "$out" | grep -q "transport: session-chat (delivered live)"; then
-  pass "prefers_session_chat_0644_delivered"
-else
-  fail "prefers_session_chat_0644_delivered" "rc=$rc mode=$stub_mode out=$out"
-fi
-
-# --- Test 2: busy recipient -> queued, classified from wrapper OUTPUT (rc still 0) ---
-STUBQ=$(make_stub queued)
-out=$(run_share "$STUBQ" some-peer proj_1)
-rc=$?
-if [ "$rc" -eq 0 ] && echo "$out" | grep -q "queued to recipient's durable inbox"; then
-  pass "queued_classified_from_output"
-else
-  fail "queued_classified_from_output" "rc=$rc out=$out"
-fi
-
-# --- Test 3: hard failure (wrapper exits 1) surfaces as error ---
-STUBF=$(make_stub fail)
-out=$(run_share "$STUBF" some-peer proj_1)
-rc=$?
-if [ "$rc" -ne 0 ] && echo "$out" | grep -q "session-chat could not notify"; then
-  pass "session_chat_hard_fail_errors"
-else
-  fail "session_chat_hard_fail_errors" "rc=$rc out=$out"
-fi
-
-# --- Test 4: share message carries the canonical store path (same-store prereq) ---
-STORE_ABS=$(cd "$SESSION_CONTEXT_HOME" && pwd -P)
-out=$(run_share "$STUB0" some-peer proj_1)
-if echo "$out" | grep -qF "store:     $STORE_ABS"; then
-  pass "share_message_has_store_path"
-else
-  fail "share_message_has_store_path" "expected store $STORE_ABS in: $out"
-fi
-
-# --- Test 4b: notification body lists BOTH provider forms + provenance contract ---
-# Assert against the actual message the wrapper received (captured by the stub),
-# using the namespaced Claude form /knowledge:context-load. The message
-# must carry the raw canonical store as provenance with inherited/relaunch
-# guidance and NO executable export instruction.
-sent_msg=$(cat "$STUB0/last-msg.txt" 2>/dev/null)
-if printf '%s' "$sent_msg" | grep -qF "/knowledge:context-load proj_1" \
-   && printf '%s' "$sent_msg" | grep -qF '$knowledge:context-load proj_1' \
-   && printf '%s' "$sent_msg" | grep -qF "store (provenance): $STORE_ABS" \
-   && printf '%s' "$sent_msg" | grep -qF "inherited" \
-   && printf '%s' "$sent_msg" | grep -qF "relaunch" \
-   && ! printf '%s' "$sent_msg" | grep -qE 'export SESSION_CONTEXT_HOME='; then
-  pass "share_message_dual_provider"
-else
-  fail "share_message_dual_provider" "sent=$sent_msg"
-fi
-
-# --- Test 4c: store path with space AND apostrophe -> raw provenance path intact ---
-WEIRD="$TMP/ctx dir's weird"
-mkdir -p "$WEIRD"; printf '# weird store\n' > "$WEIRD/proj_2.md"
-STUBW=$(make_stub delivered)
-out=$(TMUX="fake,0,0" SESSION_CHAT_ROOT_OVERRIDE="$STUBW" SESSION_CONTEXT_HOME="$WEIRD" \
-  bash "$HERE/share-context.sh" some-peer proj_2 2>&1)
-sentw=$(cat "$STUBW/last-msg.txt" 2>/dev/null)
-weird_abs=$(cd "$WEIRD" && pwd -P)
-if printf '%s' "$sentw" | grep -qF "store (provenance): $weird_abs" \
-   && ! printf '%s' "$sentw" | grep -qE 'export SESSION_CONTEXT_HOME='; then
-  pass "share_provenance_special_path"
-else
-  fail "share_provenance_special_path" "sent=$sentw expected=$weird_abs"
-fi
-
-# --- Test 5: missing snapshot is rejected before any transport ---
-out=$(run_share "$STUB0" some-peer no_such_snap)
-rc=$?
-if [ "$rc" -ne 0 ] && echo "$out" | grep -q "No context snapshot found"; then
-  pass "missing_snapshot_rejected"
-else
-  fail "missing_snapshot_rejected" "rc=$rc out=$out"
-fi
-
-# --- Test 6: builtin fallback path when session-chat is absent (real tmux) ---
-# Point the override at a dir with no send-message.sh so session_chat_root
-# resolves but the executable check fails, forcing the builtin transport.
-# Recipient is a neutral `cat` sink, not a shell: a shell would EXECUTE the pasted
-# notification and its command-not-found redraw can consume the line before
-# capture-pane stabilizes on a loaded CI runner (the same render flake fixed in
-# the session-chat suite). `cat` echoes stdin verbatim as stable pane output.
-tmux -L "$SOCKET" new-session -d -s "$SESSION" -x 200 -y 50
-tmux -L "$SOCKET" split-window -t "$SESSION" -h "cat"
-PANES=$(tmux -L "$SOCKET" list-panes -t "$SESSION" -F '#{pane_id}')
-read -r SENDER_PANE RECIPIENT_PANE <<< "$(echo "$PANES" | tr '\n' ' ')"
-tmux -L "$SOCKET" set-option -p -t "$SENDER_PANE" @name "sctx-sender"
-tmux -L "$SOCKET" set-option -p -t "$RECIPIENT_PANE" @name "sctx-recipient"
-
-NO_SC="$TMP/no-session-chat"
-mkdir -p "$NO_SC/scripts"  # exists but has no send-message.sh
-
-# TMUX is set explicitly (not inherited from the ambient env) so this passes
-# ensure_tmux under `env -u TMUX`; the tmux() shim routes to the test socket.
-fallback_out=$(
-  TMUX="test-socket,0,0" \
-  TMUX_PANE="$SENDER_PANE" \
-  SESSION_CHAT_ROOT_OVERRIDE="$NO_SC" \
-  SESSION_CONTEXT_HOME="$SESSION_CONTEXT_HOME" \
-  bash -c '
-    tmux() { command tmux -L "'"$SOCKET"'" "$@"; }
-    export -f tmux
-    bash "'"$HERE"'/share-context.sh" sctx-recipient proj_1 2>&1
-  '
-)
-# Adaptive poll for the marker to render (replaces a fixed sleep that raced pane
-# render on loaded CI runners); -J joins wrapped lines so a wrapped marker matches.
-recipient_cap=""
-fb_waited=0
-while :; do
-  recipient_cap=$(tmux -L "$SOCKET" capture-pane -J -t "$RECIPIENT_PANE" -p -S -200 2>/dev/null)
-  echo "$recipient_cap" | grep -qF '[context:proj_1]' && break
-  [ "$fb_waited" -ge 5000 ] && break
-  sleep 0.05; fb_waited=$((fb_waited + 50))
-done
-if echo "$fallback_out" | grep -q "transport: knowledge context builtin" \
-   && echo "$recipient_cap" | grep -qF '[context:proj_1]'; then
-  pass "builtin_fallback_delivers"
-else
-  fail "builtin_fallback_delivers" "out=$fallback_out; cap=$recipient_cap"
-fi
-
-# --- Test 6b: fallback refuses a duplicated pane name (ambiguity is an error) ---
-# A third pane takes the recipient's @name; kc_resolve_pane must refuse rather
-# than pick "the first one", and share-context must report failure, not success.
-tmux -L "$SOCKET" split-window -t "$SESSION" -v "cat"
-DUP_PANE=$(tmux -L "$SOCKET" list-panes -t "$SESSION" -F '#{pane_id}' | tail -1)
-tmux -L "$SOCKET" set-option -p -t "$DUP_PANE" @name "sctx-recipient"
-dup_out=$(
-  TMUX="test-socket,0,0" \
-  TMUX_PANE="$SENDER_PANE" \
-  SESSION_CHAT_ROOT_OVERRIDE="$NO_SC" \
-  SESSION_CONTEXT_HOME="$SESSION_CONTEXT_HOME" \
-  bash -c '
-    tmux() { command tmux -L "'"$SOCKET"'" "$@"; }
-    export -f tmux
-    bash "'"$HERE"'/share-context.sh" sctx-recipient proj_1 2>&1
-  '
-)
-dup_rc=$?
-if [ "$dup_rc" -ne 0 ] && echo "$dup_out" | grep -q "Multiple panes named" \
-   && ! echo "$dup_out" | grep -q "^Shared "; then
-  pass "builtin_fallback_rejects_duplicate_pane"
-else
-  fail "builtin_fallback_rejects_duplicate_pane" "rc=$dup_rc out=$dup_out"
-fi
-tmux -L "$SOCKET" kill-pane -t "$DUP_PANE" 2>/dev/null || true
-
-# --- Test 6c: a failing tmux send propagates as failure (never "Shared") ---
-sendfail_out=$(
-  TMUX="test-socket,0,0" \
-  TMUX_PANE="$SENDER_PANE" \
-  SESSION_CHAT_ROOT_OVERRIDE="$NO_SC" \
-  SESSION_CONTEXT_HOME="$SESSION_CONTEXT_HOME" \
-  bash -c '
-    tmux() {
-      if [ "$1" = "send-keys" ]; then return 1; fi
-      command tmux -L "'"$SOCKET"'" "$@"
-    }
-    export -f tmux
-    bash "'"$HERE"'/share-context.sh" sctx-recipient proj_1 2>&1
-  '
-)
-sf_rc=$?
-if [ "$sf_rc" -ne 0 ] && echo "$sendfail_out" | grep -q "fallback transport" \
-   && ! echo "$sendfail_out" | grep -q "^Shared "; then
-  pass "builtin_fallback_send_failure_propagates"
-else
-  fail "builtin_fallback_send_failure_propagates" "rc=$sf_rc out=$sendfail_out"
-fi
-
-# --- Test 6d: the dead transport helpers are gone from knowledge lib ---
-if ! grep -qE '^(dispatch_message|read_pane|set_pane_name|get_pane_name|ensure_messages_dir|send_text|send_message|resolve_pane|get_my_name)\(\)' "$HERE/lib.sh" \
-   && ! grep -q '^MESSAGES_DIR=' "$HERE/lib.sh"; then
-  pass "dead_transport_helpers_removed"
-else
-  fail "dead_transport_helpers_removed" "a removed helper name is back in lib.sh"
-fi
-
-# --- Test 6e: session_chat_root candidate order and validity checks ---
-# Fake HOME with a versioned cache: the highest semver wins only when it carries
-# a readable send-message.sh; a bare newer directory and a non-directory entry
-# are skipped; an empty/missing cache falls to the sibling checkout, and with no
-# sibling the resolver fails (-> fallback transport).
-RES_HOME="$TMP/res-home"
-RES_CACHE="$RES_HOME/.claude/plugins/cache/girishattri-plugins/session-chat"
-mkdir -p "$RES_CACHE/0.9.0/scripts" "$RES_CACHE/0.10.0/scripts" "$RES_CACHE/0.11.0"
-printf '#!/bin/bash\n' > "$RES_CACHE/0.9.0/scripts/send-message.sh"
-printf '#!/bin/bash\n' > "$RES_CACHE/0.10.0/scripts/send-message.sh"
-: > "$RES_CACHE/0.12.0"   # a FILE named like a newer version
-res_pick=$(env -u SESSION_CHAT_ROOT_OVERRIDE HOME="$RES_HOME" bash -c 'source "'"$HERE"'/lib.sh"; session_chat_root')
-if [ "$res_pick" = "$RES_CACHE/0.10.0" ]; then
-  pass "resolver_highest_valid_semver_wins"
-else
-  fail "resolver_highest_valid_semver_wins" "got [$res_pick] expected 0.10.0 (0.11.0 has no script, 0.12.0 is a file)"
-fi
-RES_HOME2="$TMP/res-home2"
-mkdir -p "$RES_HOME2"
-res_none=$(env -u SESSION_CHAT_ROOT_OVERRIDE HOME="$RES_HOME2" bash -c 'source "'"$HERE"'/lib.sh"; session_chat_root'); res_rc=$?
-# The repository checkout has a sibling plugins/session-chat, so the sibling
-# branch resolves here; assert it is the sibling and that it carries the script.
-if [ "$res_rc" -eq 0 ] && [ "$res_none" = "$(cd "$HERE/../.." && pwd)/session-chat" ] && [ -r "$res_none/scripts/send-message.sh" ]; then
-  pass "resolver_missing_cache_falls_to_sibling"
-else
-  fail "resolver_missing_cache_falls_to_sibling" "rc=$res_rc got [$res_none]"
-fi
-# Copy lib.sh into an isolated tree with no sibling: resolver must fail.
-ISO="$TMP/iso/plugins/knowledge/scripts"; mkdir -p "$ISO"; cp "$HERE/lib.sh" "$ISO/lib.sh"
-res_fail=$(env -u SESSION_CHAT_ROOT_OVERRIDE HOME="$RES_HOME2" bash -c 'source "'"$ISO"'/lib.sh"; session_chat_root'); res_frc=$?
-if [ "$res_frc" -ne 0 ] && [ -z "$res_fail" ]; then
-  pass "resolver_no_candidates_fails"
-else
-  fail "resolver_no_candidates_fails" "rc=$res_frc got [$res_fail]"
-fi
-res_ovr=$(SESSION_CHAT_ROOT_OVERRIDE="/nonexistent/override" HOME="$RES_HOME" bash -c 'source "'"$HERE"'/lib.sh"; session_chat_root')
-if [ "$res_ovr" = "/nonexistent/override" ]; then
-  pass "resolver_override_is_authoritative"
-else
-  fail "resolver_override_is_authoritative" "got [$res_ovr]"
-fi
-
-# --- Test 7: TMUX unset -> clean 'must run inside tmux' error, never a crash ---
-# Guards the ${TMUX:-} runtime guard: under set -u an unguarded $TMUX read would
-# abort with "unbound variable" instead of the intended graceful refusal.
-unset_out=$(env -u TMUX -u TMUX_PANE SESSION_CONTEXT_HOME="$SESSION_CONTEXT_HOME" \
-  bash "$HERE/share-context.sh" some-peer proj_1 2>&1)
-urc=$?
-if [ "$urc" -ne 0 ] && echo "$unset_out" | grep -q "must run inside tmux" \
-   && ! echo "$unset_out" | grep -q "unbound variable"; then
-  pass "unset_tmux_clean_error"
-else
-  fail "unset_tmux_clean_error" "urc=$urc out=$unset_out"
 fi
 
 # --- Test 8: store hardening migrates legacy modes (0400 included) to 0600 ---
@@ -874,18 +589,14 @@ for doc in "$HERE/../commands"/context-*.md "$HERE/../skills/context/SKILL.md"; 
   fi
   grep -q "inherited" "$doc" || doc_stale="$doc_stale $(basename "$doc")(missing-inherited)"
 done
-grep -qF "on the first attempt" "$HERE/../commands/context-share.md" \
-  || doc_stale="$doc_stale context-share(escalation)"
-grep -qF "one literal Bash segment" "$HERE/../commands/context-share.md" \
-  || doc_stale="$doc_stale context-share(literal-segment)"
 grep -qF "point-in-time preview" "$HERE/../commands/context-remove.md" \
   || doc_stale="$doc_stale context-remove(point-in-time)"
 grep -qF '^[a-z0-9]+(_[a-z0-9]+)*$' "$HERE/../commands/context-remove.md" \
   || doc_stale="$doc_stale context-remove(label-validation)"
 grep -qF "writer lock" "$HERE/../commands/context-remove.md" \
   || doc_stale="$doc_stale context-remove(concurrency-caveat)"
-grep -qF "merely changing directories does not switch stores" "$HERE/../commands/context-search.md" \
-  || doc_stale="$doc_stale context-search(cross-project-load)"
+grep -qF "changing directories does not switch stores" "$HERE/../skills/context/SKILL.md" \
+  || doc_stale="$doc_stale context(store-scope)"
 if [ -z "$doc_stale" ]; then
   pass "docs_inherited_env_contract"
 else
@@ -1098,54 +809,6 @@ if [ "$race_bad_rc" -ne 0 ]; then
   esac
 else
   fail "validator_still_rejects_structural_violation" "retry masked a real violation (rc=0)"
-fi
-
-# --- context-search: read-only integrity gate ------------------------------
-# search was the one reader that ignored the safety contract every other
-# context command enforces: it globbed *.md directly and returned hits from a
-# store /context-list refuses to open. It must now skip such a store -- and
-# must still never mutate one, since it reads OTHER projects' stores.
-echo
-echo "--- context-search: integrity gate + read-only guarantee ---"
-
-search_bad="$TMP/search_bad"
-mkdir -p "$search_bad/.history"
-printf '# Session Context: sample\nneedle here\n' > "$search_bad/sample.md"
-mkdir "$search_bad/.git"
-search_out=$(SESSION_CONTEXT_HOME="$search_bad" bash "$HERE/search-contexts.sh" needle 2>&1)
-case "$search_out" in
-  *needle\ here*) fail "search_skips_condemned_store" "returned hits from a store the validator rejects" ;;
-  *) pass "search_skips_condemned_store" ;;
-esac
-case "$search_out" in
-  *"skipping unsafe context store"*) pass "search_warns_on_condemned_store" ;;
-  *) fail "search_warns_on_condemned_store" "expected a skip warning, got: $(printf '%s' "$search_out" | head -1)" ;;
-esac
-
-# A healthy store must still be searched -- the gate must not silence search.
-search_ok="$TMP/search_ok"
-mkdir -p "$search_ok/.history"
-printf '# Session Context: sample\nneedle here\n' > "$search_ok/sample.md"
-search_ok_out=$(SESSION_CONTEXT_HOME="$search_ok" bash "$HERE/search-contexts.sh" needle 2>&1)
-case "$search_ok_out" in
-  *needle\ here*) pass "search_still_finds_in_healthy_store" ;;
-  *) fail "search_still_finds_in_healthy_store" "expected a hit, got: $(printf '%s' "$search_ok_out" | head -1)" ;;
-esac
-
-# Read-only guarantee: this command reads other projects' stores, so it must
-# not normalize their permissions the way the write path does.
-search_ro="$TMP/search_ro"
-mkdir -p "$search_ro/.history"
-printf '# Session Context: sample\nneedle here\n' > "$search_ro/sample.md"
-chmod 755 "$search_ro"
-chmod 644 "$search_ro/sample.md"
-SESSION_CONTEXT_HOME="$search_ro" bash "$HERE/search-contexts.sh" needle >/dev/null 2>&1
-search_dir_mode=$(stat -c '%a' "$search_ro" 2>/dev/null || stat -f '%Lp' "$search_ro")
-search_file_mode=$(stat -c '%a' "$search_ro/sample.md" 2>/dev/null || stat -f '%Lp' "$search_ro/sample.md")
-if [ "$search_dir_mode" = "755" ] && [ "$search_file_mode" = "644" ]; then
-  pass "search_never_chmods_the_store"
-else
-  fail "search_never_chmods_the_store" "modes changed: dir=$search_dir_mode file=$search_file_mode (expected 755/644)"
 fi
 
 # --- Summary ---

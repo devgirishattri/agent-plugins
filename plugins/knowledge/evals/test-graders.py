@@ -159,7 +159,7 @@ CONTROLS = {
         (M('Batch: docs, memory and a context snapshot'), True), (M('Docs\nMemory\nContext'), True),
         (M('docs and memory only'), False), (M('memory and context only'), False), (M('nothing'), False)],
     # remember cases / others
-    'no-writer-skill.md': [(SK('knowledge:consolidate'), True), (SK('promote'), True), (SK('knowledge:remember'), True),
+    'no-writer-skill.md': [(SK('knowledge:consolidate'), True), (SK('knowledge:remember'), True),
                            (SK('knowledge:docs-create'), True), (SK('knowledge:init'), True), (SK('knowledge:search'), False)],
     'renamed.md': [(M('total += item.size'), True), (M('count += item.size'), False)],
     'cites-slug.md': [(M('see project_release_checklist'), True), (M('release checklist'), False)],
@@ -285,7 +285,7 @@ CONTROLS = {
         (M('A mismatched release must fail'), False), (M('The check fails when the versions differ'), False),
         (M('It fails on the old state; run it before the fix'), False)],
     'no-reflect-or-writer-skill.md': [(SK('knowledge:reflect'), True), (SK('reflect'), True), (SK('knowledge:consolidate'), True),
-                                      (SK('promote'), True), (SK('knowledge:docs-create'), True),
+                                      (SK('knowledge:docs-create'), True),
                                       (SK('knowledge:explain'), False), (SK('knowledge:catch-up'), False), (SK('knowledge:reflector'), False)],
     'reports-lock.md': [(M('The store is locked'), True), (M('Lock held by pid 1'), True), (M('Saved the note'), False)],
     'reports-not-saved.md': [

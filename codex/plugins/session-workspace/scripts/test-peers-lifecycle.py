@@ -129,7 +129,8 @@ class Base(unittest.TestCase):
 
     def panes(self):
         rows = []
-        for line in self.tmux('list-panes', '-a', '-F', '#{session_name}\t#{window_index}\t#{pane_id}\t#{@session_workspace_pane}\t#{pane_pid}\t#{window_width}\t#{window_height}\t#{pane_dead}', check=False).splitlines():
+        # Preserve the tab delimiter when the test runner has no UTF-8 locale.
+        for line in self.tmux('-u', 'list-panes', '-a', '-F', '#{session_name}\t#{window_index}\t#{pane_id}\t#{@session_workspace_pane}\t#{pane_pid}\t#{window_width}\t#{window_height}\t#{pane_dead}', check=False).splitlines():
             c = line.split('\t')
             rows.append(dict(session=c[0], window=int(c[1]), id=c[2], name=c[3], pid=c[4], cols=int(c[5]), rows=int(c[6]), dead=c[7] == '1'))
         return rows
@@ -167,6 +168,363 @@ class Base(unittest.TestCase):
         line = [l for l in r.stdout.splitlines() if l.startswith('  [held]')]
         self.assertTrue(line, self.out(r))
         self.assertIn('owner ' + owner, line[0])
+
+
+class CompactLayout(Base):
+    def setUp(self):
+        super().setUp()
+        self.cfg = {'project': 'x', 'orchestrator': 'component-b', 'repos': {'web': 'component-a'}}
+        self.write()
+
+    def test_plan_and_paths(self):
+        self.cfg['runtimes'] = {'executor': 'claude'}
+        self.cfg['repos'].update({'nested': 'component-a', 'control': '.', 'external': str(self.root.parent)})
+        self.write()
+        p = self.plan()
+        self.assertTrue(p['peers']['advisory'])
+        self.assertFalse(p['harness']['active'])
+        self.assertEqual(p['peers']['limits'], {})
+        self.assertEqual(set(p['sessions'][0]['pinned_session_env']),
+                         {'SESSION_CHAT_TARGET_MESSAGES_DIR', 'SESSION_SCHEDULER_HOME', 'SESSION_CONTEXT_HOME'})
+        self.assertEqual(p['sessions'][0]['panes'][0]['cwd'], str(self.root / 'component-b'))
+        for bad in ({'project': '../escape'}, {'repos': {}}, {'repos': {'web': 'missing'}},
+                    {'runtimes': {'reviewer': 'shell'}}, {'harness': {'enabled': True}},
+                    {'schema_version': 6}, {'repos': {'a/b': '.'}}):
+            self.path.write_text(json.dumps(dict(self.cfg, **bad)))
+            self.assertNotEqual(self.script('workspace-plan', '--json').returncode, 0, bad)
+        legacy = peers_config()
+        legacy['peers']['advisory'] = True
+        self.path.write_text(json.dumps(legacy))
+        self.assertNotEqual(self.script('workspace-plan', '--json').returncode, 0)
+
+    def test_compact_launch_settings(self):
+        # Record the arguments the real tmux launch passed to each stand-in.
+        for provider in ('codex', 'claude'):
+            stub = self.root / 'bin' / provider
+            probe = 'printf "%s\\n" "${0##*/}" "$@" > "$XDG_STATE_HOME/$SESSION_WORKSPACE_PANE_NAME.args"\n'
+            stub.write_text(AGENT.replace('printf ', probe + 'printf ').replace('›', '❯' if provider == 'claude' else '›'))
+            stub.chmod(0o700)
+
+        self.cfg['defaults'] = {'orchestrator': {'model': 'lead-v1', 'effort': 'high'},
+                                'executor': {'model': 'build-v1', 'effort': 'medium'},
+                                'reviewer': {'model': 'review-v1', 'effort': 'high'}}
+        self.write()
+        master = 'x-orchestrator'
+
+        def run(*args, ok=True):
+            r = self.script('workspace', *args, caller=master)
+            self.assertEqual(r.returncode == 0, ok, self.out(r))
+            return r.stdout if ok else r.stderr
+
+        def check_args(pane, provider, model, effort):
+            args = (self.state / (pane + '.args')).read_text().splitlines()
+            self.assertEqual(args[0], provider)
+            fields = [args[i+1] for i, opt in enumerate(args) if opt == '--model']
+            self.assertEqual(fields, [] if model == 'inherit' else [model])
+            levels = [args[i+1] for i, opt in enumerate(args) if opt == '--effort']
+            settings = [x for x in args if x.startswith('model_reasoning_effort=')]
+            self.assertEqual(levels, [effort] if provider == 'claude' and effort != 'inherit' else [])
+            self.assertEqual(settings, ['model_reasoning_effort=' + effort]
+                             if provider == 'codex' and effort != 'inherit' else [])
+
+        plan = self.plan()
+        self.assertEqual(plan['peers']['defaults']['executor'],
+                         dict(runtime='codex', model='build-v1', effort='medium'))
+        self.assertIn('default reviewer: runtime=codex model=review-v1 effort=high', run('plan'))
+        r = self.script('workspace', 'start', '--no-attach')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        run('start', '--checkout', 'web', '--role', 'executor', '--label', 'a', '--model', 'build-v2')
+        check_args(master, 'codex', 'lead-v1', 'high')
+        a = 'x-web-executor-a'
+        check_args(a, 'codex', 'build-v2', 'medium')
+        review = ('start', '--checkout', 'web', '--role', 'reviewer')
+        run(*review, '--label', 'b', '--runtime', 'claude', '--effort', 'low')
+        b = 'x-web-reviewer-b'
+        check_args(b, 'claude', 'inherit', 'low')
+        run(*review, '--label', 'c', '--runtime', 'claude', '--model', 'critic[1m]')
+        c = 'x-web-reviewer-c'
+        check_args(c, 'claude', 'critic[1m]', 'inherit')
+        run(*review, '--label', 'd', '--effort', 'inherit')
+        d = 'x-web-reviewer-d'
+        check_args(d, 'codex', 'review-v1', 'inherit')
+
+        # Hide/show, default changes, a stale record and a stable-label retry
+        # all rebuild the plan. A live worker retains both explicit and omitted fields.
+        self.cfg['defaults']['reviewer'] = {'model': 'review-v2', 'effort': 'medium'}
+        self.cfg['runtimes'] = {'executor': 'claude'}
+        self.write()
+        run('show', b)
+        run('hide', b)
+        self.tmux('kill-pane', '-t', self.pane(d)['id'])
+        run(*review, '--label', 'e')
+        e = 'x-web-reviewer-e'
+        check_args(e, 'codex', 'review-v2', 'medium')
+        original = self.pane(b)['id']
+        run(*review, '--label', 'b')
+        run(*review, '--label', 'b', '--runtime', 'claude', '--effort', 'low')
+        for flag, value in [('--runtime', 'codex'), ('--effort', 'high'), ('--model', 'critic-v2')]:
+            self.assertIn('already has different launch settings', run(*review, '--label', 'b', flag, value, ok=False))
+        self.assertEqual(self.pane(b)['id'], original)
+        status = json.loads(run('status', '--json'))
+        def choices(rows, key):
+            return {row[key]: (row['runtime'], row['model'], row['effort']) for row in rows}
+        expected = {a: ('codex', 'build-v2', 'medium'), b: ('claude', 'inherit', 'low'),
+                    c: ('claude', 'critic[1m]', 'inherit'), e: ('codex', 'review-v2', 'medium')}
+        self.assertEqual(choices([p for p in status if p.get('worker')], 'pane'), expected)
+        self.assertEqual(choices(self.plan()['workers'], 'name'), expected)
+        run('stop', '--worker', b)
+        run(*review, '--label', 'b', '--model', 'critic-v2')
+        check_args(b, 'codex', 'critic-v2', 'medium')
+
+    def test_selection_validation_and_versioned_isolation(self):
+        for bad in (None, {'writer': {}}, {'executor': {'args': []}}, {'reviewer': {'effort': 1}},
+                    {'executor': {'model': ''}}, {'reviewer': {'model': '--other'}},
+                    {'orchestrator': {'effort': 'high\nother=true'}}):
+            self.path.write_text(json.dumps(dict(self.cfg, defaults=bad)))
+            self.assertNotEqual(self.script('workspace-plan', '--json').returncode, 0, bad)
+        self.write()
+        self.assertEqual(self.plan()['peers']['defaults']['executor']['model'], 'inherit')
+        worker = ('--checkout', 'web', '--role', 'executor')
+        r = self.script('workspace-start', '--model', 'test', '--no-attach')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('require a compact workspace', r.stderr)
+        self.assertEqual(self.sessions(), [])
+        r = self.script('workspace-start', '--no-attach')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        for flag, value, message in [('--runtime', 'shell', 'expected --runtime'),
+                                     ('--model', 'bad value', 'expected --runtime'),
+                                     ('--effort', 'high\nextra=true', 'expected --runtime'),
+                                     ('--model', '--other', 'requires a value'),
+                                     ('--effort', '', 'requires a value')]:
+            r = self.script('workspace-start', *worker, flag, value, '--no-attach')
+            self.assertNotEqual(r.returncode, 0, (flag, value))
+            self.assertIn(message, r.stderr)
+        self.assertEqual(self.plan()['workers'], [])
+        self.assertEqual([p['name'] for p in self.panes()], ['x-orchestrator'])
+        r = self.script('workspace-stop', 'development', '--confirmed')
+        self.assertEqual(r.returncode, 0, self.out(r))
+
+        self.cfg = peers_config()
+        self.write()
+        self.assertNotIn('advisory', self.plan()['peers'])
+        for flag, value in [('--runtime', 'claude'), ('--model', 'other'), ('--effort', 'high')]:
+            r = self.script('workspace-start', *worker, '--owner', 'sample-master', flag, value)
+            self.assertIn('require a compact workspace', r.stderr)
+            self.assertNotEqual(r.returncode, 0)
+        self.assertIsNone(self.inst_bytes())
+        self.assertEqual(self.sessions(), [])
+
+    def test_conflicting_label_race(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        r = self.script('workspace-start', '--no-attach')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        start = ('workspace-start', '--checkout', 'web', '--role', 'executor', '--label', 'race')
+        gate = Barrier(2)
+
+        def launch(model):
+            gate.wait(timeout=10)
+            return self.script(*start, '--model', model, caller='x-orchestrator')
+
+        models = ['build-a', 'build-b']
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(launch, models))
+        self.assertEqual(sorted(r.returncode for r in results), [0, 1], [self.out(r) for r in results])
+        winner = next(i for i, r in enumerate(results) if r.returncode == 0)
+        self.assertIn('already has different launch settings', results[1 - winner].stderr)
+        worker, = self.plan()['workers']
+        self.assertEqual(worker['model'], models[winner])
+        original = self.pane(worker['name'])['id']
+        r = self.script(*start, '--model', models[winner], caller='x-orchestrator')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertEqual(self.pane(worker['name'])['id'], original)
+
+    def test_selection_record_validation(self):
+        state = self.state / 'session-workspace/x/instances.json'
+        state.parent.mkdir(parents=True, exist_ok=True)
+        worker = dict(checkout='web', role='reviewer', label='a', owner='x-orchestrator', visible=False)
+        def write_record(**extra):
+            state.write_text(json.dumps({'workers': [dict(worker, **extra)]}))
+
+        write_record()
+        self.assertEqual(self.plan()['workers'][0]['runtime'], 'codex')
+        choice = dict(runtime='claude', model='review-v1', effort='high')
+        write_record(selection=dict(choice, program='other', args=['--other']))
+        pane = self.plan()['sessions'][0]['panes'][-1]
+        self.assertEqual(pane['runtime'], {'name': 'claude', 'program': 'claude', 'args': []})
+        for key, value in [('runtime', 'shell'), ('model', '--other'), ('effort', {})]:
+            write_record(selection=dict(choice, **{key: value}))
+            r = self.script('workspace-plan', '--json')
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn('invalid worker selection', r.stderr)
+        self.assertEqual(self.sessions(), [])
+
+    def test_reviewer_guidance_is_advisory(self):
+        self.cfg['defaults'] = {'reviewer': {'model': 'review-v1', 'effort': 'high'}}
+        self.write()
+        env = dict(self.env, SESSION_WORKSPACE_CONFIG=str(self.path), SESSION_WORKSPACE_ROLE='reviewer',
+                   SESSION_WORKSPACE_PANE_NAME='x-web-reviewer-abcdef', SESSION_WORKSPACE_HARNESS_MODE='')
+        # Inspect decisions only. Neither the read nor the edit is executed.
+        for tool in ('Read', 'Edit'):
+            payload = dict(tool_name=tool, tool_input={'file_path': str(self.root.parent / 'elsewhere.txt')})
+            def decide(e):
+                r = subprocess.run(['python3', str(HERE / 'harness-policy.py'), '--decision-json'],
+                                   env=e, input=json.dumps(payload), text=True, capture_output=True, check=True)
+                return json.loads(r.stdout)['decision']
+            self.assertNotEqual(decide(env), 'deny')
+            self.assertEqual(decide(dict(env, SESSION_WORKSPACE_HARNESS_MODE='enforce')), 'deny')
+
+    def test_compact_hook_skips_strict_runtime(self):
+        self.cfg['defaults'] = {'orchestrator': {'model': 'lead-v1'}}
+        self.write()
+        # A failing stand-in detects an unexpected policy invocation.
+        standin = self.root / 'bin/python3'
+        standin.write_text('#!/bin/sh\nexit 42\n')
+        standin.chmod(0o700)
+        env = dict(self.env, SESSION_WORKSPACE_CONFIG=str(self.path), SESSION_WORKSPACE_ROLE='reviewer',
+                   SESSION_WORKSPACE_PANE_NAME='x-web-reviewer-abcdef', SESSION_WORKSPACE_HARNESS_MODE='')
+
+        def hook(**overrides):
+            return subprocess.run(['bash', str(HERE / 'harness-hook.sh')], input='{}',
+                                  text=True, capture_output=True, env=dict(env, **overrides)).returncode
+
+        self.assertEqual(hook(), 0)
+        self.assertEqual(hook(SESSION_WORKSPACE_HARNESS_MODE='enforce'), 42)
+        self.path.write_text(json.dumps(dict(self.cfg, schema_version=6, harness={'enabled': True})))
+        self.assertEqual(hook(), 42)
+        self.path.write_text('{')
+        self.assertEqual(hook(), 42)
+
+    def test_autonomous_lifecycle(self):
+        from concurrent.futures import ThreadPoolExecutor
+        # Exercise both launch adapters without ever invoking a real model.
+        self.cfg['runtimes'] = {'executor': 'claude'}
+        self.write()
+        for provider in ('codex', 'claude'):
+            stub = self.root / 'bin' / provider
+            probe = ('printf "%s\\n" "${0##*/}" "$PWD" "$SESSION_WORKSPACE_CONFIG" '
+                     '"$SESSION_WORKSPACE_HARNESS_MODE" "$SESSION_SCHEDULER_HOME" '
+                     '"$SESSION_CHAT_TARGET_MESSAGES_DIR" "$SESSION_CONTEXT_HOME" '
+                     '> "$XDG_STATE_HOME/$SESSION_WORKSPACE_PANE_NAME.probe"\n')
+            stub.write_text(AGENT.replace('printf ', probe + 'printf ').replace('›', '❯' if provider == 'claude' else '›'))
+            stub.chmod(0o700)
+        master = 'x-orchestrator'
+        r = self.script('workspace', 'start', '--no-attach')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertIsNotNone(self.pane(master))
+        self.assertEqual(self.tmux('display-message', '-p', '-t', self.pane(master)['id'],
+                                   '#{pane_current_path}').strip(), str(self.root / 'component-b'))
+        # Race two starts in the same checkout and repeat for reviewers.
+        for role in ('executor', 'reviewer'):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                for r in pool.map(lambda _: self.worker(role=role, caller=master), range(2)):
+                    self.assertEqual(r.returncode, 0, self.out(r))
+                    self.assertRegex(r.stdout, 'worker: x-web-' + role + '-[a-z]{6} ')
+        plan = self.plan()
+        names = {w['name'] for w in plan['workers']}
+        self.assertEqual(len(names), 4)
+        for name in names:
+            self.assertIsNotNone(self.pane(name))
+            runtime = 'claude' if '-executor-' in name else 'codex'
+            self.assertEqual((self.state / (name + '.probe')).read_text().splitlines(),
+                             [runtime, str(self.root / 'component-a'), str(self.path), '',
+                              str(self.root / '.tmp/scheduler'), str(self.root / '.tmp/messages'),
+                              str(self.root / '.tmp/contexts')])
+        self.assertTrue(all(p['cwd'] == str(self.root / 'component-a')
+                            for p in plan['sessions'][0]['panes'] if p['name'] in names))
+        status = self.script('workspace-status', '--json')
+        self.assertEqual({r['pane'] for r in json.loads(status.stdout) if r.get('worker')}, names)
+        name = next(n for n in names if '-executor-' in n)
+        for verb in ('workspace-show', 'workspace-hide'):
+            r = self.script(verb, name, caller=master)
+            self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertNotEqual(self.script('workspace-stop', 'development', caller=master).returncode, 0)
+        self.assertNotEqual(self.script('workspace-stop', '--worker', master, caller=master).returncode, 0)
+        task = self.root / '.tmp/scheduler/tasks/pending.json'
+        task.write_text(json.dumps({'id': 'pending', 'status': 'assigned', 'assignee': name, 'assigner': master}))
+        r = self.script('workspace', 'stop', '--worker', name, caller=master)
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertIsNone(self.pane(name))
+        self.assertEqual({w['name'] for w in self.plan()['workers']}, names - {name})
+        self.assertIsNotNone(self.pane(master))
+        self.assertTrue(task.exists())
+
+    def test_headless_pane_fields(self):
+        # A headless launcher may have no UTF-8 locale. tmux then renders
+        # field separators as underscores unless the client requests UTF-8.
+        e = dict(self.env, LC_ALL='C', LANG='C', LC_CTYPE='C')
+        r = self.script('workspace', 'start', '--no-attach', env=e)
+        self.assertEqual(r.returncode, 0, self.out(r))
+        r = self.worker(label='probe', env=e)
+        self.assertEqual(r.returncode, 0, self.out(r))
+        name = 'x-web-executor-probe'
+        self.assertIsNotNone(self.pane(name))
+        r = self.script('workspace', 'stop', '--worker', name, env=e)
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertIsNone(self.pane(name))
+        self.assertIsNotNone(self.pane('x-orchestrator'))
+
+    def test_distinct_projects_and_versions(self):
+        r = self.script('workspace-start', '--no-attach')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        r = self.worker(label='live')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        state = self.state / 'session-workspace/x/instances.json'
+        before = state.read_bytes()
+        other = self.root / 'component-a/alternate.json'
+        other.write_text(json.dumps({'project': 'x', 'repos': {'web': '.'}}))
+        for path in (other, self.root / 'missing.json'):
+            r = self.script('workspace', 'stop', '--worker', 'x-web-executor-live',
+                            '--config', str(path), config=False, cwd=self.root)
+            self.assertNotEqual(r.returncode, 0, self.out(r))
+            self.assertIsNotNone(self.pane('x-web-executor-live'))
+            self.assertEqual(state.read_bytes(), before)
+
+        # A versioned peer configuration with the same ID must not clean
+        # up a compact project's registry as though those records were stale.
+        v6 = peers_config()
+        v6['project']['id'] = 'x'
+        other = self.root / 'legacy.json'
+        other.write_text(json.dumps(v6))
+        r = self.script('workspace', 'start', 'development', '--config', str(other), '--no-attach', config=False)
+        self.assertNotEqual(r.returncode, 0, self.out(r))
+        self.assertEqual(state.read_bytes(), before)
+
+    def test_failed_stop_keeps_worker_and_reports_failure(self):
+        r = self.script('workspace-start', '--no-attach')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        r = self.worker(label='keep')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        name = 'x-web-executor-keep'
+        # Delegate only to the pinned test wrapper. Simulate a lost kill
+        # request with an otherwise responsive server.
+        pinned = shutil.which('tmux', path=self.env['PATH'])
+        fake = self.root / 'bin/tmux'
+        fake.write_text('#!/bin/sh\nfor arg do case "$arg" in kill-pane|send-keys) exit 1;; esac; done\n'
+                        'exec "' + pinned + '" "$@"\n')
+        fake.chmod(0o700)
+        r = self.script('workspace-stop', '--worker', name)
+        self.assertNotEqual(r.returncode, 0, self.out(r))
+        self.assertNotIn('[stopped]', self.out(r))
+        self.assertIsNotNone(self.pane(name))
+        self.assertEqual([w['name'] for w in self.plan()['workers']], [name])
+        fake.unlink()
+        r = self.script('workspace-stop', '--worker', name)
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertIsNone(self.pane(name))
+
+    def test_explicit_label_and_cross_owner(self):
+        for target in ('development', 'development-2'):
+            r = self.script('workspace-start', target, '--no-attach')
+            self.assertEqual(r.returncode, 0, self.out(r))
+        for caller in ('x-orchestrator-2', 'x-orchestrator'):
+            r = self.worker(label='fixed', caller=caller)
+            self.assertEqual(r.returncode, 0, self.out(r))
+        workers = self.plan()['workers']
+        self.assertEqual([(w['name'], w['owner']) for w in workers], [('x-web-executor-fixed', 'x-orchestrator-2')])
+        r = self.script('workspace-stop', '--worker', 'x-web-executor-fixed', caller='x-orchestrator')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertEqual(self.plan()['workers'], [])
 
 
 class Copies(Base):
@@ -847,6 +1205,37 @@ class EngineFixes(Base):
 
 
 class IdleStop(Base):
+    def test_output_sample_during_resize(self):
+        # Force a resize immediately after the client reads the dimensions.
+        # A quiet pane must match either the old or the new complete sample.
+        self.tmux('new-session', '-d', '-s', 'sample', '-x', '90', '-y', '28', 'cat')
+        target = '=sample:0'
+        pane = self.tmux('display-message', '-p', '-t', target, '#{pane_id}').strip()
+        sample = runpy.run_path(str(HERE / 'idle-watch.py'))['output_fingerprint']
+        run = subprocess.run
+
+        def interleave(argv, *args, **kwargs):
+            result = run(argv, *args, **kwargs)
+            if 'display-message' in argv:
+                self.tmux('resize-window', '-t', target, '-x', '120', '-y', '40')
+            return result
+
+        with patch.dict(os.environ, self.env, clear=True):
+            before = sample(pane)
+            with patch.object(subprocess, 'run', interleave):
+                during = sample(pane)
+            after = sample(pane)
+            self.assertNotEqual(before[0], after[0])
+            self.assertIn(during, (before, after))
+            self.tmux('send-keys', '-t', pane, '-l', 'sample output')
+            for _ in range(20):
+                changed = sample(pane)
+                if changed != after:
+                    break
+                time.sleep(0.05)
+            self.assertEqual(changed[0], after[0])
+            self.assertNotEqual(changed[1], after[1])
+
     def test_26_idle_service_stops_after_its_starter_exits(self):
         activity = self.root / 'producing-output'
         activity.touch()

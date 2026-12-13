@@ -4,7 +4,7 @@
 # grammar". Detects the store's index style (flat/sectioned, or a degenerate
 # style) and reconciles membership in both directions. Insertion (writing a
 # new index row) happens via `memory-write.sh apply`'s staged-index leg
-# (driven by the consolidate/promote skills) — this tool itself is
+# (driven by reviewed consolidation) — this tool itself is
 # report-only and never mutates MEMORY.md or any memory file.
 #
 # Usage: memory-index.sh [--store <path>]

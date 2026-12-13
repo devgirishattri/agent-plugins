@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 name: explain
 description: "Explain how this repository's current code works and why it was built that way, read-only. Use for \"how does X work\", \"why is it done this way\", \"what does this subsystem do\". Cites source lines and labels each reason recorded, inferred, or unknown. Writes nothing."
 when_to_use: "The user asks how a subsystem, file, or behavior of this repository works, or why it was designed that way (\"how does X work\", \"why is it done this way\", \"why does it retry three times\", \"what is the reason for this design\"). Do not use it when the request also asks to save, document, or write up the explanation: use docs-create. Do not use it for general concept questions that are not about this repository's code. Do not use it for a live tour of visible application changes."

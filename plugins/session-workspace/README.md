@@ -4,7 +4,130 @@ Config-driven tmux workspace engine. One shared engine, driven by a
 project-local `.agent-workspace/workspace.json`, replaces a hand-maintained
 per-project `workspace.sh` launcher script.
 
-## Problem it solves
+## Quick start with a compact project
+
+Create `.agent-workspace/workspace.json` at the project root. For example,
+this layout puts the orchestrator in `control` and gives the project two
+repositories. The directories must already exist.
+
+```json
+{
+  "project": "x",
+  "orchestrator": "control",
+  "repos": {"web": "apps/web", "api": "../api"}
+}
+```
+
+`orchestrator` defaults to `.`. Paths can be absolute or relative to the
+project root, including sibling repositories. Choose a unique project ID
+for each independent workspace. Project and repository IDs use lowercase
+letters, digits and hyphens, starting with a letter or digit.
+
+On a fresh checkout, create the private coordination directories before
+starting agents. Initialize the memory index with Knowledge if needed.
+
+```sh
+(umask 077 && mkdir -p .tmp/messages .tmp/scheduler .tmp/contexts .agents/memory)
+workspace plan
+workspace start --no-attach
+workspace start --checkout web --role executor
+workspace start --checkout web --role executor
+workspace start --checkout web --role reviewer --show
+workspace status --json
+```
+
+A worker needs a task once it is ready. Use Session Chat for a direct
+request or Session Scheduler for a tracked assignment. See the
+[usage guide](../../USAGE.md#track-an-assignment).
+
+Each unlabeled worker start creates another pane. Use an actual name from the
+output in place of `x-web-executor-abcdef` below. To keep a stable name across
+repeated starts, supply `--label alpha`. Check status before retrying a start
+that may already have succeeded.
+
+```sh
+workspace show x-web-executor-abcdef
+workspace hide x-web-executor-abcdef
+workspace stop --worker x-web-executor-abcdef
+```
+
+The orchestrator chooses staffing and when to stop workers. The plugin sets
+no worker count, owner or busy-state limit. A targeted stop takes effect
+immediately, even if a task is assigned or a turn is active. It leaves the
+task record in place. Use `workspace stop development --confirmed` only
+when you intend to end the entire session and its workers.
+
+Reviewers should read wherever relevant and report findings without edits.
+Executors coordinate writes when they share a checkout. Roles are guidance
+in this format. Normal provider permissions remain in effect. All roles
+default to Codex. For a mixed project add a top-level field such as
+`"runtimes": {"orchestrator":"codex","executor":"claude","reviewer":"codex"}`.
+The launcher pins Chat, Scheduler and Context stores under `.tmp` at the
+project root. A live compact session belongs to the file that started it.
+Use the same path for subsequent commands.
+
+## Model and effort
+
+Compact projects can set `defaults` for any role. Each field is optional.
+A project with no defaults continues to use each provider's own settings.
+Replace the synthetic model identifiers below with models available to the
+selected provider.
+
+```json
+{
+  "project": "x",
+  "orchestrator": "control",
+  "repos": {"web": "apps/web"},
+  "runtimes": {"orchestrator": "codex", "reviewer": "claude"},
+  "defaults": {
+    "orchestrator": {"model": "lead-v1", "effort": "high"},
+    "executor": {"effort": "medium"},
+    "reviewer": {"model": "review-v1"}
+  }
+}
+```
+
+Check `workspace plan --json` for `peers.defaults`. Start the orchestrator
+normally. It chooses the combination of provider, model and effort for each
+worker based on the task. It can leave any of the three flags out.
+
+```sh
+workspace start --checkout web --role executor --model build-v1 --effort high
+workspace start --checkout web --role reviewer --runtime codex --model audit-v1
+workspace start --checkout web --role reviewer --effort inherit --label api
+workspace status --json
+```
+
+- Each flag overrides the corresponding role default for that worker.
+  Switching providers with `--runtime codex` or `--runtime claude` clears
+  both implicit model and effort settings. Pass new values if needed.
+  `--model inherit` and `--effort inherit` explicitly use provider defaults.
+- Use plain provider identifiers. The launcher checks the argument format.
+  Availability, supported effort levels and access depend on the provider.
+  Runtime selection leaves the provider's authentication and billing in place.
+  Inspect a failed or uncertain launch before retrying. No automatic fallback
+  launches a second agent.
+- Each new worker records its choices at launch. `workspace status --json`
+  shows `runtime`, `model` and `effort`. `inherit` means the provider chooses.
+  These are launch settings. Workspace cannot observe in-session model changes.
+  A retry with the same label reuses the worker. A conflicting option fails
+  and leaves the worker running. Use another label or start a new unlabeled
+  worker. Stop and replace the old worker only when its work can be interrupted.
+- Changes to project defaults apply on the next launch. A running orchestrator
+  keeps its session settings. Its plan and status show project configuration.
+  The worker flags apply only to compact `start --checkout` calls.
+
+## Migrating a project
+
+The compact layout and versioned configuration are alternative formats.
+Existing versioned files keep their configured controls. To switch, first
+finish work and stop the old sessions using the old configuration. Keep a
+copy of the old file, replace it with the layout, and check `workspace plan
+--json` for `peers.advisory: true` and the resolved paths before starting.
+Keep the versioned format for configured services, browser bindings, secret
+delivery, strict role enforcement or the reviewed Git workflow.
+
+## Versioned workspaces
 
 A tmux-based multi-agent project typically needs a launcher script that
 creates named sessions and panes, starts an orchestrator/executor/reviewer
@@ -40,13 +163,13 @@ the CLI contract string both entry points use for their compatibility check.
 |---|---|---|---|
 | `doctor` | `workspace-doctor [--config PATH] [--json]` | Never | Read-only health check: tooling versions, config validity, plugin dependency versions, pane cwds, secrets-file gates, state-dir writability, runtime resolution, coordination-base drift, session-chat helper resolution. |
 | `plan` | `workspace-plan [TARGET\|all] [--config PATH] [--json] [--running]` | Never | Deterministic dry-run: resolves and prints exactly what `start` would do (sessions, panes, argv, env var *names*, grants) without touching tmux. `--running` adds a read-only `running` field per pane, the only form that reads tmux. |
-| `start` | `workspace-start [TARGET\|all] [--config PATH] [--no-agents] [--no-services] [--no-attach] [--adopt --confirmed]`<br>`workspace-start SESSION --pane NAME [--pane NAME...] [--config PATH] [--no-attach]`<br>`workspace-start SESSION-N [--no-attach]`<br>`workspace-start --checkout ID --role executor\|reviewer [--label L] [--show] [--owner PANE] [--config PATH] [--no-attach]` | Yes | Creates only what is missing. A pane the engine already manages and is healthy is left alone (idempotent restart). `--pane` starts only the named service panes, or executor/reviewer panes marked `launch: "on_demand"`, which a full start leaves down; see "Single service panes on demand" and "On-demand workers". Schema 6 with `peers`: `SESSION-N` (N 2-999, the user only) starts an extra orchestrator copy, and `--checkout` starts a worker owned by the calling orchestrator (`--owner` is for the user). `start` and `start all` never start copies. See "Peer orchestrators". |
-| `status` | `workspace-status [TARGET\|all] [--config PATH] [--json] [--pane NAME...]` | Never | Reports session/pane/role/runtime/model/cwd/process/health/running for every planned pane, one CDP health line per browser, and each idle-stop pane's watcher and last stop. |
-| `restart` | `workspace-restart [TARGET\|all] [--config PATH] [--no-save] [--no-agents] [--no-services] [--no-attach]` | Yes | `stop --confirmed` followed by `start`, for the same target. Unlike the old launchers, `restart` accepts `--no-save`. |
+| `start` | `workspace-start [TARGET\|all] [--config PATH] [--no-agents] [--no-services] [--no-attach] [--adopt --confirmed]`<br>`workspace-start SESSION --pane NAME [--pane NAME...] [--config PATH] [--no-attach]`<br>`workspace-start SESSION-N [--no-attach]`<br>`workspace-start --checkout ID --role executor\|reviewer [--label L] [--show] [--owner PANE] [--config PATH] [--no-attach]` | Yes | Compact workers also accept [`--runtime`, `--model` and `--effort`](#model-and-effort). Each compact worker start without a label creates a new pane. Other starts create only what is missing. A pane the engine already manages and is healthy is left alone (idempotent restart). `--pane` starts only the named service panes, or executor/reviewer panes marked `launch: "on_demand"`, which a full start leaves down; see "Single service panes on demand" and "On-demand workers". Schema 6 with `peers`: `SESSION-N` (N 2-999, the user only) starts an extra orchestrator copy, and `--checkout` starts a worker owned by the calling orchestrator (`--owner` is for the user). `start` and `start all` never start copies. See "Peer orchestrators". |
+| `status` | `workspace-status [TARGET\|all] [--config PATH] [--json] [--pane NAME...]` | Never | Reports session/pane/role/runtime/model/effort/cwd/process/health/running for every planned pane, one CDP health line per browser, and each idle-stop pane's watcher and last stop. |
+| `restart` | `workspace-restart [TARGET\|all] [--config PATH] [--no-save] [--no-agents] [--no-services] [--no-attach]` | Yes | Check the effective stop and start sets. With `behavior.stop_scope: all` a named restart can stop all project sessions and restart just the named one. |
 | `reconcile` | `workspace-reconcile [TARGET\|all] [--config PATH] [--apply] [--adopt --confirmed]` | Only with `--apply` | Dry-run by default; `--apply` repairs missing/misnamed managed resources without respawning healthy panes. Use `--adopt --confirmed` to preview adoption, then add `--apply` to perform it; `start --adopt --confirmed` is the direct lifecycle alternative. |
-| `stop` | `workspace-stop [TARGET\|all] [--config PATH] [--no-save] --confirmed [--all]`<br>`workspace-stop SESSION --pane NAME [--pane NAME...] [--config PATH] --confirmed [--force]`<br>`workspace-stop --worker NAME [--config PATH] --confirmed [--force]` | Yes | Kills only tmux sessions carrying this project's managed marker. Refuses outright without `--confirmed`. `--pane` closes only the named service panes or on-demand workers. Closing the last pane ends the tmux session. A busy worker stays running unless `--force` is given. `--worker NAME` closes one peer worker (schema 6 with `peers`) and removes its record. Stopping an orchestrator session ends its workers. |
-| `show` | `workspace-show NAME [--config PATH]` | Yes | Schema 6 with `peers`. Joins a running worker pane into its owner's window and reapplies the standard layout. The owner or the user only. Idempotent. See "Peer orchestrators". |
-| `hide` | `workspace-hide NAME [--config PATH]` | Yes | Schema 6 with `peers`. Moves a worker pane out into a window of its own in the owner's tmux session, sized by `SESSION_WORKSPACE_HIDDEN_SIZE`. Idempotent. |
+| `stop` | `workspace-stop [TARGET\|all] [--config PATH] [--no-save] --confirmed [--all]`<br>`workspace-stop SESSION --pane NAME [--pane NAME...] [--config PATH] --confirmed [--force]`<br>`workspace-stop --worker NAME [--config PATH] [--confirmed] [--force]` | Yes | Kills only tmux sessions carrying this project's managed marker. Requires `--confirmed` except for a compact layout’s immediate `--worker NAME` stop. `--pane` closes only the named service panes or on-demand workers. Closing the last pane ends the tmux session. In versioned projects a busy worker stays running unless `--force` is given. `--worker NAME` closes one worker and removes its registry record. Stopping an orchestrator session ends its workers. |
+| `show` | `workspace-show NAME [--config PATH]` | Yes | Joins a running worker to its orchestrator’s window. In versioned schema 6 only the owner or user can do this. Idempotent. See "Peer orchestrators". |
+| `hide` | `workspace-hide NAME [--config PATH]` | Yes | Compact layouts and versioned peers. Moves a worker pane out into a window of its own in the owner's tmux session, sized by `SESSION_WORKSPACE_HIDDEN_SIZE`. Idempotent. |
 | `install` | `workspace-install [--target PATH] [--dry-run]` | Never (no tmux, no config) | Installs this plugin's `templates/workspace-dispatcher.sh` to `~/.local/bin/workspace` so `workspace <verb>` works machine-wide. Idempotent — an identical executable target reports `already current` and writes nothing, so it doubles as the refresh for that copy; an identical but non-executable target is chmod-repaired in place (no backup, no rewrite). Backs up only a differing existing target to `<target>.bak` before replacing it, verifies the result answers `--contract`, reports PATH membership, and prints (never writes) the `alias ws=workspace` line. |
 | `browser-config` | `workspace-browser-config [--config PATH] [--provider codex\|claude\|all] [--apply] [--json]` | Never | Derives project-scoped Codex and Claude MCP entries from `browser`. Dry-run by default; `--apply` writes and backs up project config files, but never touches tmux, and refuses conflicting unmanaged entries. |
 | `label` | `workspace label ENVIRONMENT [LABEL\|--clear] [--config PATH] [--json]` | Never (state file only) | Schema 5, and schema 6 without `peers`. Shows or sets the label of an environment's unnamed executor/reviewer panes, which are named `<project.id>-<environment>-<executor\|reviewer>[-<label>]`. Refuses while one of those workers runs, and refuses a label whose names the config would not accept. Refused under `peers`: give the label with `start --checkout ... --label`. See "Worker names". |
@@ -548,9 +671,9 @@ role floor is off. The floor:
   unquoted `^`/`~`/globs, `cd`, wrappers or unlisted assignment prefixes,
   path-written executables, `awk`/`perl`, `tail -f`, `find -exec`, or reads
   of sibling checkouts via `../`; (b) trusted
-  coordination helpers (below): session-chat send/dispatch/reply to the
-  orchestrator only, scheduler `task-done`/`task-block` (never `--force`,
-  never `task-new`/`task-assign`), context save/share/load/list/search/diff,
+  coordination helpers (below) include direct Session Chat messages between
+  named panes, scheduler `task-done`/`task-block` (never `--force`,
+  never `task-new`/`task-assign`), context save/load/list and internal diff,
   read-only knowledge recall/search/graph/lint/doctor and the docs
   validators. Never memory/docs writes.
 - **Executor** — edit targets must resolve (through symlinks) inside its
@@ -1180,7 +1303,7 @@ updating. Downgrading restores the earlier, broader reviewer exception.
   pane. `hook.registration` checks the bundled `PreToolUse`, `SessionStart`,
   `UserPromptSubmit` and `Stop` lists. Confirm activation in the provider.
 - Outside the global gates (escape flags, exact trusted-helper provenance
-  and grammar, scoped context sharing), arbitrary orchestrator shell is gated
+  and grammar, scoped task assignment), arbitrary orchestrator shell is gated
   only by the child-root floor, the `git push` denial, and (0.9.0) the
   closed `gh` grammar; project release/build rules stay in `AGENTS.md` and
   project hooks.
@@ -1241,7 +1364,7 @@ updating. Downgrading restores the earlier, broader reviewer exception.
 
 ## Verification, review, evaluation, and PR-status skills (0.11.0)
 
-Six skills, the same contract on both providers (Claude
+Four skills share the same contract on both providers (Claude
 `/session-workspace:<skill>`, Codex `$session-workspace:<skill>`). None adds
 a config field, permission grant, task/approval ledger, or store, and only
 `pr-status` adds a script (one read-only helper); existing role restrictions
@@ -1264,14 +1387,10 @@ and approval requirements still apply.
   to break an exact subject using only already-configured runtimes/models.
   Every finding ends fixed, rejected, deferred, or unverified with evidence;
   model agreement or no findings is never approval.
-- `benchmark-check` — checks a performance claim with comparable inputs,
-  per-sample correctness and work counts, interleaved repeated samples, and
-  the end-to-end limiter; reports improved, regressed, no detectable change,
-  or inconclusive.
-- `behavioral-eval` — design and assess behavioral evaluations with a
-  baseline, positive and negative controls, and grading on completed
-  executions and artifacts rather than prose; model-based comparisons only
-  with explicit spend authority and a ceiling.
+- Inside `verification-recipe`, use the [benchmark guide](skills/verification-recipe/references/benchmark-check.md)
+  for comparable measurements and correctness checks or the [behavioral evaluation guide](skills/verification-recipe/references/behavioral-eval.md)
+  to grade completed runs with positive and negative controls. These guides
+  replace the separate `benchmark-check` and `behavioral-eval` skill names.
 - `pr-status` — the one script-backed skill: `scripts/pr-status.sh` (Python
   3) reads a pull request through `gh` (`pr view` plus a fixed read-only
   GraphQL review-thread query), checks the PR did not change across the

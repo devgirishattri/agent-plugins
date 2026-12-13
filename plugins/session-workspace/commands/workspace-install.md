@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 description: Install the machine-wide `workspace` dispatcher onto PATH (idempotent; also the refresh)
 argument-hint: "[--target PATH] [--dry-run]"
 allowed-tools: Bash(bash:*)

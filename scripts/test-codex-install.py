@@ -13,12 +13,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 # Trial changes discovery only. Every package and public skill stays installed.
-TRIAL_EXPLICIT = {"knowledge:catch-up", "knowledge:explain", "session-workspace:design-sketch"}
-ALWAYS_EXPLICIT = {"knowledge:consolidate", "knowledge:docs-create", "knowledge:init", "knowledge:promote",
-                   "session-scheduler:task-contract"}
+TRIAL_EXPLICIT = {"session-workspace:design-sketch"}
+ALWAYS_EXPLICIT = {"knowledge:consolidate", "knowledge:docs-create", "knowledge:init",
+                   "knowledge:knowledge", "knowledge:catch-up", "knowledge:explain",
+                   "session-scheduler:task-contract", "session-workspace:session-workspace",
+                   "session-workspace:workspace-install", "session-workspace:workspace-browser-config"}
 REQUIRED_AUTOMATIC = {
+    "knowledge:recall", "knowledge:remember", "knowledge:find", "knowledge:context-load",
     "session-manager:session-list", "session-manager:session-delete",
     "session-walkthrough:session-walkthrough",
+    "session-workspace:workspace-orchestrator", "session-workspace:workspace-start",
+    "session-workspace:workspace-stop", "session-workspace:verification-recipe",
 }
 
 
@@ -70,7 +75,7 @@ def check_initial_catalog(cli, plugin_root, expected_explicit, omit=None):
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--catalog-modes", action="store_true", help="exercise both description modes on current Codex")
-parser.add_argument("--lean", action="store_true", help="keep every plugin and make three extra guides explicit-only in a disposable profile")
+parser.add_argument("--lean", action="store_true", help="keep every plugin and make design-sketch explicit-only in a disposable profile")
 options = parser.parse_args()
 expected_explicit = ALWAYS_EXPLICIT | TRIAL_EXPLICIT if options.lean else ALWAYS_EXPLICIT
 
@@ -107,6 +112,20 @@ with tempfile.TemporaryDirectory(prefix="codex-install-contract-") as temp:
         installed = cli("plugin", "add", source.name + "@girishattri-plugins", "--json")
         location = Path(installed["installedPath"])
         actual = check_skills(location)
+        if source.name == "knowledge":
+            retired = {"context-diff", "context-search", "context-share", "context-verify", "promote"}
+            assert actual.isdisjoint(retired), actual & retired
+            for file in ("scripts/diff-context.sh", "scripts/context-verify.py", "scripts/doctor.sh",
+                         "skills/consolidate/references/transfer.md"):
+                assert (location / file).is_file(), file
+            for file in ("share-context.sh", "search-contexts.sh", "verify-context.sh"):
+                assert not (location / "scripts" / file).exists(), file
+        if source.name == "session-workspace":
+            assert len(actual) == 18 and actual.isdisjoint({"behavioral-eval", "benchmark-check"}), actual
+            for guide in ("benchmark-check", "behavioral-eval"):
+                assert (location / f"skills/verification-recipe/references/{guide}.md").is_file()
+            assert (location / "templates/workspace-layout.json").is_file()
+            assert (location / "scripts/workspace-layout.py").is_file()
         if source.name == "session-chat":
             assert actual == {"send", "dispatch", "reply", "check-replies", "panes", "whoami",
                               "pane-health", "messages-list", "message-search", "messages-clean"}, actual

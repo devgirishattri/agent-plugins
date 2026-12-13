@@ -5,6 +5,11 @@ description: Review captured learnings and memory inbox items, propose durable c
 
 # Consolidate
 
+Use the [transfer reference](references/transfer.md) only for a named
+snapshot or memory the user explicitly wants to preserve or supersede,
+or for a separate request to retire that source after transfer. Keep the
+source by default. For an ordinary inbox review, skip that reference.
+
 `consolidate` turns inbox captures and session learnings into reviewed markdown diffs.
 Apply them only through `memory-write.sh apply`, after the user approves every diff.
 Propose an **UPDATE** whenever an existing file plausibly covers the learning.
@@ -55,9 +60,8 @@ candidates. Details: `../knowledge/references/compatibility.md`.
 - Never dismiss or restore a candidate without the user's explicit approval
   of that disposition, and never delete a dismissed candidate — dismissal is
   an archive, not a purge.
-- Never retire, purge, or bootstrap a store as a side effect of consolidation
-  — those are separate, explicitly user-invoked actions (`$knowledge:promote`,
-  `$knowledge:remember`'s purge workflow, `$knowledge:init`).
+- Never retire, purge, or bootstrap as a side effect of consolidation.
+  Use separate explicit requests for those actions.
 - Never call an external service, vector DB, or embeddings API — every dedup
   signal above is local and lexical.
 - Never mark this run "done" while any diff is still unapplied because of a

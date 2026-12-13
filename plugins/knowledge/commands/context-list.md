@@ -21,12 +21,7 @@ Present the tab-separated data above as a markdown table:
   - Add these columns only if at least one row in this run's output has them.
   - Plain-only output keeps the original four-column table unchanged.
   - A blank or missing Kind means the row is a plain snapshot.
-- An `expires` date in the past means the handoff is **stale and eligible for confirmed cleanup** through `/knowledge:promote` (promote, then delete). Nothing deletes it automatically. Point this out for every row whose Expires date has passed.
-
-Then suggest the next action:
-- No snapshots found: suggest `/context-generate` to create one.
-- Load a snapshot: `/context-load <snapshot>`.
-- Compare a snapshot with its previous version: `/context-diff <snapshot>`.
-- Share with another session: `/context-share <session> <snapshot>`.
-- Delete a snapshot: `/context-remove <snapshot>`.
-- A handoff row that is ready to promote (its source is deleted separately): `/knowledge:promote <snapshot>`.
+Mark expired handoffs as stale. Listing never changes a snapshot.
+Expiry does not authorize promotion or deletion. If the store is empty,
+say so. When the user wants to resume work, identify the relevant snapshot
+by its first-column name. Skip unrelated command suggestions.
