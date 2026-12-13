@@ -1,5 +1,6 @@
 ---
 name: workspace-browser-config
+disable-model-invocation: true
 description: "Render or explicitly apply project-scoped Codex and Claude MCP entries for a configured session-workspace browser."
 ---
 

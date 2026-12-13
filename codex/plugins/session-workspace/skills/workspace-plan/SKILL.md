@@ -5,6 +5,13 @@ description: "Dry-run plan for session-workspace session/pane lifecycle. Use whe
 
 # workspace-plan
 
+A compact layout maps `project`, `orchestrator` and `repos` in
+`.agent-workspace/workspace.json`. In the JSON plan, `peers.advisory: true`
+identifies this layout. `peers.defaults` shows each role's runtime, model and
+effort. `workers[]` shows each worker's launch choices. `inherit` leaves the
+choice to the provider. Use `environments[].id` for checkout IDs. Inspect
+`sessions[].panes[].cwd` for resolved directories and `workers` for recorded names. Add `--running` to check live state.
+
 When this skill is invoked, run the script below and report its result,
 leading with the outcome.
 

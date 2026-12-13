@@ -146,11 +146,8 @@ For **every** item, before presenting anything, work out:
   one), propose the CREATE/UPDATE of the destination — including a
   `supersedes: <old-slug>` field where applicable — and stop there. **Never**
   stub, empty, or delete the old source file as part of this same run: that
-  is a separate, separately-approved `retire` step (the `$knowledge:promote`
-  surface, or a manual `memory-write.sh retire`, both out of this skill's
-  scope) that must only run **after** the destination's `apply` has verified
-  installed. Copy/write the destination before any source is ever touched —
-  never a transient "original vanished" state.
+  requires a separate request and approval after the destination is verified.
+  Follow the [transfer reference](transfer.md). Keep the source in place until then.
 
 ## 7. Present for approval — apply nothing yet
 

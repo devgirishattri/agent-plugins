@@ -1,32 +1,7 @@
 #!/usr/bin/env bash
-# test-promotion.sh — hermetic tests for Phase E (promotion + structured
-# handoff lifecycle): the handoff frontmatter mechanics in save-context.sh /
-# list-contexts.sh, the pass-through guarantee on load/share/diff/remove, and
-# the DETERMINISTIC subset of skills/promote/SKILL.md's acceptance (it is a
-# user-run, agent-judgment workflow -- like consolidate -- so this suite
-# simulates its MECHANICAL steps exactly as SKILL.md prescribes them:
-# identify source -> resolve store(s) -> propose destination -> approve ->
-# write+revalidate (memory-write.sh apply) -> SEPARATE confirm -> delete
-# source (remove-context.sh / memory-write.sh retire)) against the already-
-# landed B1-D kernel scripts. All fixture content is synthetic
-# (ProjectA/ProjectB-style), never real project names. Uses isolated git
-# repos and context stores under a temp dir; cleans up on exit.
-#
-# This suite intentionally does not re-test memory-write.sh's own
-# lock/journal/recovery/CAS internals (test-memory-kernel.sh already covers
-# those exhaustively), memory-search.sh's scoring contract (test-retrieval.sh),
-# or the context-store writer-lock/hardening internals (test-context.sh,
-# which this suite never modifies or duplicates) -- it tests the Phase E
-# SURFACE: handoff frontmatter mechanics, list/pass-through contracts, and the
-# promote skill's mechanical write/delete sequencing, end to end.
-#
-# Doctor's own E-tier (expires-metadata context tier + handoff
-# ticket-citation checks) is EXPLICITLY NOT this suite's to ship -- doctor.sh
-# is out of this phase's boundary (a concurrent agent owns it). Section 6
-# below validates the ticket-citation GRAMMAR with test-local logic that
-# mirrors skills/promote/SKILL.md step 5, so Phase E's acceptance (a
-# ticket-citation fixture) is proven without touching doctor.sh.
-#
+# Check handoff metadata, history, citations, reviewed destination writes,
+# refusal paths and separately confirmed source removal using synthetic stores.
+# No model or live memory is involved. Approval choices are fixtures.
 # Usage: bash test-promotion.sh [-v]
 set -uo pipefail
 
@@ -58,9 +33,7 @@ LISTCTX="$HERE/list-contexts.sh"
 LOADCTX="$HERE/load-context.sh"
 DIFFCTX="$HERE/diff-context.sh"
 REMOVECTX="$HERE/remove-context.sh"
-SHARECTX="$HERE/share-context.sh"
-PROMOTE_SKILL_MD="$HERE/../skills/promote/SKILL.md"
-PROMOTE_COMMAND_MD="$HERE/../commands/promote.md"
+TRANSFER_MD="$HERE/../skills/consolidate/references/transfer.md"
 CONTEXT_GENERATE_MD="$HERE/../skills/context-generate/SKILL.md"
 CONTEXT_LIST_MD="$HERE/../commands/context-list.md"
 
@@ -249,7 +222,7 @@ fm_get() {
 
 # classify_citation <repo-root> <citation> -> unverifiable-ext | verified |
 # stale | malformed. Test-local re-implementation of the ticket-citation
-# grammar documented in skills/promote/SKILL.md step 5 (and
+# grammar documented in the transfer reference (and
 # the tracking-items boundary) -- doctor's own E-tier
 # check is a separate, later addition, not this suite's to ship.
 classify_citation() {
@@ -630,11 +603,7 @@ diff_out=$(SESSION_CONTEXT_HOME="$ctx3" bash "$DIFFCTX" pt 2>&1); rc=$?
 assert_rc "diff_context_exit0" 0 "$rc"
 assert_contains "diff_context_shows_frontmatter_and_body_change" "$diff_out" "pass-through body v2"
 
-# Static proof that share-context.sh / remove-context.sh never parse or
-# special-case frontmatter content -- they operate on filenames/existence
-# only, so a handoff's frontmatter is opaque to them by construction.
-share_frontmatter_hits=$(grep -Eic 'kind: handoff|frontmatter|handoff_version' "$SHARECTX" 2>/dev/null || true)
-assert_eq "share_context_never_parses_frontmatter" "0" "$share_frontmatter_hits"
+# Removing a snapshot treats handoff metadata as opaque.
 remove_frontmatter_hits=$(grep -Eic 'kind: handoff|frontmatter|handoff_version' "$REMOVECTX" 2>/dev/null || true)
 assert_eq "remove_context_never_parses_frontmatter" "0" "$remove_frontmatter_hits"
 
@@ -764,38 +733,12 @@ gate_idx_b=$(bash "$INDEXTOOL" --store "$super_store" 2>&1); assert_rc "roundtri
 assert_eq "roundtripB_exit_gate_index_no_drift" "" "$gate_idx_b"
 
 # ===========================================================================
-# 6. DOCS-DESTINATION PROPOSAL-ONLY PROOF (no docs write happens)
+# 6. The optional transfer reference permits documentation proposals only.
 # ===========================================================================
-echo "--- 6. docs-destination proposal-only proof ---"
-
-docs_repo="$TMP/docs_repo"
-mkdir -p "$docs_repo/docs/decisions"
-(cd "$docs_repo" && git init -q . && git add -A && git commit -q -m init --allow-empty)
-repo_hash_before=$(tree_hash "$docs_repo")
-
-# Simulate skill step 4's docs leg: compose the complete proposed content as
-# a plain string, never touching the filesystem.
-proposed_dec_content=$(cat <<'EOF'
----
-decided: 2026-03-01
-status: proposed
----
-
-# Adopt alpha retry policy
-
-**Status**: Proposed (never written by /knowledge:promote)
-EOF
-)
-assert_contains "docs_proposal_composed_in_memory" "$proposed_dec_content" "Adopt alpha retry policy"
-assert_contains "docs_proposal_date_in_metadata" "$proposed_dec_content" "decided: 2026-03-01"
-
-repo_hash_after=$(tree_hash "$docs_repo")
-assert_eq "docs_proposal_no_write_happened" "$repo_hash_before" "$repo_hash_after"
-assert_file_absent "docs_proposal_dec_file_not_created" "$docs_repo/docs/decisions/adopt_alpha_retry_policy.md"
-
-skill_content=$(cat "$PROMOTE_SKILL_MD")
-assert_contains "promote_skill_states_docs_never_written" "$skill_content" "never written by this skill"
-assert_not_contains "promote_skill_never_invokes_docs_write" "$skill_content" 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/docs-write.sh"'
+transfer_content=$(cat "$TRANSFER_MD")
+assert_contains "transfer_docs_proposal_only" "$transfer_content" "proposal only"
+assert_contains "transfer_separate_consent" "$transfer_content" "separate approval"
+assert_not_contains "transfer_no_docs_writer" "$transfer_content" 'docs-write.sh'
 
 # ===========================================================================
 # 7. ABORTED-APPROVAL INVARIANT: both stores byte-identical if the user
@@ -946,7 +889,7 @@ fi
 echo "--- 11. zero network egress (static) ---"
 
 egress_hit=""
-for f in "$SAVE" "$LISTCTX" "$PROMOTE_SKILL_MD" "$PROMOTE_COMMAND_MD" "$CONTEXT_GENERATE_MD" "$CONTEXT_LIST_MD"; do
+for f in "$SAVE" "$LISTCTX" "$TRANSFER_MD" "$CONTEXT_GENERATE_MD" "$CONTEXT_LIST_MD"; do
   if grep -Eniq 'curl|wget|[^a-zA-Z]nc[[:space:]]|http\.client|urllib|requests\.|socket\.connect' "$f" 2>/dev/null; then
     egress_hit="$egress_hit $f"
   fi

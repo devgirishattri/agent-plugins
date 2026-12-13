@@ -77,7 +77,8 @@ def removed_features(cfg):
 def validate_peers(cfg, root, envs, sessions, roles, require):
     peers = cfg['peers']
     sid = peers['session']
-    require(cfg.get('harness', {}).get('enabled', False) is True and bool(envs), 'peers requires an enabled harness and non-empty environments')
+    advisory = peers.get('advisory') is True
+    require((advisory or cfg.get('harness', {}).get('enabled', False) is True) and bool(envs), 'peers requires an enabled harness and non-empty environments')
     require(sid in sessions, 'peers.session must name a declared session')
     env_cwds = {e['id']: e['cwd'] for e in envs}
     declared = sessions[sid]
@@ -85,7 +86,7 @@ def validate_peers(cfg, root, envs, sessions, roles, require):
     require(len(fixed) == 1 and fixed[0]['role'] == roles['orchestrator'],
             'peers.session %s must declare exactly one pane, with the orchestrator role' % sid)
     orchestrator = fixed[0]
-    require((root / orchestrator.get('cwd', '.')).resolve(strict=True) == root, 'the peers orchestrator pane must run at the workspace root')
+    require(advisory or (root / orchestrator.get('cwd', '.')).resolve(strict=True) == root, 'the peers orchestrator pane must run at the workspace root')
     require(not orchestrator.get('optional', False) and 'launch' not in orchestrator, 'the peers orchestrator pane must not be optional and must not set launch')
     layout = declared.get('layout', {})
     require(layout.get('kind', 'standard') == 'standard', 'peers.session must use the standard layout (no split_tree)')
@@ -112,6 +113,12 @@ def validate(cfg, root):
             raise ValueError(message)
 
     peers = cfg.get('schema_version') == 6 and 'peers' in cfg
+    if peers and isinstance(cfg['peers'], dict) and cfg['peers'].get('advisory') is True:
+        # The layout loader has resolved every directory. No branch lanes,
+        # containment rules or fixed worker pairs apply to this input.
+        validate_peers(cfg, root, cfg['environments'], {s['id']: s for s in cfg['sessions']},
+                       cfg['harness']['roles'], require)
+        return
     removed = removed_features(cfg)
     require(not removed, '; '.join(removed))
 

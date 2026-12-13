@@ -10,7 +10,7 @@ Resolve `PLUGIN_ROOT` from this command resource's installed absolute source pat
 `recall` is the agent-facing wrapper over `search`: same ranking, a fixed human/agent-readable envelope instead of TSV/JSON. Read-only. Run exactly one literal Bash segment (no `export`/`env`/assignment prefix, no chaining/piping/redirection):
 
 ```
-bash "<PLUGIN_ROOT>/scripts/memory-search.sh" --recall [--store <path>] [--limit N] '<query>'
+bash "<PLUGIN_ROOT>/scripts/memory-search.sh" [--store <path>] --recall [--limit N] '<query>'
 ```
 
 Build the query from `$ARGUMENTS`:

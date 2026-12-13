@@ -7,7 +7,8 @@ Read when selecting command flags, context naming/evidence rules, or memory rank
 `$knowledge:explain` traces current code or answers why a design was chosen.
 `$knowledge:catch-up` briefs the user on progress in this conversation.
 `$knowledge:reflect` can propose a guard for a repeated mistake. Each
-responds in the conversation and can be selected from ordinary language.
+responds in the conversation. Select `reflect` for a repeated mistake. Use
+`explain` and `catch-up` only on explicit invocation.
 
 `$knowledge:distill` (or “wrap up this session”) prepares session documents,
 memory, configured ticket updates and context as one batch, then applies only
@@ -34,13 +35,10 @@ workflow:**
 
 | Command | Purpose |
 |---|---|
-| `$knowledge:context-generate [name] [--handoff] [--expires <UTC-ISO>]` | Summarize the current session and save it. `--handoff` marks it a structured, promotable handoff instead of a point-in-time snapshot. |
+| `$knowledge:context-generate [name] [--handoff] [--expires <UTC-ISO>]` | Summarize the current session and save it. `--handoff` marks it a structured handoff instead of a point-in-time snapshot. |
 | `$knowledge:context-list` | List snapshot names, line counts, timestamps, history counts, and (for handoffs) kind + expiry. |
-| `$knowledge:context-verify <name> --repository-id <id> [--repo <path>] [--json]` | Read-only local path and commit checks for a v2 handoff. Recorded test/reference evidence remains unverified. |
+| `$knowledge:doctor --verify <name> --repository-id <id> [--repo <path>] [--json]` | Read-only local path and commit checks for a v2 handoff. Recorded test/reference evidence remains unverified. |
 | `$knowledge:context-load <name>` | Load a snapshot's contents into the current session; warns if stale. |
-| `$knowledge:context-diff <name>` | Compare the current snapshot with archived versions. |
-| `$knowledge:context-search <pattern> [--list]` | Read-only search of snapshot contents across local projects. |
-| `$knowledge:context-share <session> [name]` | Notify another named pane that a shared snapshot is available (does not copy the file). |
 | `$knowledge:context-remove <name>` | Preview, explicitly confirm, and delete one snapshot (and its history). |
 
 Context snapshot and handoff names are canonical knowledge item names:
@@ -59,7 +57,7 @@ executed, and item status is not authoritative tracker state.
 
 **Memory — the durable, agent-maintained store. `doctor`/`lint`/`search`/
 `recall`/`graph` are read-only; `remember` is a low-friction inbox write;
-`consolidate`/`promote` are the durable-store write paths; and `init`
+`consolidate` applies reviewed durable changes and `init`
 bootstraps a new store:**
 
 | Command | Purpose |
@@ -72,7 +70,6 @@ bootstraps a new store:**
 | `$knowledge:graph [--store <path>] [neighbors <slug> \| reverse <slug> \| orphans \| components \| --format json\|dot\|mermaid]` | Explicit-`[[slug]]`-link knowledge graph — read-only. Use to explore how memories connect, find orphaned files, or render a diagram. Automatic recall filters outgoing links separately; see `references/hooks.md`. |
 | `$knowledge:remember [--store <path>] [--list [--expired-only]] [<what to remember>]` | Capture a low-friction candidate into the inbox for later `$knowledge:consolidate` review (or list/purge pending candidates). No ceremony — use this the moment a learning surfaces, mid-task. |
 | `$knowledge:consolidate [--store <path>] [session learnings]` | Suggest this user-invoked review when candidates are pending. It prepares proposed memory changes and applies only the changes the user approves. |
-| `$knowledge:promote [context <name> \| memory <slug>] [--store <path>]` | Promote a stabilized context/handoff item or memory file into a memory create/UPDATE or a proposed docs patch, then — as a SEPARATE confirmation — delete the source. The lifecycle-closing surface for a handoff or a superseded memory file. |
 
 ## Search/recall ranking
 

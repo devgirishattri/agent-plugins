@@ -21,6 +21,7 @@ source "$HERE/lib.sh"
 # Managed markers — the ONLY authority for "did this engine create it".
 # ============================================================================
 MARKER_PROJECT="@session_workspace_project"
+MARKER_LAYOUT="@session_workspace_layout"
 MARKER_SESSION="@session_workspace_session"
 MARKER_PANE="@session_workspace_pane"
 MARKER_ROLE="@session_workspace_role"
@@ -67,16 +68,35 @@ sw_get_pane_option() {
   tmux show-options -p -t "$pane_id" -v "$opt" 2>/dev/null
 }
 
+# Compact and versioned workspaces can share a short ID. Only the
+# originating compact file manages its live session. Versioned sessions
+# retain the existing empty marker for compatibility.
+sw_layout_origin() {
+  if printf '%s' "${CONFIG_JSON:-}" | jq -e '.peers.advisory == true' >/dev/null; then
+    local dir
+    dir="$(cd "$(dirname "$CONFIG_PATH")" && pwd -P)" || return 1
+    printf '%s/%s' "$dir" "$(basename "$CONFIG_PATH")"
+  fi
+}
+
 sw_set_session_markers() {
   local session="$1" project_id="$2" session_id="$3" target
   target="$(sw_session_option_target "$session")"
   tmux set-option -t "$target" "$MARKER_PROJECT" "$project_id" || return 1
   tmux set-option -t "$target" "$MARKER_SESSION" "$session_id" || return 1
+  local origin
+  origin="$(sw_layout_origin)" || return 1
+  if [ -n "$origin" ]; then
+    tmux set-option -t "$target" "$MARKER_LAYOUT" "$origin" || return 1
+  fi
 }
 
 sw_session_is_managed() {
   local session="$1" project_id="$2"
-  [ "$(sw_get_session_option "$session" "$MARKER_PROJECT")" = "$project_id" ]
+  [ "$(sw_get_session_option "$session" "$MARKER_PROJECT")" = "$project_id" ] || return 1
+  local origin
+  origin="$(sw_layout_origin)" || return 1
+  [ "$(sw_get_session_option "$session" "$MARKER_LAYOUT" || true)" = "$origin" ]
 }
 
 sw_set_pane_markers() {

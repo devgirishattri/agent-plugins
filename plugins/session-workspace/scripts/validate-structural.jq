@@ -157,7 +157,7 @@ def harness_engine_vars: [
   # ---- schema-v6 peer orchestrators. Shape only; workspace-v5.py checks the
   #      sessions, panes and environments against the expanded config. ----
   (if .schema_version == 6 and has("peers") then
-     chk(.peers; ["session", "limits"]; ["session"]; "peers"),
+     chk(.peers; ["session", "limits", "advisory"]; ["session"]; "peers"),
      (if (.peers | type) == "object" then
         .peers as $peers |
         (if ($peers | has("session")) and (($peers.session | type) != "string" or ($peers.session | length) == 0) then
@@ -171,7 +171,7 @@ def harness_engine_vars: [
                | "peers.limits." + .key + " must be an integer >= 1")
             else empty end)
          else empty end),
-        (if (.harness.enabled // false) != true then
+        (if (.harness.enabled // false) != true and $peers.advisory != true then
            "peers requires harness.enabled=true"
          else empty end),
         (if ((.environments // null) | type) != "array" or (.environments | length) == 0 then
@@ -239,7 +239,7 @@ def harness_engine_vars: [
      (if (.harness.enabled | type) != "boolean" then
         "harness.enabled must be a boolean"
       else empty end),
-     (if (.harness.enabled // false) == false and ((.harness | keys) - ["enabled"] | length) != 0 then
+     (if (.harness.enabled // false) == false and ((.harness | keys) - (if (try .peers.advisory) == true then ["enabled", "roles"] else ["enabled"] end) | length) != 0 then
         "harness.enabled=false must not include mode, profile, roles, gates, or guards"
       else empty end)
    else empty end),
@@ -501,7 +501,7 @@ def harness_engine_vars: [
    | if ($p.launch | type) != "string" or (["always", "on_demand"] | index($p.launch)) == null then
        $l + " must be \"always\" or \"on_demand\""
      elif $p.launch == "always" then empty
-     elif (([2, 3, 4, 5, 6] | index($cfg.schema_version)) == null) or (($cfg.harness.enabled // false) != true) then
+     elif (([2, 3, 4, 5, 6] | index($cfg.schema_version)) == null) or (($cfg.harness.enabled // false) != true and $cfg.peers.advisory != true) then
        $l + " \"on_demand\" needs schema_version 2-6 with harness.enabled true: the orchestrator starts on-demand workers"
      elif ([$cfg.harness.roles.executor, $cfg.harness.roles.reviewer] | index($p.role)) == null then
        $l + " \"on_demand\" applies only to the harness executor or reviewer role, not role \"" + (($p.role // "") | tostring) + "\""

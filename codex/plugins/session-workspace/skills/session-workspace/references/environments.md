@@ -104,8 +104,7 @@ remain unchanged.
 
 A root-scoped master retains the root orchestrator shell/edit floor and guard
 packs: root edits are allowed, all child checkout mutations and `git push` are
-blocked. For saved contexts, it can address its workers and fellow orchestrators.
-Workers share saved contexts only with their owner. The owning environment is pinned in launch scope
+blocked. Agents can message each other directly. The owning environment is pinned in launch scope
 identity. `task-new` requires `--meta environment=<own-id>`; `task-assign` checks
 that stored metadata and permits only its own workers (it has no `--meta` flag).
 `environment=root` is reserved for an unbound root coordinator. Root-scoped
@@ -400,7 +399,7 @@ These are the rule ids (an orchestrator is the caller unless it says otherwise):
 
 | Rule | Refuses |
 |---|---|
-| `routing.owner` | Out-of-scope saved context sharing, task assignment or worker lifecycle management. |
+| `routing.owner` | Out-of-scope task assignment or worker lifecycle management. |
 | `task.scope` | `task-assign` on a task whose `assigner` is another orchestrator. A worker `task-review`, `task-done` or `task-block` on a task whose `assigner` is not its owner, that does not name the worker as assignee or reviewer, or whose reviewer is its assignee. `task-assign --reviewer` equal to the assignee. |
 | `coordination.message_read` | A worker reading unrelated mail or an unsafe or ambiguous delivery file. |
 | `orchestrator.peer_lifecycle` | Start, stop, restart or `reconcile --apply` of an orchestrator session. A bare `start` or `start all`. `--force`. `--owner`. |

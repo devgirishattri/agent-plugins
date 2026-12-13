@@ -40,7 +40,7 @@
 #
 # Usage:
 #   memory-search.sh [--store <path>] [--limit N] [--json] [--explain] <query...>
-#   memory-search.sh --recall [--store <path>] [--limit N] [--explain] <query...>
+#   memory-search.sh [--store <path>] --recall [--limit N] [--explain] <query...>
 #   memory-search.sh --batch [--store <path>] [--limit N] [--explain]
 # (--recall is an internal mode flag used by the /knowledge:recall command
 # wrapper; it is not part of the public search/recall command surface, whose
@@ -206,44 +206,8 @@ $line"
 fi
 
 store=$(km_resolve_store "$store_arg") || exit $?
-km_slug_collision_check "$store" || exit 4
-
-declare -a auth_files=()
-while IFS= read -r f; do
-  [ -n "$f" ] && auth_files+=("$f")
-done < <(km_authoritative_files "$store")
-
-unsafe=""
-if [ "${#auth_files[@]}" -gt 0 ]; then
-  for f in "${auth_files[@]}"; do
-    stem="${f%.md}"
-    case "$stem" in
-      *[!A-Za-z0-9._-]*) unsafe="$unsafe $f" ;;
-    esac
-  done
-fi
-if [ -n "$unsafe" ]; then
-  echo "ERROR: unsafe stem(s) outside the safe stem grammar [A-Za-z0-9._-]:$unsafe" >&2
-  exit 4
-fi
-
-files_list=""
-if [ "${#auth_files[@]}" -gt 0 ]; then
-  first=1
-  for f in "${auth_files[@]}"; do
-    if [ "$first" -eq 1 ]; then
-      files_list="$f"
-      first=0
-    else
-      files_list="$files_list
-$f"
-    fi
-  done
-fi
-
 export KM_SCRIPT_ROOT="$HERE"
 export KM_STORE="$store"
-export KM_FILES="$files_list"
 export KM_LIMIT="$limit"
 export KM_JSON="$json_mode"
 export KM_RECALL="$recall_mode"
@@ -257,10 +221,10 @@ import itertools
 import json
 import os
 import re
+import stat
 import sys
 
 store = os.environ["KM_STORE"]
-files = [f for f in os.environ.get("KM_FILES", "").split("\n") if f]
 limit = int(os.environ["KM_LIMIT"])
 json_mode = os.environ["KM_JSON"] == "1"
 recall_mode = os.environ["KM_RECALL"] == "1"
@@ -469,16 +433,57 @@ def anchored_snippet(body, scored_atoms):
 
 
 
+def authoritative_files(directory):
+    """Mirror lib.sh's direct, regular, non-symlink scan and C-locale pair order."""
+    with os.scandir(directory) as entries:
+        names = sorted((entry.name for entry in entries
+                        if entry.name != "MEMORY.md" and entry.name.endswith(".md")
+                        and entry.is_file(follow_symlinks=False)), key=os.fsencode)
+    # One group per normalized stem. Walk the smaller matching suffixes
+    # only, retaining the original interleaved ordering of collision pairs.
+    groups = {}
+    positions = []
+    for name in names:
+        group = groups.setdefault(name[:-3].lower().replace("-", "_"), [])
+        group.append(name)
+        positions.append((group, len(group)))
+    conflict = False
+    for name, (group, start) in zip(names, positions):
+        for other in group[start:]:
+            print(f"slug collision: {name} <-> {other}", file=sys.stderr)
+            conflict = True
+    if conflict:
+        sys.exit(4)
+    unsafe = [n for n in names if not re.fullmatch(r"[A-Za-z0-9._-]*\.md", n)]
+    if unsafe:
+        print("ERROR: unsafe stem(s) outside the safe stem grammar [A-Za-z0-9._-]:",
+              *unsafe, file=sys.stderr)
+        sys.exit(4)
+    return names
+
+
+# Anchor reads to the enumerated store and reject a leaf replaced by a
+# symlink or special file before opening it. Never follow a new link.
+try:
+    directory = os.open(store, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    files = authoritative_files(directory)
+except OSError:
+    print("ERROR: cannot enumerate the memory store", file=sys.stderr)
+    sys.exit(4)
+
+
 # --- phase 1 (once per process, never per query): read and parse every
 # file's frontmatter/body/tokenized fields exactly once. A batch of N queries
 # pays this cost once instead of N times; a single query pays it exactly as
 # before.
 records = []
 for fname in files:
-    path = os.path.join(store, fname)
     stem = fname[:-3]
     try:
-        with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+        fd = os.open(fname, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(fd, "r", encoding="utf-8", errors="ignore") as fh:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                continue
             raw = fh.read()
     except OSError:
         continue
@@ -528,6 +533,8 @@ for fname in files:
         "field_joined": field_joined,
     })
 
+
+os.close(directory)
 
 # --- phase 2: score one query against the already-parsed records. Identical
 # to the pre-0.3.24 single-query code path; called once for a plain

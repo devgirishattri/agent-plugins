@@ -53,9 +53,11 @@ TURN_RE = re.compile(r"esc to interrupt", re.IGNORECASE)
 
 def tmux_argv(*args):
     """tmux ARGS, pinned (-N -S) to the server the calling engine verb bound
-    (SESSION_WORKSPACE_TMUX_SOCKET, lib.sh). Unbound: plain tmux."""
+    (SESSION_WORKSPACE_TMUX_SOCKET, lib.sh). Request UTF-8 in both cases."""
     sock = os.environ.get('SESSION_WORKSPACE_TMUX_SOCKET')
-    return ['tmux', '-N', '-S', sock, *args] if sock else ['tmux', *args]
+    # A headless client in the C locale otherwise sees underscores for
+    # both the state delimiter and the provider's input prompt.
+    return ['tmux', '-N', '-S', sock, '-u', *args] if sock else ['tmux', '-u', *args]
 
 
 def tmux(*args):

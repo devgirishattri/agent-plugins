@@ -23,6 +23,10 @@
 # running it). Acceptance requires byte-identical trees before/after a run.
 #
 # Usage: doctor.sh [--store <path>]
+#        doctor.sh --verify NAME --repository-id ID [--repo PATH] [--json]
+# Verification is independent of the health report. It checks a single
+# handoff against local evidence without invoking the store health scans.
+# The remaining options and output below describe the health report.
 #   --store <path>   explicit memory-store target, same precedence as every
 #                     other memory-store command (explicit >
 #                     KNOWLEDGE_MEMORY_HOME > canonical discovery under
@@ -32,8 +36,7 @@
 #                     always target the repository root, matching "docs
 #                     commands target the repo root" in the zero-config
 #                     contract, and never take --store.
-#   anything else     usage error, exit 2. This is the whole argv grammar —
-#                     no other flags exist.
+#   anything else     usage error, exit 2.
 #
 # Output: one finding per stdout line, "<LEVEL>\t<section>\t<message>" with
 #   LEVEL in INFO|WARN|ERROR. A section that cannot run (missing target,
@@ -63,6 +66,21 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 source "$HERE/lib.sh"
 
+# Do not use the mutating snapshot reader or fall back to store discovery.
+if [ "${1:-}" = "--verify" ]; then
+  shift
+  if [ -z "${SESSION_CONTEXT_HOME:-}" ]; then
+    echo 'ERROR: SESSION_CONTEXT_HOME is not set. Relaunch with the inherited context store.' >&2
+    exit 2
+  fi
+  _context_validate_tree "$SESSION_CONTEXT_HOME" >/dev/null || exit 2
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo 'ERROR: doctor --verify requires Python 3.' >&2
+    exit 2
+  fi
+  exec python3 -B "$HERE/context-verify.py" "$@"
+fi
+
 LINT="$HERE/memory-lint.sh"
 INDEXTOOL="$HERE/memory-index.sh"
 BACKLINKS="$HERE/memory-backlinks.sh"
@@ -88,7 +106,7 @@ while [ $# -gt 0 ]; do
       shift 2
       ;;
     *)
-      echo "ERROR: Usage: doctor.sh [--store <path>]" >&2
+      echo "ERROR: Usage: doctor.sh [--store <path>] or doctor.sh --verify NAME --repository-id ID [--repo PATH] [--json]" >&2
       exit 2
       ;;
   esac
@@ -819,7 +837,7 @@ _kd_check_handoff() {
       now_epoch=$(_kd_now_epoch)
       if [ "$expires_epoch" -lt "$now_epoch" ]; then
         expired_days=$(( (now_epoch - expires_epoch) / 86400 ))
-        emit WARN context-handoff "expired handoff '$name' (expired ${expired_days}d ago, expires $expires) -- eligible for confirmed cleanup via /knowledge:promote; never auto-deleted"
+        emit WARN context-handoff "expired handoff '$name' (expired ${expired_days}d ago, expires $expires) -- review before separately confirmed cleanup; never auto-deleted"
       fi
     fi
   fi
@@ -828,7 +846,7 @@ _kd_check_handoff() {
   # the shared handoff-data.py helper -- grammar, enums, unique ids, evidence
   # shape and deterministic freshness cues. Explicit memory references inspect
   # only named lifecycle metadata. No git execution, no
-  # fetch, no file/commit evidence check (that is context-verify).
+  # fetch, no file/commit evidence check (use doctor --verify).
   # Absence of python3 is a WARN, never an abort, like every other finding.
   if [ "$handoff_version" = "2" ]; then
     if ! _kd_have_python3; then
@@ -928,13 +946,6 @@ section_context() {
   # that condition at all: the per-file tiers below scan
   # -maxdepth 1 -name '*.md', so the offending directory is invisible to them
   # and the section falls silent on a store no lifecycle command can use.
-  #
-  # "Lifecycle" is load-bearing wording, not hedging: the message and this
-  # rationale deliberately exclude context-search, which diverges by provider
-  # (the Claude copy globs *.md without validating and still returns hits, the
-  # Codex copy resolves through get_contexts_dir and aborts). This file is
-  # shipped byte-identical to both trees, so any claim about "every command"
-  # would be false in one of them.
   #
   # Report and stop -- once the tree is rejected, snapshot-level staleness and
   # expiry findings are metadata no lifecycle command can act on.

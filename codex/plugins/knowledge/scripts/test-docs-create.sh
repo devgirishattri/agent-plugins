@@ -106,7 +106,7 @@ if rg -n --glob '!test-docs-create.sh' --glob '!test-context.sh' 'CODEX_PLUGIN_R
 fi
 rg -q 'fresh subagent' "$PLUGIN_ROOT/skills/docs-review/SKILL.md" \
   && ok || fail "docs-review does not require fresh subagent delegation"
-rg -q 'no subagent/delegation capability' "$PLUGIN_ROOT/skills/docs-review/SKILL.md" \
+rg -Fq 'If delegation is unavailable, label local checks non-independent. Leave the independence requirement open.' "$PLUGIN_ROOT/skills/docs-review/SKILL.md" \
   && ok || fail "docs-review lacks the direct-review fallback guard"
 rg -q 'Run an independent accuracy review' "$PLUGIN_ROOT/skills/docs-create/SKILL.md" \
   && ok || fail "docs-create does not chain the independent review"

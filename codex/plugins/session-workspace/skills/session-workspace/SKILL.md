@@ -1,6 +1,6 @@
 ---
 name: session-workspace
-description: "Guide to workspace lifecycle commands, the strict-v1 harness, peers and reviewed Git orchestration. Read before using those workflows."
+description: "Workspace overview and configuration reference for compact project layouts, tmux sessions and optional strict orchestration."
 ---
 
 # Session workspace
@@ -12,6 +12,24 @@ For named tmux recipients, use `$session-chat:panes`.
 After substantial UI work the orchestrator can offer `$session-walkthrough:session-walkthrough` once.
 Open a tour only when requested. Respect text-only requests.
 
+## Compact layout
+
+In `.agent-workspace/workspace.json`, set `project` to a short ID, `orchestrator`
+to its directory (default `.`), and `repos` to a map of checkout IDs to directories.
+The [example layout](../../templates/workspace-layout.json) uses paths relative
+to the project directory. Absolute paths also work. Roles default to Codex.
+For a mixed project add `"runtimes": {"executor":"claude"}`.
+Set optional role defaults with `"defaults": {"orchestrator":{"model":"MODEL","effort":"high"}}`.
+Replace `MODEL` with an available identifier. Executors and reviewers accept
+the same fields. Check `peers.defaults` in `workspace plan --json`.
+
+Start with `workspace start`. Use `workspace start --checkout web --role executor`
+or `--role reviewer` as often as needed. Each new worker gets six random letters.
+Inspect `workspace status --json`, then `workspace show NAME`, `workspace hide NAME`
+or `workspace stop --worker NAME`. Worker stop is immediate, even when busy.
+Reviewers should read anywhere relevant and report findings without editing.
+Roles guide the agents. The optional strict harness applies to versioned projects.
+
 ## Commands
 
 In a terminal, the subcommand is the word after `workspace`. Use `status` to report lifecycle state.
@@ -21,10 +39,10 @@ In Codex, select the qualified skill and follow its instructions for the install
 |---|---|---|
 | `workspace doctor` | `$session-workspace:workspace-doctor` | Check dependencies and config without making changes |
 | `workspace plan` | `$session-workspace:workspace-plan` | Preview the plan in human-readable and JSON formats |
-| `workspace start` | `$session-workspace:workspace-start` | Start configured sessions, panes, agents and services idempotently |
+| `workspace start` | `$session-workspace:workspace-start` | Start sessions or create a worker. Each unlabeled compact start adds a new worker. |
 | `workspace status` | `$session-workspace:workspace-status` | Read lifecycle state. Use `workspace status SESSION --json` for one session. |
-| `workspace stop` | `$session-workspace:workspace-stop` | Stop managed sessions or selected panes. Check the effective scope. Requires `--confirmed`. |
-| `workspace restart` | `$session-workspace:workspace-restart` | Restart the requested target. The dispatcher confirms the stop internally. |
+| `workspace stop` | `$session-workspace:workspace-stop` | Stop a compact worker directly. Check scope before confirmed session stops. |
+| `workspace restart` | `$session-workspace:workspace-restart` | Restart sessions or an environment after checking both scopes. |
 | `workspace reconcile` | `$session-workspace:workspace-reconcile` | Preview drift. `--apply` repairs it. Applying adoption also requires `--adopt --confirmed`. |
 | `workspace install` | `$session-workspace:workspace-install` | Install or refresh the machine-wide `workspace` dispatcher on PATH without changing config or tmux |
 | `workspace browser-config` | `$session-workspace:workspace-browser-config` | Preview browser MCP entries. `--apply` backs up existing files and refuses conflicting unmanaged entries. Report the conflict. |
@@ -35,21 +53,19 @@ Use `workspace label` for environment worker labels in schema 5. In schema 6, `w
 
 | Workflow skill | Purpose |
 |---|---|
-| `$session-workspace:workspace-orchestrator` | Coordinate the reviewed Git lifecycle in schemas 4–6. With peers, use your own workers for the target checkout. |
+| `$session-workspace:workspace-orchestrator` | Manage autonomous workers or follow the configured reviewed Git workflow. |
 | `$session-workspace:design-sketch` | Compare interfaces or competing designs from a real caller before implementation |
-| `$session-workspace:verification-recipe` | Create or maintain a behavioral recipe with bounded checks for retries and event orderings |
+| `$session-workspace:verification-recipe` | Create verification recipes, benchmark performance or evaluate agent behavior. |
 | `$session-workspace:blast-radius` | Report indirect breakage risks and check the assumptions that make a diff safe |
 | `$session-workspace:adversarial-review` | Run an optional independent review with bounded effort and evidence-based dispositions |
-| `$session-workspace:benchmark-check` | Validate comparable measurements, correctness, work counts, and uncertainty |
-| `$session-workspace:behavioral-eval` | Assess skill and workflow changes using actual actions and artifacts |
 | `$session-workspace:pr-status` | Report structured PR blockers, pending checks, and unknowns without making changes |
 
-## Safety gates worth relaying to the user
+## Versioned workspace safeguards
 
 - Before a session stop or restart, check the target and `behavior.stop_scope`. With `all`, even a named session stop can stop every project-marked session. `workspace stop --all` also widens a session stop. A targeted restart then starts only the named session. A full start leaves on-demand workers down.
 - Stop requires `--confirmed`. An explicit restart confirms its stop internally. The user-facing restart command takes no `--confirmed` flag. A failed stop prevents the start.
 - Schema 6 with `peers` supports declared orchestrator sessions and copies. Only the user can start, stop, restart or run `reconcile --apply` on either. Stopping one ends its workers and removes their records.
-- A peer orchestrator manages only its own workers. A busy worker stays running. Only the user can pass `--force` to stop a busy peer worker. Report the owner when a worker belongs to another orchestrator.
+- In a versioned project a peer orchestrator manages only its own workers. A busy worker stays running. Only the user can pass `--force` to stop a busy peer worker. Report the owner when a worker belongs to another orchestrator.
 - Preview adoption with `reconcile` and inspect the candidates. Applying it requires `--apply --adopt --confirmed`. The engine protects occupied unmanaged slots and same-name unmanaged sessions. It selects the exact tmux session name.
 - Lifecycle operations use one tmux socket. To select it, set `SESSION_WORKSPACE_TMUX_SOCKET` to an absolute path. Inside tmux it must match the current socket. Only `start` can create a server. [Socket defaults and connection failures](references/configuration.md#tmux-socket-selection)
 

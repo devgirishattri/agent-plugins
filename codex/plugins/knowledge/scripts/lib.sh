@@ -9,36 +9,9 @@ set -uo pipefail
 # plugin creates owner-only even when the invoking shell has a permissive umask.
 umask 077
 
-# --- tmux checks ---
-
-ensure_tmux() {
-  if ! command -v tmux >/dev/null 2>&1; then
-    echo "tmux is required to share context with another session." >&2
-    echo "Install it with: brew install tmux (macOS) or apt install tmux (Ubuntu)." >&2
-    exit 1
-  fi
-  if [ -z "${TMUX:-}" ]; then
-    echo "Sharing context with another session needs to run inside tmux." >&2
-    echo "Start one with: tmux new -s <name>" >&2
-    exit 1
-  fi
-}
-
 # --- Input validation ---
 
 KNOWLEDGE_CANONICAL_NAME_REGEX='^[a-z0-9]+(_[a-z0-9]+)*$'
-
-kc_validate_label() {
-  local label="$1"
-  if [ -z "$label" ]; then
-    echo "ERROR: Label cannot be empty." >&2
-    return 1
-  fi
-  if ! [[ "$label" =~ ^[a-zA-Z0-9_-]+$ ]]; then
-    echo "ERROR: Label must contain only alphanumeric characters, hyphens, and underscores." >&2
-    return 1
-  fi
-}
 
 validate_knowledge_name() {
   local name="$1" label="${2:-Knowledge item name}"
@@ -54,78 +27,6 @@ validate_knowledge_name() {
 
 validate_context_name() {
   validate_knowledge_name "$1" "Context snapshot name"
-}
-
-# --- Message directory ---
-
-CODEX_DIR="${CODEX_HOME:-$HOME/.codex}"
-SESSION_CONTEXT_PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-
-# Locate session-chat without pinning a cache version. Prefer explicit test or
-# workspace overrides, then a sibling source checkout, then the newest cached
-# install from any configured marketplace.
-session_chat_root() {
-  local candidate cache_base latest_version version_core major minor patch version_key
-  local best_candidate="" best_key=""
-
-  for candidate in "${SESSION_CHAT_ROOT_OVERRIDE:-}" "${SESSION_CHAT_PLUGIN_ROOT:-}"; do
-    if [ -n "$candidate" ] && [ -f "$candidate/scripts/send-message.sh" ]; then
-      printf '%s\n' "$candidate"
-      return 0
-    fi
-  done
-
-  candidate="$SESSION_CONTEXT_PLUGIN_ROOT/../session-chat"
-  if [ -f "$candidate/scripts/send-message.sh" ]; then
-    printf '%s\n' "$candidate"
-    return 0
-  fi
-
-  for cache_base in "$CODEX_DIR"/plugins/cache/*/session-chat; do
-    [ -d "$cache_base" ] || continue
-    latest_version=$(find "$cache_base" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2>/dev/null \
-      | sort -t. -k1,1n -k2,2n -k3,3n \
-      | tail -1)
-    candidate="$cache_base/$latest_version"
-    [ -n "$latest_version" ] && [ -f "$candidate/scripts/send-message.sh" ] || continue
-
-    version_core="${latest_version%%[-+]*}"
-    IFS=. read -r major minor patch <<< "$version_core"
-    if [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ && "$patch" =~ ^[0-9]+$ ]]; then
-      version_key=$(printf '%010d.%010d.%010d' "$major" "$minor" "$patch")
-    else
-      version_key="$latest_version"
-    fi
-    if [ -z "$best_key" ] || [[ "$version_key" > "$best_key" ]]; then
-      best_key="$version_key"
-      best_candidate="$candidate"
-    fi
-  done
-
-  if [ -n "$best_candidate" ]; then
-    printf '%s\n' "$best_candidate"
-    return 0
-  fi
-
-  return 1
-}
-
-send_context_notification() {
-  local target="$1"
-  local message="$2"
-  local chat_root
-
-  if chat_root=$(session_chat_root); then
-    if bash "$chat_root/scripts/send-message.sh" "$target" "$message" >/dev/null; then
-      printf 'session-chat\n'
-      return 0
-    fi
-    echo "ERROR: session-chat delivery failed; refusing to bypass its delivery safeguards." >&2
-    return 1
-  fi
-
-  kc_send_message "$target" "$message" || return 1
-  printf 'tmux-fallback\n'
 }
 
 # --- Context snapshots directory (project-local) ---
@@ -1071,80 +972,6 @@ list_snapshot_names() {
     found=1
   done
   [ "$found" -eq 1 ] || echo "  (none)"
-}
-
-# --- Minimal fallback transport (used ONLY when session-chat is absent) ---
-# share-context.sh prefers session-chat's send-message.sh (see
-# session_chat_root above): that transport verifies the paste landed, retries,
-# rejects shell targets, and queues to a durable inbox when the recipient is
-# busy. The kc_* helpers below are a deliberately minimal stand-in with NONE of
-# those guarantees: one literal paste plus Enter, no verification, no inbox.
-# They are provider-neutral (no runtime-specific paths) and must stay that
-# way; kc_validate_label is byte-identical to session-chat's validate_label
-# and is the only body shared across plugins (root packaging gate).
-
-kc_get_my_name() {
-  tmux display-message -p -t "${TMUX_PANE:-}" '#{@name}' 2>/dev/null
-}
-
-# Resolve a pane label to exactly one pane id across every tmux session.
-# Zero matches and duplicate matches are both errors: sending to "the first
-# pane called X" silently mislabels traffic when two panes share a name.
-kc_resolve_pane() {
-  local label="$1"
-  local matches
-  local listing
-  listing=$(tmux list-panes -a -F '#{pane_id} #{@name}' 2>/dev/null) || {
-    echo "ERROR: tmux list-panes failed; cannot resolve '$label'." >&2
-    return 1
-  }
-  matches=$(printf '%s\n' "$listing" | awk -v l="$label" '$2 == l { print $1 }')
-  if [ -z "$matches" ]; then
-    echo "ERROR: No pane named '$label'. Name the target pane first (session-chat: /whoami <name>)." >&2
-    return 1
-  fi
-  if [ "$(printf '%s\n' "$matches" | wc -l | tr -d ' ')" -ne 1 ]; then
-    echo "ERROR: Multiple panes named '$label'; rename one before sharing." >&2
-    return 1
-  fi
-  printf '%s' "$matches"
-}
-
-# Literal paste, then Enter. Propagates a tmux failure instead of announcing
-# success: either send-keys failing means the recipient did not get the text.
-kc_send_text() {
-  local pane_id="$1"
-  local text="$2"
-  tmux send-keys -t "$pane_id" -l -- "$text" || return 1
-  sleep 0.1
-  tmux send-keys -t "$pane_id" Enter || return 1
-}
-
-kc_send_message() {
-  local target_name="$1"
-  local message="$2"
-  local my_name
-  my_name=$(kc_get_my_name) || {
-    echo "ERROR: cannot query this pane's name (tmux display-message failed)." >&2
-    return 1
-  }
-  if [ -z "$my_name" ]; then
-    echo "ERROR: This pane has no name; name it first (session-chat: /whoami <name>)." >&2
-    return 1
-  fi
-  # Both names enter the notification line; reject an unsafe target label or
-  # an externally set @name before sending.
-  if ! kc_validate_label "$target_name" 2>/dev/null; then
-    echo "ERROR: invalid target name '$target_name' (letters, digits, _, - only)." >&2
-    return 1
-  fi
-  if ! kc_validate_label "$my_name" 2>/dev/null; then
-    echo "ERROR: this pane's name ('$my_name') has unsafe characters; rename it before sharing." >&2
-    return 1
-  fi
-  local target_pane
-  target_pane=$(kc_resolve_pane "$target_name") || return 1
-  kc_send_text "$target_pane" "[from:${my_name} pane:${TMUX_PANE:-}] ${message}"
 }
 
 # Resolve the configured IANA timezone and fail closed on typos instead of

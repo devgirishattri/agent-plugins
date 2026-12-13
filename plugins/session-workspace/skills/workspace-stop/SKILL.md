@@ -1,12 +1,20 @@
 ---
 name: workspace-stop
-description: "Tear down session-workspace sessions/panes. Destructive; requires --confirmed. Use when the user asks to stop, tear down, or kill the configured workspace."
+description: "Stop a named executor or reviewer, selected panes, or managed workspace sessions."
 ---
 
 # workspace-stop
 
-When this skill is invoked, run the script below and report its result,
-leading with the outcome.
+In a compact layout (`repos` in the project file or `peers.advisory: true`
+in the plan), `workspace stop --worker NAME` stops that worker immediately.
+Use the name from `workspace status --json`. Consider any unfinished work.
+The orchestrator decides when to stop it, even if busy or attached to a
+different orchestrator. No `--force` or `--confirmed` is needed for this form.
+
+For a session stop, check live sessions and `behavior.stop_scope` first.
+A bare stop, `--all` or `stop_scope: all` can end multiple sessions, including
+their workers. Verify authorization for that scope before using `--confirmed`.
+Never widen a missing worker or pane to a session stop.
 
 Resolve `PLUGIN_ROOT` from this selected skill's installed source path: it
 is the directory two levels above this `SKILL.md`. Use that absolute path;
@@ -22,7 +30,7 @@ Real flags:
 - `TARGET|all`: optional `sessions[].id` filter; default is `all`.
 - `--config PATH`: use a specific workspace config instead of discovery.
 - `--no-save`: skip layout save and tmux-resurrect save.
-- `--confirmed`: required; without it the command refuses to run.
+- `--confirmed`: required for sessions, `--pane` and versioned `--worker` stops.
 - `--all`: widen from configured/selected sessions to every live session
   marked for the current project.
 - `SESSION --pane NAME --confirmed` (repeatable `--pane`): stop only the named
@@ -33,13 +41,14 @@ Real flags:
   `NAME` is the full pane name or the part after `<project.id>-`. The owner or
   the user may run it; another orchestrator gets `[held] ... owner X` (exit 3).
   It follows the same busy check as `--pane`. The worker's record is removed.
-- Stopping an orchestrator session, declared or a copy (`SESSION-N`), is the
+- In versioned projects, stopping an orchestrator session, declared or a copy (`SESSION-N`), is the
   user's: it ends all that session's workers and removes their records. An
   orchestrator pane gets `orchestrator.peer_lifecycle`.
-- `--force` (with `--pane` or `--worker`): stop an on-demand worker even while it is
-  busy. Use it only when the user asks.
+- `--force` overrides the busy check for an on-demand worker. In versioned
+  peer projects only the user can pass it. An orchestrator cannot use it
+  even when asked. Compact `--worker` already stops a busy worker.
 
-An on-demand worker is stopped only when it is idle. A worker with a task
+By default, a versioned worker stays running if busy. A worker with a task
 still `assigned` to it, a task it reviews in `review`, unread session-chat
 messages, or a running turn on screen is reported `[busy] ... left running:
 <reasons>`, and the command exits 1. Relay the reasons.

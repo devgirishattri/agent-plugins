@@ -1,8 +1,38 @@
 # Changelog
 
-## Unreleased
+## 2026-12-13
 
-### session-scheduler 0.8.0 and session-workspace 0.21.0
+Upgrade both providers together. The [usage guide](USAGE.md) covers all seven
+plugins and the [Knowledge migration table](README.md#knowledge) lists the
+replacement operations.
+
+### session-workspace 0.25.0
+
+- Define a compact project with `project`, `repos` and an optional
+  `orchestrator` directory. Choose per-role providers with `runtimes` and
+  model and effort with `defaults`. Existing versioned projects keep their
+  configured controls.
+- Start any number of compact workers. Override `--runtime`, `--model` and
+  `--effort` per launch. New workers get random six-letter suffixes unless
+  labeled. A conflicting retry leaves the original worker running.
+- Compact roles are advisory. `stop --worker NAME` can interrupt a busy
+  worker and leaves the scheduler record intact. Session stops still need
+  confirmation. Check the effective stop scope before restarting.
+- Benchmarking and behavioral evaluation moved into `verification-recipe`.
+  Structured pane reads work in headless shells. A window resize no longer
+  mixes two observations in the output watcher.
+
+### knowledge 0.8.0
+
+- Use `find` for project search, `doctor --verify` for handoff evidence
+  and explicit `consolidate` for reviewed transfers. Compare named snapshot
+  versions on request. Send notifications through Chat and tracked handoffs
+  through Scheduler. Existing snapshots and memory remain in place.
+- Request the Knowledge overview, `catch-up` or `explain` explicitly.
+  Detailed procedures load on demand. Automatic recall skips the helper
+  when disabled.
+
+### session-scheduler 0.8.0
 
 - Both providers support `task-new … --assign PANE --prompt TEXT` and private,
   sender-owned `--prompt-file PATH` assignments. A dispatch error retains the
@@ -16,12 +46,10 @@
 
 ### Codex guidance and hooks
 
-- Knowledge 0.6.1 loads detailed procedures on demand and skips the recall
-  helper when automatic recall is unset.
 - Chronos 0.1.6 obtains local time and its UTC offset in one date call.
 - Session Walkthrough 0.3.2 shortens tour instructions and clarifies routing.
 
-### session-chat 0.19.1, session-workspace 0.20.1 and session-scheduler 0.7.15
+### session-chat 0.19.1
 
 - Kept `pane-health` in `session-chat` for explicit checks and delivery
   troubleshooting. Routine messages skip diagnostics on both providers.
@@ -52,7 +80,7 @@
   Existing archives remain accessible through `session-list --archived-only`.
   Upgrading leaves stored conversations unchanged.
 
-### session-workspace 0.19.1
+### Session management in versioned workspaces
 
 - Strict mode limits direct session management to listing and the deletion
   workflow. Codex previews can resolve a single target or plan a project batch.

@@ -8,6 +8,10 @@ allowed-tools: Bash(bash:*)
 
 # Recall
 
+A dispatch notice only points to a task. Follow the normal message checks
+and read the task before deciding whether stored knowledge will help.
+Use the task topic. Ignore transport details such as pane names and IDs.
+
 ## When to recall
 
 Use this skill without being asked when stored decisions, conventions, or
@@ -44,7 +48,7 @@ final answer. This skill is read-only.
 `recall` is the agent-facing wrapper over `search`. It uses the same ranking. It returns a fixed human-readable and agent-readable envelope instead of TSV or JSON. It is read-only. Run exactly one literal Bash segment. Use no `export`, `env`, or assignment prefix. Do not chain, pipe, or redirect:
 
 ```
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/memory-search.sh" --recall [--store <path>] [--limit N] '<query>'
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/memory-search.sh" [--store <path>] --recall [--limit N] '<query>'
 ```
 
 Build an explicit query from `$ARGUMENTS`, or a targeted implicit query from the current task as described above:

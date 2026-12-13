@@ -5,6 +5,10 @@ description: "Retrieve prior project decisions and conventions when they affect 
 
 # Recall
 
+A dispatch notice only points to a task. Follow the normal message checks
+and read the task before deciding whether stored knowledge will help.
+Use the task topic. Ignore transport details such as pane names and IDs.
+
 Before substantive work, retrieve decisions, conventions or preferences that could affect it.
 This includes short questions about this project's design, tests or releases.
 Skip trivial tasks and ordinary document edits.
@@ -26,7 +30,7 @@ It is read-only. Run exactly one literal Bash segment.
 Use no `export`, `env`, or assignment prefix. Do not chain, pipe, or redirect:
 
 ```
-bash "<PLUGIN_ROOT>/scripts/memory-search.sh" --recall [--store <path>] [--limit N] '<query>'
+bash "<PLUGIN_ROOT>/scripts/memory-search.sh" [--store <path>] --recall [--limit N] '<query>'
 ```
 
 Preserve the user's explicit query. For implicit recall, choose terms from the current task.

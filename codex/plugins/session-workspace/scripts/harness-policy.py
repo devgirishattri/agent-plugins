@@ -288,7 +288,7 @@ OUTBOUND_HELPER_BASENAMES = {
     "send-message.sh",
     "dispatch-to-session.sh",
     "broadcast-message.sh",  # Block copied helpers from pre-removal installs.
-    "share-context.sh",
+    "share-context.sh",  # Prevent direct use of a retired transport from older installs.
     "task-assign.sh",
     "task-new.sh",
 }
@@ -323,6 +323,8 @@ class Context:
     claude_home: Path
     codex_home: Path
     guards: dict
+    memory_grants: tuple = ()
+    context_grants: tuple = ()
     environment: str = ""
     route_peers: frozenset = frozenset()
     scoped: bool = False
@@ -652,6 +654,12 @@ def load_context() -> Tuple[Optional[Context], Optional[Decision]]:
         # config must never brick a shell: true no-op. A readable config with
         # a known schema that leaves the harness off stays a no-op for a
         # claimed reviewer too; an unreadable one does not.
+        if (raw_config and isinstance(raw_config.get("project"), str)
+                and isinstance(raw_config.get("repos"), dict) and raw_config["repos"]
+                and raw_config.keys() <= {"project", "orchestrator", "repos", "runtimes", "defaults"}):
+            # Compact projects have no role restrictions. A pane launched
+            # with an active harness still takes the identity checks below.
+            return None, None
         if raw_config is not None and raw_config.get("schema_version") in {1, 2, 3, 4, 5, 6}:
             return None, None
         return None, reviewer_claim_denial("its workspace config is missing, unreadable or not a known schema")
@@ -896,6 +904,10 @@ def load_context() -> Tuple[Optional[Context], Optional[Decision]]:
         executor_panes=executor_panes,
         reviewer_panes=reviewer_panes,
         child_roots=child_roots,
+        memory_grants=tuple(canonical(Path(g["path"])) for g in pane.get("grants", []) or []
+                            if g.get("store") == "memory" and g.get("path")),
+        context_grants=tuple(canonical(Path(g["path"])) for g in pane.get("grants", []) or []
+                             if g.get("store") == "contexts" and g.get("path")),
         grant_roots=tuple(sorted(grant_paths, key=str)),
         message_roots=tuple(sorted(message_paths, key=str)),
         plan_panes=frozenset(p["name"] for p in panes),
@@ -2974,11 +2986,6 @@ def one_label(ctx: Context, script: str, args: List[str]) -> None:
         raise PolicyFailure("helper.argv", "%s requires exactly one literal name" % script)
 
 
-def search_contexts(ctx: Context, script: str, args: List[str]) -> None:
-    if not args or args[0].startswith("-") or (len(args) == 2 and args[1] != "--list") or len(args) > 2:
-        raise PolicyFailure("helper.argv", "search-contexts.sh accepts <pattern> [--list]")
-
-
 def diff_context(ctx: Context, script: str, args: List[str]) -> None:
     if not args or len(args) > 2 or not LABEL_RE.fullmatch(args[0]):
         raise PolicyFailure("helper.argv", "diff-context.sh accepts <name> [--versions | <timestamp>]")
@@ -3010,12 +3017,6 @@ def save_context(ctx: Context, script: str, args: List[str]) -> None:
         raise PolicyFailure("helper.argv", "save-context.sh accepts only --handoff, --expires <UTC-ISO>, and --handoff-data <json-file>")
     if handoff_data and not handoff:
         raise PolicyFailure("helper.argv", "--handoff-data requires --handoff")
-
-
-def share_context(ctx: Context, script: str, args: List[str]) -> None:
-    if len(args) != 2 or not LABEL_RE.fullmatch(args[1]):
-        raise PolicyFailure("helper.argv", "share-context.sh requires <target-session> <name>")
-    require_route_target(ctx, args[0])
 
 
 def remove_context(ctx: Context, script: str, args: List[str]) -> None:
@@ -3104,6 +3105,99 @@ def docs_validator(ctx: Context, script: str, args: List[str]) -> None:
         raise PolicyFailure("helper.argv", "%s days-threshold must be an integer in 1..%d" % (script, FRESHNESS_DAYS_MAX))
 
 
+def knowledge_checkout(ctx: Context) -> None:
+    """These two readers resolve the Git toplevel. Never widen a subdirectory grant."""
+    if worktree_git_dir(ctx.pane_cwd) is None:
+        raise PolicyFailure("helper.workdir", "knowledge reader requires the pane's Git checkout root")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
+    try:
+        result = subprocess.run(["git", "-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel"],
+                                cwd=ctx.pane_cwd, env=env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5)
+        if result.returncode == 0 and result.stdout == os.fsencode(ctx.pane_cwd) + b"\n":
+            return
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    raise PolicyFailure("helper.workdir", "cannot verify the pane's Git checkout root")
+
+
+def knowledge_store(ctx: Context, kind: str, explicit: Optional[str] = None) -> None:
+    """An inherited value may select a matching grant, never create one."""
+    memory = kind == "memory"
+    variable = "KNOWLEDGE_MEMORY_HOME" if memory else "SESSION_CONTEXT_HOME"
+    grants = ctx.memory_grants if memory else ctx.context_grants
+    local = ctx.pane_cwd / ".agents/memory" if memory else ctx.pane_cwd / ".tmp/contexts"
+    value = explicit if explicit is not None else os.environ.get(variable)
+    # With no selector, memory discovery is limited to the local root and
+    # its direct children. A configured external shard needs a selector.
+    if not value and memory and explicit is None:
+        value = str(local)
+    path = Path(value or "")
+    if explicit is not None and not path.is_absolute():
+        path = ctx.pane_cwd / path
+    if not value or not path.is_absolute() or ".." in path.parts or path == Path("/"):
+        raise PolicyFailure("helper.argv", variable + " requires an authorized store")
+    try:
+        if path == path.resolve(strict=False):
+            if grants and path in grants:
+                return
+            if not grants and (path == local or (memory and path.parent == local)
+                               or (not memory and path == ctx.pane_cwd / "tmp/contexts")):
+                return
+    except (OSError, RuntimeError, ValueError):
+        pass
+    raise PolicyFailure("helper.argv", variable + " must select this pane's store")
+
+
+def find_knowledge(ctx: Context, script: str, args: List[str]) -> None:
+    options = {}
+    rest = list(args)
+    while rest and rest[0].startswith("-"):
+        flag = rest.pop(0)
+        if flag == "--":
+            break
+        if flag in options or flag not in {"--source", "--store", "--limit", "--json"}:
+            raise PolicyFailure("helper.argv", "unknown or duplicate find option")
+        if flag == "--json":
+            options[flag] = True
+        elif not rest or not rest[0] or rest[0].startswith("-"):
+            raise PolicyFailure("helper.argv", "find option requires a literal value")
+        else:
+            options[flag] = rest.pop(0)
+    source = options.get("--source", "all")
+    if (source not in {"all", "docs", "memory", "context"}
+            or not re.fullmatch(r"(?:[1-9]|[1-4][0-9]|50)", options.get("--limit", "10"))
+            or ("--store" in options and source not in {"memory", "all"})
+            or len(rest) != 1 or not rest[0].strip() or len(rest[0].encode("utf-8")) > 4096):
+        raise PolicyFailure("helper.argv", "find requires a supported source, limit 1..50 and one quoted query")
+    if source in {"memory", "all"}:
+        knowledge_store(ctx, "memory", options.get("--store"))
+    # All-sources reports a missing context store as unavailable. It must
+    # never search an inherited but unauthorized location.
+    if source == "context" or (source == "all" and os.environ.get("SESSION_CONTEXT_HOME")):
+        knowledge_store(ctx, "contexts")
+    knowledge_checkout(ctx)
+
+
+def knowledge_doctor(ctx: Context, script: str, args: List[str]) -> None:
+    if args[:1] != ["--verify"]:
+        store_only(ctx, script, args)
+        return
+    args = args[1:]
+    # The helper checks the caller-supplied ID against the handoff before
+    # inspecting evidence. The policy binds the physical checkout separately.
+    remaining = args[:-1] if args and args[-1] == "--json" else args
+    label = r"[a-z0-9]+(?:_[a-z0-9]+)*"
+    if (len(remaining) not in (3, 5) or not re.fullmatch(label, remaining[0])
+            or remaining[1] != "--repository-id" or not re.fullmatch(label, remaining[2])
+            or (len(remaining) == 5 and (remaining[3] != "--repo"
+                or remaining[4] not in {".", str(ctx.pane_cwd)}))):
+        raise PolicyFailure("helper.argv", "doctor.sh --verify requires NAME --repository-id ID [--repo CHECKOUT] [--json]")
+    knowledge_store(ctx, "contexts")
+    knowledge_checkout(ctx)
+
+
 def memory_search(ctx: Context, script: str, args: List[str]) -> None:
     remaining = take_knowledge_store(ctx, args)
     seen = set()
@@ -3111,8 +3205,8 @@ def memory_search(ctx: Context, script: str, args: List[str]) -> None:
         flag = remaining.pop(0)
         if flag == "--":
             break
-        if flag in seen or flag not in {"--limit", "--json", "--recall"}:
-            raise PolicyFailure("helper.argv", "memory-search.sh accepts [--store PATH] [--limit N] [--json|--recall] <query...>")
+        if flag in seen or flag not in {"--limit", "--json", "--recall", "--explain"}:
+            raise PolicyFailure("helper.argv", "memory-search.sh accepts [--store PATH] [--limit N] [--json|--recall] [--explain] <query...>")
         seen.add(flag)
         if flag == "--limit":
             if not remaining or not re.fullmatch(r"[0-9]+", remaining[0]):
@@ -4739,13 +4833,12 @@ HELPERS = {
     "knowledge": {
         "list-contexts.sh": ("oer", no_args),
         "load-context.sh": ("oer", one_label),
-        "search-contexts.sh": ("oer", search_contexts),
         "diff-context.sh": ("oer", diff_context),
         "save-context.sh": ("oer", save_context),
-        "share-context.sh": ("oer", share_context),
         "memory-search.sh": ("oer", memory_search),
+        "find-knowledge.sh": ("oer", find_knowledge),
         "memory-backlinks.sh": ("oer", memory_backlinks),
-        "doctor.sh": ("oer", store_only),
+        "doctor.sh": ("oer", knowledge_doctor),
         "memory-lint.sh": ("oer", memory_lint),
         "check-freshness.sh": ("oer", docs_validator),
         "validate-links.sh": ("oer", docs_validator),
@@ -6916,6 +7009,10 @@ def validate_bash(ctx: Context, command: str, tool_input: dict, hook_cwd: Option
     if helper is not None:
         if ctx.semantic_role == "reviewer" and reviewer_base != ctx.pane_cwd:
             raise PolicyFailure("helper.workdir", "reviewer helpers require the configured pane cwd")
+        if (helper[0] == "knowledge" and bases != {ctx.pane_cwd}
+                and (helper[1] == "find-knowledge.sh"
+                     or (helper[1] == "doctor.sh" and helper[2][:1] == ["--verify"]))):
+            raise PolicyFailure("helper.workdir", "knowledge readers require the configured pane cwd")
         validate_helper(ctx, *helper)
         return
     bypass = child_transport_bypass(tokens, ctx.semantic_role != "orchestrator" or bool(ctx.environment))
@@ -7759,9 +7856,11 @@ def main(argv: List[str]) -> int:
         print(json.dumps(normalized, sort_keys=True, separators=(",", ":")))
         return 0
     if decision.decision == "deny":
-        print("BLOCKED by session-workspace strict-v1 [%s]: %s" % (decision.rule, decision.reason), file=sys.stderr)
+        reason = decision.reason
         if decision.role == "reviewer" and decision.rule in {"reviewer.search", "reviewer.form", "reviewer.sed", "reviewer.git"}:
-            print("Read examples: rg --no-config -n -e PATTERN PATH, sed -n '10,30p' FILE, git diff -- PATH", file=sys.stderr)
+            # The second stderr line is reserved for the diag/1 record.
+            reason += " Try rg --no-config -n -e PATTERN PATH, sed -n '10,30p' FILE or git diff -- PATH."
+        print("BLOCKED by session-workspace strict-v1 [%s]: %s" % (decision.rule, reason), file=sys.stderr)
         emit_diagnostic(decision)
         return 2
     if decision.decision == "audit":

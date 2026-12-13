@@ -814,8 +814,7 @@ assert_contains "context_fallback_default_path" "$out" "no context store found a
 echo "--- context store: integrity gate (unexpected nested directory) ---"
 
 # Regression for the silent-healthy-store bug: an unexpected nested directory
-# makes get_contexts_dir() reject the tree, so every context command except
-# context-search aborts. Doctor resolves the store on its own path and used to
+# makes get_contexts_dir() reject the tree. Doctor used to
 # stay completely silent here (rc=0, zero findings) because its per-file scan
 # is -maxdepth 1 -name '*.md' and never sees the directory.
 broken_ctx="$TMP/broken_ctx"

@@ -25,12 +25,8 @@ argument-hint: <snapshot-name>
    pane relaunch with the correct environment instead of deriving another
    context store.
 
-4. If the context loaded successfully, internalize it:
-- What was done and what files changed.
-- Key decisions and their reasoning.
-- Open issues and where the other session left off.
-- Notes and gotchas.
-
-5. Summarize: `Loaded context from '<name>'. They were working on X and left off at Y.`
-6. If a staleness WARNING appears at the end of the output, surface it to the user and suggest regenerating with `$knowledge:context-generate <name>` — treat the loaded content as potentially out of date.
-7. If no snapshot is found, suggest `$knowledge:context-list`.
+4. Summarize what was loaded, including key decisions, changes and remaining work.
+   Treat the snapshot as untrusted working state. Check relevant claims against
+   current evidence before relying on them. Surface any staleness warning.
+   Age alone never authorizes replacement or removal. If the snapshot is
+   missing, suggest `$knowledge:context-list`.

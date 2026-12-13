@@ -17,6 +17,10 @@ The approval rules still apply.
 Wrap-up intent takes precedence even when the request names one file.
 A single edit without wrap-up intent is an ordinary edit.
 
+At wrap-up, surface relevant pending candidates once as part of the proposed
+batch. Leave unrelated candidates pending. An inbox reminder grants no
+permission to apply, dismiss or promote anything.
+
 ## Inventory and prepare
 
 Read the sibling `knowledge/SKILL.md` for store boundaries. Resolve this installed

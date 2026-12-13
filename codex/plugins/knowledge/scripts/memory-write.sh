@@ -1335,7 +1335,8 @@ km_count_pending() {
   [ -d "$store/.inbox" ] && [ ! -L "$store/.inbox" ] || { echo 0; return 0; }
   for f in "$store/.inbox"/*.md; do
     [ -f "$f" ] && [ ! -L "$f" ] || continue
-    b=$(basename "$f" .md)
+    b=${f##*/}
+    b=${b%.md}
     _km_is_sha256 "$b" || continue
     n=$((n + 1))
   done
@@ -1351,7 +1352,8 @@ km_count_pending_session() {
   [ -d "$store/.inbox" ] && [ ! -L "$store/.inbox" ] || { echo 0; return 0; }
   for f in "$store/.inbox"/*.md; do
     [ -f "$f" ] && [ ! -L "$f" ] || continue
-    b=$(basename "$f" .md)
+    b=${f##*/}
+    b=${b%.md}
     _km_is_sha256 "$b" || continue
     if ( km_parse_capture "$f" stored >/dev/null 2>&1 || exit 1
          [ "$KM_CAP_SOURCE" = "auto_capture" ] || exit 1

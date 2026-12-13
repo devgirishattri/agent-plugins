@@ -17,7 +17,8 @@
 #   * The file is written only while this process holds the project lock, by
 #     temp file and rename, and only after the config still validates with the
 #     candidate records (generated names must not collide with declared ones).
-#   * The caller is the harness pane named by SESSION_WORKSPACE_PANE_NAME,
+#   * A compact layout uses placement hints only. In a versioned project,
+#     the caller is the harness pane named by SESSION_WORKSPACE_PANE_NAME,
 #     checked against the pane marker of $TMUX_PANE. An orchestrator may not
 #     start, stop, restart or reconcile an orchestrator session, use --force
 #     or --owner, or act on a worker another orchestrator owns. A worker may
@@ -67,12 +68,12 @@ sw_inst_scan() {
   SW_SCAN_PANES="[]"
   SW_SCAN_SESSIONS="[]"
   panes_raw="$(tmux list-panes -a -F "#{session_name}	#{pane_id}	#{$MARKER_PROJECT}	#{$MARKER_PANE}	#{pane_dead}	#{window_index}" 2>/dev/null)" || return 1
-  sessions_raw="$(tmux list-sessions -F "#{session_name}	#{$MARKER_PROJECT}" 2>/dev/null)" || return 1
+  sessions_raw="$(tmux list-sessions -F "#{session_name}	#{$MARKER_PROJECT}	#{$MARKER_LAYOUT}" 2>/dev/null)" || return 1
   SW_SCAN_PANES="$(printf '%s\n' "$panes_raw" | jq -Rsc '
     split("\n") | map(select(length > 0) | split("\t")
       | {session: .[0], pane_id: .[1], project: .[2], pane: .[3], dead: (.[4] == "1"), window: (.[5] | tonumber? // 0)})')" || return 1
   SW_SCAN_SESSIONS="$(printf '%s\n' "$sessions_raw" | jq -Rsc '
-    split("\n") | map(select(length > 0) | split("\t") | {session: .[0], project: (.[1] // "")})')" || return 1
+    split("\n") | map(select(length > 0) | split("\t") | {session: .[0], project: (.[1] // ""), origin: (.[2] // "")})')" || return 1
 }
 
 # --- state file ---------------------------------------------------------------
@@ -141,8 +142,7 @@ sw_inst_stale_filter() {
        workers: [($inst.workers // [])[] | . as $w
          | ($wpanes | map(select(.worker.checkout == $w.checkout and .worker.role == $w.role and .worker["label"] == $w["label"] and .worker.owner == $w.owner))[0]) as $p
          | select($p != null and ($owners[$w.owner] // null) == $p.session
-             and any($panes[]; .session == $p.session and .project == $pid and .pane == $p.pane and (.dead | not)))
-         | {checkout, role, "label": .["label"], owner, visible}]}'
+             and any($panes[]; .session == $p.session and .project == $pid and .pane == $p.pane and (.dead | not)))]}'
 }
 
 # sw_inst_cleanup — remove stale records (see the header). Skipped, with the
@@ -152,6 +152,15 @@ sw_inst_cleanup() {
   local stored fresh
   sw_inst_peers "$CONFIG_JSON" || return 0
   sw_inst_scan || return 0
+  # Do this before pruning. The per-project registry is also shared by
+  # same-ID configs, even when their checkout maps or role names differ.
+  local origin
+  origin="$(sw_layout_origin)" || return 1
+  if printf '%s' "$SW_SCAN_SESSIONS" | jq -e --arg id "$PROJECT_ID" --arg origin "$origin" '
+      any(.[]; .project == $id and .origin != $origin)' >/dev/null; then
+    echo "ERROR: project ID $PROJECT_ID is live under another workspace configuration. Use that file or a distinct project ID." >&2
+    return 1
+  fi
   stored="$(sw_read_instances "$PROJECT_ID")"
   fresh="$(sw_inst_stale_filter "$stored")" || return 0
   [ -n "$fresh" ] || return 0
@@ -167,10 +176,31 @@ sw_inst_with_orchestrator() {
     if any(.orchestrators[]; .index == $n) then . else .orchestrators += [{index: $n}] end'
 }
 
+# Resolve under the project lock. A labeled retry checks explicit options
+# against the existing launch, even after someone edits the role defaults.
+sw_worker_selection() {
+  printf '%s' "$CONFIG_JSON" | jq -L "$SW_CONFIG_LIB_DIR" -ce \
+    --arg role "$1" --arg name "$2" --arg rt "$3" --arg model "$4" --arg effort "$5" '
+    include "runtime";
+    .roles[$role] as $defaults
+    | [.sessions[].panes[] | select(.name == $name and .worker != null)][0] as $existing
+    | compact_choice($defaults; $existing) as $base
+    | (if $rt == "" then $base.runtime else $rt end) as $provider
+    | (if $provider == $base.runtime then $base else {model:"inherit", effort:"inherit"} end) as $fallback
+    | {runtime: $provider,
+       model: (if $model == "" then $fallback.model else $model end),
+       effort: (if $effort == "" then $fallback.effort else $effort end)}
+    | if (valid_choice | not) then error("expected --runtime codex or claude and plain model and effort identifiers")
+      elif $existing and . != $base then error("worker " + $name + " already has different launch settings. Check status or use a new label.")
+      else . end'
+}
+
 sw_inst_with_worker() {
-  # CHECKOUT ROLE LABEL OWNER VISIBLE
-  sw_read_instances "$PROJECT_ID" | jq -c --arg c "$1" --arg r "$2" --arg l "$3" --arg o "$4" --argjson v "$5" '
-    .workers += [{checkout: $c, role: $r, "label": $l, owner: $o, visible: $v}]'
+  # CHECKOUT ROLE LABEL OWNER VISIBLE [SELECTION]
+  sw_read_instances "$PROJECT_ID" | jq -c --arg c "$1" --arg r "$2" --arg l "$3" --arg o "$4" --argjson v "$5" \
+    --argjson choice "${6:-null}" '
+    .workers += [{checkout: $c, role: $r, "label": $l, owner: $o, visible: $v}
+                 + (if $choice == null then {} else {selection: $choice} end)]'
 }
 
 # sw_inst_drop_worker CHECKOUT ROLE LABEL — the records without that worker.
@@ -255,6 +285,38 @@ sw_inst_identity_bound() {
   return 1
 }
 
+# Only an expanded compact layout carries this internal marker. Owner is
+# the window in which a worker lives, never an authorization check here.
+sw_advisory() {
+  printf '%s' "$CONFIG_JSON" | jq -e '.peers.advisory == true' >/dev/null
+}
+
+sw_default_owner() {
+  local caller="${SESSION_WORKSPACE_PANE_NAME:-}"
+  if [ -z "$caller" ] && [ -n "${TMUX_PANE:-}" ]; then
+    caller="$(sw_get_pane_option "$TMUX_PANE" "$MARKER_PANE")"
+  fi
+  printf '%s' "$CONFIG_JSON" | jq -r --arg caller "$caller" '
+    [.sessions[].panes[]] as $panes |
+    ([$panes[] | select(.name == $caller) | (.worker.owner // .name)][0] // $panes[0].name)'
+}
+
+# Allocate under the project lock. Both pending records and live named
+# panes count, including a pane whose registry record was lost.
+sw_random_worker_label() {
+  { printf '%s' "$CONFIG_JSON" | jq -r '.sessions[].panes[].name'
+    printf '%s' "$SW_SCAN_PANES" | jq -r '.[].pane'
+  } | python3 -c '
+import secrets, string, sys
+used = set(sys.stdin.read().splitlines())
+while True:
+    suffix = "".join(secrets.choice(string.ascii_lowercase) for _ in range(6))
+    if sys.argv[1] + suffix not in used:
+        print(suffix)
+        break
+' "$PROJECT_ID-$1-$2-"
+}
+
 # sw_caller_resolve — decide who runs this verb. A name that is not a pane-name
 # string is dropped. When $TMUX_PANE carries this project's pane marker the
 # marker must agree with the name (it fills in a missing name). A mismatch is
@@ -266,6 +328,11 @@ sw_inst_identity_bound() {
 # authority. A caller with no identity, or one bound to another project, is
 # the user.
 sw_caller_resolve() {
+  if sw_advisory; then
+    SW_CALLER_KIND="user"
+    SW_CALLER_NAME=""
+    return 0
+  fi
   local raw="${SESSION_WORKSPACE_PANE_NAME-}" name marker="" proj pm claimed=0 bound=0
   name="$raw"
   [ "${SESSION_WORKSPACE_PANE_NAME+set}" = "set" ] && claimed=1

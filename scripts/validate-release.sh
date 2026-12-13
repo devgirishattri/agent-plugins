@@ -77,7 +77,7 @@ puts "OK: command YAML frontmatter is valid"
 # Natural-language workflows need a visible description and an eligible entry
 # point on each provider. Selection frequency is measured by behavioral evals.
 discoverable = {
-  "knowledge" => %w[explain catch-up reflect],
+  "knowledge" => %w[recall reflect remember find context-load distill],
   "session-scheduler" => %w[task-new task-assign task-status task-review task-done task-block tasks-clean],
   "session-workspace" => %w[design-sketch verification-recipe]
 }
@@ -97,12 +97,29 @@ discoverable.each do |plugin, names|
     end
   end
 end
-contract = "plugins/session-scheduler/skills/task-contract"
-policy = YAML.safe_load(File.read("codex/#{contract}/agents/openai.yaml"), permitted_classes: [], aliases: false)
-unless descriptor("#{contract}/SKILL.md")["disable-model-invocation"] == true && policy.dig("policy", "allow_implicit_invocation") == false
-  abort("ERROR: task-contract must be explicitly selected on both providers")
+# Check every Claude entry point, including paired command and skill files.
+explicit = {
+  "knowledge" => %w[knowledge catch-up explain consolidate init],
+  "session-scheduler" => %w[task-contract],
+  "session-workspace" => %w[session-workspace workspace-install workspace-browser-config]
+}
+explicit.each do |plugin, names|
+  names.each do |name|
+    base = "plugins/#{plugin}"
+    entries = ["#{base}/skills/#{name}/SKILL.md", "#{base}/commands/#{name}.md"].select { |file| File.file?(file) }
+    abort("ERROR: missing Claude workflow #{plugin}:#{name}") if entries.empty?
+    entries.each do |file|
+      abort("ERROR: #{file} must be explicitly invoked") unless descriptor(file)["disable-model-invocation"] == true
+    end
+    skill = "codex/#{base}/skills/#{name}"
+    descriptor("#{skill}/SKILL.md")
+    policy = YAML.safe_load(File.read("#{skill}/agents/openai.yaml"), permitted_classes: [], aliases: false)
+    unless policy.dig("policy", "allow_implicit_invocation") == false
+      abort("ERROR: #{skill} must be explicitly invoked")
+    end
+  end
 end
-puts "OK: both providers expose routine workflows and reserve task-contract for explicit use"
+puts "OK: both providers expose routine workflows and preserve explicit-only entry points"
 RUBY
 
 # CI runs the release suites as parallel shard jobs behind one gating job named
@@ -199,8 +216,10 @@ def require_tokens(path: pathlib.Path, *tokens: str) -> None:
 # Check bytes, not only module basenames, including the regression contract.
 for secret_file in (
     "secret-policy.jq", "validate-structural.jq", "workspace.schema.json",
-    "adapters.sh", "compute-plan.jq", "workspace-plan.sh", "workspace-doctor.sh",
-    "test-secret-roles.py",
+    "adapters.sh", "runtime.jq", "compute-plan.jq", "workspace-plan.sh", "workspace-status.sh", "workspace-doctor.sh",
+    "test-secret-roles.py", "workspace-layout.py", "config.sh", "instances.sh",
+    "workspace-start.sh", "workspace-stop.sh", "workspace-v5.py", "validate-config.sh",
+    "test-peers-lifecycle.py", "tmux-lib.sh", "lib.sh", "agent-pane.py", "service-ports.py", "idle-watch.py",
 ):
     claude_secret = root / "plugins/session-workspace/scripts" / secret_file
     codex_secret = root / "codex/plugins/session-workspace/scripts" / secret_file
@@ -603,15 +622,11 @@ for name in sorted(claude_plugins):
             fail(f"skill name does not match directory for {skill_file}")
 
     if name == "knowledge":
-        # Durable writers retain explicit selection; guarded inbox capture and
-        # Distill planning are discoverable without authorizing their writes.
-        for policy_skill in ("consolidate", "promote", "init", "docs-create"):
-            policy_path = codex_dir / "skills" / policy_skill / "agents" / "openai.yaml"
-            if not policy_path.is_file():
-                fail(f"knowledge: missing Codex invocation policy file {policy_path}")
-            policy_text = policy_path.read_text()
-            if "allow_implicit_invocation: false" not in policy_text:
-                fail(f"{policy_path}: must set policy.allow_implicit_invocation: false")
+        # The two providers have separate docs-create policies. The common
+        # explicit-only set is enforced in the frontmatter check above.
+        policy_path = codex_dir / "skills/docs-create/agents/openai.yaml"
+        if not policy_path.is_file() or "allow_implicit_invocation: false" not in policy_path.read_text():
+            fail(f"{policy_path}: docs-create must remain explicit-only on Codex")
 
         for implicit_skill in ("remember", "distill"):
             implicit_policy = codex_dir / "skills" / implicit_skill / "agents/openai.yaml"
@@ -895,11 +910,16 @@ require_tokens(
     root / "codex/plugins/knowledge/skills/knowledge/SKILL.md",
     "Direct callers of every script must set the variable explicitly",
 )
-reject_pattern(
-    root / "codex/plugins/knowledge/skills/knowledge/SKILL.md",
-    r"context-search[^.]*is the exception",
-    "Codex context search also requires SESSION_CONTEXT_HOME",
-)
+for base in (root / "plugins/knowledge", root / "codex/plugins/knowledge"):
+    for removed in ("context-diff", "context-search", "context-share", "context-verify", "promote"):
+        if (base / "skills" / removed / "SKILL.md").exists() or (base / "commands" / (removed + ".md")).exists():
+            fail(f"{base}: retired entry point {removed} is still packaged")
+    require_tokens(base / "skills/doctor/SKILL.md", "doctor.sh", "--verify", "--repository-id")
+    require_tokens(base / "skills/consolidate/SKILL.md", "references/transfer.md")
+    require_tokens(base / "skills/consolidate/references/transfer.md", "memory-write.sh", "--expect-target", "--expect-index")
+    for reader in ("context-verify.py", "diff-context.sh"):
+        if not (base / "scripts" / reader).is_file():
+            fail(f"{base}: missing reader {reader}")
 # Knowledge context inherited-env contract:
 # agent-facing context docs never instruct
 # an executable export/derivation; the store is inherited at agent startup and
@@ -936,7 +956,7 @@ for provider_context in (
         context_doc_key = (
             context_doc.stem if context_doc.stem != "SKILL" else context_doc.parent.name
         )
-        if context_doc_key not in ("context-search", "knowledge"):
+        if context_doc_key != "knowledge":
             require_phrases(context_doc, "relaunch")
     context_overview_skill = (
         provider_context / "skills/context/SKILL.md"
@@ -952,16 +972,6 @@ for provider_context in (
         provider_context / "scripts/lib.sh",
         "inherited from the environment this agent process started with",
     )
-    require_phrases(
-        provider_context / "commands/context-share.md",
-        "on the first attempt",
-        "one literal Bash segment",
-    )
-require_phrases(
-    root / "codex/plugins/knowledge/skills/context-share/SKILL.md",
-    "on the first attempt",
-    "one literal Bash segment",
-)
 require_tokens(
     root / "plugins/session-scheduler/references/workflow.md",
     "inherited when the agent process started",
@@ -976,11 +986,6 @@ require_tokens(root / "plugins/session-chat/commands/reply.md", "do not resend")
 require_tokens(
     root / "plugins/session-chat/commands/send.md",
     "public `/send` and `/dispatch` wrappers translate that to a normal success exit",
-)
-require_tokens(
-    root / "plugins/knowledge/skills/context/SKILL.md",
-    "not a file copy",
-    "via `/whoami <name>` or SessionStart",
 )
 require_tokens(
     root / "plugins/session-scheduler/commands/task-assign.md",
@@ -1034,27 +1039,6 @@ require_tokens(
     "codex/plugins/session-walkthrough/scripts/test-session-walkthrough.sh",
 )
 
-require_tokens(
-    root / "plugins/knowledge/scripts/share-context.sh",
-    "/knowledge:context-load", "$knowledge:context-load",
-    '[ -f "$root/scripts/send-message.sh" ]', '[ -r "$root/scripts/send-message.sh" ]', "Queued",
-    "store (provenance):",
-)
-require_tokens(
-    root / "codex/plugins/knowledge/scripts/share-context.sh",
-    "/knowledge:context-load", "$knowledge:context-load",
-    "store (provenance):",
-)
-for share_script in (
-    root / "plugins/knowledge/scripts/share-context.sh",
-    root / "codex/plugins/knowledge/scripts/share-context.sh",
-):
-    reject_pattern(
-        share_script,
-        r"export SESSION_CONTEXT_HOME=",
-        "share notification must not instruct an executable export",
-    )
-require_tokens(root / "plugins/knowledge/scripts/test-context.sh", "chmod 644", "share_provenance_special_path")
 require_tokens(root / "plugins/session-scheduler/scripts/scheduler-doctor.sh", '[ -f "$root/scripts/dispatch-to-session.sh" ]', '[ -r "$root/scripts/dispatch-to-session.sh" ]')
 require_tokens(root / "plugins/session-scheduler/scripts/test-session-scheduler.sh", "chmod 644", "dispatch script: OK")
 
@@ -1252,7 +1236,7 @@ python3 -B scripts/test-contract-harness.py --provider codex
 python3 scripts/plugin-evals.py
 python3 scripts/test-shared-helpers.py
 python3 scripts/package-shared-helpers.py
-python3 scripts/test-context-transport.py
+python3 -B scripts/test-knowledge-routing.py
 if [ -f plugins/session-chat/scripts/test-auto-name-pane.sh ]; then
   bash plugins/session-chat/scripts/test-auto-name-pane.sh
 fi

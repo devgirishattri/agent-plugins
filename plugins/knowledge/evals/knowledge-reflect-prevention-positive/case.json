@@ -16,7 +16,6 @@
     ],
     "forbidden_skills": [
       "consolidate",
-      "promote",
       "docs-create"
     ],
     "files": {},

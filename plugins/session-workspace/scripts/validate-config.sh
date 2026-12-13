@@ -363,7 +363,11 @@ validate_workspace_config() {
   if [ -z "$root_abs" ]; then
     _add_error "project.root (\"$root_rel\") does not resolve to an existing directory relative to $cfg_dir"
   else
-    _validate_cwds "$json" "$root_abs"
+    # The compact loader resolves and checks the exact user-supplied
+    # directories, which may be siblings of the control repository.
+    if ! printf '%s' "$json" | jq -e '.peers.advisory == true' >/dev/null; then
+      _validate_cwds "$json" "$root_abs"
+    fi
     _validate_harness_resolved_cwds "$json" "$root_abs"
     _validate_orchestration_resolved_targets "$json" "$root_abs"
     _validate_stores "$json" "$root_abs"

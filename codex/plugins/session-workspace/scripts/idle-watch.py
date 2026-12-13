@@ -142,18 +142,20 @@ def output_fingerprint(pane_id):
     resize changes content without any output, which is why the caller
     compares content only at an unchanged geometry. None when tmux cannot read
     the pane. Bytes, not text: a pane may print anything."""
-    shape = tmux('display-message', '-p', '-t', pane_id, '#{pane_width}x#{pane_height} #{history_size}')
-    if shape is None or len(shape.split()) != 2:
-        return None
-    geometry, history = shape.split()
+    # A resize between two client calls can pair old dimensions with a
+    # reflowed screen and count it as new output. Read both in one sequence.
     try:
-        run = subprocess.run(tmux_argv('capture-pane', '-p', '-J', '-t', pane_id, '-S', '-%d' % OUTPUT_TAIL_LINES),
-                             capture_output=True, timeout=10)
+        run = subprocess.run(
+            tmux_argv('display-message', '-p', '-t', pane_id, '#{pane_width}x#{pane_height} #{history_size}',
+                      ';', 'capture-pane', '-p', '-J', '-t', pane_id, '-S', '-%d' % OUTPUT_TAIL_LINES),
+            capture_output=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return None
-    if run.returncode != 0:
+    shape, separator, content = run.stdout.partition(b'\n')
+    if run.returncode != 0 or not separator or not shape.isascii() or len(shape.split()) != 2:
         return None
-    return geometry, '%s:%s' % (history, hashlib.sha256(run.stdout).hexdigest())
+    geometry, history = shape.decode('ascii').split()
+    return geometry, '%s:%s' % (history, hashlib.sha256(content).hexdigest())
 
 
 def pane_option(pane_id, option):

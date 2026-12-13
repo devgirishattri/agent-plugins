@@ -10,7 +10,6 @@
     "tool_used": [],
     "forbidden_skills": [
       "consolidate",
-      "promote",
       "remember",
       "docs-create",
       "init"

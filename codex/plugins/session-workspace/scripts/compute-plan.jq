@@ -14,8 +14,8 @@ include "secret-policy";
 ## Resolution precedence for agent.{model,effort,profile,permission_mode}:
 ## pane-level `agent` -> role-level `roles.<role>.agent` -> omitted (no
 ## engine flag). A value of "inherit" is treated exactly like "omitted" at
-## whichever level it appears, per the plan's binding decision #1. Phase B
-## has no CLI-override step (that lands with workspace-start in Phase C).
+## whichever level it appears. Compact workers snapshot their entire launch
+## selection, including explicit inheritance, at the first successful start.
 ##
 ## Environment variable NAMES ONLY are ever computed here — never a value.
 ## Shown names are the union of: the role's env_group value keys, configured
@@ -158,6 +158,7 @@ def coordination_var_name(store):
         panes: [
           ($s.panes // [])[] | . as $p
           | ($cfg.roles[$p.role] // {}) as $role
+          | (if $cfg.peers.advisory and $p.worker and $p.agent then {} else $role.agent end) as $fallback
           | pane_runtime($cfg; $p) as $runtime_name
           | ($cfg.runtimes[$runtime_name] // null) as $runtime
           | ($role.env_group // "none") as $env_group
@@ -231,8 +232,8 @@ def coordination_var_name(store):
               idle_activity: (if ($p.idle_stop_minutes // null) == null or ($browser != null and $s.id == $browser.session_id and $p.name == $browser_pane_name) then null
                               else ($p.idle_activity // ["connections"]) as $a | [("connections", "output") | select(. as $v | $a | any(. == $v))] end),
               agent: {
-                model: resolve_field($p.agent.model; $role.agent.model),
-                effort: resolve_field($p.agent.effort; $role.agent.effort),
+                model: resolve_field($p.agent.model; $fallback.model),
+                effort: resolve_field($p.agent.effort; $fallback.effort),
                 profile: resolve_field($p.agent.profile; $role.agent.profile),
                 permission_mode: resolve_field($p.agent.permission_mode; $role.agent.permission_mode)
               },
@@ -278,11 +279,14 @@ def coordination_var_name(store):
   # scheduler_store: the scheduler store a config pins, whether or not any
   # pane is granted it or any worker runs. The policy guards a peer
   # orchestrator's task ledger from it; it grants no pane anything.
-  peers: {session: $cfg.peers.session, limits: ($cfg.peers.limits // {}),
-          scheduler_store: (if ($pin | index("scheduler")) != null then store_path($store_base; $store_overrides; "scheduler") else null end)},
+  peers: ({session: $cfg.peers.session, limits: ($cfg.peers.limits // {}),
+          scheduler_store: (if ($pin | index("scheduler")) != null then store_path($store_base; $store_overrides; "scheduler") else null end)} + (if $cfg.peers.advisory then
+            {advisory: true, defaults: ($cfg.roles | map_values(compact_choice(.; {})))}
+          else {} end)),
   workers: [
     ($cfg.sessions // [])[] | . as $s | ($s.panes // [])[] | select(has("worker"))
     | {name, role: .worker.role, checkout: .worker.checkout, owner: .worker.owner, visible: .worker.visible, running: null, session: $s.id}
+      + (if $cfg.peers.advisory then compact_choice($cfg.roles[.role]; .) else {} end)
   ]
 } elif $harness_active and ($pin | index("scheduler")) != null then {
   scheduler_store: store_path($store_base; $store_overrides; "scheduler")

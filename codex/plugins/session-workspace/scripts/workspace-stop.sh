@@ -11,6 +11,8 @@
 # --all widens to every managed session for this project. Either way,
 # --confirmed is required or the command refuses outright.
 #
+# A compact --worker stop is immediate, including busy workers. The
+# session-wide confirmation rules above never apply to that form.
 # `--pane NAME` (repeatable) stops only the named service panes, or
 # executor/reviewer panes marked launch "on_demand", of ONE session (a NAME is
 # the full pane name or the part after "<project.id>-"). An on-demand worker
@@ -46,7 +48,7 @@
 #
 # Usage: workspace-stop.sh [TARGET|all] [--config PATH] [--no-save] --confirmed [--all]
 #        workspace-stop.sh SESSION --pane NAME [--pane NAME...] [--config PATH] --confirmed [--force]
-#        workspace-stop.sh --worker NAME [--config PATH] --confirmed [--force]
+#        workspace-stop.sh --worker NAME [--config PATH] [--confirmed] [--force]
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -59,7 +61,7 @@ source "$HERE/instances.sh"
 usage() {
   echo "Usage: workspace-stop.sh [TARGET|all] [--config PATH] [--no-save] --confirmed [--all]" >&2
   echo "       workspace-stop.sh SESSION --pane NAME [--pane NAME...] [--config PATH] --confirmed [--force]" >&2
-  echo "       workspace-stop.sh --worker NAME [--config PATH] --confirmed [--force]" >&2
+  echo "       workspace-stop.sh --worker NAME [--config PATH] [--confirmed] [--force]" >&2
 }
 
 TARGET="all"
@@ -107,7 +109,7 @@ ensure_jq
 ensure_tmux
 sw_tmux_bind
 
-if [ "$CONFIRMED_FLAG" -ne 1 ]; then
+if [ "$CONFIRMED_FLAG" -ne 1 ] && [ -z "$WORKER_ARG" ]; then
   echo "ERROR: workspace-stop refuses to run without --confirmed (this kills live tmux sessions)." >&2
   exit 1
 fi
@@ -161,7 +163,13 @@ sw_inst_peers "$CONFIG_JSON" && PEERS=1
 # One state home for the lock and the registry (instances.sh).
 [ "$PEERS" -eq 1 ] && sw_inst_normalize_state_home
 if [ -n "$WORKER_ARG" ] && [ "$PEERS" -eq 0 ]; then
-  echo "ERROR: --worker needs a schema-6 config with peers" >&2
+  echo "ERROR: --worker needs a schema-6 config with peers or a compact layout" >&2
+  exit 1
+fi
+# Reject an unconfirmed versioned request before registry maintenance.
+# Check again after reloading under lock, in case the project file changed.
+if [ "$CONFIRMED_FLAG" -ne 1 ] && ! sw_advisory; then
+  echo "ERROR: workspace-stop refuses to run without --confirmed in a versioned workspace." >&2
   exit 1
 fi
 if [ "$PEERS" -eq 1 ]; then
@@ -171,6 +179,14 @@ if [ "$PEERS" -eq 1 ]; then
   STOP_SCOPE="$(printf '%s' "$CONFIG_JSON" | jq -r '.behavior.stop_scope // "selected"')"
   [ "$WIDEN_ALL" -eq 1 ] && STOP_SCOPE="all"
   if [ -n "$WORKER_ARG" ]; then
+    # Scope this exception to a resolved --worker. Session stop, --all,
+    # and the generic --pane form still require their own confirmation.
+    if sw_advisory; then
+      FORCE_BUSY=1
+    elif [ "$CONFIRMED_FLAG" -ne 1 ]; then
+      echo "ERROR: workspace-stop refuses to run without --confirmed in a versioned workspace." >&2
+      exit 1
+    fi
     sw_caller_check_worker_verb "stop a worker" "$FORCE_BUSY" ""
     WORKER_ROW="$(sw_worker_resolve "$CONFIG_JSON" "$WORKER_ARG")"
     if [ -z "$WORKER_ROW" ]; then
@@ -231,9 +247,12 @@ if [ "${#PANE_ARGS[@]}" -gt 0 ]; then
   SESSION_NAME="$(printf '%s' "$PLAN_JSON" | jq -r --arg t "$TARGET" '.sessions[] | select(.id == $t) | .name')"
   WINDOW_INDEX="$(printf '%s' "$PLAN_JSON" | jq -r --arg t "$TARGET" '.sessions[] | select(.id == $t) | .window_index // 0')"
   STOP_REASON="${SESSION_WORKSPACE_STOP_REASON:-workspace stop --pane}"
+  if [ -n "$WORKER_ARG" ]; then
+    STOP_REASON="${SESSION_WORKSPACE_STOP_REASON:-workspace stop --worker}"
+  fi
 
   if [ "$PEERS" -eq 1 ]; then
-    # An orchestrator stops only its own workers; nothing has changed yet.
+    # Versioned peer configurations check ownership before stopping.
     while IFS= read -r pane_name; do
       [ -n "$pane_name" ] || continue
       held_row="$(printf '%s' "$PLAN_JSON" | jq -r --arg n "$pane_name" '[.sessions[].panes[] | select(.name == $n and .worker != null) | .worker.owner][0] // empty')"
@@ -310,7 +329,13 @@ if [ "${#PANE_ARGS[@]}" -gt 0 ]; then
         *) tmux send-keys -t "$found" C-c 2>/dev/null || true
            _sw_wait_pane_idle "$found" ;;
       esac
-      tmux kill-pane -t "$found" 2>/dev/null || true
+      # C-c can close a pane before kill-pane. If tmux refused the kill
+      # and the exact worker is still there, a retry must remain possible.
+      if ! tmux kill-pane -t "$found" 2>/dev/null && [ "$is_worker_pane" -eq 1 ] &&
+         [ "$(tmux display-message -p -t "$found" '#{pane_id}' 2>/dev/null)" = "$found" ]; then
+        echo "ERROR: $SESSION_NAME / $pane_name is still running. Kept its worker record." >&2
+        exit 1
+      fi
       echo "  [stopped] $SESSION_NAME / $pane_name — $STOP_REASON"
       STOPPED=$((STOPPED + 1))
       # The record goes once the pane is gone for sure. A pane that is somehow

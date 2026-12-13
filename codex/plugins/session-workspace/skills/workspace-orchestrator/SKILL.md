@@ -1,111 +1,48 @@
 ---
 name: workspace-orchestrator
-description: "Coordinate the reviewed Git workflow across orchestrator, executor and reviewer panes for schema 4–6, from plan review through dispatch, commit and deploy."
+description: "Manage on-demand executor and reviewer panes in a compact workspace, or coordinate the configured reviewed Git lifecycle in schemas 4–6."
 ---
 
 # Workspace Orchestrator
 
-Use this skill only from the configured semantic orchestrator pane. It uses
-the validated `orchestration` block for schema versions 4, 5 or 6.
-Run every repository mutation in the target's configured executor pane.
+## Compact workspaces
 
-## Start here
+Use this section when the project file contains `repos` or the plan reports
+`peers.advisory: true`. Use the installed `workspace` dispatcher or the selected plugin’s
+`scripts/workspace.sh`. For a configured reviewed Git workflow use the
+versioned project section instead.
 
-Use `$session-workspace:workspace-plan --json` and `$session-workspace:harness-status`.
-Require `.orchestration.active == true`, `.harness.active == true` and a matching live identity.
-Select one target by `id`. Use its resolved `cwd`, executor, reviewer, remote, branches, deploy strategy
-and harness TTLs. Follow [the lifecycle gates](references/lifecycle.md) for the requested action.
+Use `workspace plan --json` for repository IDs and `workspace status --json`
+for running pane names. Decide how many executors and reviewers the work needs.
+Coordinate concurrent writes in a shared checkout. Ask reviewers to inspect
+relevant files anywhere they can read and report findings without editing.
+These are role guidelines. Workspace adds no role or path restrictions here.
 
-Stop if the target is absent/ambiguous, identity does not match, a configured
-pane is unhealthy, or the plan/config changed after evidence was collected.
-Never infer missing coordinates or fall back to a project-local command.
+Choose the worker's runtime, model and effort based on complexity, risk and
+the value of independent review. Use `peers.defaults` or override any field
+with `--runtime codex` or `--runtime claude`, `--model MODEL` and `--effort LEVEL`.
+Switching provider clears implicit model and effort. `inherit` on either
+setting leaves that choice to the provider. Use available models. A running
+worker keeps its settings. Use a new worker for a different choice.
 
-A target executor or reviewer whose plan pane has `"launch": "on_demand"` is
-down until you need it, and that is not unhealthy. Start it with `--pane`
-before its first packet and close it once its part is done, as in
-[references/lifecycle.md](references/lifecycle.md) "On-demand workers". Never
-stop or restart the session that holds your own pane.
+- Start with `workspace start --checkout ID --role executor` or
+  `workspace start --checkout ID --role reviewer`. Each unlabeled call creates a new
+  hidden worker with a random six-letter suffix. Add `--show` to make it visible.
+  Use `--label L` for a stable name. Check status before retrying an uncertain start.
+- Use `workspace show NAME` or `workspace hide NAME` to change visibility.
+- Use `workspace stop --worker NAME` to stop a worker immediately, including
+  a busy one. No confirmation or owner check applies to this operation.
+  Consider unfinished work before stopping it. Use the returned name verbatim.
 
-## Showing UI changes
+Whole-session stop and restart have wider effects. Keep normal provider
+permissions and separate approval for publication or deployment.
 
-After a substantial change to a user-facing flow, summarize what changed and offer
-a clickable tour once. Skip the offer for backend-only work, a declined tour or a text-only request.
-For a requested demo, use `$session-walkthrough:session-walkthrough` in the running managed browser.
-An offer never launches a tour. Keep reviewer approval and release decisions separate.
+## Versioned projects with reviewed Git
 
-## Immutable boundary
-
-- Follow this order: status → plan → independent plan
-  approval → explicit user confirmation → scheduler assignment → independent
-  audit → separately authorized commit → push → deploy.
-- Plan approval is a correlated reviewer reply containing an explicit
-  `APPROVE` token. For the audit, require a reviewer-authored closing note
-  `APPROVE <subject> <request-id> <evidence>`. Verify the current change and
-  request with `task-status --approval` and check the evidence independently.
-  A dispatch, pane scrape, `task-review` or `task-done` alone cannot authorize a commit.
-- Plan and audit evidence expire using the normalized harness
-  `plan_review_ttl_minutes` and `audit_ttl_minutes`. Parse `Z` and numeric-offset
-  timestamps to epoch seconds before comparing them.
-- User confirmations are conversational gates. Report them honestly; neither
-  the harness nor scheduler can prove them.
-- The orchestrator coordinates only. Commit, fetch, push, checkout, merge, and
-  fast-forward alignment are dispatched to and executed by the target executor.
-- JSON supplies literals, not executable policy. Project-specific build/test
-  requirements still come from the target repository's `AGENTS.md`; include
-  them in review and assignment packets without treating them as config code.
-
-Use installed `session-chat` skills for questions and correlated plan review.
-Use `session-scheduler` for every implementation assignment. Prefer one
-`task-new … --assign` for ready work. Reuse an existing task on recovery.
-Check pane health on delivery trouble. The pinned ledger and message archive
-hold the evidence. Avoid duplicate packets, parallel logs and routine polling.
-
-## Intent mapping
-
-Natural-language requests map to: status, plan review, executor dispatch,
-post-execution review, commit authorization, push authorization, deploy
-authorization, selftest, or prompt preview.
-
-Historical project-local names such as `status`, `plan`, `dispatch`, `review`,
-`commit`, `push`, `deploy`, `selftest`, and `prompt` map to these workflows.
-Do not require the retired aliases to exist.
-
-## References
-
-- [references/lifecycle.md](references/lifecycle.md) — exact gates, packets,
-  Git floor, deploy preflight, and evidence rules.
-- [references/workspace-json.md](references/workspace-json.md) — schema-v4
-  configuration contract and example.
-
-## Peer orchestrators (v6)
-
-Under schema 6 with `peers`, a target has no fixed executor, reviewer or
-orchestrator pane (`executor`, `reviewer` and `orchestrator` are null). Use your
-own workers on that checkout:
-
-1. Run `workspace status --json`. Select rows whose `worker.owner` is your pane
-   name and whose `worker.checkout` equals the target's `environment`.
-2. If the role you need is missing, start it:
-   `workspace start --checkout ENVIRONMENT --role executor|reviewer [--label L]`.
-   Give a label for a second worker of the same role.
-3. `[held]` (exit 3) or `[limit]` (exit 1) means you may not start it. Report
-   the line. Do not use `--owner`, `--force` or raw tmux.
-4. Address, assign to and close tasks with your own workers only
-   (`routing.owner`, `task.scope`). Tasks need no `environment` tag.
-5. Stop a worker with `workspace stop --worker NAME --confirmed` when it is idle.
-
-Never parse pane names to find workers. Read
-`../session-workspace/references/environments.md` "Peer orchestrators (schema 6)".
-
-## Scoped ownership (v5)
-
-Use the normalized target's `orchestrator` as the only owning coordinator. Root
-delegates to that local coordinator, which follows the same immutable reviewed
-lifecycle. Root delegates to locals through messages, never scheduler assignment.
-Local coordinators create tasks with `--meta environment=<id>` for their own
-executor/reviewer pair and report results to root through messages. Coordinators
-cannot close tasks. For target AGENTS.md and read-only Git evidence, locals request
-executor/reviewer reports instead of running queries outside their control cwd;
-reviewers independently verify executor evidence. Bind every packet/approval to
-target, repository, task and diff revision.
-Read `../session-workspace/references/environments.md` before grouped lifecycle use.
+For schema versions 4, 5 or 6 with `orchestration` enabled, follow the
+[reviewed Git guide](references/reviewed-git.md) and the [lifecycle](references/lifecycle.md).
+Verify the target and live identity. Preserve configured ownership, independent
+review and release approvals. Direct chat does not grant task authority.
+For versioned peers use `workspace show NAME` or `workspace hide NAME`.
+Use `workspace stop --worker NAME --confirmed` when idle. Leave a busy worker
+running until the reported condition changes.

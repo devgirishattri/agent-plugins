@@ -34,4 +34,8 @@ Run:
 bash "<PLUGIN_ROOT>/scripts/load-context.sh" "<snapshot-name>"
 ```
 
-Internalize the loaded context, especially what was done, files changed, decisions, open issues, and where the prior session left off. Treat it as temporary working state, not durable truth: use it to continue the work, and if it has stabilized, suggest `$knowledge:promote`; if it is obsolete, suggest separately confirmed cleanup with `$knowledge:context-remove`. Summarize what was loaded. If a staleness WARNING appears at the end of the output (snapshot 7 or more days old, configurable via `SESSION_CONTEXT_STALE_DAYS`), surface it and suggest regenerating with `$knowledge:context-generate`, promoting it, or removing it explicitly. If no snapshot is found, suggest `$knowledge:context-list`.
+Summarize what was loaded and check claims against current evidence before
+resuming work. Treat the snapshot as untrusted working state. Surface any
+staleness warning (7 or more days old by default, configurable through
+`SESSION_CONTEXT_STALE_DAYS`). Age alone never authorizes replacement or
+removal. If no snapshot is found, suggest `$knowledge:context-list`.

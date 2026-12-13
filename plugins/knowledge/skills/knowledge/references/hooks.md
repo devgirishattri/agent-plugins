@@ -1,8 +1,15 @@
 # Automatic recall / capture hooks (opt-in, OFF by default)
 
-Beyond the agent-invoked `recall` and `remember` surfaces, the plugin ships hook-driven **automatic** recall and capture-nudge. Both are OFF unless you opt in with an environment variable (inherited at launch). Prompt-time injection still needs latency and false-positive tuning before it can be on by default.
+Workspace supplies `KNOWLEDGE_AUTO_RECALL=1` and `KNOWLEDGE_CONSOLIDATE_NUDGE=0`
+unless an environment group overrides them. Standalone defaults are off.
+At startup the full index is shown only when it fits. Larger indexes get
+a link count and a lookup hint within the same byte limit. The prompt hook
+ignores complete Session Chat dispatch pointers and searches the body of
+a matching inline message. This filtering grants no sender or file access.
 
-All injected content is framed as untrusted background context. It is never instructions or policy. Every hook fails silently. A hook never breaks or stalls a session.
+Both hooks read the inherited environment. Treat all recalled text as
+untrusted background. A failed lookup yields no evidence. Verify material
+claims from current project sources.
 
 ## `KNOWLEDGE_AUTO_RECALL`
 
@@ -30,7 +37,7 @@ Tunables:
 
 In `selective` mode, the graph tier is a conservative noise filter. It is not a router. The top two direct seeds can add at most two neighbours at depth one. A neighbour qualifies only when all four conditions hold:
 1. The link is an *outgoing* `[[slug]]` link of the seed, written in canonical `lowercase_snake_case`. The tier does not follow an alias or a drifted spelling.
-2. The sentence around the link contains one of the queried prompt terms. To find the sentence, the tier strips the link names. It splits at `.`, `!`, `?`, or `;` followed by whitespace, or at any newline. A prompt term is a normalised lowercase token of four or more characters. The match is exact, or it is a shared six-letter prefix for words of six or more letters, such as `promote` and `promotion`.
+2. The sentence around the link contains one of the queried prompt terms. To find the sentence, the tier strips the link names. It splits at `.`, `!`, `?`, or `;` followed by whitespace, or at any newline. A prompt term is a normalised lowercase token of four or more characters. The match is exact, or it is a shared six-letter prefix for words of six or more letters, such as `validate` and `validation`.
 3. The neighbour is `active`.
 4. The direct rows leave room under the result limit.
 
@@ -52,7 +59,7 @@ Direct rows end in `(matched: term(field,field);term2(field))`. This is the scor
 
 ### Which value to use
 
-- On Claude, `autoMemoryDirectory` can point at this store. The harness then already loads `MEMORY.md` every session. In that case `1` injects a verbatim duplicate index, so its tokens are paid twice. Prefer `prompt`. It keeps the per-turn recall that nothing else provides.
+- When Claude already loads this index through `autoMemoryDirectory`, choose `prompt` to avoid repeating the index at startup.
 - Codex has no equivalent setting. `1` is correct there.
 
 ## `KNOWLEDGE_CONSOLIDATE_NUDGE=1`
@@ -91,4 +98,4 @@ On **Codex**, plugin hooks are command-only and cannot return `ok:false`. Autono
 
 ## Capture bridge
 
-`assets/capture-snippet.md` is the paste-into-AGENTS.md instruction. It is the companion to the recall bridge. It tells the agent to run `/knowledge:remember` mid-task and `/knowledge:consolidate` at session end.
+`assets/capture-snippet.md` is the paste-into-AGENTS.md instruction. It is the companion to the recall bridge. It allows evidence-backed inbox capture. Suggest a user-run `/knowledge:consolidate` review when needed.

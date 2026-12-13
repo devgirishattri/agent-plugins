@@ -2,8 +2,43 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/devgirishattri/agent-plugins/session-workspace/workspace.schema.json",
   "title": "session-workspace configuration",
-  "description": "Schema for .agent-workspace/workspace.json (documentation/contract reference). Structural shape mirrors validate-config.sh, which is authoritative. Schema version 1 remains workspace-only, version 2 adds the strict-v1 harness, version 3 adds optional typed guard packs, and version 4 adds the closed reviewed-git-v1 orchestration profile. No guard or orchestration field accepts arbitrary scripts, regexes, prompts, shell fragments, or permission-widening escape hatches. Version 5 adds explicit environment ownership and scoped coordinators.",
+  "description": "Schema for .agent-workspace/workspace.json (documentation/contract reference). Structural shape mirrors validate-config.sh, which is authoritative. Schema version 1 remains workspace-only, version 2 adds the strict-v1 harness, version 3 adds optional typed guard packs, and version 4 adds the closed reviewed-git-v1 orchestration profile. No guard or orchestration field accepts arbitrary scripts, regexes, prompts, shell fragments, or permission-widening escape hatches. Version 5 adds explicit environment ownership and scoped coordinators. Version 6 adds peer orchestrators. A compact file with repos selects advisory roles.",
   "type": "object",
+  "if": {"required": ["repos"]},
+  "then": {
+    "description": "Compact layout with advisory roles. Paths resolve from the project directory.",
+    "required": ["project", "repos"],
+    "additionalProperties": false,
+    "properties": {
+      "project": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+      "orchestrator": {"type": "string", "minLength": 1, "default": "."},
+      "repos": {
+        "type": "object",
+        "minProperties": 1,
+        "propertyNames": {"pattern": "^[a-z0-9][a-z0-9-]*$"},
+        "additionalProperties": {"type": "string", "minLength": 1}
+      },
+      "runtimes": {
+        "type": "object",
+        "propertyNames": {"enum": ["orchestrator", "executor", "reviewer"]},
+        "additionalProperties": {"enum": ["codex", "claude"]}
+      },
+      "defaults": {
+        "type": "object",
+        "description": "Optional settings for the role's configured provider. A worker can override either value when it starts.",
+        "propertyNames": {"enum": ["orchestrator", "executor", "reviewer"]},
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "model": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/+@\\[\\]-]*$", "not": {"const": "null"}},
+            "effort": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$", "not": {"const": "null"}}
+          }
+        }
+      }
+    }
+  },
+  "else": {
   "required": [
     "schema_version",
     "project",
@@ -1197,5 +1232,6 @@
         }
       }
     }
+  }
   }
 }

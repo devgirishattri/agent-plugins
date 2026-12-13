@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 name: catch-up
 description: "Brief the user on where the current session stands, read-only: what changed, what is verified, what is open, and what needs the user. Use for \"what changed\", \"where are we\", \"where do we stand\", \"catch me up\", \"what do you need from me\". Saves and sends nothing."
 when_to_use: "The user asks what changed, where the session stands, or what you need from them (\"what changed\", \"where are we\", \"where do we stand\", \"catch me up\", \"what do you need from me\"). Do not use it to save or hand off session state (\"save my context\", \"generate a handoff\", \"capture where we are\"): use context-generate. Do not use it to wrap up: use distill. Do not use it for lessons: use reflect. For a fresh scheduler status query, use task-status or task-board: catch-up never queries the ledger."

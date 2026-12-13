@@ -1,9 +1,13 @@
 ---
 name: verification-recipe
-description: Create a behavioral verification recipe or repair one that has drifted. Use bounded state checks when retries, races or late results depend on event order.
+description: "Create or fix a verification recipe, test a speed or cost claim, or evaluate agent behavior from completed runs and artifacts."
 ---
 
 # Verification recipe
+
+For a performance claim, use [benchmark checks](references/benchmark-check.md).
+For a skill or workflow comparison, use [behavioral evaluation](references/behavioral-eval.md).
+Follow the relevant guide directly. For a repeatable project recipe, continue below.
 
 Create a recipe another agent can execute without rediscovering the environment.
 Maintain an existing recipe when one already covers the requested surface.

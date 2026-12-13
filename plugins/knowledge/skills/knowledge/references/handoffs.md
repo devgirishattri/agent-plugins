@@ -115,23 +115,23 @@ A `reference` evidence whose `ref` is `memory:<slug>` names a memory entry expli
 | WARN | cannot assess lifecycle | the path exists but is a symlink, a special file, or not owned by the user, or the file has no complete frontmatter, a duplicate `status`, or an unrecognised value; or the store fails its safety validation |
 | WARN | malformed memory link | `memory:` followed by anything other than a canonical slug |
 
-A memory link is still `reference` evidence. It counts toward the "done, unverifiable only" cue, and `context-verify` reports it `unverified`.
+A memory link is still `reference` evidence. It counts toward the "done, unverifiable only" cue, and `doctor --verify` reports it `unverified`.
 
 Deliberately absent:
 - Any link inferred from names. Item IDs are handoff-local. Only an explicit `memory:` reference is followed.
 - Any comparison between two handoffs.
 - Any tracker-line matching.
-- Any verification of `file` or `commit` evidence against a repository. That is the job of `context-verify`, which needs an explicit repository binding that doctor does not have. The store resolution of doctor still uses Git to find the repository root.
+- The general health check leaves file and commit claims unverified. Use the separate verification mode below with an explicit repository ID.
 
 ## Verifying recorded evidence
 
-`context-verify <name> --repository-id <snake_case> [--repo <path>] [--json]` runs `verify-context.sh`, which runs `context-verify.py` (it imports the shared parser). It performs local checks of the structured evidence. It is deliberately narrow, local, and read-only. It runs fixed Git queries (object type, `HEAD`, ancestry, shallow state). It never runs a recorded command. It never fetches.
+`/knowledge:doctor --verify <name> --repository-id <snake_case> [--repo <path>] [--json]` runs `doctor.sh` with `context-verify.py` (it imports the shared parser). It performs local checks of the structured evidence. It is deliberately narrow, local, and read-only. It runs fixed Git queries (object type, `HEAD`, ancestry, shallow state). It never runs a recorded command. It never fetches.
 
 - The caller binds the repository explicitly. The command compares `--repository-id` to the saved `scope.repository`. A mismatch is an input error (exit 2). The command never derives the ID from a directory name or remote URL. The command resolves `--repo` (default: the current git toplevel) to its toplevel, and the report names that toplevel.
 - `scope.paths` and `file` evidence: the path exists under the toplevel and is a regular file. A directory is acceptable for scope paths. The command reports a symlink on the path as `unverified` and never follows it. It never reads contents.
 - `commit` evidence: the object exists locally, is a commit, and is an ancestor of `HEAD`. A present commit that is not an ancestor is a mismatch. A wrong object type is a mismatch. In a shallow clone, a present, reachable commit is still `verified`. Only what the truncated history cannot establish is `unverified`. An unborn `HEAD` prevents the ancestry check only. The path and object-type checks still run.
 - `test` and `reference` evidence, and items with no evidence, are reported `unverified`. For these evidence kinds, it does not execute, fetch, or resolve the references.
-- Ticket citations are the concern of doctor. This verifier does not assess completion. Doctor assesses freshness and internal timestamp consistency (see "Freshness and consistency").
+- The general health report assesses ticket citations, freshness and internal timestamp consistency. Verification does not assess completion.
 
 Exit codes:
 
@@ -151,4 +151,4 @@ The human report prints these parts:
 
 The command opens the store through the same read-only gate that doctor uses. It never opens the store through the hardening resolver.
 
-Load, list, share, diff, and remove continue to use the existing context mechanics. When you promote a handoff, treat the recorded scope, item statuses, and evidence as background. Preserve the relevant provenance in the proposal. These fields do not authorize a durable write or a source deletion.
+Load and list use the inherited store. The internal `diff-context.sh` helper can compare archived versions. Recorded claims do not authorize durable writes or source deletion.
