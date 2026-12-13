@@ -48,7 +48,7 @@
     },
     {
       "name": "knowledge",
-      "version": "0.8.0",
+      "version": "0.9.0",
       "source": {
         "source": "local",
         "path": "./codex/plugins/knowledge"
@@ -62,7 +62,7 @@
     },
     {
       "name": "chronos",
-      "version": "0.1.6",
+      "version": "0.2.0",
       "source": {
         "source": "local",
         "path": "./codex/plugins/chronos"
@@ -76,7 +76,7 @@
     },
     {
       "name": "session-workspace",
-      "version": "0.25.0",
+      "version": "0.26.0",
       "source": {
         "source": "local",
         "path": "./codex/plugins/session-workspace"
@@ -90,7 +90,7 @@
     },
     {
       "name": "session-walkthrough",
-      "version": "0.3.2",
+      "version": "0.4.0",
       "source": {
         "source": "local",
         "path": "./codex/plugins/session-walkthrough"

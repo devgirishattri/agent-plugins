@@ -4,11 +4,17 @@ Config-driven tmux workspace engine. One shared engine, driven by a
 project-local `.agent-workspace/workspace.json`, replaces a hand-maintained
 per-project `workspace.sh` launcher script.
 
-## Quick start with a compact project
+## Quick start
 
-Create `.agent-workspace/workspace.json` at the project root. For example,
-this layout puts the orchestrator in `control` and gives the project two
-repositories. The directories must already exist.
+Create `.agent-workspace/workspace.json` at the project root. A single
+repository needs only `{"project":"x"}`. Choose a unique ID in place of `x`.
+The orchestrator runs in `.` and `--checkout main` selects that same directory.
+There is no mode to select.
+
+Set `orchestrator` to choose a different directory. An explicit `repos` map
+replaces the default `{"main":"."}`. List every checkout you want, including
+`main` if you still need it. The directories must exist. For example, this
+project runs its orchestrator in `control` and uses two checkouts.
 
 ```json
 {
@@ -63,12 +69,12 @@ in this format. Normal provider permissions remain in effect. All roles
 default to Codex. For a mixed project add a top-level field such as
 `"runtimes": {"orchestrator":"codex","executor":"claude","reviewer":"codex"}`.
 The launcher pins Chat, Scheduler and Context stores under `.tmp` at the
-project root. A live compact session belongs to the file that started it.
+project root. A live project session belongs to the file that started it.
 Use the same path for subsequent commands.
 
 ## Model and effort
 
-Compact projects can set `defaults` for any role. Each field is optional.
+Projects can set `defaults` for any role. Each field is optional.
 A project with no defaults continues to use each provider's own settings.
 Replace the synthetic model identifiers below with models available to the
 selected provider.
@@ -115,17 +121,128 @@ workspace status --json
   worker. Stop and replace the old worker only when its work can be interrupted.
 - Changes to project defaults apply on the next launch. A running orchestrator
   keeps its session settings. Its plan and status show project configuration.
-  The worker flags apply only to compact `start --checkout` calls.
+  The worker flags apply to `start --checkout` calls in the default layout.
+
+## Managed services and Chrome DevTools
+
+Projects can run app servers and a managed browser while keeping
+worker roles advisory. Start with the [managed layout](templates/workspace-managed.json).
+Adapt paths, the app command, executable and package pin to your project.
+This example uses the same [DevTools MCP version](https://github.com/ChromeDevTools/chrome-devtools-mcp/releases/tag/chrome-devtools-mcp-v0.20.0)
+as the [shared-root template](templates/workspace-shared-root.json).
+
+```json
+{
+  "project": "x",
+  "orchestrator": "control",
+  "repos": {"web": "apps/web", "api": "services/api"},
+  "services": {
+    "web": {
+      "command": ["npm", "run", "dev"],
+      "port": 3000,
+      "idle_stop_minutes": 30,
+      "idle_activity": ["connections", "output"]
+    }
+  },
+  "browser": {
+    "repo": "web",
+    "pane_name": "x-devtools",
+    "port": 9222,
+    "chrome_program": "google-chrome",
+    "mcp_package": "chrome-devtools-mcp@0.20.0",
+    "idle_stop_minutes": 30
+  }
+}
+```
+
+`workspace start` opens development. Services run in separate sessions
+shared by all orchestrators. Use the plan to choose a session or pane.
+
+```sh
+workspace plan --environment web --services --json
+workspace start web-services --pane x-service-web --no-attach
+workspace browser-config --json
+workspace start web-services --pane x-devtools --no-attach
+workspace status web-services --json
+workspace stop web-services --pane x-devtools --confirmed
+workspace stop --environment web --services --confirmed
+```
+
+- Each `services` key names one app. Its `repo` defaults to the key. Use
+  different keys and the same `repo` to run several apps in one checkout.
+  Commands are literal argument arrays executed in that repository. A
+  `port` lets the engine check availability. To enable idle stop, set a
+  port and `idle_stop_minutes` from 1 through 1440. The default activity is
+  `["connections"]`. Include `"output"` to count terminal output too.
+- Set `browser.repo` to join that repository's service group. Omit it for
+  a project-wide browser in its own `browser` session. Use a Chrome executable
+  path or program name, a unique DevTools port and an exact MCP package pin.
+  The engine supplies loopback debugging arguments and the per-session
+  profile. Browser idle stop measures DevTools commands.
+- Both resources accept `session_id` and `pane_name`. Use lowercase letters,
+  digits and embedded hyphens. The default session for a repository is
+  `<repo>-services`. Default pane names are `<project>-service-<id>` for
+  apps and `<project>-browser-<session>` for Chrome (`<project>-browser`
+  in the default global browser session). Each session has one owner and
+  at most one browser. Reserve `development`, its numbered copies and `all`.
+- To manage multiple browsers use `browsers` instead of `browser`. Give
+  each a different session, port and `mcp_server_name`. Pick one with
+  `workspace browser-config --browser SESSION_ID --json`. Check the preview
+  before using `--apply` to change client files. Starting the pane alone
+  leaves those files alone.
+- `workspace start --environment web --services` starts the whole group,
+  including its browser. Select a single pane to avoid opening Chrome.
+  `workspace start all` includes services. Use `--no-services` to skip them.
+
+## Optional reviewed Git
+
+Add this block to the project example to opt a repository into the reviewed
+Git workflow. Omit the block for ordinary worker coordination.
+
+```json
+{
+  "reviewed_git": {
+    "targets": {
+      "web": {"remote": "origin", "work_branch": "topic", "release_branch": "main"}
+    },
+    "gates": {"plan_review_ttl_minutes": 60, "audit_ttl_minutes": 60}
+  }
+}
+```
+
+The target key references one unique directory in `repos`. The plan
+derives its working directory, uses `reviewed-git-v1` and sets the deploy
+strategy to `merge-no-ff-v1`. Both approval windows default to 60 minutes
+and accept integers from 1 to 1440. A target can set
+`align_work_after_release`, which defaults to false.
+
+Look for `orchestration.active` and `orchestration.advisory` in
+`workspace plan --json`. The orchestrator selects a separate executor and
+reviewer for the target checkout and follows the [reviewed Git guide](skills/workspace-orchestrator/references/reviewed-git.md).
+The plan supplies instructions and approval deadlines. It never authorizes
+a Git operation. Worker roles remain advisory and hooks do not enforce
+the workflow. Versioned projects can opt into strict-v1 enforcement.
 
 ## Migrating a project
 
-The compact layout and versioned configuration are alternative formats.
-Existing versioned files keep their configured controls. To switch, first
-finish work and stop the old sessions using the old configuration. Keep a
-copy of the old file, replace it with the layout, and check `workspace plan
---json` for `peers.advisory: true` and the resolved paths before starting.
-Keep the versioned format for configured services, browser bindings, secret
-delivery, strict role enforcement or the reviewed Git workflow.
+Workspace 0.26.0 has one default setup. Existing files with `repos` work
+unchanged. Do not add `mode` or `schema_version` to a new project. Versioned
+files retain their existing roles and resources. An enabled harness with
+`mode: "audit"` automatically migrates to `"enforce"` and prints a notice
+on stderr. The loader leaves the file unchanged. Restart affected panes.
+A stale audit launcher fails closed until restarted.
+
+- For strict-v1, keep `harness.enabled: true`, `profile`, `roles` and
+  `gates`. Delete `harness.mode` or leave an existing `"enforce"` value.
+  Policy denials now block. Review approval records and expiry windows
+  are unchanged. A disabled harness stays disabled.
+- For advisory roles use the default file. Map service commands to `services`
+  and move any browser idle timeout into its browser entry. Check profile
+  paths before moving from a legacy single-browser configuration. Keep a
+  versioned file for fixed layouts, secret delivery or strict role enforcement. Never combine `repos` with `schema_version`.
+- Run `workspace plan --json`. Check `peers.advisory` or `harness.active`,
+  resolved directories, sessions, pane names and ports. Start new sessions
+  with the chosen configuration and review any changed hook trust prompts.
 
 ## Versioned workspaces
 
@@ -163,15 +280,15 @@ the CLI contract string both entry points use for their compatibility check.
 |---|---|---|---|
 | `doctor` | `workspace-doctor [--config PATH] [--json]` | Never | Read-only health check: tooling versions, config validity, plugin dependency versions, pane cwds, secrets-file gates, state-dir writability, runtime resolution, coordination-base drift, session-chat helper resolution. |
 | `plan` | `workspace-plan [TARGET\|all] [--config PATH] [--json] [--running]` | Never | Deterministic dry-run: resolves and prints exactly what `start` would do (sessions, panes, argv, env var *names*, grants) without touching tmux. `--running` adds a read-only `running` field per pane, the only form that reads tmux. |
-| `start` | `workspace-start [TARGET\|all] [--config PATH] [--no-agents] [--no-services] [--no-attach] [--adopt --confirmed]`<br>`workspace-start SESSION --pane NAME [--pane NAME...] [--config PATH] [--no-attach]`<br>`workspace-start SESSION-N [--no-attach]`<br>`workspace-start --checkout ID --role executor\|reviewer [--label L] [--show] [--owner PANE] [--config PATH] [--no-attach]` | Yes | Compact workers also accept [`--runtime`, `--model` and `--effort`](#model-and-effort). Each compact worker start without a label creates a new pane. Other starts create only what is missing. A pane the engine already manages and is healthy is left alone (idempotent restart). `--pane` starts only the named service panes, or executor/reviewer panes marked `launch: "on_demand"`, which a full start leaves down; see "Single service panes on demand" and "On-demand workers". Schema 6 with `peers`: `SESSION-N` (N 2-999, the user only) starts an extra orchestrator copy, and `--checkout` starts a worker owned by the calling orchestrator (`--owner` is for the user). `start` and `start all` never start copies. See "Peer orchestrators". |
+| `start` | `workspace-start [TARGET\|all] [--config PATH] [--no-agents] [--no-services] [--no-attach] [--adopt --confirmed]`<br>`workspace-start SESSION --pane NAME [--pane NAME...] [--config PATH] [--no-attach]`<br>`workspace-start SESSION-N [--no-attach]`<br>`workspace-start --checkout ID --role executor\|reviewer [--label L] [--show] [--owner PANE] [--config PATH] [--no-attach]` | Yes | Workers in the default layout also accept [`--runtime`, `--model` and `--effort`](#model-and-effort). Each such worker start without a label creates a new pane. Other starts create only what is missing. A pane the engine already manages and is healthy is left alone (idempotent restart). `--pane` starts only the named service panes, or executor/reviewer panes marked `launch: "on_demand"`, which a full start leaves down; see "Single service panes on demand" and "On-demand workers". Schema 6 with `peers`: `SESSION-N` (N 2-999, the user only) starts an extra orchestrator copy, and `--checkout` starts a worker owned by the calling orchestrator (`--owner` is for the user). `start` and `start all` never start copies. See "Peer orchestrators". |
 | `status` | `workspace-status [TARGET\|all] [--config PATH] [--json] [--pane NAME...]` | Never | Reports session/pane/role/runtime/model/effort/cwd/process/health/running for every planned pane, one CDP health line per browser, and each idle-stop pane's watcher and last stop. |
 | `restart` | `workspace-restart [TARGET\|all] [--config PATH] [--no-save] [--no-agents] [--no-services] [--no-attach]` | Yes | Check the effective stop and start sets. With `behavior.stop_scope: all` a named restart can stop all project sessions and restart just the named one. |
 | `reconcile` | `workspace-reconcile [TARGET\|all] [--config PATH] [--apply] [--adopt --confirmed]` | Only with `--apply` | Dry-run by default; `--apply` repairs missing/misnamed managed resources without respawning healthy panes. Use `--adopt --confirmed` to preview adoption, then add `--apply` to perform it; `start --adopt --confirmed` is the direct lifecycle alternative. |
-| `stop` | `workspace-stop [TARGET\|all] [--config PATH] [--no-save] --confirmed [--all]`<br>`workspace-stop SESSION --pane NAME [--pane NAME...] [--config PATH] --confirmed [--force]`<br>`workspace-stop --worker NAME [--config PATH] [--confirmed] [--force]` | Yes | Kills only tmux sessions carrying this project's managed marker. Requires `--confirmed` except for a compact layout’s immediate `--worker NAME` stop. `--pane` closes only the named service panes or on-demand workers. Closing the last pane ends the tmux session. In versioned projects a busy worker stays running unless `--force` is given. `--worker NAME` closes one worker and removes its registry record. Stopping an orchestrator session ends its workers. |
+| `stop` | `workspace-stop [TARGET\|all] [--config PATH] [--no-save] --confirmed [--all]`<br>`workspace-stop SESSION --pane NAME [--pane NAME...] [--config PATH] --confirmed [--force]`<br>`workspace-stop --worker NAME [--config PATH] [--confirmed] [--force]` | Yes | Kills only tmux sessions carrying this project's managed marker. Requires `--confirmed` except for the default layout’s immediate `--worker NAME` stop. `--pane` closes only the named service panes or on-demand workers. Closing the last pane ends the tmux session. In versioned projects a busy worker stays running unless `--force` is given. `--worker NAME` closes one worker and removes its registry record. Stopping an orchestrator session ends its workers. |
 | `show` | `workspace-show NAME [--config PATH]` | Yes | Joins a running worker to its orchestrator’s window. In versioned schema 6 only the owner or user can do this. Idempotent. See "Peer orchestrators". |
-| `hide` | `workspace-hide NAME [--config PATH]` | Yes | Compact layouts and versioned peers. Moves a worker pane out into a window of its own in the owner's tmux session, sized by `SESSION_WORKSPACE_HIDDEN_SIZE`. Idempotent. |
+| `hide` | `workspace-hide NAME [--config PATH]` | Yes | Default layouts and versioned peers. Moves a worker pane out into a window of its own in the owner's tmux session, sized by `SESSION_WORKSPACE_HIDDEN_SIZE`. Idempotent. |
 | `install` | `workspace-install [--target PATH] [--dry-run]` | Never (no tmux, no config) | Installs this plugin's `templates/workspace-dispatcher.sh` to `~/.local/bin/workspace` so `workspace <verb>` works machine-wide. Idempotent — an identical executable target reports `already current` and writes nothing, so it doubles as the refresh for that copy; an identical but non-executable target is chmod-repaired in place (no backup, no rewrite). Backs up only a differing existing target to `<target>.bak` before replacing it, verifies the result answers `--contract`, reports PATH membership, and prints (never writes) the `alias ws=workspace` line. |
-| `browser-config` | `workspace-browser-config [--config PATH] [--provider codex\|claude\|all] [--apply] [--json]` | Never | Derives project-scoped Codex and Claude MCP entries from `browser`. Dry-run by default; `--apply` writes and backs up project config files, but never touches tmux, and refuses conflicting unmanaged entries. |
+| `browser-config` | `workspace-browser-config [--browser SESSION_ID] [--config PATH] [--provider codex\|claude\|all] [--apply] [--json]` | Never | Derives project-scoped Codex and Claude MCP entries from `browser`. Dry-run by default; `--apply` writes and backs up project config files, but never touches tmux, and refuses conflicting unmanaged entries. |
 | `label` | `workspace label ENVIRONMENT [LABEL\|--clear] [--config PATH] [--json]` | Never (state file only) | Schema 5, and schema 6 without `peers`. Shows or sets the label of an environment's unnamed executor/reviewer panes, which are named `<project.id>-<environment>-<executor\|reviewer>[-<label>]`. Refuses while one of those workers runs, and refuses a label whose names the config would not accept. Refused under `peers`: give the label with `start --checkout ... --label`. See "Worker names". |
 | `harness-status` | `harness-status [--config PATH] [--json] [--probe]` | Never | Read-only view of the opt-in harness (mode/profile/roles/gates), the strict-v1 role floor for this pane's role (every role outside a pane), the optional guard packs, and whether this pane's engine identity matches the validated plan. `--probe` decides this pane's built-in floor cases without running them and exits 1 on any unexpected decision. |
 | `harness-doctor` | `harness-doctor [--config PATH] [--json]` | Never | Read-only checks for config, activation, all bundled hook registrations, schema-v3–v6 guards, `python3`, and live identity. Non-zero only on `ERROR`. |
@@ -467,8 +584,9 @@ using schema v1 or a v2–v6 config with the harness disabled skips policy
 evaluation. A pane that claims a reviewer identity goes through the Python
 check so an unreadable or missing config fails closed. A pane launched with
 an active mode blocks when its validated mode, identity, read grants, guards or
-own environment scope drift. Restart the affected session to load the change. Only `enabled: true` with `mode` (`audit` | `enforce`),
-`profile: "strict-v1"`, `roles`, and `gates` activates it.
+own environment scope drift. Restart the affected session to load the change.
+Set `enabled: true` with `profile: "strict-v1"`, `roles` and `gates` to enforce.
+Omit `mode`. The loader accepts the old values for compatibility and enforces both.
 
 ### Per-pane engine identity
 
@@ -487,13 +605,13 @@ validation errors) — and `workspace-plan` lists their names:
 | `SESSION_WORKSPACE_PANE_NAME` | the pane's configured name |
 | `SESSION_WORKSPACE_ROLE` | the pane's configured role name |
 | `SESSION_WORKSPACE_PANE_CWD` | the pane's resolved cwd |
-| `SESSION_WORKSPACE_HARNESS_MODE` | `audit` or `enforce` when active; empty for v1, no `harness`, or `enabled: false` |
+| `SESSION_WORKSPACE_HARNESS_MODE` | `enforce` when active, empty for v1, no `harness`, or `enabled: false` |
 | `SESSION_WORKSPACE_GUARDS_JSON` | canonical guard JSON for a guarded v3–v6 launch; absent for v1/v2 and v3–v6 without guards |
 | `SESSION_WORKSPACE_READ_PATHS_JSON` | canonical `[{path, kind}]` for a reviewer or executor with `read_paths`; exported empty for every other pane so an inherited value is cleared |
 | `XDG_STATE_HOME` | schema 6 with `peers` only: the launcher's resolved state home, exported to every pane so the hook and the engine read one state file. Not an identity value. `env.groups` may not set it. |
 | `SESSION_WORKSPACE_SCOPE_JSON` | canonical scope identity for a pane of a schema-v5 config with `environments`: its environment, the root orchestrator's name, and its own environment entry (`own`), or for the unbound root orchestrator the environments it coordinates directly (`direct`); under `peers`, a worker's environment, `own` entry and `owner`, and an orchestrator's `peer` (its own pane name); absent otherwise |
 
-A pane launched while the harness is `audit` or `enforce` also gets
+A pane launched with an active harness also gets
 `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`. A Claude Code `@file` mention inserts
 the file's contents while the prompt is built, without a tool call, so no
 PreToolUse hook sees it, and a dispatched message carrying `@<path>` could pull
@@ -509,8 +627,7 @@ gated tool call and **fails closed** on any disagreement: unknown pane, role
 or cwd mismatch, project-root mismatch, `SESSION_CHAT_PANE_NAME` /
 `KNOWLEDGE_PANE_NAME` disagreeing with the engine name, a config that no
 longer validates, or config drift (harness enabled/disabled/mode-changed
-after launch). Integrity failures block in **both** modes — `audit` only
-softens policy denials. The remedy for drift is always restarting the
+after launch). Integrity failures block. Resolve drift by restarting the
 configured session that contains the pane
 (`workspace restart <session-id>` / `/session-workspace:workspace-restart
 <session-id>`). Check `behavior.stop_scope` first. If it is `all`, a targeted restart stops all project-marked sessions and starts only the named session. A full start leaves on-demand workers down. The launcher supplies the identity variables.
@@ -523,8 +640,8 @@ keeps working until the environments change, then needs one restart.
 
 ### Schema-v3 shared guards
 
-All packs are optional and additive. Policy denials follow `harness.mode`;
-health/lifecycle packs only add non-blocking context. Today they provide:
+All packs are optional and additive. Policy denials block.
+Health and lifecycle packs add nonblocking context. Today they provide:
 
 - `protected_files`: for the orchestrator Edit/Write/NotebookEdit/apply-patch
   family within the project root, deny `.env`, `.env.*`, common JS/PHP lockfiles,
@@ -602,7 +719,7 @@ a fixed Git floor (fetch/status reads, commit on work, normal pushes of the
 configured work/release refs, the reviewed `--no-ff` work-to-release merge,
 optional `--ff-only` alignment — never a force push, leading `+`, ref
 deletion, history rewrite, or `checkout -B` on release). That Git floor is
-the workflow's contract. In `enforce` mode the hook blocks lane-branch violations by executors and pushes by orchestrators. In `audit` mode it reports these violations and permits the call. The hook
+the workflow's contract. The hook blocks lane-branch violations by executors and pushes by orchestrators. The hook
 does not refuse `git push --force`, `git reset --hard` or `git checkout -B`
 in an executor without a lane branch. Protect
 release branches on the remote for every workflow. Deploy is gated by a
@@ -929,7 +1046,7 @@ A reviewer keeps its child checkout as `cwd`, and can be granted extra
   with a symlink component is reported as `kind: "unavailable"` with an
   `error` in `workspace-plan`. `start`, `restart` (checked before it stops
   anything) and reconcile/adopt refuse to launch that session; a running
-  pane is blocked with `identity.read_paths` in both modes until the
+  pane is blocked with `identity.read_paths` until the
   path is restored. Other panes, `stop`, and `status` are unaffected.
 - The reviewer policy also refuses recursive symlink-follow options (`rg
   -L/--follow`, `grep -R/-S/--dereference-recursive/--dereference-files`,
@@ -1167,21 +1284,9 @@ touching Python whenever the harness is inactive; when it is active and
 (stdlib only, runs on the stock macOS Python 3.9) then:
 
 - allows silently (exit 0, no output);
-- in `audit` mode reports one `AUDIT by session-workspace strict-v1
-  [rule]: reason (would deny in enforce mode)` line and exits 0 for a
-  *policy* denial — it never blocks those; identity, config, and drift
-  *integrity* failures still exit 2 in audit mode. **On Claude** that line
-  goes to stderr. **On Codex 0.151** stderr of a successful (exit 0) hook is
-  discarded, so the Codex registration invokes the same policy with
-  `--codex-hook-output`, which renders the identical audit text as exactly
-  one inert, compact JSON object on stdout — top-level `systemMessage`
-  only, never `hookSpecificOutput`/`permissionDecision`/`updatedInput`, so
-  it can never widen a permission. The option changes rendering only; the
-  decision (`--decision-json`) is byte-identical with and without it. The
-  Claude registration never passes it;
-- in `enforce` mode prints one `BLOCKED by session-workspace strict-v1
-  [rule]: reason` line to stderr and exits 2, which blocks the tool call —
-  on both providers.
+- blocks policy and integrity failures with exit 2 and
+  `BLOCKED by session-workspace strict-v1 [rule]` on stderr.
+- reports the three worker advisories below without blocking them.
 
 **Command-running tools (0.13.2).** Claude Code's `Monitor` tool runs its
 `command` in the same shell as `Bash` and streams the output. The policy
@@ -1205,7 +1310,7 @@ role (`tool.delegating`). In an executor or reviewer pane, `EnterWorktree`
 (`worker.enter_worktree`: a worker stays in its assigned checkout and
 branch), Codex `spawn_agent` (`worker.spawn_agent`: a sub-agent's own calls
 are not yet shown to reach this hook) and any Codex MCP tool (`worker.mcp`)
-are **audit-only rules**: in `audit` and `enforce` mode alike the hook
+are **advisory rules**. The hook
 reports `AUDIT by session-workspace strict-v1 [rule]: reason (audit-only
 rule; not blocked)` and exits 0, so the record shows how workers use them
 before any release denies them. The orchestrator is allowed all three
@@ -1264,8 +1369,7 @@ and a top-level absolute `cwd` (the turn's cwd) — with **no**
 workdir in `PreToolUse`, and non-shell reads are not gated by this policy at
 all, so **Codex `enforce` must not be described as complete path
 containment**: a per-call workdir the policy never receives cannot be
-validated. `audit` is the recommended Codex mode until the runtime exposes
-that information or a sound mitigation exists.
+validated. Keep native sandbox and approval controls in place.
 
 ### Harness known gaps (current release)
 
@@ -1344,7 +1448,7 @@ updating. Downgrading restores the earlier, broader reviewer exception.
 - Until 0.15.1 `REPL`, `Workflow`, `EnterWorktree` and `SubagentHandback`
   on Claude, and `spawn_agent` and MCP tools on Codex, reached no policy. A
   worker's `EnterWorktree`, `spawn_agent` and MCP calls are still only
-  reported (audit-only rules), not blocked; see "The hook".
+  advisory. See "The hook".
 - Until 0.13.2 an environment orchestrator's free-shell lifecycle commands
   (`workspace stop|start|restart|reconcile` through the dispatcher on PATH,
   `workspace.sh`, a lifecycle script run by name, or `--environment`) were
@@ -1785,8 +1889,8 @@ hand-added pane in that session present itself as a different pane.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
-| `harness.enabled` | boolean | yes (if the block exists) | `false` is inactive and must be the only key. `true` requires `mode`, `profile`, `roles`, and `gates`; schema-v3–v6 `guards` remain optional. |
-| `harness.mode` | enum: `audit`, `enforce` | when enabled | Audit reports policy decisions on Claude stderr or through a Codex `systemMessage`. Enforce blocks ordinary denials. Worker audit-only rules report in both modes, and integrity failures block in both. |
+| `harness.enabled` | boolean | yes (if the block exists) | `false` is inactive and must be the only key. `true` requires `profile`, `roles`, and `gates`; schema-v3–v6 `guards` remain optional. |
+| `harness.mode` | legacy input | omit | Both old values [migrate automatically](#migrating-a-project). The launch identity still reports `enforce`. |
 | `harness.profile` | const `strict-v1` | when enabled | The only profile. No other value is accepted. |
 | `harness.roles.orchestrator` / `.executor` / `.reviewer` | string (a `roles` key) | when enabled | Exactly these three keys; three distinct existing role names; none may be `service` or use the built-in `shell` runtime. |
 | `harness.gates.plan_review_ttl_minutes` / `.audit_ttl_minutes` | integer 1–1440 | when enabled | Exactly these two keys. Freshness windows for plan review and audit (reserved for the scheduler integration; validated now so they are stable config). |

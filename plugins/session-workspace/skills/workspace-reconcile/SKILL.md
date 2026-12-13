@@ -15,7 +15,7 @@ never infer it from cwd or hardcode a marketplace cache version.
 Run:
 
 ```bash
-bash "$PLUGIN_ROOT/scripts/workspace-reconcile.sh" $ARGUMENTS
+bash "$PLUGIN_ROOT/scripts/workspace.sh" reconcile $ARGUMENTS
 ```
 
 Real flags:
@@ -34,9 +34,9 @@ unknown targets fail; adoption is refused unless both `--adopt` and
 without restarting healthy panes. When applying adoption, occupant details are
 printed before the pane is claimed.
 
-For schema-v5 `--environment ID` selection, invoke the installed dispatcher as
-`bash <PLUGIN_ROOT>/scripts/workspace.sh reconcile --environment ID [flags]`
-instead of the direct session script. Optional `--services` or `--development`
-limits the group; no positional session or `--all` may accompany it. Read
+For a repository, use `--environment ID --services` to select the
+service group. In schemas 5 and 6, `--environment ID` selects an environment.
+Limit it with `--services` or `--development`. Omit positional targets and
+`--all` for group operations. Read
 `../session-workspace/references/environments.md` for scope and partial-failure
 behavior. Existing stop confirmation requirements still apply.

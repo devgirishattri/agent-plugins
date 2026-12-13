@@ -1,27 +1,34 @@
 # Live tour
 
-A live tour is a self-driven walkthrough inside the browser the user already
-has open. The orchestrating agent injects an overlay into the running app. The
-overlay highlights each new or changed element and explains it in a small card.
-The user clicks through it at their own pace.
+A live tour highlights controls in a running app. The user advances at
+their own pace. Give written explanations and progress reports in chat.
+Use the project's checks to verify behavior. For an ambiguous request,
+summarize first and offer an interactive demonstration.
 
-This is the default meaning of "walk me through", "walkthrough", "tour" and
-"show me the changes". It is not a set of screenshots, a recording or a
-static screenshot page.
+## Authority and startup
 
-## Authority
-
-- The orchestrating agent builds and runs the tour in the managed browser that
-  is already running. Executors and reviewers do not drive it.
-- The tour is read-mostly. It never commits, pushes or deploys, and never edits
-  application code.
-- Annotations exist only in the page DOM. Close removes them.
-- Steps may set controls (choose a value, open a menu). They never submit or
-  save. The user performs any real save themselves.
-- Steps never discard or reset the form. The user's unsaved edits stay
-  until the user saves or discards them.
-- No remote service, telemetry, upload or video recording. No automatic replay
-  of actions that change application state.
+- Use one driver in a fresh tab. A reviewer with browser access can
+  demonstrate the requested UI without an extra role grant in the default
+  workspace layout. The driver chooses the steps. Honor any active project policy
+  and runtime permissions. A tour gives no authority to edit code, commit,
+  release or persist data.
+- Prefer an existing managed demo session. If it is down, start only a
+  documented demo service or dedicated browser that the user authorized
+  you to launch. Check its identity, startup effects and readiness first.
+  If it might migrate data, change settings or use a personal profile, ask
+  before proceeding. Never take over, replace or restart a running service.
+  Stop on a sign-in or system prompt. Leave credentials and Keychain settings
+  alone. Report the missing prerequisite without claiming a demonstration.
+- Confirm that the connected tools can open a fresh tab, evaluate reviewed
+  scripts, and inspect the page and requests. Check the available schema and
+  target the same page ID throughout. If unavailable, explain the limitation
+  and offer a written summary.
+- Prefer synthetic data. Do not record, upload, or copy customer data into a
+  tour definition. Use a short, non-sensitive request excerpt or paraphrase.
+  Label other choices "Design decision". Remove the tour with Close.
+- Treat changes as opt-in. Even a field change can trigger persistence.
+  Leave autosaving or unknown controls untouched. Never submit, save,
+  discard or reset a form. Do not navigate away from unsaved edits.
 
 ## Runtime
 
@@ -37,15 +44,16 @@ async () => {
 }
 ```
 
-With chrome-devtools-mcp 1.11.0 or later, `evaluate_script` can also read a
-file through `sourcePath` with `format: "script"`. This saves pasting the
-overlay text. Inject `overlay.js`, then the tour file, in two such calls, and
-then call `SessionWalkthroughTour.whenReady()`. The server accepts only paths
-inside the client's workspace roots or the system temp directory. On an
-"Access denied" error, paste the text as above.
+If the connected `evaluate_script` tool accepts `sourcePath` with
+`format: "script"`, you can inject the two reviewed files in order and call
+`SessionWalkthroughTour.whenReady()`. Use permitted paths. Otherwise supply
+the reviewed text in the function above.
 
 The result is plain JSON: the current step, its target and card rectangles,
 whether they overlap, the viewport and `devicePixelRatio`, and `styles`.
+Each rectangle reports `left`, `top`, `width` and `height`. Add the width and
+height to get its right and bottom edges. If `open` is false, stop driving.
+Closing or replacing the tour resolves outstanding navigation as closed.
 `styles` is `adopted` or `element` when the overlay's stylesheet applies, and
 `blocked` when the page refused it. Other calls, each returning the same
 status object:
@@ -63,7 +71,7 @@ stylesheet. The stylesheet is a constructed stylesheet in
 does not block. Where constructed stylesheets are missing, it is a `<style>`
 element that carries the page's nonce when the page has one. The root holds
 the highlight ring and the card. The card shows a
-title, a short body, and the quoted request line or a "Design decision" label.
+title, a short body, and a request excerpt or a "Design decision" label.
 It also shows "Step x of y", Previous, Next, Close and optional action
 buttons. It is a
 `role="dialog"` with an `aria-live` region that announces each step. Focus goes
@@ -80,8 +88,11 @@ first side with room. Otherwise it goes to a corner, far bottom corner first,
 choosing one that does not cover the target. When nothing fits, the overlay
 scrolls the page once so the card fits below the target. Placement is
 recomputed on scroll, resize (browser zoom included), page DOM changes and
-the end of any CSS transition or animation. `status().overlaps` is true only
-when the target is too large for any placement; author a smaller target then.
+the end of any CSS transition or animation. If there is too little space, the
+card shortens its scrolling text region and keeps navigation outside it.
+For `overlaps: true`, select a smaller target such as the filter instead of
+a panel or a table header instead of a table. Recheck before handoff. If
+there is still no room, mark that step "Not shown" and explain why.
 
 Before it places the card, the overlay waits until the target stops moving,
 for at most `settleTimeout` (1000 ms). A menu that opens with a CSS transition
@@ -90,8 +101,8 @@ re-creates the target node, the overlay queries the step's `target` again.
 
 ### Tour definition
 
-A tour file wraps a self-contained factory. The factory's source is stored for
-reload recovery, so it must not refer to variables outside itself.
+Use a factory with stable, non-sensitive tour and step IDs. A normal
+injection starts at the beginning. For recovery see [Reload](#resilience).
 
 ```js
 (function (root, defineTour) {
@@ -119,13 +130,13 @@ Step fields:
 | Field | Meaning |
 |---|---|
 | `id`, `title` | Required. A unique id and a short title naming the new or changed element |
-| `quote` or `designDecision` | Exactly one. The exact request line this step covers, or the reason for a choice the request did not make (shown as "Design decision") |
+| `quote` or `designDecision` | Exactly one. A safe excerpt or paraphrase of the requested outcome, or the reason for another design choice (shown as "Design decision") |
 | `target` | Required. A selector, or `function (ctx)` returning an element. Re-queried on every step and after every action, because frameworks re-create nodes |
 | `body` | A string, or `function (ctx)` that reads live page values. Never hard-code figures |
 | `list` | Optional bullet items, or a function returning them |
 | `setup` | `async function (ctx)`. Puts the page into the state the step explains through adapter hooks, such as the page component's own methods. Retried until it stops throwing or `setupTimeout` passes, so it can wait for a component to mount. Re-run after each action, so keep it idempotent |
 | `poll` | A timeout in ms, or `{ timeout, interval, hiddenReason }`. Waits for a visible target. If none appears, the card says why, using `hiddenReason` (for example "hidden for this role") |
-| `actions` | `[{ label, run(ctx) }]`. Buttons that only set controls. A form submit during an action is cancelled and reported |
+| `actions` | `[{ label, run(ctx) }]`. User-triggered changes to known, non-persisting controls only. The submit guard cannot prevent autosave listeners |
 | `watch` | `{ interval, check(ctx) }`. Polls page data and shows the returned text, for example when the user's own save has landed |
 | `route` | Optional. Passed to the tour's `navigate` hook before the step, so one tour can span client-side routes |
 
@@ -133,6 +144,10 @@ Step fields:
 `poll(fn, opts)`, `setValue(target, value)` (sets the value and fires `input`
 and `change`), `click(target)` (only to open a menu or tab), `navigate(route)`,
 `index`, `total` and `state` (an object kept per step for the whole tour).
+The `setValue`, `click` and `navigate` helpers expire when the step changes
+or the tour closes. Closing a tour releases its form listener immediately.
+It cannot cancel a request already sent by page code. Keep callbacks short
+and avoid deferred writes or direct page mutations.
 
 ### Adapter hooks
 
@@ -161,18 +176,14 @@ retry.
 
 ### Resilience
 
-- **Reload.** On first injection the overlay stores the tour program and the
-  current step in `sessionStorage` under `session-walkthrough-tour`. After a
-  full reload, re-inject with one line:
-  `() => (0, eval)(JSON.parse(sessionStorage.getItem('session-walkthrough-tour')).program)`.
-  Close removes the key.
-- **Content Security Policy.** The reload line also works on pages whose
-  policy has no `'unsafe-eval'` or requires Trusted Types. Code run by
-  chrome-devtools `evaluate_script` can call `eval` there. If another
-  tool reports an `EvalError`, repeat the first injection (overlay, then tour
-  file). The tour resumes at the stored step. A `style-src` without
-  `'unsafe-inline'` blocks inline `<style>` elements, so the overlay uses a
-  constructed stylesheet (see [Runtime](#runtime)).
+- **Reload.** The overlay stores only a format version, tour ID and step ID
+  under `session-walkthrough-tour` in `sessionStorage`. Close removes the key.
+  Only resume when asked. Review the original files again. Inject the overlay
+  and change the final start call in your scratch tour to
+  `root.SessionWalkthroughTour.start(defineTour, {resume: true})`.
+  The matching step must still exist in the same tour. Legacy, missing,
+  mismatched or unreadable records start at the first step. Treat page
+  storage as untrusted data. Never execute code retrieved from it.
 - **Auto-reload timers.** `guard.setInterval` is a predicate over
   `(fn, delay)`. While the tour is open the overlay wraps `window.setInterval`,
   and matching intervals do nothing. Only intervals registered after injection
@@ -181,7 +192,7 @@ retry.
   restores the native `setInterval` and lets gated timers run again.
 - **SPA routes.** The overlay root survives client-side navigation. Steps with
   `route` call the tour's `navigate` hook (for example a router push) first.
-- **Re-injection** replaces the previous instance and resumes at its step.
+- **Re-injection** closes the previous instance. Use the same explicit resume procedure to retain the position.
 
 ### Cleanup
 
@@ -194,65 +205,37 @@ the `SessionWalkthroughTour` global.
 - Put every change to a field value behind an action button, so the user
   chooses it. `setup` opens menus, tabs and panels, and leaves field values
   as they are. Never call the page's discard or reset from a step.
-- Each step names the new or changed element. It quotes the exact line of the
-  client request it covers, or carries a "Design decision" when the request
-  was silent.
-- Order the steps:
-  1. overview;
-  2. each changed surface;
-  3. blocked or disabled states;
-  4. the result;
-  5. a final "Not shown" step that lists anything not demonstrated, with
-     reasons.
-- Prefer synthetic or demo records. When only real data exists, choose records
-  without personal contact details. Never write customer data into a tour file
-  saved to disk; read values from the page at run time instead.
-- A step with `route` leaves the current view. The framework re-creates its
-  components, which drops unsaved edits, including the user's own. Put route
-  steps before the step that asks the user to save. Keep that step on the
-  page where the save happens.
+- Name the control and explain what changes for the user. Cover useful
+  disabled states and the result. Adapt the order and length to the flow.
+  List omissions under "Not shown" when relevant.
+- Keep setup idempotent. Opening a menu or tab must preserve edits.
+  Leave autosaving fields untouched, even in an action callback.
+- A route change can lose unsaved work. Complete route steps before any
+  edits and avoid steps that navigate away from an edited page.
 
 ## Procedure
 
-Preconditions:
-
-1. The managed browser and the app server are already running. Never start,
-   restart or replace either. If one is down, ask the user.
-2. The session is authorized. Otherwise mark role-gated steps "not verified".
-3. Open a fresh ordinary tab with `new_page`. Never navigate a tab the user is
-   working in.
-4. Read `window.innerWidth` and `window.devicePixelRatio`. For phone layouts
-   use `emulate`, never `resize_page`, and reset the emulation afterwards.
-
-Build and check:
-
-1. Write the tour file in the agent's scratch area, outside the app
-   repository.
-2. Inject the overlay and the tour with one `evaluate_script` call, or by
-   `sourcePath` (see [Runtime](#runtime)).
-3. Dry-run every step with `goTo(i)`:
-   - Check that `styles` is not `blocked`. If it is, close the tour and tell
-     the user that the page's policy refused the overlay's styles.
-   - Check placement with `evaluate_script` geometry: the returned
-     `targetRect`, `cardRect` and `overlaps`, or `getBoundingClientRect()` of
-     the target and the card. The card must lie inside the viewport. Do not
-     use element-scoped screenshots: they crop the wrong rectangle when
-     `devicePixelRatio` is not 1 (browser zoom other than 100%).
-   - Confirm that the right element is highlighted and that missing targets
-     explain why.
-4. Confirm that no save happened: the network request list shows only GET
-   requests, and the page data is unchanged.
-5. Return to step 1 with `goTo(0)`.
-
-Hand over:
-
-1. Tell the user the tour is ready in the new tab, and how to move (Next,
-   Previous, ←, →, Esc).
-2. Once the user starts clicking, stop driving the tab: no navigation, no
-   re-injection over their work. Re-inject only when the user asks, for
-   example after a reload.
-3. Optionally write a short local note listing the steps, the records used and
-   the unverified items.
+1. Check authority, readiness and identity as above. Mark inaccessible
+   steps "not verified". Use `new_page` and a new tab. Leave the user's
+   tabs untouched.
+2. Read `window.innerWidth` and `window.devicePixelRatio`. Use `emulate`
+   for phone layouts, never `resize_page`. Restore any changed emulation
+   after the tour, including on error. If the user is driving, wait for an
+   agreed handback before changing the tab.
+3. Review both files. Put the tour in scratch space outside the app.
+   Inject the overlay and tour with `evaluate_script`. Check `open` before
+   each call. Stop when the user takes over or closes the tour.
+4. Dry-run each step with `goTo(i)`. Do not trigger actions. Check the target,
+   card, visible text, and navigation with the reported geometry or
+   `getBoundingClientRect()`. Check `error`, `missing` and `overlaps`.
+   Explain any inaccessible control. Close the tour if styles are blocked.
+5. Compare page data before and after the dry run. Inspect requests for
+   unexpected writes. Use a read-only demo when effects are unclear.
+   If anything changed unexpectedly, stop and report the observed effects.
+   Never retry a write to test it.
+6. With the tour still open and control still yours, call `goTo(0)`.
+   Explain Next, Previous, the arrow keys and Esc. Leave the tab to the user.
+   A live demonstration grants no permission to capture screenshots or video.
 
 ## Example
 

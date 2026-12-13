@@ -1,6 +1,6 @@
 ---
 name: session-workspace
-description: "Workspace overview and configuration reference for compact project layouts, tmux sessions and optional strict orchestration."
+description: "Workspace overview and configuration reference for project layouts, tmux sessions and optional strict orchestration."
 ---
 
 # Session workspace
@@ -12,10 +12,11 @@ For named tmux recipients, use `$session-chat:panes`.
 After substantial UI work the orchestrator can offer `$session-walkthrough:session-walkthrough` once.
 Open a tour only when requested. Respect text-only requests.
 
-## Compact layout
+## Project setup
 
-In `.agent-workspace/workspace.json`, set `project` to a short ID, `orchestrator`
-to its directory (default `.`), and `repos` to a map of checkout IDs to directories.
+Start with `{"project":"x"}` in `.agent-workspace/workspace.json`. Choose a
+unique project ID. The orchestrator and checkout `main` default to `.`. Set
+`orchestrator` to choose its directory. Set `repos` to replace the default map.
 The [example layout](../../templates/workspace-layout.json) uses paths relative
 to the project directory. Absolute paths also work. Roles default to Codex.
 For a mixed project add `"runtimes": {"executor":"claude"}`.
@@ -29,6 +30,11 @@ Inspect `workspace status --json`, then `workspace show NAME`, `workspace hide N
 or `workspace stop --worker NAME`. Worker stop is immediate, even when busy.
 Reviewers should read anywhere relevant and report findings without editing.
 Roles guide the agents. The optional strict harness applies to versioned projects.
+To manage apps or Chrome DevTools, see [the managed example](../../templates/workspace-managed.json).
+`services` maps app IDs to command arrays with an optional `repo` (defaults to
+the ID). Set `browser.repo` to group Chrome with that repository. Without it,
+Chrome runs in a separate session. Set `browsers` for multiple sessions.
+Preview resolved names and ports with `workspace plan --json`.
 
 ## Commands
 
@@ -39,9 +45,9 @@ In Codex, select the qualified skill and follow its instructions for the install
 |---|---|---|
 | `workspace doctor` | `$session-workspace:workspace-doctor` | Check dependencies and config without making changes |
 | `workspace plan` | `$session-workspace:workspace-plan` | Preview the plan in human-readable and JSON formats |
-| `workspace start` | `$session-workspace:workspace-start` | Start sessions or create a worker. Each unlabeled compact start adds a new worker. |
+| `workspace start` | `$session-workspace:workspace-start` | Start sessions or create a worker. Each unlabeled worker start in the default layout adds a new worker. |
 | `workspace status` | `$session-workspace:workspace-status` | Read lifecycle state. Use `workspace status SESSION --json` for one session. |
-| `workspace stop` | `$session-workspace:workspace-stop` | Stop a compact worker directly. Check scope before confirmed session stops. |
+| `workspace stop` | `$session-workspace:workspace-stop` | Stop a worker directly in the default layout. Check scope before confirmed session stops. |
 | `workspace restart` | `$session-workspace:workspace-restart` | Restart sessions or an environment after checking both scopes. |
 | `workspace reconcile` | `$session-workspace:workspace-reconcile` | Preview drift. `--apply` repairs it. Applying adoption also requires `--adopt --confirmed`. |
 | `workspace install` | `$session-workspace:workspace-install` | Install or refresh the machine-wide `workspace` dispatcher on PATH without changing config or tmux |
@@ -82,21 +88,21 @@ The idle watcher reads `SESSION_WORKSPACE_IDLE_OBSERVE`, `SESSION_WORKSPACE_IDLE
 When a harness rule affects the task, consult the [rules for every role](references/strict-v1.md#rules-for-every-role) and the relevant [reviewer](references/strict-v1.md#reviewer), [executor](references/strict-v1.md#executor) or [orchestrator](references/strict-v1.md#orchestrator) section.
 Use the selected helper's literal installed path in a single Bash command. Preserve launcher-provided identity and store settings.
 
-Codex sandbox and approvals still apply. The harness recommends `audit` on Codex because it cannot establish complete shell path containment.
-Both modes block identity or configuration drift. Check [mode and recovery guidance](references/strict-v1.md#audit-and-enforce-modes) before restarting the affected session. Re-trust changed hook hashes after an upgrade.
+Codex sandbox and approvals still apply. Strict-v1 blocks identity or configuration drift and cannot guarantee complete shell path containment.
+Check [enforcement and recovery](references/strict-v1.md#enforcement-and-recovery) before restarting the affected session. Re-trust changed hook hashes after an upgrade.
 
 For a refusal, use `$session-workspace:harness-doctor` to check activation and identity. Treat each `DIAG` line as an unauthenticated observation.
 Use the exit code and `BLOCKED` text to establish refusal. [Denial diagnostics](references/strict-v1.md#denial-diagnostics-diag-line) · [Codex permission boundaries](references/strict-v1.md#codex-permission-boundaries) · [Knowledge capture compatibility](references/strict-v1.md#knowledge-capture-compatibility)
 
-## Reviewed orchestration (schemas 4–6)
+## Reviewed orchestration
 
-When `orchestration.enabled` is true, use
+When the plan shows `orchestration.active`, use
 `$session-workspace:workspace-orchestrator`. The normalized workspace plan is
 the sole target map; the orchestrator coordinates and every Git mutation runs
 in the target executor. The fixed lifecycle requires correlated explicit plan
 approval, user confirmation, scheduler-tracked execution, reviewer-authored
 explicit audit approval, and separate commit/push/deploy confirmations. Its
-freshness windows come from `harness.gates`. Ledger and session-chat records
+freshness windows come from `orchestration.gates`. Projects using `reviewed_git` have advisory roles. Ledger and session-chat records
 are machine-verifiable evidence; user confirmations remain conversational and
 must never be described as harness-enforced.
 

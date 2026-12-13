@@ -5,8 +5,8 @@ description: "Stop a named executor or reviewer, selected panes, or managed work
 
 # workspace-stop
 
-In a compact layout (`repos` in the project file or `peers.advisory: true`
-in the plan), `workspace stop --worker NAME` stops that worker immediately.
+When the plan reports `peers.advisory: true`, `workspace stop --worker NAME`
+stops that worker immediately.
 Use the name from `workspace status --json`. Consider any unfinished work.
 The orchestrator decides when to stop it, even if busy or attached to a
 different orchestrator. No `--force` or `--confirmed` is needed for this form.
@@ -23,7 +23,7 @@ never infer it from cwd or hardcode a marketplace cache version.
 Run:
 
 ```bash
-bash "$PLUGIN_ROOT/scripts/workspace-stop.sh" $ARGUMENTS
+bash "$PLUGIN_ROOT/scripts/workspace.sh" stop $ARGUMENTS
 ```
 
 Real flags:
@@ -46,7 +46,7 @@ Real flags:
   orchestrator pane gets `orchestrator.peer_lifecycle`.
 - `--force` overrides the busy check for an on-demand worker. In versioned
   peer projects only the user can pass it. An orchestrator cannot use it
-  even when asked. Compact `--worker` already stops a busy worker.
+  even when asked. In the default layout, `--worker` already stops a busy worker.
 
 By default, a versioned worker stays running if busy. A worker with a task
 still `assigned` to it, a task it reviews in `review`, unread session-chat
@@ -58,9 +58,9 @@ tmux sessions by exact name. It kills only sessions carrying this project's
 managed marker; same-name unmanaged sessions are skipped. When saving is
 enabled, it preserves retained layouts and invokes tmux-resurrect if present.
 
-For schema-v5 `--environment ID` selection, invoke the installed dispatcher as
-`bash <PLUGIN_ROOT>/scripts/workspace.sh stop --environment ID [flags]`
-instead of the direct session script. Optional `--services` or `--development`
-limits the group; no positional session or `--all` may accompany it. Read
+For a repository, use `--environment ID --services` to select the
+service group. In schemas 5 and 6, `--environment ID` selects an environment.
+Limit it with `--services` or `--development`. Omit positional targets and
+`--all` for group operations. Group stops require `--confirmed`. Read
 `../session-workspace/references/environments.md` for scope and partial-failure
 behavior. Existing stop confirmation requirements still apply.

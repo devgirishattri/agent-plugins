@@ -5,12 +5,17 @@ description: "Dry-run plan for session-workspace session/pane lifecycle. Use whe
 
 # workspace-plan
 
-A compact layout maps `project`, `orchestrator` and `repos` in
-`.agent-workspace/workspace.json`. In the JSON plan, `peers.advisory: true`
+A project needs only `{"project":"x"}` in `.agent-workspace/workspace.json`.
+The orchestrator and checkout `main` default to `.`. `repos` replaces that
+checkout map. In the JSON plan, `peers.advisory: true`
 identifies this layout. `peers.defaults` shows each role's runtime, model and
 effort. `workers[]` shows each worker's launch choices. `inherit` leaves the
 choice to the provider. Use `environments[].id` for checkout IDs. Inspect
 `sessions[].panes[].cwd` for resolved directories and `workers` for recorded names. Add `--running` to check live state.
+
+For managed apps and DevTools, check `environments[].services`, `browsers`
+and each service pane's command, port and idle settings. The default start
+opens only the development session. A global browser has its own session.
 
 When this skill is invoked, run the script below and report its result,
 leading with the outcome.
@@ -22,7 +27,7 @@ never infer it from cwd or hardcode a marketplace cache version.
 Run:
 
 ```bash
-bash "$PLUGIN_ROOT/scripts/workspace-plan.sh" $ARGUMENTS
+bash "$PLUGIN_ROOT/scripts/workspace.sh" plan $ARGUMENTS
 ```
 
 Real flags:
@@ -44,9 +49,9 @@ Only `--running` reads tmux.
 Unknown targets fail with the known session ids. The human report shows env
 variable names only and never prints env values or secret values.
 
-For schema-v5 `--environment ID` selection, invoke the installed dispatcher as
-`bash <PLUGIN_ROOT>/scripts/workspace.sh plan --environment ID [flags]`
-instead of the direct session script. Optional `--services` or `--development`
-limits the group; no positional session or `--all` may accompany it. Read
+For a repository, use `--environment ID --services` to select the
+service group. In schemas 5 and 6, `--environment ID` selects an environment.
+Limit it with `--services` or `--development`. Omit positional targets and
+`--all` for group operations. Use `--running` only for session plans. Read
 `../session-workspace/references/environments.md` for scope and partial-failure
 behavior.

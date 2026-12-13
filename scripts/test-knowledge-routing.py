@@ -193,10 +193,15 @@ class Cases:
                         self.policy.validate_bash(ctx, command, {"workdir": str(self.root.parent)})
 
     def test_retired_commands(self):
-        removed = ("context-diff", "context-search", "context-share", "context-verify", "promote")
+        removed = ("context-diff", "context-search", "context-share", "context-verify", "promote", "explain", "catch-up")
         for name in removed:
             self.assertFalse((self.tree / "knowledge/skills" / name / "SKILL.md").exists())
             self.assertFalse((self.tree / "knowledge/commands" / (name + ".md")).exists())
+        root = self.tree / "knowledge"
+        for name in ("knowledge", "reflect", "search"):
+            self.assertTrue((root / "skills" / name / "SKILL.md").is_file()
+                            or (root / "commands" / (name + ".md")).is_file())
+        self.assertTrue((root / "skills/knowledge/references/briefing.md").is_file())
         for name, args in (("search-contexts", ["iris"]), ("share-context", ["peer", "iris"]),
                            ("verify-context", ["iris", "--repository-id", "orchard"])):
             self.assertFalse((self.scripts / (name + ".sh")).exists())

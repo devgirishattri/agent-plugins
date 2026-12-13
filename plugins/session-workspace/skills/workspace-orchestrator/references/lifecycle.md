@@ -28,15 +28,17 @@ reply is pending.
    An executor or reviewer whose plan pane has `"launch": "on_demand"` may be
    down; report it as on demand, not missing, and start it as in "On-demand
    workers" before you send it anything.
-   Under schema 6 with `peers`, the target has no fixed panes. Use the workers
+   In a project with advisory roles or schema 6 with `peers`, the target has no fixed panes. Use the workers
    you own on that checkout (`status --json` rows whose `worker.owner` is your
    pane and `worker.checkout` is the target's `environment`), and start missing
    ones with `workspace start --checkout ENVIRONMENT --role executor|reviewer`.
    Use `workspace show NAME` or `workspace hide NAME` to change visibility.
-   Stop an idle worker with `workspace stop --worker NAME --confirmed`.
+   In a project with advisory roles, `workspace stop --worker NAME` interrupts immediately.
+   In a versioned project, stop an idle worker with `workspace stop --worker NAME --confirmed`.
    On `[busy]` leave it running until the reported condition changes.
-2. Verify harness status/identity and run harness doctor when identity or hook
-   health is uncertain.
+2. In a project with advisory roles, confirm the live orchestrator and advisory review
+   plan. For versioned projects verify harness status and identity. Run
+   harness doctor when identity or hook health is uncertain.
 3. Inspect the root read-only. When the orchestrator may read the target checkout,
    use literal Git queries without changing into it. A v5 environment coordinator
    obtains the target's Git evidence from its executor and has its reviewer verify it.
@@ -231,9 +233,10 @@ checkout instead (see the environments reference, Lane branches).
 
 ## Selftest and prompt preview
 
-Selftest is read-only: assert schema/normalized plan, workspace doctor,
-harness-status identity, harness doctor, configured pane health, and ledger
-readability. It does not run live denial canaries or repair state.
+Selftest checks the plan, workspace doctor, configured pane health and ledger
+readability. For versioned projects also check harness identity and harness
+doctor. For projects with advisory roles, verify advisory roles and the current worker
+assignments. Keep the check read-only.
 
 Prompt preview formats the selected workflow packet. The packet holds the target,
 required evidence, acceptance criteria, verification, reply contract, and

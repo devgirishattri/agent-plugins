@@ -212,9 +212,9 @@ compare_case "executor direct tmux routing bypass" executor "$EXEC_PANE" "$CHILD
 compare_case "forged role" executor "$REVIEW_PANE" "$CHILD" "$CONFIG" enforce "$(payload_bash 'git status')"
 compare_case "unknown pane" executor unknown-pane "$CHILD" "$CONFIG" enforce "$(payload_bash 'pwd')"
 compare_case "mode drift" executor "$EXEC_PANE" "$CHILD" "$CONFIG" audit "$(payload_bash 'pwd')"
-compare_case "audit effective allow" reviewer "$REVIEW_PANE" "$CHILD" "$AUDIT_CONFIG" audit "$(payload_edit 'src/file.ts')"
-compare_case "audit identity drift remains blocked" reviewer "$EXEC_PANE" "$CHILD" "$AUDIT_CONFIG" audit "$(payload_bash 'pwd')"
-compare_case "audit malformed input remains blocked" executor "$EXEC_PANE" "$CHILD" "$AUDIT_CONFIG" audit '{bad'
+compare_case "migrated audit configuration" reviewer "$REVIEW_PANE" "$CHILD" "$AUDIT_CONFIG" enforce "$(payload_edit 'src/file.ts')" deny reviewer.readonly
+compare_case "audit identity drift remains blocked" reviewer "$EXEC_PANE" "$CHILD" "$AUDIT_CONFIG" enforce "$(payload_bash 'pwd')" deny identity.role
+compare_case "audit malformed input remains blocked" executor "$EXEC_PANE" "$CHILD" "$AUDIT_CONFIG" enforce '{bad' deny input.json
 compare_case "malformed input" executor "$EXEC_PANE" "$CHILD" "$CONFIG" enforce '{bad'
 
 # gh remote policy must agree even when no filesystem operand names a child.
@@ -234,7 +234,7 @@ done
 compare_case "gh executor mutation unchanged" executor "$EXEC_PANE" "$CHILD" "$CONFIG" enforce "$(payload_bash 'gh api repositories/123/actions/runs -X DELETE')" allow
 compare_case "gh executor config containment unchanged" executor "$EXEC_PANE" "$CHILD" "$CONFIG" enforce "$(payload_bash 'GH_CONFIG_DIR=../component-b gh pr list -R sample-org/component-a')" deny
 compare_case "gh reviewer unchanged" reviewer "$REVIEW_PANE" "$CHILD" "$CONFIG" enforce "$(payload_bash 'gh pr list -R sample-org/component-a')" deny
-compare_case "gh audit mutation parity" master "$MASTER_PANE" "$PROJECT" "$AUDIT_CONFIG" audit "$(payload_bash 'gh api repositories/123/actions/runs -X DELETE')" deny
+compare_case "gh migrated configuration parity" master "$MASTER_PANE" "$PROJECT" "$AUDIT_CONFIG" enforce "$(payload_bash 'gh api repositories/123/actions/runs -X DELETE')" deny
 
 MESSAGES="$PROJECT/.tmp/messages"
 mkdir -p "$MESSAGES/queue" "$MESSAGES/archive"

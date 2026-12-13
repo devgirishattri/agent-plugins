@@ -1,3 +1,12 @@
+# Reviewed Git by repository
+
+Add `"reviewed_git":{"targets":{"web":{"remote":"origin","work_branch":"topic","release_branch":"main"}}}`
+to a layout with one unambiguous `web` checkout. Optional `reviewed_git.gates`
+sets `plan_review_ttl_minutes` and `audit_ttl_minutes` (1–1440, default 60 each).
+The plan uses `reviewed-git-v1`, `merge-no-ff-v1` and optional per-target
+`align_work_after_release` (default false). Workers remain on demand and
+reviewer roles advisory. Check `orchestration.advisory` and review the plan.
+
 # Schema-v4 Orchestration Configuration
 
 `orchestration` is accepted with `schema_version: 4`, `5` or `6`. Under schema 6 with `peers`, a target's `executor`, `reviewer` and `orchestrator` are null in the plan: the orchestrator uses its own workers on the target's checkout. Version 4 otherwise
@@ -9,7 +18,6 @@ normalized plan and policy decision unchanged.
   "schema_version": 4,
   "harness": {
     "enabled": true,
-    "mode": "audit",
     "profile": "strict-v1",
     "roles": {
       "orchestrator": "master",

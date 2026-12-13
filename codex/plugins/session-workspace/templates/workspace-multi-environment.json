@@ -160,7 +160,6 @@
   },
   "harness": {
     "enabled": true,
-    "mode": "audit",
     "profile": "strict-v1",
     "roles": {
       "orchestrator": "master",

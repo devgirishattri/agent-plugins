@@ -5,9 +5,8 @@
 # the already-running browser. This suite checks the plugin manifest and the
 # skill frontmatter, that the skill and its reference link only to files that
 # exist, that shipped files carry no machine paths, the overlay's node:test
-# suite (each node test counts as one check), and that the skill routes every
-# walkthrough request to the live tour and names no removed recorded-bundle
-# helper. Every negative assertion has a positive control.
+# suite (each node test counts as one check), paired routing examples, and
+# removal of recorded-bundle helpers.
 #
 # Accumulating, not fail-fast: every check runs and the suite reports
 # "<passed> passed, <failed> failed".
@@ -126,17 +125,33 @@ tour = open(sys.argv[2], encoding="utf-8").read()
 codex = os.path.basename(os.path.dirname(sys.argv[3])) == ".codex-plugin"
 problems = []
 description = re.search(r"^description:(.*)$", skill, re.M).group(1).lower()
-for word in ("walkthrough", "live", "tour", '"walk me through"', '"show me the changes"', "/session-walkthrough"):
+for word in ("live", "tour", "app"):
     if word not in description:
         problems.append("description lacks %r" % word)
+# These are contract examples. Model selection is evaluated separately.
+routes = {
+    "Walk me through the form in the running app.": "Live tour",
+    "Walk me through the parser.": "Explain in chat",
+    "What changed since my request?": "Summarize in chat",
+    "Check that the filter works.": "Verify",
+    "Show me the changes.": "Summarize and offer",
+    "Send me a recording.": "Separate request",
+}
+examples = dict(re.findall(r"^[|] ([^|]+?) [|] ([^|]+?) [|]$", skill, re.M))
+for request, action in routes.items():
+    if examples.get(request) != action:
+        problems.append(f"{request} must map to {action}")
+for stale in ("every walkthrough request means", "default meaning of", "eval)(json.parse", "only the authorized orchestrator"):
+    if stale in (skill + tour).lower():
+        problems.append("stale routing or recovery: " + stale)
 for word in ("bundle", "manifest", "provenance", "explicit request"):
     if word in description:
         problems.append("description still routes to the removed recorded bundle (%r)" % word)
 for heading in ("## Modes", "## Recorded bundle", "## Helpers", "## Contracts", "## Tunables"):
     if heading in skill:
         problems.append("SKILL.md still has the bundle-era section %s" % heading)
-for phrase in ('"walk me through"', "references/live-tour.md", "examples/live-tour/", "scripts/tour/overlay.js",
-               "offers only the live tour", "devicePixelRatio", "emulate", "resize_page", "new_page"):
+for phrase in ("references/live-tour.md", "examples/live-tour/", "scripts/tour/overlay.js",
+               "new_page", "autosave", "one driver", "overlaps"):
     if phrase not in skill:
         problems.append("SKILL.md lacks %s" % phrase)
 # Claude skills expand ${CLAUDE_PLUGIN_ROOT}; Codex skills substitute the installed root for <PLUGIN_ROOT>.
@@ -146,13 +161,13 @@ for path in ("/scripts/tour/overlay.js", "/examples/live-tour/"):
         problems.append("SKILL.md does not give %s%s" % (root, path))
 if codex and "CLAUDE_PLUGIN_ROOT" in skill:
     problems.append("Codex SKILL.md names ${CLAUDE_PLUGIN_ROOT}")
-for phrase in ("evaluate_script", "getBoundingClientRect", "sessionStorage", "setInterval", "Design decision", "Not shown", "__vue__", "resize_page", "new_page"):
+for phrase in ("evaluate_script", "getBoundingClientRect", "sessionStorage", "setInterval", "Design decision", "Not shown", "resume: true", "resize_page", "new_page", "devicePixelRatio", "emulate"):
     if phrase not in tour:
         problems.append("live-tour.md lacks %s" % phrase)
 print("\n".join(problems))
 PY
 )
-check "SKILL.md routes every walkthrough request to the live tour" "" "$out"
+check "Guide distinguishes live tours, chat, checks and media requests" "" "$out"
 
 # --- 6. the recorded bundle is gone ------------------------------------------------
 # The recorded-bundle mode (validator, renderer, scope helper, schemas, fixtures

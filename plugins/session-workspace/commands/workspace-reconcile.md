@@ -1,6 +1,6 @@
 ---
 description: Reconcile drifted tmux state against config; recommended preview-first path for adopting unmanaged panes
-argument-hint: "[TARGET|all] [--config PATH] [--apply] [--adopt --confirmed]"
+argument-hint: "[TARGET|all] [--config PATH] [--apply] [--adopt --confirmed] | --environment ID [--services|--development] [--apply]"
 allowed-tools: Bash(bash:*)
 ---
 
@@ -32,6 +32,7 @@ The same rule applies one level up. It covers a tmux **session** whose name matc
 
 Relay the per-pane report lines verbatim. Add the dry-run closing line or the `--apply` summary count, as applicable.
 
-Schema v5 accepts `--environment ID` with optional `--services` or `--development`.
+Use `--environment ID --services` for a repository's service group.
+Schemas 5 and 6 also support `--environment ID` with optional `--services` or `--development`.
 Group selection cannot be combined with a positional session or `--all`; it never
 attaches automatically. See the session-workspace environment reference.

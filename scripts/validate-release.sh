@@ -99,7 +99,7 @@ discoverable.each do |plugin, names|
 end
 # Check every Claude entry point, including paired command and skill files.
 explicit = {
-  "knowledge" => %w[knowledge catch-up explain consolidate init],
+  "knowledge" => %w[knowledge consolidate init],
   "session-scheduler" => %w[task-contract],
   "session-workspace" => %w[session-workspace workspace-install workspace-browser-config]
 }
@@ -911,9 +911,11 @@ require_tokens(
     "Direct callers of every script must set the variable explicitly",
 )
 for base in (root / "plugins/knowledge", root / "codex/plugins/knowledge"):
-    for removed in ("context-diff", "context-search", "context-share", "context-verify", "promote"):
+    for removed in ("context-diff", "context-search", "context-share", "context-verify", "promote", "catch-up", "explain"):
         if (base / "skills" / removed / "SKILL.md").exists() or (base / "commands" / (removed + ".md")).exists():
             fail(f"{base}: retired entry point {removed} is still packaged")
+    require_tokens(base / "skills/knowledge/SKILL.md", "references/briefing.md")
+    require_tokens(base / "skills/knowledge/references/briefing.md", "recorded", "verified")
     require_tokens(base / "skills/doctor/SKILL.md", "doctor.sh", "--verify", "--repository-id")
     require_tokens(base / "skills/consolidate/SKILL.md", "references/transfer.md")
     require_tokens(base / "skills/consolidate/references/transfer.md", "memory-write.sh", "--expect-target", "--expect-index")

@@ -47,8 +47,6 @@ pending.
 | Need | Command |
 |---|---|
 | Search all local knowledge | `find` |
-| Explain runtime flow, ownership or design rationale from evidence | `explain` |
-| Brief the user on changes and pending decisions in this conversation | `catch-up` |
 | Wrap up session docs, memory, configured tickets and context in one reviewed batch | `distill` |
 | Inform this task from stored memory | `recall` |
 | Inspect memory matches or links | `search`, `graph` |
@@ -99,7 +97,8 @@ They run anywhere, including reviewer panes.
 
 Answer ordinary progress and code questions directly from available evidence.
 Open this guide when the source or authority is unclear. The action guides
-contain their own checks. Use `catch-up` and `explain` on explicit request.
+contain their own checks. The optional [briefing guide](references/briefing.md)
+covers uncertain design rationale and progress reported by others.
 
 ## Automatic recall and capture
 

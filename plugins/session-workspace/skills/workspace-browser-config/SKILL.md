@@ -21,5 +21,6 @@ Flags: `--config PATH`, `--provider codex|claude|all`, `--apply`, and
 files and refuses conflicting unmanaged entries; relay that refusal rather
 than overwriting the entry.
 
-For schema-v5 `browsers`, select one entry with `--browser SESSION_ID`. Multiple
-entries require unique ports and MCP server names; root owns config writes.
+Project files accept `browser` or `browsers`. For multiple browsers or
+a versioned `browsers` list, select one with `--browser SESSION_ID`. Use unique
+ports and MCP server names. Preview with `--json` before an authorized `--apply`.

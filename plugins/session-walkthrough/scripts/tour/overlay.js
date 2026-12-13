@@ -1,7 +1,7 @@
 /*
  * session-walkthrough live tour overlay.
  *
- * Dependency-free. The orchestrating agent injects this file's full source,
+ * Dependency-free. One authorized agent injects this file's full source,
  * followed by a tour definition file, through chrome-devtools evaluate_script.
  * The page cannot read local files, so both sources travel inside the injected
  * function. See skills/session-walkthrough/references/live-tour.md.
@@ -25,7 +25,7 @@
 function sessionWalkthroughTourFactory() {
   'use strict';
 
-  var VERSION = '0.2.1';
+  var VERSION = '0.4.0';
   var STORAGE_KEY = 'session-walkthrough-tour';
   var CONTROLLER_KEY = '__sessionWalkthroughTour';
   var GLOBAL_KEY = 'SessionWalkthroughTour';
@@ -323,15 +323,7 @@ function sessionWalkthroughTourFactory() {
     };
   }
 
-  // The program stored in sessionStorage. Evaluating it after a full reload
-  // rebuilds the overlay and resumes the tour at the stored step.
-  function buildProgram(factorySource, tourSource) {
-    return '(function(f,t){var a=f();' +
-      "(typeof globalThis!=='undefined'?globalThis:window)." + GLOBAL_KEY + '=a;' +
-      'a.start(t,{resume:true});return "session-walkthrough tour restored";})(' +
-      factorySource + ',' + tourSource + ');';
-  }
-
+  // Page storage is untrusted. Only IDs can select a step in a reviewed tour.
   function readRecord(storage) {
     try {
       var raw = storage && storage.getItem(STORAGE_KEY);
@@ -343,6 +335,11 @@ function sessionWalkthroughTourFactory() {
     }
   }
 
+  function errorMessage(error) {
+    if (typeof error === 'string' && error) return error;
+    return error && error.message ? error.message : 'unknown error';
+  }
+
   function resolveText(value, ctx) {
     if (value === undefined || value === null) return '';
     if (typeof value === 'function') {
@@ -350,7 +347,7 @@ function sessionWalkthroughTourFactory() {
         var out = value(ctx);
         return out === undefined || out === null ? '' : String(out);
       } catch (error) {
-        return '(value unavailable: ' + (error && error.message ? error.message : String(error)) + ')';
+        return '(value unavailable: ' + errorMessage(error) + ')';
       }
     }
     return String(value);
@@ -358,7 +355,7 @@ function sessionWalkthroughTourFactory() {
 
   function resolveList(value, ctx) {
     if (typeof value === 'function') {
-      try { value = value(ctx); } catch (error) { return ['(list unavailable: ' + error.message + ')']; }
+      try { value = value(ctx); } catch (error) { return ['(list unavailable: ' + errorMessage(error) + ')']; }
     }
     return Array.isArray(value) ? value.map(String) : [];
   }
@@ -416,7 +413,9 @@ function sessionWalkthroughTourFactory() {
     'box-shadow:0 0 0 4px rgba(37,99,235,.25);pointer-events:none}',
     '#' + ROOT_ID + ' .swt-card{position:fixed;pointer-events:auto;background:#fff;color:#0f172a;',
     'border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 12px 32px rgba(15,23,42,.28);',
-    'padding:12px 14px;max-height:calc(100vh - 16px);overflow:auto;outline:none;text-align:left}',
+    'padding:12px 14px;max-height:calc(100vh - 16px);display:flex;flex-direction:column;overflow:auto;outline:none;text-align:left}',
+    '#' + ROOT_ID + ' .swt-content{min-height:0;overflow:auto;overscroll-behavior:contain}',
+    '#' + ROOT_ID + ' .swt-head,#' + ROOT_ID + ' .swt-nav{flex-shrink:0}',
     '#' + ROOT_ID + ' .swt-card:focus-visible{box-shadow:0 0 0 3px rgba(37,99,235,.5),0 12px 32px rgba(15,23,42,.28)}',
     '#' + ROOT_ID + ' .swt-head{display:flex;align-items:center;justify-content:space-between;gap:8px;',
     'font-size:12px;color:#475569;margin-bottom:4px}',
@@ -431,7 +430,7 @@ function sessionWalkthroughTourFactory() {
     '#' + ROOT_ID + ' .swt-note{margin:0 0 8px;padding:6px 8px;border-radius:6px;background:#fef2f2;color:#991b1b}',
     '#' + ROOT_ID + ' .swt-status{margin:0 0 8px;padding:6px 8px;border-radius:6px;background:#f0fdf4;color:#166534}',
     '#' + ROOT_ID + ' .swt-actions{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}',
-    '#' + ROOT_ID + ' .swt-nav{display:flex;justify-content:flex-end;gap:6px}',
+    '#' + ROOT_ID + ' .swt-nav{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}',
     '#' + ROOT_ID + ' button{font:inherit;font-size:13px;border-radius:6px;border:1px solid #cbd5e1;',
     'background:#f8fafc;color:#0f172a;padding:4px 10px;cursor:pointer;margin:0}',
     '#' + ROOT_ID + ' button:disabled{opacity:.45;cursor:default}',
@@ -512,7 +511,7 @@ function sessionWalkthroughTourFactory() {
       throw new TypeError('start(defineTour): defineTour must be a function that returns the tour');
     }
     var env = resolveEnv(options);
-    var record = readRecord(env.storage);
+    var record = options.resume === true ? readRecord(env.storage) : null;
     var previous = env.win[CONTROLLER_KEY];
     if (previous && typeof previous.close === 'function') {
       try { previous.close({ replaced: true }); } catch (error) { /* replaced anyway */ }
@@ -524,16 +523,17 @@ function sessionWalkthroughTourFactory() {
     var startIndex = 0;
     if (typeof options.startAt === 'number') {
       startIndex = options.startAt;
-    } else if (options.resume !== false && record && record.tourId === tour.id && typeof record.step === 'number') {
-      startIndex = record.step;
+    } else if (record && record.version === 2 && record.tourId === tour.id) {
+      var match = tour.steps.findIndex(function (step) { return step.id === record.stepId; });
+      if (match >= 0) startIndex = match;
     }
-    var controller = createController(env, tour, defineTour, options);
+    var controller = createController(env, tour, options);
     env.win[CONTROLLER_KEY] = controller;
     controller.begin(startIndex);
     return controller;
   }
 
-  function createController(env, tour, defineTour, options) {
+  function createController(env, tour, options) {
     var win = env.win, doc = env.doc, storage = env.storage;
     var cfg = {};
     Object.keys(DEFAULTS).forEach(function (key) {
@@ -556,22 +556,23 @@ function sessionWalkthroughTourFactory() {
     var previousFocus = doc.activeElement || null;
     var nodes = {};
     var readyWaiters = [];
-    var showing = null;
+    var pendingMoves = new Set();
     var busy = false;
     var repositionQueued = false;
     var sheet = null;
     var stylesMode = '';
     var observer = null;
-    var program = null;
-    try {
-      program = buildProgram('(' + sessionWalkthroughTourFactory.toString() + ')', '(' + defineTour.toString() + ')');
-    } catch (error) {
-      program = null;
-    }
 
     function listen(target, type, fn, opts) {
       target.addEventListener(type, fn, opts);
-      listeners.push([target, type, fn, opts]);
+      var entry = [target, type, fn, opts];
+      listeners.push(entry);
+      return function unlisten() {
+        var i = listeners.indexOf(entry);
+        if (i < 0) return;
+        listeners.splice(i, 1);
+        target.removeEventListener(type, fn, opts);
+      };
     }
 
     function later(fn, ms) {
@@ -650,6 +651,10 @@ function sessionWalkthroughTourFactory() {
     }
 
     function makeCtx(step) {
+      var my = token;
+      function requireCurrent() {
+        if (my !== token) throw new Error('The tour step is no longer active.');
+      }
       var id = step.id;
       if (!stepState[id]) stepState[id] = {};
       return {
@@ -673,6 +678,7 @@ function sessionWalkthroughTourFactory() {
         poll: poll,
         // Actions may only set controls: a value, a checkbox, an open menu.
         setValue: function (target, value) {
+          requireCurrent();
           var el = element(target);
           if (!el) throw new Error('setValue: no element for ' + String(target));
           if (typeof value === 'boolean' && 'checked' in el) el.checked = value;
@@ -683,12 +689,14 @@ function sessionWalkthroughTourFactory() {
           return el;
         },
         click: function (target) {
+          requireCurrent();
           var el = element(target);
           if (!el) throw new Error('click: no element for ' + String(target));
           el.click();
           return el;
         },
         navigate: function (route) {
+          requireCurrent();
           if (typeof tour.navigate !== 'function') throw new Error('this tour has no navigate hook');
           return tour.navigate(makeCtx(step), route);
         }
@@ -824,9 +832,16 @@ function sessionWalkthroughTourFactory() {
       nav.appendChild(next);
       nav.appendChild(close);
 
-      [head, title, label, quote, decision, body, list, note, status, actions, nav].forEach(function (child) {
-        card.appendChild(child);
+      var content = make('div', 'swt-content');
+      content.setAttribute('tabindex', '0');
+      content.setAttribute('role', 'region');
+      content.setAttribute('aria-labelledby', 'swt-title');
+      [title, label, quote, decision, body, list, note, status, actions].forEach(function (child) {
+        content.appendChild(child);
       });
+      card.appendChild(head);
+      card.appendChild(content);
+      card.appendChild(nav);
       root.appendChild(ring);
       root.appendChild(card);
       root.appendChild(live);
@@ -840,7 +855,7 @@ function sessionWalkthroughTourFactory() {
       listen(closeX, 'click', function () { dispatch({ type: 'close' }); });
 
       nodes = {
-        style: style, root: root, ring: ring, live: live, card: card, counter: counter, title: title,
+        style: style, root: root, ring: ring, live: live, card: card, content: content, counter: counter, title: title,
         label: label, quote: quote, decision: decision, body: body, list: list, note: note,
         status: status, actions: actions, prev: prev, next: next, close: close
       };
@@ -918,17 +933,31 @@ function sessionWalkthroughTourFactory() {
       if (state.closed || !nodes.card) return;
       if (nodes.root.isConnected === false && doc.body) doc.body.appendChild(nodes.root);
       keepSheet();
+      // Measuring the unconstrained card can temporarily remove its scroll range.
+      var scrollTop = nodes.content.scrollTop;
       var vp = viewport();
       var width = cardWidthFor(vp, cfg.cardMaxWidth, cfg.margin);
       nodes.card.style.width = width + 'px';
+      nodes.card.style.maxHeight = '';
       var measured = nodes.card.getBoundingClientRect();
       var size = { width: width, height: Math.max(1, num(measured && measured.height, 0)) };
       var target = liveTarget();
       var rect = target ? visibleRectOf(target) : null;
       if (rect && !(rect.width > 0 && rect.height > 0)) rect = null;
-      var placement = computePlacement(rect, vp, size, {
-        gap: cfg.gap, margin: cfg.margin, padding: cfg.ringPadding
-      });
+      var spacing = { gap: cfg.gap, margin: cfg.margin, padding: cfg.ringPadding };
+      var placement = computePlacement(rect, vp, size, spacing);
+      // If scrolling could not make room, shorten just the text region.
+      // Keep both the close button and navigation outside the scroller.
+      if (placement.overlaps && placement.target) {
+        var room = Math.floor(Math.max(placement.target.top, vp.height - placement.target.bottom)
+          - cfg.margin - cfg.gap);
+        if (room >= 120) {
+          nodes.card.style.maxHeight = room + 'px';
+          size.height = nodes.card.getBoundingClientRect().height;
+          placement = computePlacement(rect, vp, size, spacing);
+        }
+      }
+      if (scrollTop > 0) nodes.content.scrollTop = scrollTop;
       current.placement = placement;
       if (placement.target) {
         nodes.ring.style.left = placement.target.left + 'px';
@@ -949,6 +978,7 @@ function sessionWalkthroughTourFactory() {
       var vp = viewport();
       var width = cardWidthFor(vp, cfg.cardMaxWidth, cfg.margin);
       nodes.card.style.width = width + 'px';
+      nodes.card.style.maxHeight = '';
       var measured = nodes.card.getBoundingClientRect();
       var size = { width: width, height: Math.max(1, num(measured && measured.height, 0)) };
       var delta = fitScrollDelta(visibleRectOf(current.target), vp, size, {
@@ -988,7 +1018,7 @@ function sessionWalkthroughTourFactory() {
           var out = step.watch.check(ctx);
           text = out && typeof out === 'object' ? String(out.text || '') : out ? String(out) : '';
         } catch (error) {
-          text = '(watch unavailable: ' + error.message + ')';
+          text = '(watch unavailable: ' + errorMessage(error) + ')';
         }
         if (text !== current.status) {
           current.status = text;
@@ -1003,10 +1033,10 @@ function sessionWalkthroughTourFactory() {
     }
 
     function persist() {
-      if (!storage || !program) return;
+      if (!storage) return;
       try {
         storage.setItem(STORAGE_KEY, JSON.stringify({
-          version: 1, tourId: tour.id, step: state.index, program: program
+          version: 2, tourId: tour.id, stepId: tour.steps[state.index].id
         }));
       } catch (error) { /* storage full or blocked: recovery unavailable */ }
     }
@@ -1027,7 +1057,8 @@ function sessionWalkthroughTourFactory() {
       current = { target: null, missing: false, reason: '', error: '', placement: null, status: '' };
       if (step.route !== undefined && typeof tour.navigate === 'function') {
         try { await tour.navigate(ctx, step.route); } catch (error) {
-          current.error = 'Navigation did not complete: ' + error.message;
+          if (my !== token) return false;
+          current.error = 'Navigation did not complete: ' + errorMessage(error);
         }
         if (my !== token) return false;
       }
@@ -1035,7 +1066,7 @@ function sessionWalkthroughTourFactory() {
         var outcome = await retry(function () { return step.setup(ctx); }, num(step.setupTimeout, cfg.setupTimeout));
         if (my !== token) return false;
         if (!outcome.ok) {
-          current.error = 'Setup did not complete: ' + (outcome.error && outcome.error.message ? outcome.error.message : 'unknown error') + '.';
+          current.error = 'Setup did not complete: ' + errorMessage(outcome.error) + '.';
         }
       }
       var pollCfg = typeof step.poll === 'number' ? { timeout: step.poll }
@@ -1071,11 +1102,12 @@ function sessionWalkthroughTourFactory() {
       state = navReduce(state, { type: 'goto', index: index });
       var step = tour.steps[state.index];
       persist();
+      nodes.content.scrollTop = 0;
       var ctx = makeCtx(step);
       current.status = '';
       renderCard(step, ctx, true);
       position();
-      if (!(await prepare(step, ctx, my))) return;
+      if (!(await prepare(step, ctx, my)) || my !== token) return;
       renderCard(step, ctx, false);
       fitTarget();
       position();
@@ -1086,8 +1118,16 @@ function sessionWalkthroughTourFactory() {
 
     function go(index) {
       if (state.closed) return Promise.resolve(status());
-      showing = showStep(index);
-      return showing.then(function () { return status(); });
+      // Close can cancel an internal timer or interrupt an external setup
+      // callback. Release callers independently of either await completing.
+      return new Promise(function (resolve, reject) {
+        pendingMoves.add(resolve);
+        showStep(index).then(function () {
+          if (pendingMoves.delete(resolve)) resolve(status());
+        }, function (error) {
+          if (pendingMoves.delete(resolve)) reject(error);
+        });
+      });
     }
 
     async function runAction(step, action) {
@@ -1100,20 +1140,20 @@ function sessionWalkthroughTourFactory() {
         event.preventDefault();
         if (event.stopImmediatePropagation) event.stopImmediatePropagation();
       };
-      doc.addEventListener('submit', stopSubmit, true);
+      var releaseSubmit = listen(doc, 'submit', stopSubmit, true);
       var ctx = makeCtx(step);
       var failure = '';
       try {
         await action.run(ctx);
       } catch (error) {
-        failure = 'The action "' + action.label + '" did not complete: ' + error.message;
+        failure = 'The action "' + action.label + '" did not complete: ' + errorMessage(error);
       } finally {
-        doc.removeEventListener('submit', stopSubmit, true);
+        releaseSubmit();
       }
       if (state.closed || my !== token) return;
       // Re-run setup and re-query the target: the page may have re-rendered.
       var keepStatus = current.status;
-      if (!(await prepare(step, ctx, my))) return;
+      if (!(await prepare(step, ctx, my)) || my !== token) return;
       current.status = keepStatus;
       if (blocked) failure += (failure ? ' ' : '') + 'A form submit during the action was cancelled; tours never submit.';
       if (failure) current.error = (current.error ? current.error + ' ' : '') + failure;
@@ -1181,11 +1221,12 @@ function sessionWalkthroughTourFactory() {
       opts = opts || {};
       var ctx = makeCtx(tour.steps[state.index]);
       state = navReduce(state, { type: 'close' });
-      token += 1;
       stopWatch();
       if (typeof tour.onClose === 'function') {
         try { tour.onClose(ctx); } catch (error) { /* cleanup continues */ }
       }
+      // Allow synchronous cleanup, then expire the old step's control helpers.
+      token += 1;
       pendingTimeouts.splice(0).forEach(function (id) { timers.clearTimeout.call(win, id); });
       listeners.splice(0).forEach(function (entry) {
         entry[0].removeEventListener(entry[1], entry[2], entry[3]);
@@ -1219,7 +1260,10 @@ function sessionWalkthroughTourFactory() {
         try { previousFocus.focus(); } catch (error) { /* ignore */ }
       }
       settle();
-      return status();
+      var closedState = status();
+      pendingMoves.forEach(function (resolve) { resolve(closedState); });
+      pendingMoves.clear();
+      return closedState;
     }
 
     // Re-place the ring and card when the page changes under them: a re-render
@@ -1250,7 +1294,10 @@ function sessionWalkthroughTourFactory() {
       buildDom();
       listen(doc, 'keydown', onKey, true);
       listen(win, 'resize', queueReposition);
-      listen(win, 'scroll', queueReposition, true);
+      listen(win, 'scroll', function (event) {
+        // Scrolling the instructions moves neither the target nor the card.
+        if (event.target !== nodes.content && event.target !== nodes.card) queueReposition();
+      }, true);
       observePage();
       if (tour.guard && typeof tour.guard.setInterval === 'function') {
         guard = installIntervalGuard(win, tour.guard.setInterval);
@@ -1313,7 +1360,6 @@ function sessionWalkthroughTourFactory() {
     keyToAction: keyToAction,
     validateTour: validateTour,
     installIntervalGuard: installIntervalGuard,
-    buildProgram: buildProgram,
     readRecord: readRecord,
     start: start,
     // Convenience calls for evaluate_script. Each returns plain JSON.

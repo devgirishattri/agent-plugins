@@ -23,7 +23,7 @@ Flags:
 - `--probe` decides this pane's built-in floor cases. It runs no command and
   writes no file, and it exits 1 when a case is not decided as expected.
 
-The command reports activation, audit/enforce mode, the immutable `strict-v1`
+The command reports activation, enforcement, the immutable `strict-v1`
 profile, semantic roles, gate TTLs, and live identity matching. It is strictly
 read-only.
 

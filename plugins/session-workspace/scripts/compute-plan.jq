@@ -131,7 +131,7 @@ def coordination_var_name(store):
   },
   harness: (if $harness_active then ({
     active: true,
-    mode: $cfg.harness.mode,
+    mode: "enforce",  # launch identity for existing hooks
     profile: $cfg.harness.profile,
     roles: $cfg.harness.roles,
     gates: $cfg.harness.gates
@@ -281,7 +281,7 @@ def coordination_var_name(store):
   # orchestrator's task ledger from it; it grants no pane anything.
   peers: ({session: $cfg.peers.session, limits: ($cfg.peers.limits // {}),
           scheduler_store: (if ($pin | index("scheduler")) != null then store_path($store_base; $store_overrides; "scheduler") else null end)} + (if $cfg.peers.advisory then
-            {advisory: true, defaults: ($cfg.roles | map_values(compact_choice(.; {})))}
+            {advisory: true, defaults: ($cfg.roles | del(.service) | map_values(compact_choice(.; {})))}
           else {} end)),
   workers: [
     ($cfg.sessions // [])[] | . as $s | ($s.panes // [])[] | select(has("worker"))
@@ -295,7 +295,7 @@ def coordination_var_name(store):
   orchestration: (if ($cfg.orchestration.enabled // false) then {
     active: true,
     profile: $cfg.orchestration.profile,
-    gates: $cfg.harness.gates,
+    gates: (if $cfg.peers.advisory then $cfg.orchestration.gates else $cfg.harness.gates end),
     targets: [
       $cfg.orchestration.targets[] | . as $target
       | (if $peers then null else [ $all_panes[] | select(.role == $cfg.harness.roles.executor and (.cwd // null) == $target.cwd) ][0] end) as $executor
@@ -317,7 +317,7 @@ def coordination_var_name(store):
           }
         }
     ]
-  } else {active: false} end)
+  } + (if $cfg.peers.advisory then {advisory: true} else {} end) else {active: false} end)
 } else {} end))
 
 | if $cfg.schema_version != 5 and $cfg.schema_version != 6 then

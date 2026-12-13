@@ -18,7 +18,7 @@ resolve_timezone() {
 }
 
 timezone=$(resolve_timezone) || {
-  echo "chronos: invalid AGENT_PLUGINS_TIME_ZONE '${AGENT_PLUGINS_TIME_ZONE:-}'" >&2
+  echo "chronos: invalid AGENT_PLUGINS_TIME_ZONE" >&2
   exit 0
 }
 stamp=$(TZ="$timezone" LC_ALL=C date '+%a %Y-%m-%d %H:%M:%S %Z %z' 2>/dev/null) || exit 0

@@ -24,7 +24,7 @@ Use the launcher and plugin root identified by `workspace-start`.
   checkout `ID` (a declared environment id). `L` matches `^[a-z0-9][a-z0-9-]{0,23}$`.
   The worker starts hidden unless `--show`. `--owner` is for the user and is
   refused for an orchestrator. No positional target. Other configs give
-  `ERROR: --checkout needs a schema-6 config with peers or a compact layout`.
+  `ERROR: --checkout needs a schema-6 config with peers or a project layout`.
 - `SESSION --pane NAME` (repeatable): start only the named service panes
   (role `service`, such as the debug browser or a dev server) of one session,
   or executor/reviewer panes marked `"launch": "on_demand"`.
@@ -95,9 +95,7 @@ Authorized panes get secrets through a private 0600 single-use file path in
 the launch script. The secret values are not placed in argv, tmux history, or
 session environment.
 
-For schema-v5 `--environment ID` selection, invoke the installed dispatcher as
-`bash <PLUGIN_ROOT>/scripts/workspace.sh start --environment ID [flags]`
-instead of the direct session script. Optional `--services` or `--development`
-limits the group; no positional session or `--all` may accompany it. Read
+In schemas 5 and 6, `--environment ID` selects an environment. Limit it
+with `--services` or `--development`. Omit positional targets and `--all`. Read
 `../../session-workspace/references/environments.md` for scope and partial-failure
 behavior. Existing stop confirmation requirements still apply.

@@ -53,12 +53,13 @@ A project opts in by creating `.agent-workspace/workspace.json`. Set
     the length of one configured minute, for tests. The watcher sets
     `SESSION_WORKSPACE_STOP_REASON` for the stop it records; do not set it.
 - `harness` (schema v2–v6) — opt-in strict-v1 role policy: `enabled`,
-  `mode` (`audit`|`enforce`), `profile`, the three semantic `roles`, and
+  `profile`, the three semantic `roles`, and
   `gates`, plus optional schema-v3–v6 `guards`.
   - Absent or `enabled: false` is a true no-op for panes whose launcher mode
     is empty.
-  - A pane launched under audit/enforce keeps that mode. It blocks as drift
-    until restarted.
+  - An enabled harness always enforces the policy. Legacy `mode: "audit"`
+    migrates to enforcement on load. Remove the old field to silence the
+    notice. Stale launcher identity blocks until restart.
 - `orchestration` (schema v4, v5 or v6) — optional closed `reviewed-git-v1`
   targets. A target binds a safe child cwd to its configured executor/reviewer
   pair, named remote, work/release branches, and fixed merge strategy. It
@@ -165,7 +166,7 @@ when a user hits them.
 
 - A session not launched by `workspace-start`, a schema-v1 project, or
   `enabled: false` is a true no-op. Nothing is gated.
-- This holds only if the pane was not launched under an earlier `audit`/`enforce` mode.
+- This holds only if the pane was not launched under an earlier active harness.
 - A stale mode is drift. It blocks until you restart the configured session
   containing the pane with `/session-workspace:workspace-restart <session-id>`.
 
@@ -270,7 +271,7 @@ up to 16 files/directories.
   or writes. Provider permissions still apply.
 - `SESSION_WORKSPACE_READ_PATHS_JSON` is engine-owned launch identity, never a
   user tunable.
-- Changing or removing paths fails closed in both modes until the affected
+- Changing or removing paths fails closed until the affected
   session is restarted.
 - Omitted/empty paths keep old behavior.
 - Limit: hooks are not an atomic filesystem sandbox against racing same-uid swaps.
@@ -373,11 +374,11 @@ Installed plugin and skill reads:
 
 In enforce mode, root and confined orchestrators block direct remote-mutating `gh`
 commands (`orchestrator.gh_mutation`), including calls without a child filesystem
-operand. Audit mode reports the rule. Route authorized mutations to the executor.
+operand. Route authorized mutations to the executor.
 
 | Rule id | What it covers |
 |---|---|
-| `orchestrator.gh_mutation` | Direct remote-mutating `gh` commands. Warns in audit mode and blocks in enforce mode. |
+| `orchestrator.gh_mutation` | Direct remote-mutating `gh` commands. Blocked by strict-v1. |
 | `orchestrator.gh_read` | Reviewed reads: `run list/view`, `pr list/view/diff/checks`, `workflow list/view`, `release list/view` with an explicit `--repo`/`-R OWNER/NAME`; positional `repo view OWNER/NAME`; `api repos/OWNER/NAME/...` or `api repositories/ID/...` with effective GET. |
 | `orchestrator.gh_unsupported` | Everything else gh-shaped: aliases, extensions, executable paths, env assignments, wrappers and launchers (`timeout`, `nice`, `find -exec`, ...), composition, expansions, redirections, stdin inputs, browser flags, command-line host overrides, headers, API caching, and unknown flags (grammar reviewed against gh 2.100.0). |
 
@@ -438,21 +439,17 @@ helper (implicit inbox-only `remember`). Reviewers are denied.
   `bash <selected-cache-path>/scripts/<name>.sh args...`. Use no env prefix,
   wrapper, chaining, expansion, stale version, or copied script.
 
-### Audit and enforce modes
+### Enforcement and recovery
 
-| Mode | Policy denial | Identity/config/drift integrity failure |
-|---|---|---|
-| `audit` | Reports `AUDIT by session-workspace strict-v1 [...]`. Never blocks. | Blocks |
-| `enforce` | Blocks policy denials. The three worker rules below are advisory. | Blocks |
+Enabling the harness activates strict-v1. It blocks policy denials and
+identity or configuration drift. Legacy `audit` configurations migrate to enforcement on load.
+Three worker notices remain advisory when the hook receives the call.
+Claude reports `EnterWorktree` on stderr. Codex reports `spawn_agent`
+and MCP calls through `systemMessage`. These notices use the decision
+label `audit`. They do not authorize additional operations.
 
-Worker advisories warn in both modes when their provider hook receives the call. Claude registers `EnterWorktree` (`worker.enter_worktree`). Codex registers `spawn_agent` (`worker.spawn_agent`) and MCP calls (`worker.mcp`).
-
-- In `audit` mode, Claude reports the policy denial as one stderr line.
-- Codex discards stderr for successful hooks. There, `audit` reports one inert
-  top-level `systemMessage` JSON object.
-- On Codex the runtime does not expose a per-call shell workdir. Do not present
-  Codex `enforce` as complete path containment. `audit` is the recommended
-  Codex mode for now.
+- Shell working directories can differ per call. Codex enforcement cannot
+  guarantee path containment when a hook lacks that directory.
 - Remedy for an integrity failure: run `/session-workspace:workspace-restart <session-id>`
   for the configured session containing that pane.
 - Check `behavior.stop_scope` first. If it is `all`, a targeted restart stops all project-marked sessions and starts only the named session. A full start leaves on-demand workers down.
@@ -485,7 +482,7 @@ Worker advisories warn in both modes when their provider hook receives the call.
 - `--decision-json` (test mode) always adds a `diagnostic` key: the same object for a
   deny, `null` for every other decision.
 - Read `diagnostics/registry.json` in this plugin for every `reason` code and its meaning.
-- `audit` reports, allowed calls, and inactive sessions emit no `DIAG` line.
+- Advisory notices, allowed calls, and inactive sessions emit no `DIAG` line.
 - The `DIAG` line never changes the exit code or the `BLOCKED` text.
 - A missing `python3` also gives `hook.runtime.python`.
 - The line holds no command, path, argument, or error text.

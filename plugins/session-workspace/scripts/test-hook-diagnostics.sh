@@ -528,18 +528,14 @@ fi
 hrun hook "${E[@]}" "$(edit_payload src/file.ts)"
 if [ "$H_RC" = 0 ] && [ -z "$H_OUT" ] && [ -z "$H_ERR" ]; then pass "adapter/protocol: allow via harness-hook.sh is silent, exit 0"; else fail "adapter/protocol: allow" "rc=$H_RC out=[$H_OUT] err=[$H_ERR]"; fi
 
-hrun hookcodex reviewer "$REVIEW_PANE" "$CHILD" "$AUDIT_CONFIG" audit "$(edit_payload src/file.ts)"
-if [ "$H_RC" = 0 ] && [ -z "$H_ERR" ] && printf '%s' "$H_OUT" | jq -e 'keys == ["systemMessage"] and (.systemMessage | startswith("AUDIT by session-workspace strict-v1 [reviewer.readonly]"))' >/dev/null 2>&1; then
-  pass "adapter/protocol: Codex audit (--codex-hook-output) = systemMessage on stdout, no stderr, no DIAG, exit 0"
-else
-  fail "adapter/protocol: Codex audit" "rc=$H_RC out=[$H_OUT] err=[$H_ERR]"
-fi
-hrun hook reviewer "$REVIEW_PANE" "$CHILD" "$AUDIT_CONFIG" audit "$(edit_payload src/file.ts)"
-if [ "$H_RC" = 0 ] && [ -z "$H_OUT" ] && [ "$(printf '%s\n' "$H_ERR" | grep -c '')" = 1 ] && case "$H_ERR" in "AUDIT by session-workspace strict-v1 [reviewer.readonly]: "*) true ;; *) false ;; esac; then
-  pass "adapter/protocol: Claude audit = single AUDIT stderr line, no DIAG, exit 0"
-else
-  fail "adapter/protocol: Claude audit" "rc=$H_RC out=[$H_OUT] err=[$H_ERR]"
-fi
+for protocol in hookcodex hook; do
+  hrun "$protocol" reviewer "$REVIEW_PANE" "$CHILD" "$AUDIT_CONFIG" enforce "$(edit_payload src/file.ts)"
+  if [ "$H_RC" = 2 ] && [ -z "$H_OUT" ] && [[ "$H_ERR" == *"[reviewer.readonly]"* ]]; then
+    pass "$protocol enforces a migrated audit configuration"
+  else
+    fail "$protocol allowed a write after migration" "rc=$H_RC"
+  fi
+done
 hrun hookcodex "${R[@]}" "$(edit_payload src/file.ts)"
 if [ "$H_RC" = 2 ] && [ -z "$H_OUT" ] && case "$H_ERR" in "BLOCKED by session-workspace strict-v1 [reviewer.readonly]: "*$'\n'"DIAG {"*) true ;; *) false ;; esac; then
   pass "adapter/protocol: Codex-flag enforce deny keeps stdout empty and still writes BLOCKED then DIAG, exit 2"
@@ -582,8 +578,8 @@ else
 fi
 hrun decision "${E[@]}" "$(edit_payload src/file.ts)"
 if printf '%s' "$H_OUT" | jq -e '.decision == "allow" and has("diagnostic") and .diagnostic == null' >/dev/null 2>&1; then pass "adapter/protocol: --decision-json allow has diagnostic null"; else fail "adapter/protocol: decision-json allow" "$H_OUT"; fi
-hrun decision reviewer "$REVIEW_PANE" "$CHILD" "$AUDIT_CONFIG" audit "$(edit_payload src/file.ts)"
-if printf '%s' "$H_OUT" | jq -e '.decision == "audit" and has("diagnostic") and .diagnostic == null' >/dev/null 2>&1; then pass "adapter/protocol: --decision-json audit has diagnostic null"; else fail "adapter/protocol: decision-json audit" "$H_OUT"; fi
+hrun decision reviewer "$REVIEW_PANE" "$CHILD" "$AUDIT_CONFIG" enforce "$(edit_payload src/file.ts)"
+if printf '%s' "$H_OUT" | jq -e '.decision == "deny" and .rule == "reviewer.readonly" and .diagnostic.reason == "hook.reviewer.readonly"' >/dev/null 2>&1; then pass "migrated config has an enforcement diagnostic"; else fail "retired mode diagnostic" "$H_OUT"; fi
 # No environment switch is involved: the nested key is always present (this run has none set).
 printf '%s' "$(edit_payload src/file.ts)" | env SESSION_WORKSPACE_CONFIG="$CONFIG" SESSION_WORKSPACE_PROJECT_ROOT="$ROOT" \
   SESSION_WORKSPACE_PANE_NAME="$REVIEW_PANE" SESSION_WORKSPACE_ROLE=reviewer SESSION_WORKSPACE_PANE_CWD="$CHILD" \

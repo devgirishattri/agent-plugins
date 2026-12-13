@@ -1,6 +1,6 @@
 ---
 description: Dry-run plan for session-workspace session/pane lifecycle (mutates nothing)
-argument-hint: "[TARGET|all] [--config PATH] [--json] [--running]"
+argument-hint: "[TARGET|all] [--config PATH] [--json] [--running] | --environment ID [--services|--development] [--json]"
 allowed-tools: Bash(bash:*)
 ---
 
@@ -22,6 +22,7 @@ The plan marks an optional pane whose declared `cwd` does not resolve on disk (a
 
 It marks an executor/reviewer with `"launch": "on_demand"` as `(on demand: a full start leaves it down; start it with --pane)`, and its `--json` pane carries `"launch": "on_demand"` (every other pane `"always"`).
 
-Schema v5 accepts `--environment ID` with optional `--services` or `--development`.
+Use `--environment ID --services` for a repository's service group.
+Schemas 5 and 6 also support `--environment ID` with optional `--services` or `--development`.
 Group selection cannot be combined with a positional session or `--all`; it never
 attaches automatically. See the session-workspace environment reference.

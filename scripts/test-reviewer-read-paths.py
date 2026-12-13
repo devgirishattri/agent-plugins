@@ -194,8 +194,11 @@ class ReadPaths:
         missing = dict(env)
         missing.pop(IDENTITY)
         self.assertEqual(self.assert_decision("deny", env=missing)["rule"], "identity.read_paths")
-        for mode in ("audit", "enforce"):
-            self.cfg["harness"]["mode"] = mode
+        for mode in (None, "enforce", "audit"):
+            if mode is not None:
+                self.cfg["harness"]["mode"] = mode
+            else:
+                self.cfg["harness"].pop("mode", None)
             current = self.launch("executor")
             self.assert_decision("allow", env=current)
             (self.root / "docs").rename(self.root / "docs-away")
@@ -427,13 +430,16 @@ class ReadPaths:
                     module.resolve_paths(self.cfg, self.root)
                 self.cfg = original
 
-    def test_drift_both_modes(self):
-        for mode in ("audit", "enforce"):
-            self.cfg["harness"]["mode"] = mode
+    def test_drift_explicit_default_and_migrated_enforcement(self):
+        for mode in (None, "enforce", "audit"):
+            if mode is not None:
+                self.cfg["harness"]["mode"] = mode
+            else:
+                self.cfg["harness"].pop("mode", None)
             self.pane["read_paths"] = ["docs/a.md"]
             env = self.launch()
             self.assert_decision("allow", env=env)
-            self.assert_decision("audit" if mode == "audit" else "deny", "cat ../other.md", env=env)
+            self.assert_decision("deny", "cat ../other.md", env=env)
             missing = dict(env)
             missing.pop(IDENTITY)
             self.assertEqual(self.assert_decision("deny", env=missing)["rule"], "identity.read_paths")

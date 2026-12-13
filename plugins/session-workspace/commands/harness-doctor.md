@@ -24,7 +24,7 @@ The checks:
   - A v4 config without `orchestration` behaves exactly like v3.
 - `harness.activation` — `OK` when `harness.enabled: true`. `INFO` when inactive.
   - When inactive, the hook is a no-op for panes launched with an empty harness mode.
-  - A pane that still carries a stale `audit`/`enforce` mode is drift. `identity.live` reports it.
+  - A pane that still carries a stale harness mode is drift. `identity.live` reports it.
 - `hook.registration` — checks only that the bundled `hooks/hooks.json` parses and carries non-empty hook arrays for `PreToolUse`, `SessionStart`, `UserPromptSubmit`, and `Stop`.
   - It does NOT validate the exact matchers, script targets, or arguments/options.
   - It does NOT verify that the provider has loaded and trusted the hooks. A pane cannot verify that.

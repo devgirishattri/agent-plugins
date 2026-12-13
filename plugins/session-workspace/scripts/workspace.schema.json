@@ -2,22 +2,109 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/devgirishattri/agent-plugins/session-workspace/workspace.schema.json",
   "title": "session-workspace configuration",
-  "description": "Schema for .agent-workspace/workspace.json (documentation/contract reference). Structural shape mirrors validate-config.sh, which is authoritative. Schema version 1 remains workspace-only, version 2 adds the strict-v1 harness, version 3 adds optional typed guard packs, and version 4 adds the closed reviewed-git-v1 orchestration profile. No guard or orchestration field accepts arbitrary scripts, regexes, prompts, shell fragments, or permission-widening escape hatches. Version 5 adds explicit environment ownership and scoped coordinators. Version 6 adds peer orchestrators. A compact file with repos selects advisory roles.",
+  "description": "Schema for .agent-workspace/workspace.json (documentation/contract reference). Structural shape mirrors validate-config.sh, which is authoritative. Schema version 1 remains workspace-only, version 2 adds the strict-v1 harness, version 3 adds optional typed guard packs, and version 4 adds the closed reviewed-git-v1 orchestration profile. No guard or orchestration field accepts arbitrary scripts, regexes, prompts, shell fragments, or permission-widening escape hatches. Version 5 adds explicit environment ownership and scoped coordinators. Version 6 adds peer orchestrators. For new projects supply a project ID. The orchestrator and main checkout default to the project root. Roles are advisory. Versioned inputs are supported for compatibility.",
   "type": "object",
-  "if": {"required": ["repos"]},
+  "definitions": {
+    "compactId": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+    "compactSession": {
+      "allOf": [
+        {"$ref": "#/definitions/compactId"},
+        {"not": {"pattern": "^(all|development(-[0-9]+)?)$"}}
+      ]
+    },
+    "compactPort": {"type": "integer", "minimum": 1, "maximum": 65535},
+    "compactIdle": {"type": "integer", "minimum": 1, "maximum": 1440},
+    "compactBrowser": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["port", "chrome_program", "mcp_package"],
+      "properties": {
+        "repo": {"$ref": "#/definitions/compactId"},
+        "session_id": {"$ref": "#/definitions/compactSession"},
+        "pane_name": {"$ref": "#/definitions/compactId"},
+        "port": {"$ref": "#/definitions/compactPort"},
+        "idle_stop_minutes": {"$ref": "#/definitions/compactIdle"},
+        "chrome_program": {"type": "string", "pattern": "^[^\\u0000-\\u001f]*\\S[^\\u0000-\\u001f]*$"},
+        "mcp_package": {"type": "string", "pattern": "^chrome-devtools-mcp@[0-9]+\\.[0-9]+\\.[0-9]+([-.][A-Za-z0-9.]+)?$"},
+        "mcp_server_name": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"}
+      }
+    }
+  },
+  "if": {"anyOf": [{"required": ["repos"]}, {"required": ["project"], "properties": {"project": {"type": "string"}}}]},
   "then": {
-    "description": "Compact layout with advisory roles. Paths resolve from the project directory.",
-    "required": ["project", "repos"],
+    "description": "Default project layout with advisory roles and optional managed services. Paths resolve from the project directory.",
+    "not": {"required": ["browser", "browsers"]},
+    "required": ["project"],
     "additionalProperties": false,
     "properties": {
       "project": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
       "orchestrator": {"type": "string", "minLength": 1, "default": "."},
       "repos": {
         "type": "object",
+        "default": {"main": "."},
         "minProperties": 1,
         "propertyNames": {"pattern": "^[a-z0-9][a-z0-9-]*$"},
         "additionalProperties": {"type": "string", "minLength": 1}
       },
+      "reviewed_git": {
+        "type": "object",
+        "description": "Optional reviewed Git instructions for named checkouts. Roles remain advisory.",
+        "additionalProperties": false,
+        "required": ["targets"],
+        "properties": {
+          "targets": {
+            "type": "object", "minProperties": 1,
+            "propertyNames": {"$ref": "#/definitions/compactId"},
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["remote", "work_branch", "release_branch"],
+              "properties": {
+                "remote": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"},
+                "work_branch": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$"},
+                "release_branch": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$"},
+                "align_work_after_release": {"type": "boolean", "default": false}
+              }
+            }
+          },
+          "gates": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "plan_review_ttl_minutes": {"type": "integer", "minimum": 1, "maximum": 1440, "default": 60},
+              "audit_ttl_minutes": {"type": "integer", "minimum": 1, "maximum": 1440, "default": 60}
+            }
+          }
+        }
+      },
+      "services": {
+        "type": "object",
+        "propertyNames": {"$ref": "#/definitions/compactId"},
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["command"],
+          "dependencies": {"idle_activity": ["idle_stop_minutes"], "idle_stop_minutes": ["port"]},
+          "properties": {
+            "repo": {"$ref": "#/definitions/compactId"},
+            "session_id": {"$ref": "#/definitions/compactSession"},
+            "pane_name": {"$ref": "#/definitions/compactId"},
+            "command": {
+              "type": "array", "minItems": 1,
+              "items": [{"type": "string", "pattern": "^[^\\u0000\\r\\n]*\\S[^\\u0000\\r\\n]*$"}],
+              "additionalItems": {"type": "string", "pattern": "^[^\\u0000\\r\\n]*$"}
+            },
+            "port": {"$ref": "#/definitions/compactPort"},
+            "idle_stop_minutes": {"$ref": "#/definitions/compactIdle"},
+            "idle_activity": {
+              "type": "array", "minItems": 1, "uniqueItems": true,
+              "items": {"enum": ["connections", "output"]}
+            }
+          }
+        }
+      },
+      "browser": {"$ref": "#/definitions/compactBrowser"},
+      "browsers": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/compactBrowser"}},
       "runtimes": {
         "type": "object",
         "propertyNames": {"enum": ["orchestrator", "executor", "reviewer"]},
@@ -170,7 +257,6 @@
           "harness": {
             "required": [
               "enabled",
-              "mode",
               "profile",
               "roles",
               "gates"
@@ -459,10 +545,9 @@
           "type": "boolean"
         },
         "mode": {
-          "enum": [
-            "audit",
-            "enforce"
-          ]
+          "description": "Legacy input only. Remove this field. An enabled harness always enforces strict-v1.",
+          "deprecated": true,
+          "enum": ["enforce", "audit"]
         },
         "profile": {
           "const": "strict-v1"

@@ -2,7 +2,7 @@
 """Provider-neutral strict-v1 PreToolUse policy for session-workspace.
 
 The policy is deliberately configuration-poor. workspace.json selects whether
-the reviewed strict-v1 profile is active, its audit/enforce mode, semantic role
+the reviewed strict-v1 profile is active, its enforcement settings, semantic role
 names, and gate freshness values. It cannot add scripts, regexes, commands, or
 permission exceptions -- the safety floor below is immutable.
 
@@ -20,7 +20,7 @@ Inputs (all engine-owned, emitted per pane by adapters.sh / lifecycle.sh):
   SESSION_WORKSPACE_PANE_NAME     this pane's configured name
   SESSION_WORKSPACE_ROLE          this pane's configured role name
   SESSION_WORKSPACE_PANE_CWD      this pane's resolved cwd
-  SESSION_WORKSPACE_HARNESS_MODE  audit|enforce when active, empty when inactive
+  SESSION_WORKSPACE_HARNESS_MODE  enforce when active, empty when inactive
   SESSION_WORKSPACE_GUARDS_JSON   canonical schema-v3+ guard pack JSON, when configured
   SESSION_WORKSPACE_READ_PATHS_JSON canonical reviewer shell-read grants, when configured
 
@@ -36,9 +36,8 @@ JSON object with a fixed, sorted key set so the two provider trees can
 byte-compare decisions:
   {"active","decision","diagnostic","mode","pane","profile","reason","role","rule","tool"}
 ``diagnostic`` is the diag/1 object for a deny and null for every other decision.
-``decision`` is one of allow | deny | audit. Integrity failures (invalid or
-drifted config, unknown/mismatched identity) are ``deny`` in BOTH modes --
-audit only softens policy denials.
+``decision`` is allow, deny or audit. Only named advisory rules can issue
+the audit notice. All policy and identity denials block.
 ``--floor-json`` and ``--probe-json`` (read-only, for harness-status) print the
 strict-v1 role floor table and decide this pane's own floor probe cases; they
 read no stdin and run nothing.
@@ -121,7 +120,7 @@ DELEGATING_TOOL_NAMES = {
     "subagenthandback",
 }
 # Audit-only rules (0.15.1): a worker pane's EnterWorktree, Codex spawn_agent
-# and Codex MCP calls are reported in audit AND enforce mode and never blocked,
+# and Codex MCP calls are reported during enforcement and never blocked,
 # until the audit record shows they can be denied without breaking real work.
 WORKER_ROLES = frozenset({"executor", "reviewer"})
 ADVISORY_RULES = frozenset({"worker.enter_worktree", "worker.spawn_agent", "worker.mcp"})
@@ -411,17 +410,14 @@ def allow(ctx: Optional[Context], tool: str, rule: str = "allow", reason: str = 
 
 
 def deny(ctx: Optional[Context], tool: str, rule: str, reason: str, mode: str = "enforce", integrity: bool = False) -> Decision:
-    """A policy denial becomes ``audit`` in audit mode; an integrity denial never does."""
+    """Policy and integrity failures both block in an active harness."""
     effective_mode = ctx.mode if ctx is not None else mode
-    decision = "deny"
-    if not integrity and effective_mode == "audit":
-        decision = "audit"
     return Decision(
         True,
         effective_mode,
         ctx.semantic_role if ctx is not None else "",
         ctx.pane_name if ctx is not None else os.environ.get("SESSION_WORKSPACE_PANE_NAME", "").strip(),
-        decision,
+        "deny",
         rule,
         reason,
         tool,
@@ -560,14 +556,11 @@ def read_raw_config(path: Path) -> Optional[dict]:
     return value if isinstance(value, dict) else None
 
 
-def raw_harness_state(config: Optional[dict]) -> Tuple[bool, str]:
-    if not config or config.get("schema_version") not in {2, 3, 4, 5, 6}:
-        return False, ""
+def raw_harness_active(config: Optional[dict]) -> bool:
+    if not config or config.get("schema_version") not in (2, 3, 4, 5, 6):
+        return False
     harness = config.get("harness")
-    if not isinstance(harness, dict) or harness.get("enabled") is not True:
-        return False, ""
-    mode = harness.get("mode")
-    return True, mode if isinstance(mode, str) else "enforce"
+    return isinstance(harness, dict) and harness.get("enabled") is True
 
 
 def provider_homes() -> Tuple[Path, Path]:
@@ -648,24 +641,23 @@ def load_context() -> Tuple[Optional[Context], Optional[Decision]]:
 
     config_path = canonical(Path(config_text))
     raw_config = read_raw_config(config_path)
-    raw_active, raw_mode = raw_harness_state(raw_config)
+    raw_active = raw_harness_active(raw_config)
     if not raw_active and not env_mode:
         # A stale or user-exported config pointer on an inactive/unreadable
         # config must never brick a shell: true no-op. A readable config with
         # a known schema that leaves the harness off stays a no-op for a
         # claimed reviewer too; an unreadable one does not.
         if (raw_config and isinstance(raw_config.get("project"), str)
-                and isinstance(raw_config.get("repos"), dict) and raw_config["repos"]
-                and raw_config.keys() <= {"project", "orchestrator", "repos", "runtimes", "defaults"}):
-            # Compact projects have no role restrictions. A pane launched
+                and re.fullmatch(r"[a-z0-9][a-z0-9-]*", raw_config["project"])
+                and ("repos" not in raw_config or (isinstance(raw_config["repos"], dict) and raw_config["repos"]))
+                and raw_config.keys() <= {"project", "orchestrator", "repos", "runtimes", "defaults", "services", "browser", "browsers", "reviewed_git"}):
+            # Project roles are advisory. A pane launched
             # with an active harness still takes the identity checks below.
             return None, None
         if raw_config is not None and raw_config.get("schema_version") in {1, 2, 3, 4, 5, 6}:
             return None, None
         return None, reviewer_claim_denial("its workspace config is missing, unreadable or not a known schema")
-    failure_mode = env_mode if env_mode in {"audit", "enforce"} else raw_mode
-    if failure_mode not in {"audit", "enforce"}:
-        failure_mode = "enforce"
+    failure_mode = "enforce"
     if raw_config is None:
         return None, deny(None, tool, "identity.config", "active harness config is missing, unreadable, or invalid JSON", failure_mode, integrity=True)
 
@@ -695,10 +687,10 @@ def load_context() -> Tuple[Optional[Context], Optional[Decision]]:
             return None, deny(None, tool, "identity.mode", "launcher says harness is active but validated config is inactive", failure_mode, integrity=True)
         return None, None
     mode = harness.get("mode")
-    if mode not in {"audit", "enforce"}:
+    if mode != "enforce":
         return None, deny(None, tool, "identity.mode", "validated harness mode is invalid", failure_mode, integrity=True)
     if env_mode != mode:
-        return None, deny(None, tool, "identity.mode", "launcher harness mode does not match validated config", mode, integrity=True)
+        return None, deny(None, tool, "identity.mode", "launcher harness mode does not match validated config. Restart the affected session.", mode, integrity=True)
 
     plan_guards = harness.get("guards")
     env_guards = os.environ.get("SESSION_WORKSPACE_GUARDS_JSON", "").strip()
@@ -7287,7 +7279,7 @@ def evaluate_payload(ctx: Context, raw: str) -> Decision:
 
 
 def advisory(ctx: Context, tool: str, rule: str, reason: str) -> Decision:
-    """An ADVISORY_RULES finding: decision ``audit`` in both modes, so the hook
+    """An ADVISORY_RULES finding: decision ``audit`` for an advisory rule, so the hook
     reports it and exits 0. It never becomes a deny."""
     return Decision(True, ctx.mode, ctx.semantic_role, ctx.pane_name, "audit", rule, reason, tool)
 
@@ -7738,7 +7730,7 @@ def emit_diagnostic(decision: Decision) -> None:
 
 
 def audit_message(decision: Decision) -> str:
-    outcome = "audit-only rule; not blocked" if decision.rule in ADVISORY_RULES else "would deny in enforce mode"
+    outcome = "audit-only rule; not blocked"
     return "AUDIT by session-workspace strict-v1 [%s]: %s (%s)" % (decision.rule, decision.reason, outcome)
 
 

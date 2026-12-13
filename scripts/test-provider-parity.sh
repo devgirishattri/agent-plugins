@@ -23,6 +23,17 @@ for helper in session-chat/scripts/own-draft-check.sh \
     || fail "shared verdict helper differs across providers: $helper"
 done
 
+# Provider-specific root syntax is the only difference in the main tour guide.
+python3 - "$ROOT" <<'PY'
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+skill = Path('plugins/session-walkthrough/skills/session-walkthrough/SKILL.md')
+claude = (root / skill).read_text().replace('${CLAUDE_PLUGIN_ROOT}', '<PLUGIN_ROOT>')
+if claude != (root / 'codex' / skill).read_text():
+    sys.exit("walkthrough routing differs between providers")
+PY
+
 # The live tour overlay, its example and its reference are shared across providers.
 diff -rq "$ROOT/plugins/session-walkthrough/scripts/tour" "$ROOT/codex/plugins/session-walkthrough/scripts/tour" \
   || fail "walkthrough tour overlay differs across providers"
@@ -34,6 +45,11 @@ diff -rq "$ROOT/plugins/session-walkthrough/skills/session-walkthrough/reference
 cmp -s "$ROOT/plugins/session-walkthrough/scripts/test-session-walkthrough.sh" \
   "$ROOT/codex/plugins/session-walkthrough/scripts/test-session-walkthrough.sh" \
   || fail "walkthrough suite differs across providers"
+
+# Both providers use the same evidence rules for written answers.
+cmp -s "$ROOT/plugins/knowledge/skills/knowledge/references/briefing.md" \
+  "$ROOT/codex/plugins/knowledge/skills/knowledge/references/briefing.md" \
+  || fail "knowledge briefing differs across providers"
 
 # The knowledge link validator has no provider-specific behavior.
 cmp -s "$ROOT/plugins/knowledge/scripts/validate-links.sh" \

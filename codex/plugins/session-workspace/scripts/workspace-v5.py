@@ -107,18 +107,41 @@ def validate_peers(cfg, root, envs, sessions, roles, require):
                     'worker pane %s must use exactly the cwd of environment %s' % (p['name'], worker['checkout']))
 
 
+def validate_resources(cfg, sessions, panes, require, shape):
+    """Shared browser and port checks, independent of worker enforcement."""
+    browsers = cfg.get('browsers', [])
+    require(isinstance(browsers, list), 'browsers must be an array')
+    require(not ('browser' in cfg and 'browsers' in cfg), 'use browser or browsers, never both')
+    require('browsers' not in cfg or bool(browsers), 'browsers must not be empty')
+    browser_sessions, ports, servers = set(), set(), set()
+    for b in browsers:
+        shape(b, ['session_id', 'pane_name', 'port', 'chrome_program', 'mcp_package', 'mcp_server_name'], ['session_id', 'port', 'chrome_program', 'mcp_package'], 'browser')
+        sid = b['session_id']
+        require(isinstance(sid, str) and sid in sessions and sid not in browser_sessions, 'browser must bind a unique session')
+        browser_sessions.add(sid)
+        ps = sessions[sid]['panes']
+        name = b.get('pane_name', ps[0]['name'] if len(ps) == 1 else None)
+        selected = [p for p in ps if p['name'] == name]
+        require(len(selected) == 1, 'browser must select exactly one pane')
+        p = selected[0]
+        require(pane_runtime(cfg, p) == 'shell' and p['role'] == 'service' and not p.get('optional') and 'command' not in p and 'port' not in p, 'browser pane must be a nonoptional service shell without command/port')
+        require(type(b['port']) is int and 1 <= b['port'] <= 65535 and b['port'] not in ports, 'browser port invalid or duplicated')
+        ports.add(b['port'])
+        require(isinstance(b['chrome_program'], str) and bool(b['chrome_program']), 'browser program required')
+        require(isinstance(b['mcp_package'], str) and re.fullmatch(r'chrome-devtools-mcp@[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?', b['mcp_package']), 'browser MCP package must be pinned')
+        server = b.get('mcp_server_name', 'chrome-devtools')
+        require(isinstance(server, str) and re.fullmatch(r'[A-Za-z0-9_-]+', server) and server not in servers, 'browser MCP names must be safe and unique')
+        servers.add(server)
+    all_ports = [p['port'] for p in panes.values() if 'port' in p] + list(ports) + ([cfg['browser']['port']] if 'browser' in cfg else [])
+    require(len(all_ports) == len(set(all_ports)), 'v5 service and browser ports must be unique')
+
+
 def validate(cfg, root):
     def require(ok, message):
         if not ok:
             raise ValueError(message)
 
     peers = cfg.get('schema_version') == 6 and 'peers' in cfg
-    if peers and isinstance(cfg['peers'], dict) and cfg['peers'].get('advisory') is True:
-        # The layout loader has resolved every directory. No branch lanes,
-        # containment rules or fixed worker pairs apply to this input.
-        validate_peers(cfg, root, cfg['environments'], {s['id']: s for s in cfg['sessions']},
-                       cfg['harness']['roles'], require)
-        return
     removed = removed_features(cfg)
     require(not removed, '; '.join(removed))
 
@@ -131,6 +154,13 @@ def validate(cfg, root):
     require('environments' not in cfg or bool(envs), 'environments must not be empty')
     sessions = {s['id']: s for s in cfg['sessions']}
     panes = {p['name']: p for s in sessions.values() for p in s['panes']}
+    if peers and isinstance(cfg['peers'], dict) and cfg['peers'].get('advisory') is True:
+        validate_resources(cfg, sessions, panes, require, shape)
+        # The layout loader has resolved every directory. No branch lanes,
+        # containment rules or fixed worker pairs apply to this input.
+        validate_peers(cfg, root, envs, sessions,
+                       cfg['harness']['roles'], require)
+        return
     roles = cfg.get('harness', {}).get('roles', {})
     active = cfg.get('harness', {}).get('enabled', False)
     if peers:
@@ -227,31 +257,7 @@ def validate(cfg, root):
             for s in sessions.values():
                 if s['id'] not in seen_sessions:
                     require(all(p['role'] not in [roles['executor'], roles['reviewer']] for p in s['panes']), 'all workers must belong to an environment')
-    browsers = cfg.get('browsers', [])
-    require(isinstance(browsers, list), 'browsers must be an array')
-    require(not ('browser' in cfg and 'browsers' in cfg), 'use browser or browsers, never both')
-    require('browsers' not in cfg or bool(browsers), 'browsers must not be empty')
-    browser_sessions, ports, servers = set(), set(), set()
-    for b in browsers:
-        shape(b, ['session_id', 'pane_name', 'port', 'chrome_program', 'mcp_package', 'mcp_server_name'], ['session_id', 'port', 'chrome_program', 'mcp_package'], 'browser')
-        sid = b['session_id']
-        require(isinstance(sid, str) and sid in sessions and sid not in browser_sessions, 'browser must bind a unique session')
-        browser_sessions.add(sid)
-        ps = sessions[sid]['panes']
-        name = b.get('pane_name', ps[0]['name'] if len(ps) == 1 else None)
-        selected = [p for p in ps if p['name'] == name]
-        require(len(selected) == 1, 'browser must select exactly one pane')
-        p = selected[0]
-        require(pane_runtime(cfg, p) == 'shell' and p['role'] == 'service' and not p.get('optional') and 'command' not in p and 'port' not in p, 'browser pane must be a nonoptional service shell without command/port')
-        require(type(b['port']) is int and 1 <= b['port'] <= 65535 and b['port'] not in ports, 'browser port invalid or duplicated')
-        ports.add(b['port'])
-        require(isinstance(b['chrome_program'], str) and bool(b['chrome_program']), 'browser program required')
-        require(isinstance(b['mcp_package'], str) and re.fullmatch(r'chrome-devtools-mcp@[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?', b['mcp_package']), 'browser MCP package must be pinned')
-        server = b.get('mcp_server_name', 'chrome-devtools')
-        require(isinstance(server, str) and re.fullmatch(r'[A-Za-z0-9_-]+', server) and server not in servers, 'browser MCP names must be safe and unique')
-        servers.add(server)
-    all_ports = [p['port'] for p in panes.values() if 'port' in p] + list(ports) + ([cfg['browser']['port']] if 'browser' in cfg else [])
-    require(len(all_ports) == len(set(all_ports)), 'v5 service and browser ports must be unique')
+    validate_resources(cfg, sessions, panes, require, shape)
     if envs and cfg.get('orchestration', {}).get('enabled'):
         require(all(any(e['cwd'] == t['cwd'] for e in envs) for t in cfg['orchestration']['targets']), 'orchestration targets must exactly bind an environment cwd')
 

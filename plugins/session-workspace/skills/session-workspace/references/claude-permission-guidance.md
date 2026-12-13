@@ -10,7 +10,7 @@ owner can consider a narrow allow rule in the project's `.claude/settings.json`.
 ## Preconditions
 
 - strict-v1 runs in enforce mode and its hooks are verified active in the
-  pane. Audit mode only logs policy denials; it does not block them.
+  pane.
 - An allow rule does not unconditionally remove a prompt. Deny and ask rules
   take precedence over allow, and hooks run before the permission decision.
   See the Claude Code permissions documentation:

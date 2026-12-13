@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Trial changes discovery only. Every package and public skill stays installed.
 TRIAL_EXPLICIT = {"session-workspace:design-sketch"}
 ALWAYS_EXPLICIT = {"knowledge:consolidate", "knowledge:docs-create", "knowledge:init",
-                   "knowledge:knowledge", "knowledge:catch-up", "knowledge:explain",
+                   "knowledge:knowledge",
                    "session-scheduler:task-contract", "session-workspace:session-workspace",
                    "session-workspace:workspace-install", "session-workspace:workspace-browser-config"}
 REQUIRED_AUTOMATIC = {
@@ -113,10 +113,10 @@ with tempfile.TemporaryDirectory(prefix="codex-install-contract-") as temp:
         location = Path(installed["installedPath"])
         actual = check_skills(location)
         if source.name == "knowledge":
-            retired = {"context-diff", "context-search", "context-share", "context-verify", "promote"}
+            retired = {"context-diff", "context-search", "context-share", "context-verify", "promote", "catch-up", "explain"}
             assert actual.isdisjoint(retired), actual & retired
             for file in ("scripts/diff-context.sh", "scripts/context-verify.py", "scripts/doctor.sh",
-                         "skills/consolidate/references/transfer.md"):
+                         "skills/consolidate/references/transfer.md", "skills/knowledge/references/briefing.md"):
                 assert (location / file).is_file(), file
             for file in ("share-context.sh", "search-contexts.sh", "verify-context.sh"):
                 assert not (location / "scripts" / file).exists(), file

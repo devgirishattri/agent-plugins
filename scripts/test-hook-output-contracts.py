@@ -41,7 +41,8 @@ VERBOSE = "-v" in sys.argv[1:]
 # provider adapter flag --codex-hook-output.
 CONTRACT = {
     ("chronos", "UserPromptSubmit", "inject-current-time.sh", ""): "context",
-    ("chronos", "PostToolBatch", "inject-current-time.sh", ""): "context",
+    ("chronos", "UserPromptSubmit", "inject-current-time.sh", "--event prompt"): "context",
+    ("chronos", "PostToolBatch", "inject-current-time.sh", "--event batch"): "context",
     ("knowledge", "SessionStart", "detect-snapshots.sh", ""): "context",
     ("knowledge", "SessionStart", "inject-recall.sh", "--session-start"): "context",
     ("knowledge", "UserPromptSubmit", "inject-recall.sh", "--prompt"): "context",
@@ -247,7 +248,7 @@ def workspace_env(box, provider, plugin_dir, mode="enforce", fixture_name="harne
     env = {
         "SESSION_WORKSPACE_CONFIG": str(config), "SESSION_WORKSPACE_PROJECT_ROOT": str(project),
         "SESSION_WORKSPACE_PANE_NAME": name, "SESSION_WORKSPACE_ROLE": pane["role"],
-        "SESSION_WORKSPACE_PANE_CWD": str(project), "SESSION_WORKSPACE_HARNESS_MODE": mode,
+        "SESSION_WORKSPACE_PANE_CWD": str(project), "SESSION_WORKSPACE_HARNESS_MODE": "enforce",
         "SESSION_WORKSPACE_GUARDS_JSON": guards,
     }
     if "peers" in fixture:
@@ -282,8 +283,10 @@ def peer_patch(box, provider, plugin_dir, *, mode, state):
 # key -> [(name, setup, expected effect per provider; None = anything valid)]
 SCENARIOS = {
     ("chronos", "UserPromptSubmit", "inject-current-time.sh", ""): [
-        ("first call", chronos_first_call, {"claude": "model_context", "codex": "model_context"})],
-    ("chronos", "PostToolBatch", "inject-current-time.sh", ""): [
+        ("first call", chronos_first_call, {"codex": "model_context"})],
+    ("chronos", "UserPromptSubmit", "inject-current-time.sh", "--event prompt"): [
+        ("first call", chronos_first_call, {"claude": "model_context"})],
+    ("chronos", "PostToolBatch", "inject-current-time.sh", "--event batch"): [
         ("first call", chronos_first_call, {"claude": "model_context"})],
     ("knowledge", "SessionStart", "detect-snapshots.sh", ""): [
         ("snapshot saved", knowledge_snapshot, {"claude": "model_context", "codex": "model_context"})],
@@ -308,15 +311,13 @@ SCENARIOS = {
         ("harness active", workspace_active, {"claude": "model_context", "codex": "model_context"})],
     ("session-workspace", "PreToolUse", "harness-hook.sh", ""): [
         ("enforce denies a protected file", workspace_protected_write, {"claude": "blocks", "codex": "blocks"}),
-        # Claude's audit line goes to stderr on exit 0, which only the debug
-        # log shows; Codex gets an inert systemMessage instead.
-        ("audit notes a protected file", workspace_protected_write_audit, {"claude": "silent", "codex": "user_message"}),
+        ("migrated audit config", workspace_protected_write_audit, {"claude": "blocks", "codex": "blocks"}),
         ("peer state patch in enforce", partial(peer_patch, mode="enforce", state=True),
          {"codex": ("blocks", "orchestrator.state_write")}),
-        ("peer state patch in audit", partial(peer_patch, mode="audit", state=True),
-         {"codex": ("user_message", "orchestrator.state_write")}),
+        ("peer state patch after migration", partial(peer_patch, mode="audit", state=True),
+         {"codex": ("blocks", "orchestrator.state_write")}),
         ("peer root patch in enforce", partial(peer_patch, mode="enforce", state=False), {"codex": "silent"}),
-        ("peer root patch in audit", partial(peer_patch, mode="audit", state=False), {"codex": "silent"})],
+        ("peer root patch after migration", partial(peer_patch, mode="audit", state=False), {"codex": "silent"})],
     ("session-workspace", "Stop", "guard-health.sh", ""): [
         ("dirty root, missing panes", workspace_active, {"claude": "user_message", "codex": "user_message"})],
 }

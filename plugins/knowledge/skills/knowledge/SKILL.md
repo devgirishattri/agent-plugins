@@ -57,8 +57,6 @@ This table only routes. Argument shapes and per-command detail are in `reference
 | Prior knowledge before acting | `recall <query>` — slug citations + snippets, untrusted framing | no |
 | Link structure of memories | `graph neighbors\|reverse\|orphans\|components` | no |
 | Propose learnings from the current task | `reflect` — proposals routed to existing writers; also offers one prevention proposal after the same failure recurs | no |
-| Understand how code works and why ("how does X work", "why is it done this way") | `explain <subsystem, file, or behavior>` — cited flow; each reason labelled recorded, inferred, or unknown | no |
-| Brief on the current session ("where are we", "what changed", "catch me up", "what do you need from me") | `catch-up [task-id]` — changed, verified, reported, open work, and real decisions | no |
 | Jot a candidate for later review (also selected implicitly for verified lessons) | `remember` | inbox only; implicit capture needs `evidence:`, never promotes or purges |
 | Wrap up session docs, memory, configured tickets and context in one reviewed batch | `distill` | one explicit in-conversation approval, then existing writers |
 | Durable memory writes | `consolidate` | memory store, user-run, `disable-model-invocation` |
@@ -81,20 +79,21 @@ Three write boundaries exist. Each has its own stated role rule. There is no uni
 
 `doctor`, `search`, `recall`, `graph`, and `lint` are read-only. They run anywhere, including reviewer panes.
 
-`explain`, `catch-up` and `reflect` also write nothing.
+`reflect` also writes nothing.
 
 ## When to open this reference
 
 Answer ordinary progress and code questions directly from available evidence.
 Open this guide when the source or authority is unclear. The action guides
-contain their own checks. Use `catch-up` and `explain` on explicit request.
+contain their own checks. The optional [briefing guide](references/briefing.md)
+covers uncertain design rationale and progress reported by others.
 
 ## Automatic recall and capture
 
 The agent can select `recall` and inbox-only `remember` implicitly during work.
 - `remember` uses the guarded capture wrapper with `evidence:` and writer-assigned session provenance. It never promotes or purges implicitly.
 - `distill` composes existing writers after one explicit approval of the concrete batch.
-- Answer routine questions directly. Use `explain` and `catch-up` on explicit request. The model can still select `reflect` for repeated corrections.
+- Select `reflect` for repeated corrections.
 - These surfaces depend on skill selection and are best-effort. They are not guaranteed lifecycle hooks.
 
 ## Hook settings

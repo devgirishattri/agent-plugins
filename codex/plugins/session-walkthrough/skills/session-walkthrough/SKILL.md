@@ -1,44 +1,47 @@
 ---
 name: session-walkthrough
-description: 'Live walkthrough for requests such as "walk me through" a changed UI, "show me the changes" in the running app, /session-walkthrough, or a clickable mobile tour.'
+description: "Guide the user through a running app with a live, clickable tour of its changed controls. Use for an interactive UI demo, including a mobile layout."
 ---
 
 # Session walkthrough
 
-Use a live, user-controlled tour for a request to see the changed interface in the app.
-For a code explanation, written summary or diff, answer in chat. If the intent is unclear,
-summarize first and offer a tour. An offer alone never opens a tab.
-For a recording or evidence bundle, offer a live tour instead. Explain that this plugin
-offers only the live tour. Open it only if the user accepts. Never record or upload.
+Choose the outcome the user asked for.
 
-## Before opening the app
+| Request | Response |
+| --- | --- |
+| Walk me through the form in the running app. | Live tour |
+| Walk me through the parser. | Explain in chat |
+| What changed since my request? | Summarize in chat |
+| Check that the filter works. | Verify |
+| Show me the changes. | Summarize and offer |
+| Send me a recording. | Separate request |
 
-Only the authorized orchestrator drives the existing managed browser. Executors and reviewers
-leave the tour to the orchestrator. The browser and app server must already be running.
-If either is down, ask the user. Never start, replace or restart them.
-Use a fresh tab with `new_page`. Leave working tabs and unsaved edits untouched.
-Mark inaccessible, role-gated steps "not verified".
+For an unclear request, summarize first and offer a tour. Wait for acceptance
+before opening a tab. Use the relevant checks for a verification request.
+A tour neither proves correctness nor authorizes a change. Handle screenshots
+and recordings separately. This skill makes no recordings or uploads.
 
-## Build the tour
+## Run the tour
 
-Follow [the live tour reference](references/live-tour.md) for the overlay and the checks.
-`<PLUGIN_ROOT>` is two directories above this installed guide.
-Use `<PLUGIN_ROOT>/scripts/tour/overlay.js` and a scratch file outside the project.
-See `<PLUGIN_ROOT>/examples/live-tour/` for an example.
+Use one driver per tab. Any pane with browser access, including a reviewer,
+can drive a requested tour within the project’s permissions. Default project layouts
+require no separate reviewer grant. Prefer a running managed browser and
+demo app. Follow the [live tour reference](references/live-tour.md) for
+startup, injection and recovery. If access is unclear or an OS prompt appears,
+stop and tell the user. Open a fresh tab with `new_page`. Preserve working tabs.
 
-Choose the sequence and explanations within each part of the user's flow.
-Cover the overview, changed controls, relevant disabled states and the outcome.
-Link each step to a request line or label it "Design decision". End with "Not shown" and reasons.
-Prefer demo records. Keep customer data out of the file.
-Read the viewport width and `devicePixelRatio`. For phones use `emulate`, never `resize_page`.
-Restore emulation when finished.
+Choose the shortest sequence that demonstrates the request. Use demo records.
+Start with observation. Avoid actions on controls that autosave or have
+unknown effects. Only a user action may change a field. Leave submit, save,
+reset and discard to the user. Never remove an unsaved edit.
 
-## Verify and hand over
+Resolve these paths in the selected plugin's installed directory.
 
-Review both files, then inject the overlay and steps with `evaluate_script`.
-Dry-run every step with `goTo(i)`.
-Check visibility and placement with geometry. Stop if styles are blocked.
-Only user-triggered actions may set controls. Never submit, save, reset or discard.
-Verify GET-only traffic and unchanged page data before handing over. Only the user saves.
-Return to the first step, explain navigation and stop driving the tab once the user takes over.
-Closing removes the overlay. A tour grants no authority to edit code, commit, push or deploy.
+- `<PLUGIN_ROOT>/scripts/tour/overlay.js`
+- `<PLUGIN_ROOT>/examples/live-tour/`
+
+Review the overlay and your tour definition. Dry-run the steps without taking
+actions. Check the target, styling and `overlaps` on the intended viewport.
+If the user closes or replaces the tour, stop. Report anything you could not
+show. Return to the first step and explain the controls. Once the user takes
+over, leave the tab alone until asked.

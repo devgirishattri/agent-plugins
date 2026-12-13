@@ -1,7 +1,7 @@
 {
   "name": "session-walkthrough",
-  "version": "0.3.2",
-  "description": "Live, self-driven walkthrough tours of session changes in the already-running browser: an overlay highlights each changed element and quotes the request line it covers. Read-mostly; never approval, upload, save or Git authority.",
+  "version": "0.4.0",
+  "description": "Guide the user through changed controls in a running app with a live, clickable tour. The user chooses when to interact or save.",
   "author": {
     "name": "Girish Attri"
   },
@@ -17,8 +17,8 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "Session Walkthrough",
-    "shortDescription": "Walk users through session changes with a live in-browser tour.",
-    "longDescription": "Run a live, self-driven overlay tour of a session's changes in the already-running managed browser: each step highlights a changed element and quotes the request line it covers. The user clicks through it; the tour only sets controls and never saves.",
+    "shortDescription": "Explore a running app with a live UI tour.",
+    "longDescription": "Show changed controls in a separate tab with a clickable overlay. Each step connects a UI change to the request or explains a design choice. The user controls navigation, edits and saving.",
     "developerName": "Girish Attri",
     "category": "Productivity",
     "capabilities": [
@@ -26,7 +26,7 @@
     ],
     "websiteURL": "https://github.com/devgirishattri/agent-plugins",
     "defaultPrompt": [
-      "Walk me through the changes from this session."
+      "Show me the changed controls in the running app with an interactive tour."
     ],
     "brandColor": "#2563EB",
     "screenshots": []

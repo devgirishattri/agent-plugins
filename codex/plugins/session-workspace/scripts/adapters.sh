@@ -319,7 +319,7 @@ _env_pin_mark() {
 #   ENV_PROJECT_ROOT        canonical project root from the plan
 #   ENV_ROLE_NAME           role bound to this pane
 #   ENV_PANE_CWD            resolved pane cwd from the plan
-#   ENV_HARNESS_MODE        audit/enforce when active, empty when inactive
+#   ENV_HARNESS_MODE        enforce when active, empty when inactive
 #   ENV_GUARDS_JSON         canonical guards JSON when schema-v3+ configured,
 #                           empty otherwise
 #   ENV_STATE_HOME          the launcher's resolved state home under peers
@@ -750,7 +750,7 @@ _env_prepare_inputs() {
   ENV_PANE_CWD="$(printf '%s' "$PANE_PLAN" | jq -r '.cwd // ""')"
   ENV_HARNESS_MODE="$(printf '%s' "$CONFIG_JSON" | jq -r '
     if (.schema_version == 2 or .schema_version == 3 or (.schema_version == 4 or .schema_version == 5 or .schema_version == 6)) and (.harness.enabled // false)
-    then .harness.mode
+    then "enforce"
     else ""
     end
   ')"

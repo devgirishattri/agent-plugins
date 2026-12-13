@@ -19,7 +19,7 @@
 #     wrapper/prefix/composition/expansion rejection, unknown basename
 #   - child routing: recipient must be the orchestrator; direct tmux
 #     transport and copied/relative outbound helpers are denied
-#   - audit vs enforce, hook exit codes, and a byte-stable decision object
+#   - enforcement, migration, hook exit codes, and a byte-stable decision object
 #
 # Usage: bash test-harness-policy.sh
 #   HARNESS_TEST_PYTHON=/usr/bin/python3 runs the suite under another interpreter.
@@ -45,6 +45,8 @@ CONFIG="$ROOT/.agent-workspace/workspace.json"
 cp "$HERE/fixtures/valid/harness-v2.json" "$CONFIG"
 AUDIT_CONFIG="$ROOT/.agent-workspace/audit.json"
 jq '.harness.mode = "audit"' "$CONFIG" > "$AUDIT_CONFIG"
+DEFAULT_CONFIG="$ROOT/.agent-workspace/implicit-enforce.json"
+jq 'del(.harness.mode)' "$CONFIG" > "$DEFAULT_CONFIG"
 OFF_CONFIG="$ROOT/.agent-workspace/off.json"
 jq '.harness = {"enabled":false}' "$CONFIG" > "$OFF_CONFIG"
 V1_CONFIG="$ROOT/.agent-workspace/v1.json"
@@ -497,7 +499,7 @@ assert_rendering_decision_parity() {
   fi
 }
 assert_rendering_decision_parity "Codex rendering flag preserves allow decision JSON byte-for-byte" reviewer "$REVIEW_PANE" "$CHILD" "$CONFIG" enforce "$(bash_payload 'git status')"
-assert_rendering_decision_parity "Codex rendering flag preserves audit decision JSON byte-for-byte" reviewer "$REVIEW_PANE" "$CHILD" "$AUDIT_CONFIG" audit "$(edit_payload src/file.ts)"
+assert_rendering_decision_parity "Codex rendering flag preserves retired mode refusal JSON byte-for-byte" reviewer "$REVIEW_PANE" "$CHILD" "$AUDIT_CONFIG" audit "$(edit_payload src/file.ts)"
 assert_rendering_decision_parity "Codex rendering flag preserves policy deny decision JSON byte-for-byte" reviewer "$REVIEW_PANE" "$CHILD" "$CONFIG" enforce "$(edit_payload src/file.ts)"
 assert_rendering_decision_parity "Codex rendering flag preserves integrity deny decision JSON byte-for-byte" reviewer unknown-pane "$CHILD" "$AUDIT_CONFIG" audit "$(bash_payload 'git status')"
 
@@ -522,13 +524,13 @@ expect "unreadable config with launcher mode set fails closed" executor "$EXEC_P
   "$(bash_payload 'pwd')" '.decision == "deny" and .rule == "identity.config"'
 expect "invalid active config fails closed" executor "$EXEC_PANE" "$CHILD" "$INVALID_CONFIG" enforce \
   "$(bash_payload 'pwd')" '.decision == "deny" and .rule == "identity.config"'
-expect "invalid active config fails closed even in audit mode" executor "$EXEC_PANE" "$CHILD" "$INVALID_CONFIG" audit \
+expect "invalid active config fails closed for a stale audit launcher" executor "$EXEC_PANE" "$CHILD" "$INVALID_CONFIG" audit \
   "$(bash_payload 'pwd')" '.decision == "deny" and .rule == "identity.config"'
 expect "launcher mode set but config now disabled (drift) fails closed" executor "$EXEC_PANE" "$CHILD" "$OFF_CONFIG" enforce \
   "$(bash_payload 'pwd')" '.decision == "deny" and .rule == "identity.mode"'
 expect "config enabled after launch (empty launcher mode) fails closed" executor "$EXEC_PANE" "$CHILD" "$CONFIG" "" \
   "$(bash_payload 'pwd')" '.decision == "deny" and .rule == "identity.mode"'
-expect "audit/enforce mode drift fails closed" executor "$EXEC_PANE" "$CHILD" "$CONFIG" audit \
+expect "retired launcher fails closed" executor "$EXEC_PANE" "$CHILD" "$CONFIG" audit \
   "$(bash_payload 'pwd')" '.decision == "deny" and .rule == "identity.mode"'
 expect "forged role fails closed" executor "$REVIEW_PANE" "$CHILD" "$CONFIG" enforce \
   "$(bash_payload 'git status')" '.decision == "deny" and .rule == "identity.role"'
@@ -613,7 +615,7 @@ as_master "orchestrator Codex spawn_agent is allowed" "$SPAWN_AGENT" '.decision 
 as_exec "executor MCP call is audit-only in enforce mode" "$MCP_CALL" '.decision == "audit" and .rule == "worker.mcp" and .tool == "mcp__chrome-devtools__navigate_page"'
 as_review "reviewer MCP call is audit-only in enforce mode" "$MCP_CALL" '.decision == "audit" and .rule == "worker.mcp"'
 as_master "orchestrator MCP call is allowed" "$MCP_CALL" '.decision == "allow" and .rule == "tool.mcp"'
-expect "audit-mode executor EnterWorktree stays audit-only" executor "$EXEC_PANE" "$CHILD" "$AUDIT_CONFIG" audit "$ENTER_WORKTREE" '.decision == "audit" and .mode == "audit" and .rule == "worker.enter_worktree"'
+expect "implicit enforcement keeps worker notices advisory" executor "$EXEC_PANE" "$CHILD" "$DEFAULT_CONFIG" enforce "$ENTER_WORKTREE" '.decision == "audit" and .mode == "enforce" and .rule == "worker.enter_worktree"'
 as_review "a tool merely named like an MCP tool prefix stays unclassified" '{"tool_name":"mcp_tool","tool_input":{}}' '.decision == "allow" and .rule == "tool.unclassified"'
 as_review "Claude Agent is not Codex spawn_agent (unclassified)" '{"tool_name":"Agent","tool_input":{"prompt":"x"}}' '.decision == "allow" and .rule == "tool.unclassified"'
 
@@ -865,7 +867,7 @@ as_exec "executor provider inbox read remains denied" "$(bash_payload "cat $FAKE
 as_exec "executor scheduler store read remains denied" "$(bash_payload "cat $ROOT/.tmp/scheduler/tasks/task.json")" '.decision == "deny" and .rule == "executor.containment"'
 expect "executor tilde selected cache read control" executor "$EXEC_PANE" "$CHILD" "$CONFIG" enforce \
   "$(bash_payload 'cat ~/plugins/cache/girishattri-plugins/session-chat/1.2.3/skills/reply/SKILL.md')" '.decision == "allow"' HOME="$FAKE_CLAUDE"
-expect "executor selected cache read in audit mode" executor "$EXEC_PANE" "$CHILD" "$AUDIT_CONFIG" audit \
+expect "executor selected cache read under default enforcement" executor "$EXEC_PANE" "$CHILD" "$DEFAULT_CONFIG" enforce \
   "$(bash_payload "cat $SKILL_FILE")" '.decision == "allow"'
 PLUGIN_READ_CONFIG="$ROOT/.agent-workspace/plugin-read-paths.json"
 jq '.sessions[0].panes[1].read_paths = ["AGENTS.md"]' "$CONFIG" > "$PLUGIN_READ_CONFIG"
@@ -1269,8 +1271,8 @@ as_exec "executor gh config escape unchanged" "$(bash_payload 'GH_CONFIG_DIR=../
 as_exec "executor gh repo path escape unchanged" "$(bash_payload 'gh pr list --repo ../component-b')" '.decision == "deny" and .rule == "executor.containment"'
 as_review "reviewer gh still denied" "$(bash_payload 'gh pr list --repo sample-org/component-a')" '.decision == "deny" and .rule == "reviewer.command"'
 as_review "reviewer git control" "$(bash_payload 'git status --short')" '.decision == "allow" and .rule == "allow"'
-expect "gh audit mutation retains rule" master "$MASTER_PANE" "$ROOT" "$AUDIT_CONFIG" audit \
-  "$(bash_payload 'gh api repositories/123/actions/runs -X DELETE')" '.decision == "audit" and .rule == "orchestrator.gh_mutation"'
+expect "gh default enforcement retains rule" master "$MASTER_PANE" "$ROOT" "$DEFAULT_CONFIG" enforce \
+  "$(bash_payload 'gh api repositories/123/actions/runs -X DELETE')" '.decision == "deny" and .rule == "orchestrator.gh_mutation"'
 as_master "orchestrator git -C child commit is denied" "$(bash_payload 'git -C component-a commit -m "log"')" '.decision == "deny" and .rule == "orchestrator.child_write"'
 as_master "orchestrator rm inside child is denied" "$(bash_payload 'rm component-a/src/file.ts')" '.decision == "deny" and .rule == "orchestrator.child_write"'
 as_master "orchestrator cd child && mutate is denied" "$(bash_payload 'cd component-a && git commit -m x')" '.decision == "deny" and .rule == "orchestrator.child_write"'
@@ -2437,7 +2439,7 @@ for floor_case in \
   "reviewer|$REVIEW_PANE|$CHILD|$CONFIG|enforce|reviewer|deny" \
   "executor|$EXEC_PANE|$CHILD|$CONFIG|enforce|executor|deny" \
   "master|$MASTER_PANE|$ROOT|$CONFIG|enforce|orchestrator|deny" \
-  "executor|$EXEC_PANE|$CHILD|$AUDIT_CONFIG|audit|executor|audit"; do
+  "executor|$EXEC_PANE|$CHILD|$DEFAULT_CONFIG|enforce|executor|deny"; do
   IFS='|' read -r f_role f_pane f_cwd f_config f_mode f_key f_denied <<<"$floor_case"
   F_CURRENT="$(report_policy "$f_role" "$f_pane" "$f_cwd" "$f_config" "$f_mode" --floor-json | jq -r '.current')"
   F_PROBE="$(report_policy "$f_role" "$f_pane" "$f_cwd" "$f_config" "$f_mode" --probe-json)"
@@ -2464,13 +2466,17 @@ else
   fail "report modes take no other flag (usage error otherwise)" "rc=$F_PROBE_ARGS_RC $F_PROBE_ARGS"
 fi
 
-echo "== audit vs enforce =="
-expect "audit mode reports a policy denial as audit" reviewer "$REVIEW_PANE" "$CHILD" "$AUDIT_CONFIG" audit \
-  "$(edit_payload 'src/file.ts')" '.decision == "audit" and .mode == "audit" and .rule == "reviewer.readonly"'
-expect "audit mode still allows an allowed action" reviewer "$REVIEW_PANE" "$CHILD" "$AUDIT_CONFIG" audit \
-  "$(bash_payload 'git status')" '.decision == "allow" and .mode == "audit"'
-expect "audit mode identity failure is still a deny" reviewer unknown-pane "$CHILD" "$AUDIT_CONFIG" audit \
-  "$(bash_payload 'git status')" '.decision == "deny" and .rule == "identity.pane"'
+echo "== retired audit configuration and implicit enforcement =="
+expect "stale launch requires restart after automatic migration" reviewer "$REVIEW_PANE" "$CHILD" "$AUDIT_CONFIG" audit \
+  "$(edit_payload 'src/file.ts')" '.decision == "deny" and .rule == "identity.mode"'
+expect "migrated config permits a review read" reviewer "$REVIEW_PANE" "$CHILD" "$AUDIT_CONFIG" enforce \
+  "$(bash_payload 'git status')" '.decision == "allow" and .mode == "enforce"'
+expect "migrated config enforces reviewer restrictions" reviewer "$REVIEW_PANE" "$CHILD" "$AUDIT_CONFIG" enforce \
+  "$(edit_payload 'src/file.ts')" '.decision == "deny" and .rule == "reviewer.readonly" and .mode == "enforce"'
+expect "implicit enforcement permits a review read" reviewer "$REVIEW_PANE" "$CHILD" "$DEFAULT_CONFIG" enforce \
+  "$(bash_payload 'git status')" '.decision == "allow" and .mode == "enforce"'
+expect "implicit enforcement preserves reviewer restrictions" reviewer "$REVIEW_PANE" "$CHILD" "$DEFAULT_CONFIG" enforce \
+  "$(edit_payload 'src/file.ts')" '.decision == "deny" and .rule == "reviewer.readonly"'
 
 echo "== hook exit behavior =="
 hook_run() {
@@ -2504,28 +2510,11 @@ if [ "$ENFORCE_STATUS" -eq 2 ] && grep -q '^BLOCKED by session-workspace strict-
 else
   fail "enforce denial exits 2 with one concise stderr reason and no stdout" "status=$ENFORCE_STATUS err=$(cat "$TMPROOT/enforce.err") out=$(cat "$TMPROOT/enforce.out")"
 fi
-hook_run reviewer "$REVIEW_PANE" "$CHILD" "$AUDIT_CONFIG" audit "$(edit_payload 'src/file.ts')" "$TMPROOT/audit.out" "$TMPROOT/audit.err"
-AUDIT_STATUS=$?
-if [ "$AUDIT_STATUS" -eq 0 ] && grep -q '^AUDIT by session-workspace strict-v1 \[reviewer.readonly\]' "$TMPROOT/audit.err" && [ ! -s "$TMPROOT/audit.out" ]; then
-  pass "audit denial exits 0, reports on stderr, never blocks"
+hook_run_closed_stdout reviewer "$REVIEW_PANE" "$CHILD" "$CONFIG" enforce "$MCP_CALL" "$TMPROOT/codex-advisory-closed.err" --codex-hook-output
+if [ "$?" -eq 0 ] && [ ! -s "$TMPROOT/codex-advisory-closed.err" ]; then
+  pass "a closed Codex output stream cannot turn an advisory rule into a block"
 else
-  fail "audit denial exits 0, reports on stderr, never blocks" "status=$AUDIT_STATUS err=$(cat "$TMPROOT/audit.err")"
-fi
-hook_run reviewer "$REVIEW_PANE" "$CHILD" "$AUDIT_CONFIG" audit "$(codex_bash_payload 'pwd > out')" "$TMPROOT/codex-audit.out" "$TMPROOT/codex-audit.err" --codex-hook-output
-CODEX_AUDIT_STATUS=$?
-if [ "$CODEX_AUDIT_STATUS" -eq 0 ] && [ ! -s "$TMPROOT/codex-audit.err" ] && \
-   jq -e 'keys == ["systemMessage"] and (.systemMessage | test("^AUDIT by session-workspace strict-v1 \\[reviewer.shell\\]: .+ \\(would deny in enforce mode\\)$"))' "$TMPROOT/codex-audit.out" >/dev/null 2>&1 && \
-   [ "$(wc -l < "$TMPROOT/codex-audit.out" | tr -d ' ')" -eq 1 ]; then
-  pass "Codex audit rendering emits exactly one inert systemMessage JSON object on stdout"
-else
-  fail "Codex audit rendering emits exactly one inert systemMessage JSON object on stdout" "status=$CODEX_AUDIT_STATUS out=$(cat "$TMPROOT/codex-audit.out") err=$(cat "$TMPROOT/codex-audit.err")"
-fi
-hook_run_closed_stdout reviewer "$REVIEW_PANE" "$CHILD" "$AUDIT_CONFIG" audit "$(edit_payload 'src/file.ts')" "$TMPROOT/codex-audit-closed.err" --codex-hook-output
-CODEX_AUDIT_CLOSED_STATUS=$?
-if [ "$CODEX_AUDIT_CLOSED_STATUS" -eq 0 ] && [ ! -s "$TMPROOT/codex-audit-closed.err" ]; then
-  pass "Codex audit rendering failure cannot turn audit into a block"
-else
-  fail "Codex audit rendering failure cannot turn audit into a block" "status=$CODEX_AUDIT_CLOSED_STATUS err=$(cat "$TMPROOT/codex-audit-closed.err")"
+  fail "closed advisory output stream" "unexpected status or diagnostic"
 fi
 hook_run reviewer "$REVIEW_PANE" "$CHILD" "$CONFIG" enforce "$(bash_payload 'git status')" "$TMPROOT/allow.out" "$TMPROOT/allow.err"
 ALLOW_STATUS=$?
@@ -2581,16 +2570,16 @@ fi
 hook_run reviewer unknown-pane "$CHILD" "$AUDIT_CONFIG" audit "$(bash_payload 'git status')" "$TMPROOT/drift.out" "$TMPROOT/drift.err"
 DRIFT_STATUS=$?
 if [ "$DRIFT_STATUS" -eq 2 ] && grep -q '^BLOCKED' "$TMPROOT/drift.err"; then
-  pass "identity failure blocks (exit 2) even in audit mode"
+  pass "identity failure blocks (exit 2) with retired audit config"
 else
-  fail "identity failure blocks (exit 2) even in audit mode" "status=$DRIFT_STATUS err=$(cat "$TMPROOT/drift.err")"
+  fail "identity failure blocks (exit 2) with retired audit config" "status=$DRIFT_STATUS err=$(cat "$TMPROOT/drift.err")"
 fi
 hook_run reviewer unknown-pane "$CHILD" "$AUDIT_CONFIG" audit "$(bash_payload 'git status')" "$TMPROOT/codex-drift.out" "$TMPROOT/codex-drift.err" --codex-hook-output
 CODEX_DRIFT_STATUS=$?
 if [ "$CODEX_DRIFT_STATUS" -eq 2 ] && [ ! -s "$TMPROOT/codex-drift.out" ] && grep -q '^BLOCKED' "$TMPROOT/codex-drift.err"; then
-  pass "Codex rendering keeps integrity denial blocking in audit mode"
+  pass "Codex rendering keeps integrity denial blocking with retired audit config"
 else
-  fail "Codex rendering keeps integrity denial blocking in audit mode" "status=$CODEX_DRIFT_STATUS out=$(cat "$TMPROOT/codex-drift.out") err=$(cat "$TMPROOT/codex-drift.err")"
+  fail "Codex rendering keeps integrity denial blocking with retired audit config" "status=$CODEX_DRIFT_STATUS out=$(cat "$TMPROOT/codex-drift.out") err=$(cat "$TMPROOT/codex-drift.err")"
 fi
 printf '%s' "$(bash_payload 'rm -rf /')" | env -u SESSION_WORKSPACE_CONFIG -u SESSION_WORKSPACE_HARNESS_MODE "$PY" "$POLICY" >"$TMPROOT/inactive.out" 2>"$TMPROOT/inactive.err"
 INACTIVE_STATUS=$?

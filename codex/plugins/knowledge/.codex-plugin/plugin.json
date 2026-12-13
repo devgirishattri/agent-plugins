@@ -1,6 +1,6 @@
 {
   "name": "knowledge",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Unified taxonomy tooling for durable project knowledge: docs, memory, and context snapshots in one plugin.",
   "author": {
     "name": "Girish Attri",
@@ -32,7 +32,7 @@
     "defaultPrompt": [
       "Document this project feature.",
       "Generate a context snapshot.",
-      "Explain how this code works and why this design was chosen."
+      "Find the recorded decisions about this feature."
     ],
     "composerIcon": "./assets/icon.svg",
     "logo": "./assets/icon.svg",

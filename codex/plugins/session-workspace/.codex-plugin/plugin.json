@@ -1,7 +1,7 @@
 {
   "name": "session-workspace",
-  "version": "0.25.0",
-  "description": "Tmux projects with configurable repository paths, autonomous executor and reviewer panes, and optional strict-v1 reviewed Git workflows.",
+  "version": "0.26.0",
+  "description": "Manage tmux projects, autonomous workers, application services and Chrome DevTools. Versioned projects can use strict-v1 and reviewed Git workflows.",
   "author": {
     "name": "Girish Attri",
     "email": "dev@girishattri.com"
@@ -21,7 +21,7 @@
   "interface": {
     "displayName": "Session Workspace",
     "shortDescription": "Manage tmux projects and on-demand executor and reviewer panes.",
-    "longDescription": "Define an orchestrator directory and repository map, start and stop workers as needed, or use a versioned workspace with strict-v1 and reviewed Git orchestration.",
+    "longDescription": "Define your orchestrator and repositories, start and stop workers, manage app servers and Chrome DevTools, or opt into strict-v1 with reviewed Git orchestration in a versioned project.",
     "developerName": "Girish Attri",
     "category": "Productivity",
     "capabilities": [

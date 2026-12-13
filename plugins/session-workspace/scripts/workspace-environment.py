@@ -43,10 +43,12 @@ def main():
         parser.error('unknown environment')
     e = found[0]
     kinds = ['services'] if args.services else ['development'] if args.development else ['development', 'services']
-    ids = [sid for kind in kinds for sid in e[kind]]
+    ids = [sid for kind in kinds for sid in e.get(kind, [])]
     config = ['--config', plan['config_path']]
     if args.verb == 'plan':
         plan['sessions'] = [s for s in plan['sessions'] if s['id'] in ids]
+        plan['browsers'] = [b for b in plan.get('browsers', []) if b['session_id'] in ids]
+        plan['browser'] = next(iter(plan['browsers']), None)
         print(json.dumps(plan, indent=2) if args.json else '\n'.join(s['id'] + ': ' + s['name'] for s in plan['sessions']))
         return 0
     # Stop services before workers. No automatic rollback on a partial start:

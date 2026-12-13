@@ -40,17 +40,18 @@ if [ -z "$CONFIG" ] && ! claims_reviewer; then
 fi
 
 if [ -n "$CONFIG" ] && [ -z "$MODE" ]; then
-  # Do not import the strict policy on each compact reviewer tool call.
+  # Do not import the strict policy on each project reviewer tool call.
   # A mixed, missing or unknown file cannot take this fast path.
   kind=""
   if [ -f "$CONFIG" ] && command -v jq >/dev/null 2>&1; then
     kind="$(jq -r '
       if (.schema_version as $v | [2,3,4,5,6] | index($v)) and .harness.enabled then "active"
-      elif (.project | type) == "string" and (.repos | type) == "object" and (.repos | length) > 0
-           and (keys - ["project","orchestrator","repos","runtimes","defaults"] == []) then "compact"
+      elif (.project | type) == "string" and (.project | test("\\A[a-z0-9][a-z0-9-]*\\z"))
+           and ((has("repos") | not) or ((.repos | type) == "object" and (.repos | length) > 0))
+           and (keys - ["project","orchestrator","repos","runtimes","defaults","services","browser","browsers","reviewed_git"] == []) then "project"
       else "inactive" end' "$CONFIG" 2>/dev/null)" || kind=""
   fi
-  if [ "$kind" = "compact" ] || { [ "$kind" != "active" ] && ! claims_reviewer; }; then
+  if [ "$kind" = "project" ] || { [ "$kind" != "active" ] && ! claims_reviewer; }; then
     cat >/dev/null 2>&1 || true
     exit 0
   fi

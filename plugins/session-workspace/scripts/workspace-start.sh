@@ -149,7 +149,7 @@ fi
 # Launch settings belong only to compact workers. Check again after locking.
 check_worker_options() {
   if [ -n "$RUNTIME_ARG$MODEL_ARG$EFFORT_ARG" ] && { [ -z "$CHECKOUT_ARG" ] || ! sw_advisory; }; then
-    echo "ERROR: --runtime, --model and --effort require a compact workspace and --checkout" >&2
+    echo "ERROR: --runtime, --model and --effort require a project layout and --checkout" >&2
     exit 1
   fi
 }
@@ -197,7 +197,7 @@ sw_inst_peers "$CONFIG_JSON" && PEERS=1
 # One state home for the lock and the registry (instances.sh).
 [ "$PEERS" -eq 1 ] && sw_inst_normalize_state_home
 if [ "$WORKER_FORM" -eq 1 ] && [ "$PEERS" -eq 0 ]; then
-  echo "ERROR: --checkout needs a schema-6 config with peers or a compact layout" >&2
+  echo "ERROR: --checkout needs a schema-6 config with peers or a project layout" >&2
   exit 1
 fi
 

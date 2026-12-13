@@ -129,6 +129,7 @@ for bad in "../../../etc/passwd" "/etc/passwd" \
 		fail "$label — must exit 0 and emit nothing" "rc=$RUN_RC out=[$RUN_OUT]"
 	fi
 	case "$RUN_ERR" in
+	*"$bad"*) fail "timezone value was included in diagnostics" ;;
 	*"invalid AGENT_PLUGINS_TIME_ZONE"*) pass ;;
 	*) fail "$label — must explain itself on stderr" "[$RUN_ERR]" ;;
 	esac

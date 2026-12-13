@@ -116,10 +116,10 @@ def harness_engine_vars: [
      chk(.; ["schema_version", "project", "runtimes", "roles", "stores", "env", "secrets", "sessions", "behavior", "browser"]; ["project", "runtimes", "roles", "stores", "sessions"]; "top-level")
    end),
   (if (.schema_version == 2 or .schema_version == 3 or (.schema_version == 4 or .schema_version == 5 or .schema_version == 6)) and has("harness") then
-     chk(.harness; (if (.schema_version == 3 or (.schema_version == 4 or .schema_version == 5 or .schema_version == 6)) then ["enabled", "mode", "profile", "roles", "gates", "guards"] else ["enabled", "mode", "profile", "roles", "gates"] end); ["enabled"]; "harness")
+     chk(.harness; (if (.schema_version == 3 or (.schema_version == 4 or .schema_version == 5 or .schema_version == 6)) then ["enabled", "profile", "roles", "gates", "guards"] else ["enabled", "profile", "roles", "gates"] end); ["enabled"]; "harness")
    else empty end),
   (if (.schema_version == 2 or .schema_version == 3 or (.schema_version == 4 or .schema_version == 5 or .schema_version == 6)) and (.harness.enabled // false) == true then
-     chk(.harness; (if (.schema_version == 3 or (.schema_version == 4 or .schema_version == 5 or .schema_version == 6)) then ["enabled", "mode", "profile", "roles", "gates", "guards"] else ["enabled", "mode", "profile", "roles", "gates"] end); ["enabled", "mode", "profile", "roles", "gates"]; "harness"),
+     chk(.harness; (if (.schema_version == 3 or (.schema_version == 4 or .schema_version == 5 or .schema_version == 6)) then ["enabled", "profile", "roles", "gates", "guards"] else ["enabled", "profile", "roles", "gates"] end); ["enabled", "profile", "roles", "gates"]; "harness"),
      chk(.harness.roles // {}; ["orchestrator", "executor", "reviewer"]; ["orchestrator", "executor", "reviewer"]; "harness.roles"),
      chk(.harness.gates // {}; ["plan_review_ttl_minutes", "audit_ttl_minutes"]; ["plan_review_ttl_minutes", "audit_ttl_minutes"]; "harness.gates")
    else empty end),
@@ -142,9 +142,9 @@ def harness_engine_vars: [
       else empty end)
    else empty end),
   (if (.schema_version == 4 or .schema_version == 5 or .schema_version == 6) and has("orchestration") then
-     chk(.orchestration; ["enabled", "profile", "targets"]; ["enabled"]; "orchestration"),
+     chk(.orchestration; (["enabled", "profile", "targets"] + (if .peers.advisory == true then ["gates"] else [] end)); ["enabled"]; "orchestration"),
      (if (.orchestration | type) == "object" and (.orchestration.enabled // false) == true then
-        chk(.orchestration; ["enabled", "profile", "targets"]; ["enabled", "profile", "targets"]; "orchestration"),
+        chk(.orchestration; (["enabled", "profile", "targets"] + (if .peers.advisory == true then ["gates"] else [] end)); ["enabled", "profile", "targets"]; "orchestration"),
         (if (.orchestration.targets | type) == "array" then
          ((.orchestration.targets // []) | to_entries[] | . as $t |
           chk($t.value; ["id", "cwd", "remote", "work_branch", "release_branch", "deploy"]; ["id", "cwd", "remote", "work_branch", "release_branch", "deploy"]; "orchestration.targets[" + ($t.key | tostring) + "]"),
@@ -234,7 +234,7 @@ def harness_engine_vars: [
 
   # ---- schema-v2 opt-in harness contract. The executable policy owns a
   #      non-configurable safety floor; config only selects the typed profile,
-  #      mode, semantic role names, and gate freshness windows. ----
+  #      semantic role names and gate freshness windows. ----
   (if (.schema_version == 2 or .schema_version == 3 or (.schema_version == 4 or .schema_version == 5 or .schema_version == 6)) and has("harness") then
      (if (.harness.enabled | type) != "boolean" then
         "harness.enabled must be a boolean"
@@ -245,9 +245,6 @@ def harness_engine_vars: [
    else empty end),
   (if (.schema_version == 2 or .schema_version == 3 or (.schema_version == 4 or .schema_version == 5 or .schema_version == 6)) and (.harness.enabled // false) == true then
      .harness as $h |
-     (if (["audit", "enforce"] | index($h.mode)) == null then
-        "harness.mode must be one of [\"audit\",\"enforce\"]"
-      else empty end),
      (if $h.profile != "strict-v1" then
         "harness.profile must be strict-v1"
       else empty end),
@@ -389,7 +386,7 @@ def harness_engine_vars: [
         (if $o.profile != "reviewed-git-v1" then
            "orchestration.profile must be reviewed-git-v1"
          else empty end),
-        (if (.harness.enabled // false) != true or (.harness.profile // "") != "strict-v1" then
+        (if .peers.advisory != true and ((.harness.enabled // false) != true or (.harness.profile // "") != "strict-v1") then
            "enabled orchestration requires harness.enabled=true with profile strict-v1"
          else empty end),
         (if ((.stores.pin // []) | index("messages")) == null or ((.stores.pin // []) | index("scheduler")) == null then
@@ -402,7 +399,10 @@ def harness_engine_vars: [
           (if ($t.id | type) != "string" or ($t.id | test("\\A[a-z0-9][a-z0-9-]*\\z") | not) then
              "orchestration target id must match ^[a-z0-9][a-z0-9-]*$: " + (($t.id // "missing") | tostring)
            else empty end),
-          (if ($t.cwd | target_cwd_valid | not) or $t.cwd == "." then
+          (if .peers.advisory == true then
+             (if any(.environments[]; .id == $t.id and .cwd == $t.cwd) then empty
+              else "reviewed_git target must match its configured repository" end)
+           elif ($t.cwd | target_cwd_valid | not) or $t.cwd == "." then
              "orchestration target " + (($t.id // "?") | tostring) + " cwd must be a safe relative, non-dot child cwd"
            else empty end),
           (if ($t.remote | remote_name_valid | not) then

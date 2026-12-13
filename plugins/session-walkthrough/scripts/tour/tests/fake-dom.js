@@ -110,7 +110,8 @@ class FakeElement extends FakeEventTarget {
       r = {
         left: parseFloat(this.style.left), top: parseFloat(this.style.top),
         width: parseFloat(this.style.width),
-        height: this.style.height !== undefined ? parseFloat(this.style.height) : this.fixedHeight || 180
+        height: Math.min(this.style.height !== undefined ? parseFloat(this.style.height) : this.fixedHeight || 180,
+          this.style.maxHeight ? parseFloat(this.style.maxHeight) : Infinity)
       };
     }
     return { ...r, right: r.left + r.width, bottom: r.top + r.height };

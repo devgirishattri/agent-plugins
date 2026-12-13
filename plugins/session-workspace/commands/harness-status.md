@@ -12,7 +12,7 @@ allowed-tools: Bash(bash:*)
 
 Lead with the result. Add text only for errors or the follow-ups below. Report the result above.
 
-`harness-status` is **read-only**. It validates the config, computes the normalized plan, and reports the harness block. The block is either `inactive` (schema v1, no `harness`, or `enabled: false`) or `active`. An `active` block shows its `mode` (`audit` | `enforce`), `profile` (`strict-v1`), semantic `roles`, and `gates`.
+`harness-status` is **read-only**. It validates the config, computes the normalized plan, and reports the harness block. The block is either `inactive` (schema v1, no `harness`, or `enabled: false`) or `active`. An `active` block shows its `mode` (`enforce`), `profile` (`strict-v1`), semantic `roles`, and `gates`.
 
 The `floor (strict-v1, not configurable):` lines follow. They show the immutable role floor that `harness-policy.py` enforces. The lines are generated from the policy's own tables:
 
@@ -34,7 +34,7 @@ An active harness blocks on `MISMATCH`. Recommend `/session-workspace:workspace-
 
 The `policy:` line is `harness-policy.py`'s own verdict for this process: `no-op`, `active ... identity accepted`, or `BLOCKING [rule] reason`. It is the policy engine's decision for this environment. It assumes the provider has loaded and trusted the bundled hook. A pane cannot verify that.
 
-`--probe` adds a `probe` section. The policy decides each built-in floor case for this pane's own role, through the same code path as the hook. It runs no command and writes no file. Each line shows the decision (`deny`, `allow`, or `audit`, which means "would deny in enforce mode"), the rule, and the case. A line that starts with `UNEXPECTED` is a case that the policy did not decide as the floor states. The script then exits 1. Report every `UNEXPECTED` line verbatim. Without an accepted identity, the probe is not run.
+`--probe` adds a `probe` section. The policy decides each built-in floor case for this pane's own role, through the same code path as the hook. It runs no command and writes no file. Each line shows the decision (`deny`, `allow`, or `audit` for a nonblocking advisory), the rule, and the case. A line that starts with `UNEXPECTED` is a case that the policy did not decide as the floor states. The script then exits 1. Report every `UNEXPECTED` line verbatim. Without an accepted identity, the probe is not run.
 
 `--json` emits the same object machine-readably. `floor` holds the role floor, `guards` holds only the optional packs, and `probe` is `null` without `--probe`.
 

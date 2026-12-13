@@ -1,15 +1,21 @@
 # Reviewed Git orchestration
 
-This guide applies to a configured `orchestration` block in
-schema versions 4, 5 or 6. Use the semantic orchestrator pane and route
-repository mutations to the target executor.
+Use `workspace plan --json` and `workspace status --json`. Require an
+active `orchestration` plan. Select one target by ID, confirm the live
+orchestrator and use the resolved directory, branches, remote, deployment
+strategy and `orchestration.gates`. Route repository changes to its executor.
 
-## Start here
+- For a `reviewed_git` project, check `peers.advisory` and
+  `orchestration.advisory`. The role harness stays inactive. Choose distinct
+  executor and reviewer workers for the target checkout. Check their
+  `worker.checkout` and `worker.owner` in status. Start missing workers
+  using `workspace start --checkout ID --role executor` or `--role reviewer`.
+  Approval checks are workflow instructions. No hook enforces them.
+- For versioned `orchestration` in schemas 4–6, require `harness.active` and
+  a matching live identity from `workspace harness-status`. Use the assigned
+  workers or the versioned peer instructions below.
 
-Use `$session-workspace:workspace-plan --json` and `$session-workspace:harness-status`.
-Require `.orchestration.active == true`, `.harness.active == true` and a matching live identity.
-Select one target by `id`. Use its resolved `cwd`, executor, reviewer, remote, branches, deploy strategy
-and harness TTLs. Follow [the lifecycle gates](lifecycle.md) for the requested action.
+Follow [the lifecycle gates](lifecycle.md) for the requested action.
 
 Stop if the target is absent/ambiguous, identity does not match, a configured
 pane is unhealthy, or the plan/config changed after evidence was collected.
@@ -38,7 +44,7 @@ An offer never launches a tour. Keep reviewer approval and release decisions sep
   `APPROVE <subject> <request-id> <evidence>`. Verify the current change and
   request with `task-status --approval` and check the evidence independently.
   A dispatch, pane scrape, `task-review` or `task-done` alone cannot authorize a commit.
-- Plan and audit evidence expire using the normalized harness
+- Plan and audit evidence expire using the plan’s `orchestration.gates` fields
   `plan_review_ttl_minutes` and `audit_ttl_minutes`. Parse `Z` and numeric-offset
   timestamps to epoch seconds before comparing them.
 - User confirmations are conversational gates. Report them honestly; neither
@@ -72,9 +78,9 @@ Do not require the retired aliases to exist.
 - [workspace-json.md](workspace-json.md) — schema-v4
   configuration contract and example.
 
-## Peer orchestrators (v6)
+## Versioned peer orchestrators (v6)
 
-Under schema 6 with `peers`, a target has no fixed executor, reviewer or
+In a versioned schema 6 project with `peers`, a target has no fixed executor, reviewer or
 orchestrator pane (`executor`, `reviewer` and `orchestrator` are null). Use your
 own workers on that checkout:
 

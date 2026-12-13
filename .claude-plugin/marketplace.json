@@ -48,7 +48,7 @@
     {
       "name": "knowledge",
       "description": "Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and read-only health and evidence checks.",
-      "version": "0.8.0",
+      "version": "0.9.0",
       "author": {
         "name": "Girish Attri"
       },
@@ -66,8 +66,8 @@
     },
     {
       "name": "chronos",
-      "description": "Ambient time/day awareness for agents: injects the current date/time as context with every prompt, and refreshes it during long turns via a throttled PreToolUse hook. No explicit invocation needed.",
-      "version": "0.1.6",
+      "description": "Ambient time/day awareness for agents: injects the current date/time as context with every prompt, and refreshes it during long turns via a throttled PostToolBatch hook. No explicit invocation needed.",
+      "version": "0.2.0",
       "author": {
         "name": "Girish Attri"
       },
@@ -104,8 +104,8 @@
     },
     {
       "name": "session-workspace",
-      "description": "Tmux projects with configurable repository paths, autonomous executor and reviewer panes, and optional strict-v1 reviewed Git workflows.",
-      "version": "0.25.0",
+      "description": "Manage tmux projects, autonomous workers, application services and Chrome DevTools. Versioned projects can use strict-v1 and reviewed Git workflows.",
+      "version": "0.26.0",
       "author": {
         "name": "Girish Attri"
       },
@@ -123,8 +123,8 @@
     },
     {
       "name": "session-walkthrough",
-      "description": "Live, self-driven walkthrough tours of session changes in the already-running browser: an overlay highlights each changed element and quotes the request line it covers. Read-mostly; never approval, upload, save or Git authority.",
-      "version": "0.3.2",
+      "description": "Guide the user through changed controls in a running app with a live, clickable tour. The user chooses when to interact or save.",
+      "version": "0.4.0",
       "author": {
         "name": "Girish Attri"
       },

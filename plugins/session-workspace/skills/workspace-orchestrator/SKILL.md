@@ -1,22 +1,31 @@
 ---
 name: workspace-orchestrator
-description: "Manage on-demand executor and reviewer panes in a compact workspace, or coordinate the configured reviewed Git lifecycle in schemas 4–6."
+description: "Coordinate executor and reviewer panes, managed services and optional reviewed Git workflows in a workspace."
 ---
 
 # Workspace Orchestrator
 
-## Compact workspaces
+## Default project workflow
 
-Use this section when the project file contains `repos` or the plan reports
+Use this section when `workspace plan --json` reports
 `peers.advisory: true`. Use the installed `workspace` dispatcher or the selected plugin’s
-`scripts/workspace.sh`. For a configured reviewed Git workflow use the
-versioned project section instead.
+`scripts/workspace.sh`. When `reviewed_git` is configured, verify the target in
+`orchestration.targets`. Follow the [reviewed Git guide](references/reviewed-git.md)
+and the [lifecycle](references/lifecycle.md) using the plan’s `orchestration.gates`.
+Worker review is advisory. Keep independent review, scheduler evidence and
+separate approval for each Git action.
 
 Use `workspace plan --json` for repository IDs and `workspace status --json`
 for running pane names. Decide how many executors and reviewers the work needs.
 Coordinate concurrent writes in a shared checkout. Ask reviewers to inspect
 relevant files anywhere they can read and report findings without editing.
 These are role guidelines. Workspace adds no role or path restrictions here.
+
+For managed resources, read `environments[].services` and `browsers` in the
+plan. Use `workspace start SESSION --pane NAME --no-attach` for a needed
+app or browser. Check `workspace status SESSION --json` before restarting
+a shared service. Preview DevTools client entries with `workspace browser-config
+--json`. Applying client changes requires an explicit request.
 
 Choose the worker's runtime, model and effort based on complexity, risk and
 the value of independent review. Use `peers.defaults` or override any field

@@ -176,6 +176,41 @@ class CompactLayout(Base):
         self.cfg = {'project': 'x', 'orchestrator': 'component-b', 'repos': {'web': 'component-a'}}
         self.write()
 
+    def test_default_project(self):
+        self.cfg = {'project': 'x'}
+        self.write()
+        before = self.path.read_bytes()
+        p = self.plan()
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertTrue(p['peers']['advisory'])
+        self.assertFalse(p['harness']['active'])
+        self.assertEqual([e['id'] for e in p['environments']], ['main'])
+        self.assertEqual(p['sessions'][0]['panes'][0]['cwd'], str(self.root))
+        self.cfg.update(orchestrator='.', repos={'main': '.'})
+        self.write()
+        self.assertEqual(self.plan(), p)
+        for invalid in ({'repos': {}}, {'repos': None}, {'mode': 'compact'}, {'schema_version': 6},
+                        {'harness': {'enabled': True}}, {'peers': {'advisory': True}}):
+            self.path.write_text(json.dumps(dict(project='x', **invalid)))
+            self.assertNotEqual(self.script('workspace-plan', '--json').returncode, 0, invalid)
+        self.assertEqual(self.sessions(), [])
+
+    def test_default_reviewer(self):
+        self.cfg = {'project': 'x'}
+        self.write()
+        env = dict(self.env, SESSION_WORKSPACE_CONFIG=str(self.path), SESSION_WORKSPACE_ROLE='reviewer',
+                   SESSION_WORKSPACE_PANE_NAME='x-main-reviewer-abcdef', SESSION_WORKSPACE_HARNESS_MODE='')
+        def read(**overrides):
+            r = subprocess.run(['python3', str(HERE / 'harness-policy.py'), '--decision-json'],
+                               env=dict(env, **overrides), input=json.dumps({'tool_name': 'Read',
+                               'tool_input': {'file_path': str(self.root.parent / 'elsewhere.txt')}}),
+                               text=True, capture_output=True, check=True)
+            return json.loads(r.stdout)['decision']
+        self.assertNotEqual(read(), 'deny')
+        self.assertEqual(read(SESSION_WORKSPACE_HARNESS_MODE='enforce'), 'deny')
+        self.path.write_text(json.dumps({'project': 'x', 'repos': None}))
+        self.assertEqual(read(), 'deny')
+
     def test_plan_and_paths(self):
         self.cfg['runtimes'] = {'executor': 'claude'}
         self.cfg['repos'].update({'nested': 'component-a', 'control': '.', 'external': str(self.root.parent)})
@@ -196,6 +231,252 @@ class CompactLayout(Base):
         legacy['peers']['advisory'] = True
         self.path.write_text(json.dumps(legacy))
         self.assertNotEqual(self.script('workspace-plan', '--json').returncode, 0)
+
+    def managed(self):
+        self.cfg['services'] = {'app': {'repo': 'web', 'command': ['sleep', '600'], 'port': 38080,
+                                        'idle_stop_minutes': 30, 'idle_activity': ['output']}}
+        self.cfg['browser'] = {'repo': 'web', 'chrome_program': 'fixture-chrome', 'port': 39222,
+                               'mcp_package': 'chrome-devtools-mcp@1.2.3', 'idle_stop_minutes': 10}
+        self.write()
+
+    def reviewed(self):
+        self.cfg['reviewed_git'] = {
+            'targets': {'web': {'remote': 'origin', 'work_branch': 'topic', 'release_branch': 'main'}},
+            'gates': {'audit_ttl_minutes': 45},
+        }
+        self.write()
+
+    def test_managed_reviewed_git(self):
+        self.managed()
+        self.assertNotIn('orchestration', self.plan())
+        self.cfg['repos'].update(web=str(self.root.parent), control='.')
+        self.reviewed()
+        p = self.plan()
+        self.assertTrue(p['peers']['advisory'])
+        self.assertFalse(p['harness']['active'])
+        self.assertEqual(p['environments'][0]['services'], ['web-services'])
+        o = p['orchestration']
+        self.assertTrue(o['active'] and o['advisory'])
+        self.assertEqual(o['profile'], 'reviewed-git-v1')
+        self.assertEqual(o['gates'], {'plan_review_ttl_minutes': 60, 'audit_ttl_minutes': 45})
+        t, = o['targets']
+        self.assertEqual(t['cwd'], str(self.root.parent.resolve()))
+        self.assertEqual(t['environment'], 'web')
+        self.assertEqual((t['executor'], t['reviewer'], t['orchestrator']), (None, None, None))
+        self.assertEqual((t['remote'], t['work_branch'], t['release_branch']), ('origin', 'topic', 'main'))
+        self.assertEqual(t['deploy'], {'strategy': 'merge-no-ff-v1', 'align_work_after_release': False})
+        # Alias paths are resolved before deciding which checkout owns a target.
+        original = self.cfg['repos']
+        self.cfg['repos'] = {'web': '.', 'alias': 'component-a/..'}
+        self.write()
+        ambiguous = self.script('workspace-plan', '--json')
+        self.assertNotEqual(ambiguous.returncode, 0)
+        self.assertIn('unambiguous checkout', self.out(ambiguous))
+        self.cfg['repos'] = original
+        good = self.cfg['reviewed_git']
+        target = good['targets']['web']
+        for bad in [{'targets': {'web': dict(target, **update)}} for update in (
+                {'cwd': '.'}, {'work_branch': 'main'}, {'work_branch': '../invalid'},
+                {'release_branch': 'bad branch'}, {'remote': '-bad'}, {'align_work_after_release': 1}
+        )] + [None, {}, {'targets': {}}, {'targets': {'missing': target}},
+              dict(good, gates={'audit_ttl_minutes': 0}), dict(good, gates={'unknown': 60}),
+              dict(good, gates={'plan_review_ttl_minutes': True}), dict(good, enabled=False)]:
+            self.path.write_text(json.dumps(dict(self.cfg, reviewed_git=bad)))
+            self.assertNotEqual(self.script('workspace-plan', '--json').returncode, 0, bad)
+
+    def test_managed_plan(self):
+        self.managed()
+        self.cfg['repos']['web'] = str(self.root.parent)
+        self.write()
+        p = self.plan()
+        self.assertTrue(p['peers']['advisory'])
+        self.assertEqual(set(p['peers']['defaults']), {'orchestrator', 'executor', 'reviewer'})
+        self.assertEqual([s['id'] for s in p['sessions']], ['development', 'web-services'])
+        self.assertEqual(p['environments'][0]['services'], ['web-services'])
+        self.assertEqual(p['sessions'][1]['pinned_session_env'], [])
+        app, browser = p['sessions'][1]['panes']
+        self.assertEqual(app['cwd'], str(self.root.parent.resolve()))
+        self.assertEqual(app['idle_activity'], ['output'])
+        self.assertEqual(app['command'], ['sleep', '600'])
+        self.assertTrue(browser['browser'])
+        self.assertEqual(browser['idle_stop_minutes'], 10)
+        self.assertIn('--remote-debugging-port=39222', browser['command'])
+        self.assertIn('--user-data-dir=' + p['browser']['profile_dir'], browser['command'])
+        r = self.script('workspace', 'plan', '--environment', 'web', '--services', '--json')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertEqual([s['id'] for s in json.loads(r.stdout)['sessions']], ['web-services'])
+        r = self.script('workspace-browser-config', '--json')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        client = json.loads(r.stdout)
+        self.assertEqual(client['mode'], 'dry-run')
+        for value in (client['codex']['block'], client['claude']['entry']['args']):
+            self.assertIn('--browser-url=http://127.0.0.1:39222', value)
+
+    def test_managed_multiple_browsers(self):
+        self.managed()
+        before = self.plan()['browser']
+        b = self.cfg.pop('browser')
+        self.cfg['browsers'] = [b, dict(b, session_id='second', port=39223, mcp_server_name='other')]
+        self.write()
+        p = self.plan()
+        self.assertEqual(before, p['browser'])
+        self.assertEqual(len({b['profile_dir'] for b in p['browsers']}), 2)
+        self.assertNotEqual(self.script('workspace-browser-config', '--json').returncode, 0)
+        r = self.script('workspace-browser-config', '--json', '--browser', 'second')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertEqual(json.loads(r.stdout)['claude']['server'], 'other')
+        self.cfg['repos']['api'] = 'component-b'
+        self.cfg['browsers'][1]['repo'] = 'api'
+        self.write()
+        r = self.script('workspace', 'plan', '--environment', 'api', '--services', '--json')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        for scoped in (json.loads(r.stdout), self.plan('second')):
+            self.assertEqual([b['session_id'] for b in scoped['browsers']], ['second'])
+            self.assertEqual(scoped['browser']['port'], 39223)
+        self.assertIsNone(self.plan('development')['browser'])
+
+    def test_managed_doctor(self):
+        self.env['XDG_CACHE_HOME'] = str(self.root / 'cache')
+        self.managed()
+        self.cfg['repos']['web'] = str(self.root.parent)
+        self.cfg['browser']['chrome_program'] = sys.executable
+        self.write()
+        profile = Path(self.plan()['browser']['profile_dir'])
+        self.assertIn(self.root, profile.parents)
+        (profile.parent / 'session-other').mkdir(parents=True)
+        r = self.script('workspace-doctor', '--json')
+        checks = {c['id']: c['status'] for c in json.loads(r.stdout)['checks']}
+        self.assertEqual(checks['panes.cwd'], 'OK')
+        self.assertEqual(checks['browser.web-services.program'], 'OK')
+        self.assertNotIn('browser.web-services.profile_migration', checks)
+        (profile.parent.parent / 'Default').mkdir()
+        r = self.script('workspace-doctor', '--json')
+        self.assertIn('browser.web-services.profile_migration', [c['id'] for c in json.loads(r.stdout)['checks']])
+        self.assertFalse(profile.exists())
+
+    def test_managed_standalone(self):
+        self.managed()
+        self.cfg['browser'].pop('repo')
+        self.write()
+        p = self.plan()
+        self.assertEqual(p['browser']['session_id'], 'browser')
+        self.assertEqual(p['environments'][0]['services'], ['web-services'])
+        self.assertEqual(p['sessions'][-1]['panes'][0]['cwd'], str(self.root))
+        self.assertNotEqual(self.script('workspace-browser-config', '--browser', 'unknown', '--json').returncode, 0)
+        self.assertEqual(self.script('workspace-browser-config', '--json').returncode, 0)
+
+    def test_managed_invalid(self):
+        self.managed()
+        b = self.cfg['browser']
+        a = self.cfg['services']['app']
+        for bad in [{'services': {'app': dict(a, **change)}} for change in (
+                {'repo': 'missing'}, {'command': 'run'}, {'command': []}, {'command': [1]},
+                {'port': False}, {'port': 39222}, {'cwd': '..'}, {'idle_stop_minutes': 0}
+        )] + [{'browser': dict(b, **change)} for change in (
+                {'session_id': 'development'}, {'mcp_package': 'chrome-devtools-mcp@latest'},
+                {'idle_activity': ['output']}, {'port': 65536}, {'repo': 'missing'}
+        )] + [{'browsers': [b]}, {'services': []}]:
+            self.path.write_text(json.dumps(dict(self.cfg, **bad)))
+            self.assertNotEqual(self.script('workspace-plan', '--json').returncode, 0, bad)
+        self.cfg.pop('browser')
+        for change in ({}, {'port': 39223}, {'port': 39223, 'mcp_server_name': 'other', 'session_id': '../bad'}):
+            self.cfg['browsers'] = [b, dict(b, session_id='other')]
+            self.cfg['browsers'][1].update(change)
+            self.write()
+            self.assertNotEqual(self.script('workspace-plan', '--json').returncode, 0, change)
+
+    def test_managed_lifecycle(self):
+        self.managed()
+        # Only the application is selected. The Chrome stand-in must stay down.
+        app = self.cfg['services']['app']
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            probe.listen()
+            app['port'] = probe.getsockname()[1]
+            app['command'] = [sys.executable, '-m', 'http.server', str(app['port']), '--bind', '127.0.0.1']
+            self.write()
+            blocked = self.script('workspace', 'start', 'web-services', '--pane', 'x-service-app', '--no-attach')
+            self.assertNotEqual(blocked.returncode, 0)
+            self.assertIn('service port occupied', self.out(blocked))
+            self.assertEqual(self.sessions(), [])
+        for verb, flags in [('start', ['--no-attach']), ('stop', ['--confirmed'])]:
+            r = self.script('workspace', verb, 'web-services', '--pane', 'x-service-app', *flags)
+            self.assertEqual(r.returncode, 0, self.out(r))
+            if verb == 'start':
+                self.assertEqual(self.sessions(), ['x-web-services'])
+                self.assertEqual([p['name'] for p in self.panes()], ['x-service-app'])
+                self.assertIn('idle stop armed', r.stdout)
+                status = self.script('workspace', 'status', 'web-services', '--json')
+                self.assertEqual(status.returncode, 0, self.out(status))
+                rows = {p['pane']: p for p in json.loads(status.stdout)}
+                self.assertEqual(rows['x-service-app']['readiness'], 'listening')
+                self.assertFalse(rows['x-browser-web-services']['running'])
+        self.assertIsNone(self.pane('x-service-app'))
+
+    def test_managed_service_group(self):
+        # Keep a separate checkout's session down. Development copies do not own services.
+        self.managed()
+        self.reviewed()
+        del self.cfg['browser']
+        self.cfg['repos']['api'] = 'component-b'
+        self.cfg['services'] = {'web': {'command': ['sleep', '600']},
+                                'api': {'command': ['sleep', '600']},
+                                'second': {'repo': 'web', 'command': ['sleep', '600']}}
+        self.write()
+        r = self.script('workspace', 'start', '--no-attach')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertEqual(self.sessions(), ['x-development'])
+        flags = ('--environment', 'web', '--services')
+        r = self.script('workspace', 'start', *flags)
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertEqual(self.sessions(), ['x-development', 'x-web-services'])
+        self.start_copy()
+        r = self.script('workspace', 'stop', 'development-2', '--confirmed')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertEqual({p['name'] for p in self.panes()},
+                         {'x-orchestrator', 'x-service-web', 'x-service-second'})
+        r = self.script('workspace', 'stop', *flags, '--confirmed')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertEqual(self.sessions(), ['x-development'])
+
+    def test_managed_devtools(self):
+        self.managed()
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            port = probe.getsockname()[1]
+        chrome = self.root / 'bin' / 'fixture-chrome'
+        chrome.write_text("""#!/usr/bin/env python3
+import os, sys
+from http.server import HTTPServer, SimpleHTTPRequestHandler
+from pathlib import Path
+args = dict(arg.split('=', 1) for arg in sys.argv[1:] if '=' in arg)
+port = int(args['--remote-debugging-port'])
+root = Path(args['--user-data-dir'])
+(root / 'json').mkdir(parents=True, exist_ok=True)
+os.chdir(root)
+Path('json/version').write_text('{"Browser":"fixture/1","webSocketDebuggerUrl":"ws://127.0.0.1:%d/devtools/browser/test"}' % port)
+HTTPServer(('127.0.0.1', port), SimpleHTTPRequestHandler).serve_forever()
+""")
+        chrome.chmod(0o700)
+        self.cfg['browser'].update(port=port, chrome_program=str(chrome))
+        self.write()
+        flags = ('web-services', '--pane', 'x-browser-web-services')
+        r = self.script('workspace', 'start', *flags, '--no-attach')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertEqual([p['name'] for p in self.panes()], ['x-browser-web-services'])
+        claim = self.state / 'session-workspace' / 'browser-ports' / str(port)
+        self.assertEqual(claim.read_text().strip(), 'x')
+        r = self.script('workspace', 'status', '--environment', 'web', '--services', '--json')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        rows = {item['pane']: item for item in json.loads(r.stdout)['results'][0]}
+        self.assertEqual(rows['x-browser-web-services']['endpoint']['browser'], 'fixture/1')
+        self.assertTrue(rows['x-browser-web-services']['endpoint']['up'])
+        self.assertEqual(rows['x-browser-web-services']['idle']['minutes'], 10)
+        self.assertFalse(rows['x-service-app']['running'])
+        r = self.script('workspace', 'stop', *flags, '--confirmed')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertIsNone(self.pane('x-browser-web-services'))
+        self.assertFalse(claim.exists())
 
     def test_compact_launch_settings(self):
         # Record the arguments the real tmux launch passed to each stand-in.
@@ -287,7 +568,7 @@ class CompactLayout(Base):
         worker = ('--checkout', 'web', '--role', 'executor')
         r = self.script('workspace-start', '--model', 'test', '--no-attach')
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn('require a compact workspace', r.stderr)
+        self.assertIn('require a project layout', r.stderr)
         self.assertEqual(self.sessions(), [])
         r = self.script('workspace-start', '--no-attach')
         self.assertEqual(r.returncode, 0, self.out(r))
@@ -309,7 +590,7 @@ class CompactLayout(Base):
         self.assertNotIn('advisory', self.plan()['peers'])
         for flag, value in [('--runtime', 'claude'), ('--model', 'other'), ('--effort', 'high')]:
             r = self.script('workspace-start', *worker, '--owner', 'sample-master', flag, value)
-            self.assertIn('require a compact workspace', r.stderr)
+            self.assertIn('require a project layout', r.stderr)
             self.assertNotEqual(r.returncode, 0)
         self.assertIsNone(self.inst_bytes())
         self.assertEqual(self.sessions(), [])
@@ -360,6 +641,8 @@ class CompactLayout(Base):
         self.assertEqual(self.sessions(), [])
 
     def test_reviewer_guidance_is_advisory(self):
+        self.managed()
+        self.reviewed()
         self.cfg['defaults'] = {'reviewer': {'model': 'review-v1', 'effort': 'high'}}
         self.write()
         env = dict(self.env, SESSION_WORKSPACE_CONFIG=str(self.path), SESSION_WORKSPACE_ROLE='reviewer',
@@ -375,6 +658,8 @@ class CompactLayout(Base):
             self.assertEqual(decide(dict(env, SESSION_WORKSPACE_HARNESS_MODE='enforce')), 'deny')
 
     def test_compact_hook_skips_strict_runtime(self):
+        self.managed()
+        self.reviewed()
         self.cfg['defaults'] = {'orchestrator': {'model': 'lead-v1'}}
         self.write()
         # A failing stand-in detects an unexpected policy invocation.
@@ -389,7 +674,13 @@ class CompactLayout(Base):
                                   text=True, capture_output=True, env=dict(env, **overrides)).returncode
 
         self.assertEqual(hook(), 0)
+        self.path.write_text(json.dumps({'project': 'x'}))
+        self.assertEqual(hook(), 0)
         self.assertEqual(hook(SESSION_WORKSPACE_HARNESS_MODE='enforce'), 42)
+        for invalid in ({'project': 'x', 'repos': None}, {'project': ''}, {'project': 'x', 'mode': 'compact'}):
+            self.path.write_text(json.dumps(invalid))
+            self.assertEqual(hook(), 42)
+        self.write()
         self.path.write_text(json.dumps(dict(self.cfg, schema_version=6, harness={'enabled': True})))
         self.assertEqual(hook(), 42)
         self.path.write_text('{')

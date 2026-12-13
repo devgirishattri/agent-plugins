@@ -1,5 +1,50 @@
 # Changelog
 
+## 2026-12-13 — Workspace, Chronos, Walkthrough and Knowledge
+
+### session-workspace 0.26.0
+
+- Start with `{"project":"x"}`. The orchestrator and checkout `main` default
+  to the project root. An explicit `repos` map replaces the default. Existing
+  directory maps and versioned projects keep their behavior. Omit `mode`.
+- Add optional `services`, `browser` and `browsers` to the project layout.
+  Start only development by default, select a service pane or repository
+  on demand, and preview MCP entries. Each browser session has a stable
+  profile. Workers retain advisory roles.
+- Configure optional `reviewed_git` targets by repository ID. The plan shows
+  the checkout, release branches and approval windows. Roles remain advisory.
+- **Policy change.** Retire audit mode. An enabled harness enforces by
+  default. Existing audit files [migrate to enforcement on load](plugins/session-workspace/README.md#migrating-a-project).
+  Restart old panes. Approval records, expiry checks and worker notices remain.
+
+### chronos 0.2.0
+
+- Format Claude timestamps in one clock read. Use the event registration
+  and session ID to avoid parsing tool results when available. Preserve the
+  fallback for older clients and keep Codex stateless on every prompt.
+- Handle decimal intervals, clock rollback and invalid time zones without
+  sharing anonymous session state or echoing the supplied zone.
+
+### session-walkthrough 0.4.0
+
+- Ask for an interactive tour of a running app. Code explanations, status
+  questions and verification stay separate. One authorized agent drives the
+  tour in a fresh tab and stops on a sign-in or system prompt.
+- Keep navigation accessible on small screens. Preserve the reader’s scroll
+  position when the page updates or the card moves. Closing or replacing a
+  tour releases pending navigation and form listeners. Late callbacks can
+  no longer change controls through expired step helpers.
+- Reload recovery now stores IDs and a format version only. Ignore old
+  records. To resume, supply the reviewed definition again with
+  `{ resume: true }`. Start at the first step if no saved step matches.
+
+### knowledge 0.9.0
+
+- Retire the standalone `explain` and `catch-up` skills on both providers.
+  Ask in chat for a code trace or a progress report. The optional briefing
+  guide covers sources, uncertainty and reported versus verified results.
+  Existing handoffs, written docs and `search --explain` remain available.
+
 ## 2026-12-13
 
 Upgrade both providers together. The [usage guide](USAGE.md) covers all seven
