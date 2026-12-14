@@ -22,7 +22,7 @@ These overrides preserve independent review on reviewed executions and never byp
 
 - For ordinary tasks, first assignment stamps `started_at`; `task-done` records `duration_seconds`.
 - `--eta MINUTES` on assign stores `eta_at`; overdue tasks are flagged `OVERDUE`. Tasks in `assigned`/`review` with no update for `SESSION_SCHEDULER_STALE_MINUTES` (default 30) are flagged `STALE`.
-- Stages use one or more ASCII letters, digits, underscores or hyphens (`[A-Za-z0-9_-]+`). `task-status --by-stage` groups all tasks except `done`. `task-board` renders the stage dashboard.
+- Stages use one or more ASCII letters, digits, underscores or hyphens (`[A-Za-z0-9_-]+`). `task-status --by-stage` groups all tasks except `done`. `task-status --board` renders the stage dashboard.
 - `--depends-on` gates assignment. An ordinary prerequisite normally needs status `done`. A contracted prerequisite always needs valid admission, including when the dependent task uses `--force`.
 - `--context NAME` attaches an existing canonical knowledge context snapshot (lowercase snake_case matching `^[a-z0-9]+(_[a-z0-9]+)*$`). `--context auto` writes `$SESSION_SCHEDULER_HOME/handoffs/<task-id>/<nonce>.md` from the approved prompt and ledger state, with no live-session summarization. Its nonce is 32 lowercase hex characters from OS randomness. Each file is never overwritten; an existing path is refused. Directories use 0700 and files use 0600, with symlink and ownership checks. The packet carries the absolute path for direct reading, not knowledge context-load commands.
 - `--reviewer PANE` records where the ordinary audit packet goes. For an ordinary task in `review`, retry reviewer dispatch only if there is no successful dispatch timestamp and independent recipient or outbox evidence confirms the earlier packet did not arrive. A delivery can succeed before its timestamp is saved. Contracted assignments reserve an attempt and generation before dispatch. If assignment or review delivery is uncertain, inspect the task and use the contract owner's reconciliation procedure before any new assignment.
@@ -32,7 +32,7 @@ These overrides preserve independent review on reviewed executions and never byp
 - `task-status --pending` selects only `created` tasks; `--active` selects non-terminal tasks. `--mine` matches the current pane against assigner, assignee, or reviewer. Value-taking flags require a value.
 - `tasks-clean` selects task files older than its threshold regardless of status unless `--status` narrows the selection. A bare `--older-than N` previews days. For deletion use explicit units and bind `--preview-sha256` to the confirmed selection. It previews by default and deletes only with explicitly requested and confirmed `--apply`. It keeps tasks referenced by tasks outside the deletion set, reporting `kept <id> (referenced by <ids>)`. Cleanup removes the task JSON, exact assignment/review/ack prompt names, per-task handoffs directory, and lock directory. It separately previews and removes old orphan handoff directories and known-suffix prompt files whose task JSON is absent, under `Orphans:`. No wildcard task-prefix deletion is used.
 
-Cleanup verifies the launch store against its grant under strict policy. It takes affected locks
+Cleanup takes affected locks
 in sorted order, rechecks the complete selection and removes only the confirmed files.
 A new file prevents directory removal. If cleanup stops during deletion, inspect the remaining
 ledger before any retry. Use a new preview after upgrading the helper.

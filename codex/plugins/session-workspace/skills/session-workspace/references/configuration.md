@@ -46,8 +46,9 @@ A project opts in by creating `.agent-workspace/workspace.json`. Set
   `SESSION_WORKSPACE_AGENT_READY_TIMEOUT` sets the total readiness wait in
   seconds (default `120`). [Worker readiness](../../workspace-start/SKILL.md)
   The orchestrator closes the worker with `workspace stop SESSION --pane NAME
-  --confirmed`, which leaves a busy worker running. The orchestrator may not
-  stop or restart the session holding its own pane (`orchestrator.self_stop`).
+  --confirmed`, which leaves a busy worker running. The orchestrator must not
+  stop or restart the session holding its own pane. Workspace refuses this
+  only in schema 6 with `peers`.
   - The idle watcher reads these variables when `start` arms it, so a change
     applies from the next start. `SESSION_WORKSPACE_IDLE_OBSERVE=connections`
     makes the browser count client connections instead of CDP traffic.
@@ -77,6 +78,9 @@ enforces it in two ways:
   location/mode/ownership/git-ignore state.
 
 ### Secret delivery
+
+Scope each credential before delivery. See
+[GitHub access and provider permissions](gh-credentials-and-read-grants.md).
 
 `secrets.allow` accepts strings and closed objects with required
 `key` and `roles` fields, for example

@@ -29,7 +29,7 @@
     {
       "name": "session-chat",
       "description": "Peer-to-peer messaging and task dispatch between Claude (and Codex) sessions via tmux. Durable delivery routes fallback/dispatch into the recipient runtime's messages dir.",
-      "version": "0.19.2",
+      "version": "0.19.3",
       "author": {
         "name": "Girish Attri"
       },
@@ -48,7 +48,7 @@
     {
       "name": "knowledge",
       "description": "Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and read-only health and evidence checks.",
-      "version": "0.9.1",
+      "version": "0.9.2",
       "author": {
         "name": "Girish Attri"
       },
@@ -86,7 +86,7 @@
     {
       "name": "session-scheduler",
       "description": "Thin file-backed task ledger for orchestrator \u2192 executor workflows. Uses session-chat (>=0.17.24) for pane-verified transport.",
-      "version": "0.8.1",
+      "version": "0.8.2",
       "author": {
         "name": "Girish Attri"
       },
@@ -105,7 +105,7 @@
     {
       "name": "session-workspace",
       "description": "Manage tmux projects, autonomous workers, application services and Chrome DevTools. Use advisory roles and optional reviewed Git workflows.",
-      "version": "0.27.0",
+      "version": "0.27.1",
       "author": {
         "name": "Girish Attri"
       },

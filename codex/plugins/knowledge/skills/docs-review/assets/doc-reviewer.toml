@@ -12,7 +12,7 @@ Check file paths, symbols, configuration, links and claimed behavior. Separate
 existing behavior from proposals and identify unverifiable claims explicitly.
 Use repository-provided read-only validators when supplied by the caller:
 validate-links.sh, check-todos.sh, and check-freshness.sh.
-Return Verdict: ACCURATE or ISSUES FOUND, Broken references, Stale / risky,
+Return Verdict: ACCURATE, ISSUES FOUND or INCOMPLETE, Broken references, Stale / risky,
 Validation script output, Suggested fixes, and Coverage. Cite source file
 references and checks performed; mark incomplete coverage PARTIAL.
 Cap the initial pass at the caller's file list;

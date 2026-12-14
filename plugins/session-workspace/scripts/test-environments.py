@@ -416,9 +416,12 @@ class Environments(unittest.TestCase):
             subprocess.run(['tmux', 'new-session', '-d', '-s', 'lbl'], env=tenv, check=True)
             for option, value in [('@session_workspace_project', 'harness-sample'), ('@session_workspace_pane', 'harness-sample-web-reviewer-auth')]:
                 subprocess.run(['tmux', 'set-option', '-p', '-t', 'lbl', option, value], env=tenv, check=True)
-            r = self.run_script('workspace-label', 'web', 'billing', env=tenv)
-            self.assertNotEqual(r.returncode, 0)
-            self.assertIn('worker harness-sample-web-reviewer-auth is running', r.stderr)
+            # Even a minimal headless client must see the running worker.
+            # tmux may rewrite tab-separated fields as underscores in C.
+            for client in (dict(tenv, LC_ALL='C', LANG='C'), tenv):
+                r = self.run_script('workspace-label', 'web', 'billing', env=client)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn('worker harness-sample-web-reviewer-auth is running', r.stderr)
         finally:
             box.teardown()
         r = label('web', '--clear')

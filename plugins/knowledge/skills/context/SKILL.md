@@ -69,4 +69,4 @@ Use the inherited store. Merely changing directories does not switch stores.
 
 | Message or symptom | Cause | Next action |
 |---|---|---|
-| "No snapshots found" | No snapshot exists for this project. | Run `/knowledge:context-generate`. |
+| "No context snapshots found" | No snapshot exists for this project. | Run `/knowledge:context-generate`. |

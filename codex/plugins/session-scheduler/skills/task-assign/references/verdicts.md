@@ -69,5 +69,5 @@ An ordinary inline verdict saves the transition before notifying. Inspect `meta.
 `dispatched`, `inline-fallback` or `failed`. A failed delivery leaves the transition committed.
 Only a separately authorized message to the recorded recipient may follow an inline delivery failure.
 Never repeat the transition or send another reply for a file verdict. Delivery is not exactly once.
-An exceptional ordinary force transition records `forced` in history. Strict mode refuses routine
-`--force` and it cannot override a verification contract.
+An exceptional ordinary force transition records `forced` in history. `--force` cannot override a
+verification contract.

@@ -24,7 +24,7 @@ user preference. Skip it for ordinary document edits and trivial tasks.
 For a recall lookup, the recall helper is the only path. It frames every result
 as untrusted. Do not read `MEMORY.md` or memory files directly to search for an
 answer. After a bounded lookup, you can open a cited memory file to follow its
-citation. Writer workflows (consolidate, distill, promote) still read their
+citation. Writer workflows (consolidate, distill) still read their
 exact memory targets.
 
 If the opt-in `UserPromptSubmit` hook already injected recall context that

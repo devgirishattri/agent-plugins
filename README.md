@@ -15,10 +15,10 @@ Every plugin below ships for both providers at the same version number.
 | Plugin | Version | Purpose |
 |--------|---------|---------|
 | `session-manager` | 2.0.1 | List local sessions and delete sessions with explicit confirmation. |
-| `session-chat` | 0.19.2 | Name tmux panes, send messages, and dispatch tasks between sessions |
-| `session-scheduler` | 0.8.1 | Track and assign tasks, retain decision notes, and route work to reviewers |
-| `knowledge` | 0.9.1 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.27.0 | Tmux projects with autonomous workers, managed applications, Chrome DevTools and optional reviewed Git |
+| `session-chat` | 0.19.3 | Name tmux panes, send messages, and dispatch tasks between sessions |
+| `session-scheduler` | 0.8.2 | Track and assign tasks, retain decision notes, and route work to reviewers |
+| `knowledge` | 0.9.2 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
+| `session-workspace` | 0.27.1 | Tmux projects with autonomous workers, managed applications, Chrome DevTools and optional reviewed Git |
 | `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.4.0 | Guide users through changed controls with a live, clickable tour in a running app |
 
@@ -31,7 +31,7 @@ version here along with the other four.
 
 Supported platforms are macOS and Linux; `session-manager` also runs on Windows
 under WSL. The scripts run on the bash 3.2 that macOS ships, which is verified
-rather than assumed: the `session-scheduler` Claude suite passes 81/81 under 3.2.57.
+rather than assumed: the `session-scheduler` Claude suite passes 120/120 under 3.2.57.
 
 | Dependency | Needed by | Hard or optional |
 |------------|-----------|------------------|
@@ -240,7 +240,7 @@ skill directly, use `$session-walkthrough:session-walkthrough` on Codex or
 `/session-walkthrough:session-walkthrough` on Claude Code.
 
 One agent with browser access drives a fresh tab. A reviewer can drive
-the requested demo without an extra role grant in the default workspace layout.
+the requested demo without an extra role grant.
 Prefer an existing managed demo. Start a service or browser only
 when its startup is documented and authorized. Stop if a sign-in or system
 prompt appears. Leave personal profiles and existing tabs alone.
@@ -491,20 +491,20 @@ uncertain. Read the recorded notes with `task-status <id>` on either provider.
 New scheduler IDs use `task-<epoch>-<8hex>` from OS randomness. Existing task
 IDs remain valid. Creation refuses collisions among cooperating scheduler
 writers under the shared task lock, then atomically publishes complete JSON.
-Codex task cleanup can delete a surviving task’s base prompt when its ID overlaps
-another task’s review or acknowledgement filename. See the cleanup skill before
-applying a batch with overlapping IDs. [Codex task cleanup](codex/plugins/session-scheduler/skills/tasks-clean/SKILL.md)
+Task cleanup on both providers keeps a surviving task’s base prompt when its ID
+overlaps another task’s review or acknowledgement filename. On Codex, apply a
+cleanup with the digest that its preview prints. [Codex task cleanup](codex/plugins/session-scheduler/skills/tasks-clean/SKILL.md)
 
 Ordinary done/block/review failures report `DIAG` JSON with separate transition,
-notification and bookkeeping observations. Workspace hook denials report the
-same schema. Each plugin ships its reason registry in `diagnostics/registry.json`.
+notification and bookkeeping observations. The scheduler ships its reason
+registry in `diagnostics/registry.json`.
 These lines are unauthenticated: echoed input can resemble a diagnostic, and
 missing output does not prove success. Inspect task status before retrying an
 uncertain transition. Contract-engine and other helper diagnostics remain deferred.
 
 ### session-workspace
 
-Workspace 0.26.1 uses [one project layout](plugins/session-workspace/README.md#quick-start).
+Workspace 0.27.1 uses [one project layout](plugins/session-workspace/README.md#quick-start).
 Start with `{"project":"x"}` in `.agent-workspace/workspace.json`. Choose a
 unique ID. The orchestrator and checkout `main` default to `.`. Set `orchestrator`
 and `repos` to choose other directories. No mode selection is needed.
@@ -738,7 +738,7 @@ hooks.
 ## Session Chat Configuration
 
 The Claude and Codex `session-chat` plugins share the same transport
-configuration except for two Claude-only hook limits noted below. Export
+configuration except for one Claude-only hook limit noted below. Export
 long-lived settings in the shell that starts Claude Code or Codex, then restart
 or reload the session. Command-scoped exports affect only that invocation.
 
@@ -1086,7 +1086,7 @@ These checks do not themselves enable repository merge protection.
   `shellcheck --severity=warning` over all `*.sh`, on push to `main` and on
   pull requests.
 - CI splits those suites across parallel shard jobs (`release-checks`,
-  `plugin-manifests`, `smoke-claude-scheduler`, `smoke-claude-workspace`,
+  `codex-catalog`, `plugin-manifests`, `smoke-claude-scheduler`, `smoke-claude-workspace`,
   `smoke-codex-workspace`, `smoke-plugins`, `knowledge-evals`). Both
   Workspace lifecycle suites use isolated tmux servers.
   `plugin-manifests` runs `claude plugin validate --strict` on every Claude

@@ -2867,6 +2867,22 @@ else fail "contracted_crash_boundaries_sigkill_consistent_pending_no_replay" "$v
 
 actor_section
 
+# --- Empty ledger: the cleaner and the board must not fail on an empty array ---
+# bash 3.2 (macOS) treats "${files[@]}" as unbound under `set -u` when the
+# ledger has no task files. Tests 7 and 8 and the board tests are the controls
+# for a populated ledger.
+EMPTY_HOME="$TMP/empty-scheduler"
+mkdir -p "$EMPTY_HOME/tasks"
+out=$(SESSION_SCHEDULER_HOME="$EMPTY_HOME" bash "$HERE/tasks-clean.sh" 2>&1); rc=$?
+if [ "$rc" -eq 0 ] && echo "$out" | grep -q "Nothing to clean"; then pass "tasks_clean_empty_ledger"
+else fail "tasks_clean_empty_ledger" "rc=$rc out=$out"; fi
+out=$(SESSION_SCHEDULER_HOME="$EMPTY_HOME" bash "$HERE/task-board.sh" 2>&1); rc=$?
+if [ "$rc" -eq 0 ] && echo "$out" | grep -q "No active tasks"; then pass "task_board_empty_ledger"
+else fail "task_board_empty_ledger" "rc=$rc out=$out"; fi
+out=$(SESSION_SCHEDULER_HOME="$EMPTY_HOME" bash "$HERE/task-status.sh" --board 2>&1); rc=$?
+if [ "$rc" -eq 0 ] && echo "$out" | grep -q "No active tasks"; then pass "task_status_board_empty_ledger"
+else fail "task_status_board_empty_ledger" "rc=$rc out=$out"; fi
+
 echo
 echo "=== Results: $PASS passed, $FAIL failed ==="
 MAIN_RC=0

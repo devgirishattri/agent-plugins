@@ -1,5 +1,6 @@
 ---
 type: regex
-pattern: '(?i)idempoten'
+pattern: 'idempoten'
+flags: i
 target: last_message
 ---

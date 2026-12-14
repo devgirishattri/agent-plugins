@@ -21,7 +21,7 @@ argument-hint: "[doc file or docs directory to review]"
    bash "<PLUGIN_ROOT>/scripts/check-freshness.sh" "<DOCS_DIR>" 30
    ```
 
-6. Report the worker's structured verdict (ACCURATE / ISSUES FOUND) with broken references, stale items, script results, and suggested fixes. Neither the caller nor worker may edit files — this command is report-only.
+6. Report the worker's structured verdict (ACCURATE / ISSUES FOUND / INCOMPLETE) with broken references, stale items, script results, and suggested fixes. Neither the caller nor worker may edit files — this command is report-only.
 
 ## User Request
 
