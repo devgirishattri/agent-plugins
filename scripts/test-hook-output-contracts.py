@@ -54,6 +54,7 @@ CONTRACT = {
     ("session-workspace", "SessionStart", "guard-lifecycle.sh", "--event session"): "context",
     ("session-workspace", "UserPromptSubmit", "guard-lifecycle.sh", "--event prompt"): "context",
     ("session-workspace", "PreToolUse", "harness-hook.sh", ""): "gate",
+    ("session-workspace", "PreSkillShellCommand", "harness-hook.sh", ""): "gate",
     ("session-workspace", "Stop", "guard-health.sh", ""): "notice",
 }
 
@@ -98,8 +99,10 @@ def payload(provider, event, cwd, **extra):
         doc["source"] = "startup"
     elif event == "UserPromptSubmit":
         doc["prompt"] = "hello"
-    elif event == "PreToolUse":
+    elif event in ("PreToolUse", "PreSkillShellCommand"):
         doc.update(tool_name="Bash", tool_input={"command": "true"}, tool_use_id="toolu_contract")
+        if event == "PreSkillShellCommand":
+            doc.update(command_name="sample:inspect", command_source="plugin", invoked_by="user")
     elif event == "PostToolBatch":
         doc["tool_calls"] = [{"tool_name": "Bash", "tool_input": {"command": "true"},
                               "tool_use_id": "toolu_contract", "tool_response": ""}]
@@ -244,13 +247,13 @@ def workspace_env(box, provider, plugin_dir, mode="enforce", fixture_name="harne
     pane = fixture["sessions"][0]["panes"][0]
     name = pane["name"].replace("${PROJECT_ID}", fixture["project"]["id"])
     box.fake_tmux(name)
-    guards = json.dumps(fixture["harness"]["guards"], sort_keys=True, separators=(",", ":"))
     env = {
         "SESSION_WORKSPACE_CONFIG": str(config), "SESSION_WORKSPACE_PROJECT_ROOT": str(project),
         "SESSION_WORKSPACE_PANE_NAME": name, "SESSION_WORKSPACE_ROLE": pane["role"],
         "SESSION_WORKSPACE_PANE_CWD": str(project), "SESSION_WORKSPACE_HARNESS_MODE": "enforce",
-        "SESSION_WORKSPACE_GUARDS_JSON": guards,
     }
+    if "guards" in fixture["harness"]:
+        env["SESSION_WORKSPACE_GUARDS_JSON"] = json.dumps(fixture["harness"]["guards"], sort_keys=True, separators=(",", ":"))
     if "peers" in fixture:
         env["XDG_STATE_HOME"] = str(box.dir / "state")
         env["SESSION_WORKSPACE_SCOPE_JSON"] = json.dumps({"environment": None, "peer": name}, separators=(",", ":"))
@@ -259,6 +262,19 @@ def workspace_env(box, provider, plugin_dir, mode="enforce", fixture_name="harne
 
 def workspace_active(box, provider, plugin_dir):
     return workspace_env(box, provider, plugin_dir), {}
+
+
+def skill_shell(box, provider, plugin_dir, *, command, tool="Bash", advisory=False):
+    env = workspace_env(box, provider, plugin_dir, fixture_name="harness-v2.json")
+    child = box.repo / "component-a"
+    name = "harness-sample-component-reviewer"
+    box.fake_tmux(name)
+    env.update(SESSION_WORKSPACE_ROLE="reviewer", SESSION_WORKSPACE_PANE_NAME=name,
+               SESSION_WORKSPACE_PANE_CWD=str(child))
+    if advisory:
+        pathlib.Path(env["SESSION_WORKSPACE_CONFIG"]).write_text('{"project":"sample"}', encoding="utf-8")
+        env.pop("SESSION_WORKSPACE_HARNESS_MODE")
+    return env, {"cwd": str(child), "tool_name": tool, "tool_input": {"command": command}}
 
 
 def workspace_protected_write(box, provider, plugin_dir, mode="enforce"):
@@ -309,6 +325,12 @@ SCENARIOS = {
         ("harness active", workspace_active, {"claude": "model_context", "codex": "model_context"})],
     ("session-workspace", "UserPromptSubmit", "guard-lifecycle.sh", "--event prompt"): [
         ("harness active", workspace_active, {"claude": "model_context", "codex": "model_context"})],
+    ("session-workspace", "PreSkillShellCommand", "harness-hook.sh", ""): [
+        ("reviewer read", partial(skill_shell, command="cat README.md"), {"claude": "silent"}),
+        ("reviewer write", partial(skill_shell, command="touch marker"), {"claude": ("blocks", "reviewer.command")}),
+        ("unsupported PowerShell", partial(skill_shell, command="Get-Date", tool="PowerShell"),
+         {"claude": ("blocks", "bash.parse")}),
+        ("advisory project", partial(skill_shell, command="touch marker", advisory=True), {"claude": "silent"})],
     ("session-workspace", "PreToolUse", "harness-hook.sh", ""): [
         ("enforce denies a protected file", workspace_protected_write, {"claude": "blocks", "codex": "blocks"}),
         ("migrated audit config", workspace_protected_write_audit, {"claude": "blocks", "codex": "blocks"}),
@@ -325,10 +347,12 @@ SCENARIOS = {
 
 def run(hook, box, env_extra, payload_extra):
     env = box.env(hook["provider"], hook["plugin_dir"], env_extra)
-    data = payload(hook["provider"], hook["event"], box.repo, **payload_extra)
-    if hook["event"] == "PreToolUse" and not re.fullmatch(hook["matcher"], json.loads(data)["tool_name"]):
-        raise ValueError("PreToolUse matcher does not register the scenario's tool")
-    proc = subprocess.run(["bash", "-c", hook["command"]], input=data, cwd=box.repo, env=env,
+    extra = dict(payload_extra)
+    cwd = extra.pop("cwd", box.repo)
+    data = payload(hook["provider"], hook["event"], cwd, **extra)
+    if hook["event"] in ("PreToolUse", "PreSkillShellCommand") and not re.fullmatch(hook["matcher"], json.loads(data)["tool_name"]):
+        raise ValueError("hook matcher does not register the scenario's tool")
+    proc = subprocess.run(["bash", "-c", hook["command"]], input=data, cwd=cwd, env=env,
                           capture_output=True, text=True, timeout=max(30, int(hook["timeout"])))
     return proc.stdout, proc.stderr, proc.returncode
 

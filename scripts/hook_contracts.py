@@ -12,8 +12,9 @@ CODEX_EVENTS = frozenset({"PreToolUse", "PermissionRequest", "PostToolUse",
     "PreCompact", "PostCompact", "SessionStart", "SessionEnd", "UserPromptSubmit",
     "SubagentStart", "SubagentStop", "Stop", "Interrupt"})
 
-# Claude 2.1.273 documentation, independently checked by agent-claude.
-CLAUDE_EVENTS = frozenset("SessionStart Setup InstructionsLoaded UserPromptSubmit UserPromptExpansion MessageDisplay PreToolUse PermissionRequest PostToolUse PostToolUseFailure PostToolBatch PermissionDenied Notification SubagentStart SubagentStop TaskCreated TaskCompleted Stop StopFailure TeammateIdle ConfigChange CwdChanged DirectoryAdded FileChanged WorktreeCreate WorktreeRemove PreCompact PostCompact PreModelSwitch PostModelSwitch SessionEnd Elicitation ElicitationResult".split())
+# Claude 2.1.273 baseline plus injected shell on 2.1.332+.
+# https://code.claude.com/docs/en/hooks#preskillshellcommand
+CLAUDE_EVENTS = frozenset("SessionStart Setup InstructionsLoaded UserPromptSubmit UserPromptExpansion MessageDisplay PreToolUse PreSkillShellCommand PermissionRequest PostToolUse PostToolUseFailure PostToolBatch PermissionDenied Notification SubagentStart SubagentStop TaskCreated TaskCompleted Stop StopFailure TeammateIdle ConfigChange CwdChanged DirectoryAdded FileChanged WorktreeCreate WorktreeRemove PreCompact PostCompact PreModelSwitch PostModelSwitch SessionEnd Elicitation ElicitationResult".split())
 CLAUDE_NO_MATCHER = frozenset("UserPromptSubmit PostToolBatch Stop TeammateIdle TaskCreated TaskCompleted WorktreeCreate WorktreeRemove MessageDisplay CwdChanged".split())
 CLAUDE_TOOL_EVENTS = frozenset("PreToolUse PostToolUse PostToolUseFailure PermissionRequest PermissionDenied".split())
 
@@ -40,6 +41,12 @@ def validate_claude(doc):
                 if not isinstance(handler,dict) or handler.get("type") not in required:
                     raise ValueError(f"{event}: unsupported Claude handler")
                 kind=handler["type"]
+                # Project policy for the inline shell gate. Every invocation
+                # needs a synchronous check, including failure and timeout.
+                if event == "PreSkillShellCommand" and (
+                        kind != "command" or handler.get("onFailure") != "block"
+                        or handler.get("async") or handler.get("asyncRewake") or "if" in handler):
+                    raise ValueError(f"{event}: require an unconditional synchronous command with onFailure block")
                 if "if" in handler and event not in CLAUDE_TOOL_EVENTS:
                     warnings.warn(f"{event}: if is only supported for tool events",stacklevel=2)
                 if "once" in handler:
@@ -144,7 +151,7 @@ def validate_codex(doc):
 # Hook OUTPUT contracts: what each runtime does with a command hook's stdout
 # and exit code, for the events this repository's hooks use.
 #
-# Claude Code 2.1.325: hooks reference, "JSON output" and each event's
+# Claude Code 2.1.346: hooks reference, "JSON output" and each event's
 # "decision control" section. Plain stdout is model context only on
 # SessionStart and UserPromptSubmit; elsewhere it goes to the debug log.
 # Codex 0.169.0: codex-rs/hooks/src/schema.rs (every output struct is
@@ -162,6 +169,9 @@ CLAUDE_OUTPUT = {
     "UserPromptSubmit": (frozenset({"block"}), frozenset({"additionalContext", "sessionTitle", "suppressOriginalPrompt"}), True),
     # Top-level decision/reason are deprecated for PreToolUse.
     "PreToolUse": (frozenset(), frozenset({"permissionDecision", "permissionDecisionReason", "updatedInput", "additionalContext"}), False),
+    # Only the blocking subset is suitable for this event. Runtime rewrites
+    # and interactive decisions would deny the command.
+    "PreSkillShellCommand": (frozenset({"block"}), frozenset({"permissionDecision", "permissionDecisionReason"}), False),
     "PostToolBatch": (frozenset({"block"}), frozenset({"additionalContext"}), False),
     "Stop": (frozenset({"block"}), frozenset({"additionalContext"}), False),
 }
@@ -202,7 +212,7 @@ def hook_output_effect(provider, event, stdout, stderr, exit_code):
             raise ValueError(f"{event}: exit 2 without a stderr reason is a hook error")
         if text:
             raise ValueError(f"{event}: exit 2 with stdout mixes exit-code and JSON control")
-        if event in ("PreToolUse", "UserPromptSubmit"):
+        if event in ("PreToolUse", "PreSkillShellCommand", "UserPromptSubmit"):
             effect["blocks"] = True
         elif event == "Stop":
             effect.update(continues_turn=True, continues_via="exit2", model_context=True)
@@ -262,7 +272,8 @@ def hook_output_effect(provider, event, stdout, stderr, exit_code):
     if hso is not None:
         if not isinstance(hso, dict):
             raise ValueError(f"{event}: hookSpecificOutput must be an object")
-        if hso.get("hookEventName") != event:
+        shared_gate = event == "PreSkillShellCommand" and hso.get("hookEventName") == "PreToolUse"
+        if hso.get("hookEventName") != event and not shared_gate:
             raise ValueError(f"{event}: hookSpecificOutput.hookEventName must be {event!r}")
         extra = sorted(set(hso) - {"hookEventName"} - set(specific))
         if extra:
@@ -277,6 +288,8 @@ def hook_output_effect(provider, event, stdout, stderr, exit_code):
         if "permissionDecision" in hso:
             if hso["permissionDecision"] not in PERMISSION_DECISIONS[provider]:
                 raise ValueError(f"{event}: permissionDecision {hso['permissionDecision']!r} is not accepted by {provider}")
+            if event == "PreSkillShellCommand" and hso["permissionDecision"] != "deny":
+                raise ValueError(f"{event}: project policy only permits an explicit deny or no decision")
             effect["permission"] = hso["permissionDecision"]
             if hso["permissionDecision"] == "deny":
                 effect["blocks"] = True
@@ -294,7 +307,7 @@ def check_hook_intent(intent, event, effect):
                    never sees it and the turn is not continued.
     continue-turn  Stop only: continues the turn with decision "block" and a
                    reason, the one form both runtimes accept.
-    gate           PreToolUse only: blocks (exit 2 or a deny) or shows a
+    gate           PreToolUse or PreSkillShellCommand blocks or shows a
                    notice, and never allows, asks, defers or rewrites a call.
     silent         prints nothing.
     """
@@ -318,8 +331,8 @@ def check_hook_intent(intent, event, effect):
             raise ValueError(f"Stop continues the turn via {effect['continues_via']}; use decision block with a reason, which both runtimes accept")
         allowed = {"continues_turn", "model_context"}
     else:
-        if event != "PreToolUse":
-            raise ValueError("gate is a PreToolUse intent")
+        if event not in ("PreToolUse", "PreSkillShellCommand"):
+            raise ValueError("gate requires a tool or skill shell event")
         allowed = {"blocks", "user_message"}
     unexpected = sorted(others - allowed)
     if unexpected:

@@ -1,6 +1,7 @@
 {
   "name": "session-workspace",
-  "version": "0.26.0",
+  "version": "0.26.1",
+  "engines": {"claude-code": ">=2.1.332"},
   "description": "Manage tmux projects, autonomous workers, application services and Chrome DevTools. Versioned projects can use strict-v1 and reviewed Git workflows.",
   "author": {
     "name": "Girish Attri"

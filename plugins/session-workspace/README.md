@@ -4,6 +4,9 @@ Config-driven tmux workspace engine. One shared engine, driven by a
 project-local `.agent-workspace/workspace.json`, replaces a hand-maintained
 per-project `workspace.sh` launcher script.
 
+The Claude package requires Claude Code 2.1.332 or later. See
+[skill shell commands](#skill-shell-commands) for the upgrade steps.
+
 ## Quick start
 
 Create `.agent-workspace/workspace.json` at the project root. A single
@@ -563,6 +566,7 @@ that pane's launch outright; `"warn"` starts the pane without it.
 workspace into a fail-closed multi-agent harness: one **orchestrator** pane,
 and per child checkout one **executor** / **reviewer** pair, with an
 executable role policy enforced by a `PreToolUse` hook on both providers.
+Claude also checks [shell commands inside skills](#skill-shell-commands).
 Everything else in the config is unchanged between v1 and v2; an existing
 v1 config keeps working with no edits (a v1 config with a `harness` key is
 rejected).
@@ -1279,8 +1283,9 @@ an integer from 1 to 3650.
 `Edit|Write|MultiEdit|NotebookEdit|Bash|Monitor|PowerShell|REPL|Workflow|EnterWorktree|SubagentHandback`
 with `"onFailure": "block"`. The Codex registration matches
 `^(Edit|Write|NotebookEdit|apply_patch|Bash|spawn_agent|mcp__.+)$`. The wrapper exits 0 without
-touching Python whenever the harness is inactive; when it is active and
-`python3` is missing it fails closed (exit 2). `scripts/harness-policy.py`
+touching Python for the default project layout. An active harness or an
+unverified reviewer identity requires Python. Without it the hook blocks the
+call (exit 2). `scripts/harness-policy.py`
 (stdlib only, runs on the stock macOS Python 3.9) then:
 
 - allows silently (exit 0, no output);
@@ -1288,7 +1293,36 @@ touching Python whenever the harness is inactive; when it is active and
   `BLOCKED by session-workspace strict-v1 [rule]` on stderr.
 - reports the three worker advisories below without blocking them.
 
-**Command-running tools (0.13.2).** Claude Code's `Monitor` tool runs its
+#### Skill shell commands
+
+Workspace 0.26.1 requires Claude Code 2.1.332 or later. Update Claude Code
+first. After updating the plugin, run `/reload-plugins` or open a fresh
+session. Check `/hooks` for both `PreToolUse` and
+[`PreSkillShellCommand`](https://code.claude.com/docs/en/hooks#preskillshellcommand).
+The second event covers shell commands Claude expands while loading a skill
+or slash command, whether you or the model selected it.
+
+Claude Code 2.1.325 refused the Git marketplace installation in testing.
+With a local directory marketplace it listed the plugin as enabled but
+ignored the second event. Check the version and both hooks before relying
+on strict roles. A disabled hook cannot enforce the policy. Keep normal
+operating system permissions in place.
+
+In a strict-v1 workspace, injected Bash follows the same role checks as
+ordinary Bash. The hook blocks PowerShell and blocks the command if the
+check fails or times out. Claude can still load the skill. A blocked lookup
+does not mean the result was empty.
+
+Only the orchestrator can preview a session deletion in strict-v1. The
+`/session-manager:session-delete` command can look up a literal target
+through its installed helper. Loading the command cannot run either deletion
+helper. Ask for confirmation before running a separate deletion action.
+The default project layout keeps advisory roles. Codex uses its existing
+`PreToolUse` hook.
+
+#### Other command-running tools
+
+Claude Code's `Monitor` tool runs its
 `command` in the same shell as `Bash` and streams the output. The policy
 reads a `Monitor` call as a shell call: its command passes the same role
 floor as a `Bash` command, and a call with no command fails closed
@@ -1405,7 +1439,8 @@ updating. Downgrading restores the earlier, broader reviewer exception.
   for this process — it assumes the bundled hook is actually loaded and
   trusted by the provider, which the plugin cannot verify from inside a
   pane. `hook.registration` checks the bundled `PreToolUse`, `SessionStart`,
-  `UserPromptSubmit` and `Stop` lists. Confirm activation in the provider.
+  `UserPromptSubmit` and `Stop` lists. On Claude it also checks the synchronous
+  `PreSkillShellCommand` registration. Confirm activation in the provider.
 - Outside the global gates (escape flags, exact trusted-helper provenance
   and grammar, scoped task assignment), arbitrary orchestrator shell is gated
   only by the child-root floor, the `git push` denial, and (0.9.0) the

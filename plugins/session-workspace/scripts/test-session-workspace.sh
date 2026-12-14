@@ -1149,6 +1149,8 @@ else
   # cannot parse, so both reach the policy; so do the delegating tools and
   # EnterWorktree (0.15.1). A hook that cannot run blocks.
   if jq -e '.hooks.PreToolUse[0].matcher | split("|") | index("Edit") and index("Write") and index("Bash") and index("Monitor") and index("PowerShell") and index("REPL") and index("Workflow") and index("EnterWorktree") and index("SubagentHandback")' "$HOOKS_JSON" >/dev/null 2>&1 && \
+     jq -e '.hooks.PreSkillShellCommand == [{matcher:"Bash|PowerShell",hooks:.hooks.PreToolUse[0].hooks}]
+       and (.hooks.PreSkillShellCommand[0].hooks[0] | .type == "command" and .async != true and .asyncRewake != true and .if == null)' "$HOOKS_JSON" >/dev/null 2>&1 && \
      jq -e '.hooks.PreToolUse[0].hooks[0].onFailure == "block"' "$HOOKS_JSON" >/dev/null 2>&1 && \
      jq -e '.hooks.PreToolUse[0].hooks[0].command | test("--codex-hook-output") | not' "$HOOKS_JSON" >/dev/null 2>&1; then
     HOOK_PROVIDER_OK=1

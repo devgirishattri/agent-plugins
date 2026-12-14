@@ -105,7 +105,7 @@
     {
       "name": "session-workspace",
       "description": "Manage tmux projects, autonomous workers, application services and Chrome DevTools. Versioned projects can use strict-v1 and reviewed Git workflows.",
-      "version": "0.26.0",
+      "version": "0.26.1",
       "author": {
         "name": "Girish Attri"
       },

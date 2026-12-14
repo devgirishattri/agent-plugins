@@ -122,6 +122,12 @@ Keep a versioned file for strict-v1, secret delivery or fixed panes.
 An enabled harness enforces by default. [Legacy audit configurations](plugins/session-workspace/README.md#migrating-a-project)
 migrate to enforcement on load. Restart affected panes after upgrading.
 
+Use Claude Code 2.1.332 or later for Workspace 0.26.1. Run `/reload-plugins`
+after updating an existing Claude session. In strict-v1, [commands inside
+skills](plugins/session-workspace/README.md#skill-shell-commands) also follow
+the role policy. If a session lookup is blocked, ask the orchestrator to
+preview it. Deleting a session still needs your confirmation.
+
 ## Send a request
 
 Starting a pane makes an agent available. It still needs a task. Use

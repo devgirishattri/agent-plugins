@@ -25,9 +25,9 @@ The checks:
 - `harness.activation` — `OK` when `harness.enabled: true`. `INFO` when inactive.
   - When inactive, the hook is a no-op for panes launched with an empty harness mode.
   - A pane that still carries a stale harness mode is drift. `identity.live` reports it.
-- `hook.registration` — checks only that the bundled `hooks/hooks.json` parses and carries non-empty hook arrays for `PreToolUse`, `SessionStart`, `UserPromptSubmit`, and `Stop`.
-  - It does NOT validate the exact matchers, script targets, or arguments/options.
-  - It does NOT verify that the provider has loaded and trusted the hooks. A pane cannot verify that.
+- `hook.registration` checks the bundled `hooks/hooks.json` for non-empty `PreToolUse`, `SessionStart`, `UserPromptSubmit` and `Stop` lists.
+  - On Claude it also checks that `PreSkillShellCommand` runs the policy synchronously for Bash and PowerShell and blocks on failure.
+  - Check `/hooks` in Claude Code 2.1.332 or later to confirm the client loaded both gates. The doctor only inspects the bundled file.
   - Codex trusts each hook entry by hash. A plugin upgrade that adds or changes entries needs those hashes re-accepted.
 - `guards.configuration` — `OK` when the validated plan exposes schema-v3–v6 `harness.guards` packs. `INFO` when none are configured.
   - The lifecycle and Stop guard hooks are silent no-ops unless two conditions hold. The pane was launched with a guarded v3–v6 config (`SESSION_WORKSPACE_GUARDS_JSON` present). The matching feature flag is on.

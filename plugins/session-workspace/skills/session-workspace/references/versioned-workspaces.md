@@ -156,8 +156,15 @@ construction.
 
 ## The opt-in harness (schema v2–v6)
 
-With `harness.enabled: true`, the engine's `PreToolUse` hook enforces an
-**immutable strict-v1 floor**. The floor is keyed on the per-pane identity the
+With `harness.enabled: true`, `PreToolUse` checks ordinary tool calls.
+Claude Code 2.1.332 or later also runs `PreSkillShellCommand` for shell
+commands inside skills. Both hooks enforce the same strict-v1 role policy.
+If a lookup is blocked, report the block. Do not treat it as an empty
+result or retry it through a different shell. Only the orchestrator can
+preview a session deletion. Wait for confirmation before a separate
+deletion action.
+
+The policy uses the per-pane identity the
 engine exports at launch (`SESSION_WORKSPACE_CONFIG`, `_PROJECT_ROOT`,
 `_PANE_NAME`, `_ROLE`, `_PANE_CWD`, `_HARNESS_MODE`). Relay these consequences
 when a user hits them.

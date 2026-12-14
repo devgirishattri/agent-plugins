@@ -5,7 +5,7 @@
 # Checks (OK / INFO / WARN / ERROR):
 #   config.validation   workspace config validates and a plan resolves
 #   harness.activation  strict-v1 enabled (OK) or inactive (INFO)
-#   hook.registration   hooks/hooks.json registers the PreToolUse hook
+#   hook.registration   hooks/hooks.json registers the tool and skill gates
 #   runtime.python3     required only while a harness is active
 #   identity.env        engine identity present/complete/partial in THIS process
 #   identity.alias      SESSION_CHAT_PANE_NAME / KNOWLEDGE_PANE_NAME agree with it
@@ -89,10 +89,15 @@ else
 fi
 
 if [ -f "$HERE/../hooks/hooks.json" ] && jq -e '
-  [.hooks.PreToolUse, .hooks.SessionStart, .hooks.UserPromptSubmit, .hooks.Stop]
-  | all(type == "array" and length > 0)
+  ([.hooks.PreToolUse, .hooks.SessionStart, .hooks.UserPromptSubmit, .hooks.Stop]
+    | all(type == "array" and length > 0))
+  and any(.hooks.PreSkillShellCommand[]?;
+    .matcher == "Bash|PowerShell" and any(.hooks[]?;
+      .type == "command" and .onFailure == "block" and
+      .command == "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/harness-hook.sh\"" and
+      (.async != true and .asyncRewake != true and .if == null)))
 ' "$HERE/../hooks/hooks.json" >/dev/null 2>&1; then
-  add_check "hook.registration" OK "bundled hooks/hooks.json registers PreToolUse, SessionStart, UserPromptSubmit, and Stop (file check only; provider trust/loading not verifiable here)"
+  add_check "hook.registration" OK "bundled hooks/hooks.json registers PreToolUse, PreSkillShellCommand, SessionStart, UserPromptSubmit, and Stop (file check only; provider trust/loading not verifiable here)"
 else
   add_check "hook.registration" ERROR "hooks/hooks.json is missing or invalid"
 fi
