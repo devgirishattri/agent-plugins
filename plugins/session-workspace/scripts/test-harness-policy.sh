@@ -1421,6 +1421,40 @@ as_master "orchestrator workspace install --target is allowed" "$(bash_payload "
 as_master "orchestrator browser-config with a bad provider is denied" "$(bash_payload "bash $WS/workspace-browser-config.sh --provider vim")" '.decision == "deny" and .rule == "helper.argv"'
 as_master "orchestrator session delete requires --confirmed" "$(bash_payload "bash $SM/delete-session.sh 123e4567-e89b-12d3-a456-426614174000")" '.decision == "deny" and .rule == "helper.argv"'
 as_master "orchestrator session delete with uuid and --confirmed is allowed" "$(bash_payload "bash $SM/delete-session.sh 123e4567-e89b-12d3-a456-426614174000 --confirmed")" '.decision == "allow"'
+# The Claude command expands a lookup before any deletion confirmation.
+preview_payload() {
+  jq -cn --arg command "$1" --arg origin "${2:-session-manager:session-delete}" --arg source "${3:-plugin}" \
+    '{hook_event_name:"PreSkillShellCommand",command_name:$origin,command_source:$source,
+      invoked_by:"user",tool_name:"Bash",tool_input:{command:$command}}'
+}
+LOOKUP="bash $SM/find-or-skip.sh"
+for value in "" "Sample Report" "--draft" "--all" "123e4567-e89b-12d3-a456-426614174000"; do
+  as_master "session preview accepts one literal [$value]" "$(preview_payload "$LOOKUP \"$value\"")" "$POLICY_ALLOW"
+done
+for invalid in "" "one two" "--confirmed" "--plan" "'  '" "$SEND"; do
+  as_master "session preview rejects invalid argv [$invalid]" "$(preview_payload "$LOOKUP $invalid")" '.decision == "deny" and .rule == "helper.argv"'
+done
+as_master "preview helper is not a standalone search" "$(bash_payload "$LOOKUP sample")" '.decision == "deny" and .rule == "helper.allowlist"'
+as_master "other skill cannot request preview" "$(preview_payload "$LOOKUP sample" 'other:sample')" '.decision == "deny" and .rule == "helper.allowlist"'
+as_master "project command cannot claim deletion preview" "$(preview_payload "$LOOKUP sample" session-manager:session-delete projectSettings)" '.decision == "deny" and .rule == "helper.allowlist"'
+as_master "composed lookup is denied" "$(preview_payload "$LOOKUP sample && true")" '.decision == "deny" and .rule == "helper.segment"'
+as_review "reviewer cannot look up a deletion" "$(preview_payload "$LOOKUP sample")" '.decision == "deny" and .rule == "coordination.write"'
+as_exec "executor cannot look up a deletion" "$(preview_payload "$LOOKUP sample")" '.decision == "deny" and .rule == "coordination.write"'
+as_master "inline shell cannot confirm one deletion" "$(preview_payload "bash $SM/delete-session.sh 123e4567-e89b-12d3-a456-426614174000 --confirmed")" '.decision == "deny" and .rule == "helper.allowlist"'
+as_master "inline shell cannot confirm bulk deletion" "$(preview_payload "bash $SM/delete-all-sessions.sh --confirmed")" '.decision == "deny" and .rule == "helper.allowlist"'
+
+# These controls exercise the real selected-cache checks during expansion.
+make_helper_tree "$FAKE_CLAUDE" session-manager 2.2.1 find-or-skip.sh
+ln -s "$SM/find-or-skip.sh" "$SM/preview-alias.sh"
+as_master "stale session preview is denied" "$(preview_payload "bash $CLAUDE_CACHE/session-manager/2.2.1/scripts/find-or-skip.sh sample")" '.decision == "deny" and .rule == "helper.selection"'
+as_master "symlinked session preview is denied" "$(preview_payload "bash $SM/preview-alias.sh sample")" '.decision == "deny" and .rule == "helper.path"'
+as_master "preview needs the plugin source" "$(preview_payload "$LOOKUP sample" | jq -c 'del(.command_source)')" '.decision == "deny" and .rule == "helper.allowlist"'
+as_master "preview needs a valid command name" "$(preview_payload "$LOOKUP sample" | jq -c '.command_name = []')" '.decision == "deny" and .rule == "helper.allowlist"'
+as_master "unidentified expansion cannot delete" "$(preview_payload "bash $SM/delete-all-sessions.sh --confirmed" | jq -c 'del(.command_source,.command_name)')" '.decision == "deny" and .rule == "helper.allowlist"'
+as_master "unknown skill shell is denied" "$(preview_payload "pwd" | jq -c '.tool_name = "Unknown"')" '.decision == "deny" and .rule == "bash.parse"'
+as_master "skill shell needs a command" "$(preview_payload "pwd" | jq -c 'del(.tool_input.command)')" '.decision == "deny" and .rule == "bash.command"'
+as_master "model-selected session preview" "$(preview_payload "$LOOKUP sample" | jq -c '.invoked_by = "claude"')" "$POLICY_ALLOW"
+
 as_master "internal deletion lookup cannot run as a standalone operation" "$(bash_payload "bash $SM/search-sessions.sh sample")" '.decision == "deny" and .rule == "helper.allowlist"'
 as_master "confirmed bulk deletion is scoped to this project" "$(bash_payload "bash $SM/delete-all-sessions.sh --confirmed")" '.decision == "allow"'
 as_master "bulk deletion requires confirmation" "$(bash_payload "bash $SM/delete-all-sessions.sh")" '.decision == "deny" and .rule == "helper.argv"'

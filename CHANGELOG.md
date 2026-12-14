@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-14 — Workspace 0.26.1
+
+- Check shell commands that run while Claude loads a skill or slash command.
+  An active strict-v1 harness applies the existing role policy. The default
+  project layout keeps advisory roles. Codex behavior is unchanged.
+- Allow the strict orchestrator to preview a Session Manager deletion.
+  Block both deletion helpers during expansion. A separate action still
+  requires explicit confirmation.
+- Upgrade Claude Code to 2.1.332 or later before updating Workspace.
+  Reload plugins and [check both hooks](plugins/session-workspace/README.md#skill-shell-commands).
+
 ## 2026-12-13 — Workspace, Chronos, Walkthrough and Knowledge
 
 ### session-workspace 0.26.0

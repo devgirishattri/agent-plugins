@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Provider-neutral strict-v1 PreToolUse policy for session-workspace.
+"""Strict-v1 tool and skill shell policy for session-workspace.
 
 The policy is deliberately configuration-poor. workspace.json selects whether
 the reviewed strict-v1 profile is active, its enforcement settings, semantic role
@@ -4741,6 +4741,13 @@ def sessions_filter(ctx: Context, script: str, args: List[str]) -> None:
         raise PolicyFailure("helper.argv", "%s accepts at most one literal project path, name, or all" % script)
 
 
+def session_preview(ctx: Context, script: str, args: List[str]) -> None:
+    # The wrapper receives one quoted argument. Empty and --all skip lookup.
+    if (len(args) != 1 or args[0] in ("--confirmed", "--plan")
+            or (args[0] and not args[0].strip())):
+        raise PolicyFailure("helper.argv", "deletion preview requires one literal target, empty string or --all")
+
+
 def session_bulk(ctx: Context, script: str, args: List[str]) -> None:
     if args != ["--confirmed"]:
         raise PolicyFailure("helper.argv", "bulk deletion requires --confirmed for the current project")
@@ -4826,6 +4833,7 @@ HELPERS = {
     },
     "session-manager": {
         "list-sessions.sh": ("o", sessions_filter),
+        "find-or-skip.sh": ("o", session_preview),
         "delete-session.sh": ("o", session_delete),
         "delete-all-sessions.sh": ("o", session_bulk),
     },
@@ -4851,7 +4859,8 @@ def is_helper_attempt(tokens: List[str]) -> bool:
     return False
 
 
-def helper_invocation(ctx: Context, tokens: List[str], raw: str) -> Optional[Tuple[str, str, List[str]]]:
+def helper_invocation(ctx: Context, tokens: List[str], raw: str, *,
+                      inline_skill: Optional[str] = None) -> Optional[Tuple[str, str, List[str]]]:
     """If the command is (or pretends to be) an installed-helper invocation,
     validate it as ONE literal `bash <selected script> args...` segment and
     return (plugin, script, args). Returns None when no cache script is
@@ -4865,8 +4874,16 @@ def helper_invocation(ctx: Context, tokens: List[str], raw: str) -> Optional[Tup
         raise PolicyFailure("helper.segment", "installed helpers require one literal, uncomposed Bash segment")
     if len(tokens) < 2 or tokens[0] != "bash" or "/plugins/cache/" not in tokens[1]:
         raise PolicyFailure("helper.launch", "installed helpers require literal `bash` followed by one canonical script path")
-    _, plugin, script_name = trusted_script(ctx, tokens[1])
+    provider, plugin, script_name = trusted_script(ctx, tokens[1])
     _note_parsed_helper(plugin, script_name)
+    if plugin == "session-manager":
+        # Only the selected Claude command may ask the internal reader for a
+        # preview. Expansion runs before the user can confirm deletion.
+        if script_name == "find-or-skip.sh" and (
+                provider != "claude" or inline_skill != "session-manager:session-delete"):
+            raise PolicyFailure("helper.allowlist", "session preview is internal to the Claude deletion command")
+        if inline_skill is not None and script_name in ("delete-session.sh", "delete-all-sessions.sh"):
+            raise PolicyFailure("helper.allowlist", "session deletion requires a separate confirmed action")
     args = tokens[2:]
     if any("\n" in arg or "\r" in arg or "\x00" in arg for arg in args):
         raise PolicyFailure("helper.argv", "helper arguments must be single-line literal argv")
@@ -6875,7 +6892,8 @@ def lane_executor_segment(ctx: Context, segment: List[str], cwd: Path) -> None:
                 break
 
 
-def validate_bash(ctx: Context, command: str, tool_input: dict, hook_cwd: Optional[str] = None) -> Optional[str]:
+def validate_bash(ctx: Context, command: str, tool_input: dict, hook_cwd: Optional[str] = None, *,
+                  inline_skill: Optional[str] = None) -> Optional[str]:
     if ctx.semantic_role != "orchestrator" or ctx.confined_orchestrator:
         if tool_input.get("dangerouslyDisableSandbox") is True or tool_input.get("with_escalated_permissions") is True:
             raise PolicyFailure("shell.sandbox_escape", "child roles cannot request a sandbox/approval escape")
@@ -6940,7 +6958,7 @@ def validate_bash(ctx: Context, command: str, tool_input: dict, hook_cwd: Option
     # Installed-helper invocations are gated identically for EVERY role: exact
     # selected provenance, one literal segment, reviewed argv grammar, and
     # per-operation scope. Chat recipients are independent of task ownership.
-    helper = helper_invocation(ctx, tokens, command)
+    helper = helper_invocation(ctx, tokens, command, inline_skill=inline_skill)
     if helper is None:
         for shell_cwd in bases:
             check_shell_targets(ctx, command, shell_cwd)
@@ -7204,6 +7222,15 @@ def evaluate_payload(ctx: Context, raw: str) -> Decision:
     tool_input = tool_input_of(payload)
     lower = tool_name.lower()
     try:
+        # None means an ordinary tool call. Unidentified expansion still
+        # needs the inline restrictions but cannot claim a plugin preview.
+        inline_skill = None
+        if payload.get("hook_event_name") == "PreSkillShellCommand":
+            if lower not in ("bash", "powershell"):
+                raise PolicyFailure("bash.parse", "unsupported skill shell tool")
+            inline_skill = ""
+            if payload.get("command_source") == "plugin" and isinstance(payload.get("command_name"), str):
+                inline_skill = payload["command_name"]
         if lower in UNPARSED_SHELL_TOOL_NAMES:
             raise PolicyFailure("bash.parse", "strict-v1 cannot parse %s commands; use the Bash tool" % tool_name)
         if lower == "monitor" and extract_command(tool_input) is None and "ws" in tool_input:
@@ -7212,7 +7239,7 @@ def evaluate_payload(ctx: Context, raw: str) -> Decision:
             command = extract_command(tool_input)
             if command is None:
                 raise PolicyFailure("bash.command", "active harness could not read the shell command")
-            rule = validate_bash(ctx, command, tool_input, payload.get("cwd"))
+            rule = validate_bash(ctx, command, tool_input, payload.get("cwd"), inline_skill=inline_skill)
             if rule is not None:
                 reason = ("literal read of this pane's delivered message or draft" if rule == "coordination.message_read"
                           else "reviewed literal orchestrator gh read")

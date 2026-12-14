@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import copy
+import json
 import unittest
 import warnings
 from hook_contracts import (CODEX_EVENTS, CLAUDE_EVENTS, check_hook_intent, hook_output_effect,
@@ -39,7 +40,10 @@ class Hooks(unittest.TestCase):
         validate_claude(doc({"type":"prompt","prompt":"x","model":"sonnet"}))
     def test_claude_events_and_handlers(self):
         for event in CLAUDE_EVENTS:
-            validate_claude(doc({"type":"command","command":"bash ${CLAUDE_PLUGIN_ROOT}/run.sh"},event))
+            handler = {"type":"command","command":"bash ${CLAUDE_PLUGIN_ROOT}/run.sh"}
+            if event == "PreSkillShellCommand":
+                handler["onFailure"] = "block"
+            validate_claude(doc(handler, event))
         for handler in ({"type":"http","url":"https://example.invalid"},
                         {"type":"prompt","prompt":"check"},{"type":"agent","prompt":"check"},
                         {"type":"mcp_tool","server":"s","tool":"t"}):
@@ -53,6 +57,31 @@ class Hooks(unittest.TestCase):
                     validate_claude(doc({**handler,"onFailure":value},"PreToolUse"))
         with self.assertRaises(ValueError):
             validate_claude(doc({"type":"prompt","prompt":"x","onFailure":"block"},"PreToolUse"))
+    def test_skill_shell_gate(self):
+        event = "PreSkillShellCommand"
+        gate = {"type": "command", "command": "bash check.sh", "onFailure": "block"}
+        validate_claude(doc(gate, event))
+        with self.assertRaises(ValueError):
+            validate_codex(doc({"type":"command","command":"bash $PLUGIN_ROOT/scripts/test.sh"}, event))
+        with self.assertRaises(ValueError):
+            validate_claude(doc({"type":"command","command":"bash check.sh"}, event))
+        for invalid in ({"async":True}, {"asyncRewake":True}, {"onFailure":"continue"},
+                        {"if":"Bash(cat *)"}, {"type":"prompt","prompt":"x"}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                validate_claude(doc({**gate, **invalid}, event))
+        for stdout, stderr, code in (("", "blocked", 2), ('{"decision":"block","reason":"blocked"}', "", 0),
+                                     ('{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"}}', "", 0)):
+            effect = hook_output_effect("claude", event, stdout, stderr, code)
+            self.assertTrue(effect["blocks"])
+            check_hook_intent("gate", event, effect)
+        for field in ({"updatedInput":{}}, {"permissionDecision":"ask"}, {"permissionDecision":"allow"},
+                      {"permissionDecision":"defer"}):
+            stdout = json.dumps({"hookSpecificOutput": {"hookEventName":event, **field}})
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                hook_output_effect("claude", event, stdout, "", 0)
+        with self.assertRaises(ValueError):
+            hook_output_effect("codex", event, "", "blocked", 2)
+
     def test_claude_invalid(self):
         for item in (doc({"type":"http"}),doc({"type":"agent"}),
                      doc({"type":"command","command":"x","timeout":True}),
