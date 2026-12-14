@@ -1,8 +1,8 @@
 # Behavioral evaluation
 
 Define the behavior that must improve, then test observable actions and artifacts.
-Keep the current implementation as a baseline. Use the project's existing eval
-runner rather than introduce another service or scoring system.
+Keep the current implementation as a baseline. Use the project's existing checks and
+record which outcomes they actually measure.
 
 1. Write a realistic user request and controlled fixture. Keep grading criteria
    separate from candidate-visible prompts and files. Use neutral workspace names;
@@ -29,24 +29,10 @@ Promote an instruction change only with evidence relevant to its intended effect
 Do not train the grader to prefer the proposed wording or broaden permissions to
 make a scenario pass. An evaluation report grants no release approval.
 
-In the agent-plugins source checkout, `scripts/plugin-evals.py` validates portable
-scenarios without model calls by default. Its `expectations.executions` assertions
-count direct literal Bash script calls in completed command events with the
-specified exit code and count bounds. A script must match an absolute installed
-helper path and the runner's pre-run whole-plugin content digest, checked again
-after the probe. Optional `args` or `args_prefix` binds the expected invocation.
-One literal runtime shell
-wrapper is supported; candidate-workspace lookalikes cannot satisfy a receipt. `expectations.json_contains` checks the
-actual JSON artifact for expected fields. Legacy prose and tool-name grades are
-retained for compatibility but do not establish execution. Composed commands are
-intentionally not counted as direct receipts. The runner is source-checkout
-tooling, not an installed helper or a security monitor.
-
-The `executions` and `json_contains` fields are enforced only by that root probe
-runner. Claude-native `case.yaml` graders do not assert these additional fields.
-
-Execution observations are report-only provider events, not authenticated proof.
-Pre/post hashing detects persistent changes, including imported helpers, but cannot
-detect modify/run/restore or shell startup files, aliases, or functions that shadow
-the requested program. A matching event does not establish that program execution
-occurred in an uncompromised environment. Use deterministic gates for admission.
+In the agent-plugins source checkout, run `python3 -B scripts/plugin-evals.py`
+to validate portable `case.json` definitions offline. It checks the shape of
+`executions` and `json_contains` expectations and fixture references. It never
+executes a scaffold, invokes a model, grades a trace or verifies an artifact.
+Use deterministic tests for release evidence. For an authorized native Claude
+comparison, inspect the case metadata in `case.yaml` and the separate checks
+in `graders/*.md`. Report any ungraded behavior as unmeasured.

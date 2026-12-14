@@ -88,13 +88,10 @@ Include MEMORY.md changes and the raw hashes of candidates selected for dismissa
 
 Inbox dismissal is a separate itemized, hash-bound disposition using the
 existing retained-dismissal writer; it is not source deletion or purge.
-In strict-v1, memory apply is orchestrator-only. An executor prepares memory
-drafts and reports them skipped; it must not bypass its role. Without that
-harness, the existing writer's role checks still apply.
+Keep the writer's role checks and report any refused write as skipped.
 
 Keep each review batch to at most 10 mutations and 30,000 UTF-8 bytes of proposed diffs and payloads. If the work is larger, split it into labeled batches. Require approval of each batch before you apply it. No hidden continuation batch is authorized. A no-op is valid.
-Use `mktemp -d` for private scratch outside stores; under strict-v1 choose a
-scratch directory inside the permitted checkout to satisfy operand containment.
+Use `mktemp -d` for private scratch outside stores.
 Create that scratch directory once. Record the literal path that was returned.
 Except for a manifest at a user- or task-named path, put every intermediate
 file of this workflow inside it: the manifest, staged

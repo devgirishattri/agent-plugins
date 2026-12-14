@@ -38,9 +38,9 @@ Distill can compose this workflow after the user approves its exact document pat
 10. **Independent review.** After every docs write or edit, including a single-file change, run a fresh, read-only accuracy review. Complete it before you report the work done. The writer cannot see its own stale references.
     - **Preferred:** delegate to the **doc-reviewer** subagent through the Agent tool (`subagent_type: knowledge:doc-reviewer`). Give it the changed targets and the resolved absolute plugin root from `${CLAUDE_PLUGIN_ROOT}`. It verifies the references against source and repeats the validators once per unique parent directory.
     - **Fallback (only when the Agent tool is unavailable):** perform the review inline yourself. Re-read each doc you changed. Verify every reference against the codebase. Re-run the validators.
-    - **Repeat after fixes:** if the review finds issues, fix the docs. Then run the independent review again on the changed docs. Do not report the documentation as complete until an independent review has passed.
+    - **Repeat after fixes.** Allow at most one fix round. After a complete review finds issues, the writer may make authorized corrections, rerun validation and request one fresh independent review of the corrected docs. Distill changes outside the approved patch need a new reviewed batch. Stop after the recheck. Report `blocked` with remaining issues, unchecked files and the next action if validation fails, independence is unavailable, coverage is incomplete or issues remain.
 
-**Report the result.** When the work ends, lead with the state: `complete` (the independent review passed) or `blocked` (the preflight or the review stopped the work). List the files written. For a blocked state, give the reason and the exact next action.
+**Report the result.** When the work ends, lead with the state: `complete` (validation and the full independent review passed) or `blocked` (the preflight or the review stopped the work). List the files written. For a blocked state, give the reason and the exact next action.
 
 ## Naming Convention
 
@@ -127,7 +127,7 @@ Group entries by file for scannability. For a large doc (20 or more references),
 
 This skill bundles three scripts in `${CLAUDE_PLUGIN_ROOT}/scripts/` to verify doc health. Run them after you write or update docs.
 
-**Target the actual location of the docs.** Use the project root, `docs/` or the module directory containing the document. Run once per unique parent directory. Replace `<PLUGIN_ROOT>` and `<DOCS_DIR>` with the fully resolved paths before invocation. Strict-v1 requires the target directory to be inside the pane's working directory.
+**Target the actual location of the docs.** Use the project root, `docs/` or the module directory containing the document. Run once per unique parent directory. Replace `<PLUGIN_ROOT>` and `<DOCS_DIR>` with the fully resolved paths before invocation.
 
 ### check-todos.sh
 

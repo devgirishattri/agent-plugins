@@ -636,7 +636,7 @@ else
 fi
 
 # 13a: the exact literal read command (canonical path) precedes the inline body,
-# so a strict-v1 pane can fetch the full task even when the emit cap cuts the tail.
+# so a receiving pane can fetch the full task even when the emit cap cuts the tail.
 DMSGS_CANON="$(cd "$DMSGS" && pwd -P)"
 header=${out%%Task content follows*}
 if printf '%s' "$header" | grep -qF "Full task read command: cat '$DMSGS_CANON/task-ok.md'"; then
@@ -1973,10 +1973,7 @@ rm -rf "$CHB_FAKEHOME" "$CHB_BASE" "$CHB_OV"
 
 # --- Cross-plugin integration: a real 20 KB dispatch is fully readable ---
 # Real dispatch helper + isolated tmux socket -> incoming hook header ->
-# validated strict-v1 --decision-json -> execute the emitted cat and compare
-# every byte, for both receiving roles at the default inline cap and past the
-# outer context cap, with a wrong-role negative control. Needs the sibling
-# session-workspace plugin (present in this source tree).
+# execute the emitted cat and compare every byte for both receiving roles.
 if python3 -B "$HERE/test-dispatch-read.py" >"${TMPDIR:-/tmp}/session-chat-dispatch-read.$$.log" 2>&1; then
   pass "dispatch_read_20kb_integration"
 else
@@ -2303,14 +2300,6 @@ for RT_ID in 1a2b3c4d 0123456789abcdef; do
   # the same envelope read back by the receiving hook
   printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:sender pane:%%1 id:abcd1234abcd9999] [re:%s] [task:T-rt] rt-ack [id:abcd1234abcd9999]"}' "$RT_ID" | rt_hook >/dev/null
   awk -F'\t' -v id="$RT_ID" '$2 == id && $3 == "sender" && $4 == "T-rt" { ok = 1 } END { exit !ok }' "$RT_MSGS/replies-log.tsv" || RT_BAD="$RT_BAD $RT_ID:roundtrip-reply"
-  # strict-v1 grammar (read-only): REPLY_RE and MESSAGE_NAME_RE accept this id
-  env PYTHONDONTWRITEBYTECODE=1 python3 -B -I -c '
-import importlib.util, sys
-spec = importlib.util.spec_from_file_location("hp", sys.argv[1])
-m = importlib.util.module_from_spec(spec); sys.modules["hp"] = m; spec.loader.exec_module(m)
-i = sys.argv[2]
-sys.exit(0 if m.REPLY_RE.fullmatch(i) and m.MESSAGE_NAME_RE.fullmatch("1700000000-4242-%s-peer-to-me.md" % i) else 1)
-' "$HERE/../../session-workspace/scripts/harness-policy.py" "$RT_ID" || RT_BAD="$RT_BAD $RT_ID:strict-v1-grammar"
 done
 if [ -z "$RT_BAD" ]; then
   pass "message_ids_8hex_and_16hex_roundtrip"

@@ -6,13 +6,13 @@ orchestrator and use the resolved directory, branches, remote, deployment
 strategy and `orchestration.gates`. Route repository changes to its executor.
 
 - For a `reviewed_git` project, check `peers.advisory` and
-  `orchestration.advisory`. The role harness stays inactive. Choose distinct
+  `orchestration.advisory`. Choose distinct
   executor and reviewer workers for the target checkout. Check their
   `worker.checkout` and `worker.owner` in status. Start missing workers
   using `workspace start --checkout ID --role executor` or `--role reviewer`.
   Approval checks are workflow instructions. No hook enforces them.
-- For versioned `orchestration` in schemas 4–6, require `harness.active` and
-  a matching live identity from `workspace harness-status`. Use the assigned
+- For versioned `orchestration` in schemas 4–6, check the role map in the plan
+  against live pane names and roles in `workspace status --json`. Use the assigned
   workers or the versioned peer instructions below.
 
 Follow [the lifecycle gates](lifecycle.md) for the requested action.

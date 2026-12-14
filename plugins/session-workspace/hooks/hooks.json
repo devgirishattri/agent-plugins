@@ -1,5 +1,5 @@
 {
-  "description": "session-workspace: opt-in strict-v1 policy plus schema-v3 lifecycle and health guards. Inactive sessions are a true no-op.",
+  "description": "session-workspace: optional lifecycle reminders and health notices.",
   "hooks": {
     "SessionStart": [
       {
@@ -21,32 +21,6 @@
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/guard-lifecycle.sh\" --event prompt",
             "timeout": 30
-          }
-        ]
-      }
-    ],
-    "PreToolUse": [
-      {
-        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|Monitor|PowerShell|REPL|Workflow|EnterWorktree|SubagentHandback",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/harness-hook.sh\"",
-            "timeout": 30,
-            "onFailure": "block"
-          }
-        ]
-      }
-    ],
-    "PreSkillShellCommand": [
-      {
-        "matcher": "Bash|PowerShell",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/harness-hook.sh\"",
-            "timeout": 30,
-            "onFailure": "block"
           }
         ]
       }

@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
 """Exercise Knowledge through both provider trees using private synthetic stores."""
-import dataclasses
-import importlib.util
 import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -37,15 +34,6 @@ class Cases:
         self.note("turquoise", "Turquoise watermark")
         self.env = dict(PATH=os.environ["PATH"], HOME=str(self.root), TMPDIR=str(self.root),
                         KNOWLEDGE_MEMORY_HOME=str(self.store), KNOWLEDGE_AUTO_RECALL="1")
-        spec = importlib.util.spec_from_file_location("routing_policy", self.tree / "session-workspace/scripts/harness-policy.py")
-        self.policy = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = self.policy
-        spec.loader.exec_module(self.policy)
-        self.ctx = self.policy.Context(mode="enforce", semantic_role="reviewer", pane_name="iris",
-            pane_cwd=self.root, project_root=self.root, config_path=self.root/"config.json",
-            orchestrator_pane="owner", executor_panes=frozenset(), reviewer_panes=frozenset({"iris"}),
-            child_roots=(self.root,), grant_roots=(), message_roots=(), claude_home=self.root/"claude",
-            codex_home=self.root/"codex", guards={})
         clean = patch.dict(os.environ, self.env, clear=True)
         clean.start()
         self.addCleanup(clean.stop)
@@ -128,70 +116,6 @@ class Cases:
         ib.chmod(0o755)
         self.assertEqual(self.shell("nudge-consolidate.sh", "--stop-json", KNOWLEDGE_CONSOLIDATE_NUDGE="1").stdout, "")
 
-    def check(self, name, args, allow=True, role="reviewer"):
-        ctx = dataclasses.replace(self.ctx, semantic_role=role)
-        def call():
-            self.policy.validate_helper(ctx, "knowledge", name + ".sh", args)
-        if allow:
-            call()
-        else:
-            with self.assertRaises(self.policy.PolicyFailure, msg=(name, args)):
-                call()
-
-    def test_search_flags(self):
-        for role in ("reviewer", "executor", "orchestrator"):
-            self.check("memory-search", ["--store", str(self.store), "--recall", "iris"], role=role)
-            self.check("memory-search", ["--explain", "iris"], role=role)
-            self.check("memory-search", ["--explain", "--explain", "iris"], False, role)
-            self.check("memory-search", ["--batch"], False, role)
-
-    def test_preview(self):
-        for role in ("orchestrator", "reviewer", "executor"):
-            for flag in ("--dry-run", "--confirmed"):
-                self.check("remove-context", ["iris", flag], role=="orchestrator", role)
-        self.check("remove-context", ["iris"], False, "orchestrator")
-
-    def test_store_grants_and_checkout(self):
-        outer = self.root / "shared"
-        outer.mkdir()
-        mem = outer / "orchard"
-        snapshots = outer / "handoffs"
-        mem.mkdir()
-        snapshots.mkdir()
-        os.environ["SESSION_CONTEXT_HOME"] = str(snapshots)
-        os.environ["KNOWLEDGE_MEMORY_HOME"] = str(mem)
-        args = ["iris", "--repository-id", "orchard"]
-        self.ctx = dataclasses.replace(self.ctx, memory_grants=(mem,), context_grants=(snapshots,))
-        self.check("doctor", ["--verify", *args])
-        self.check("find-knowledge", ["iris"])
-        os.environ["SESSION_CONTEXT_HOME"] = str(mem)
-        self.check("doctor", ["--verify", *args], False)
-        self.check("find-knowledge", ["iris"], False)
-        self.check("find-knowledge", ["--source", "memory", "iris"])
-        alias = outer / "alias"
-        alias.symlink_to(snapshots, target_is_directory=True)
-        os.environ["SESSION_CONTEXT_HOME"] = str(alias)
-        self.check("doctor", ["--verify", *args], False)
-        os.environ["SESSION_CONTEXT_HOME"] = str(snapshots)
-        self.ctx = dataclasses.replace(self.ctx, pane_cwd=outer)
-        self.check("find-knowledge", ["iris"], False)
-        self.check("doctor", ["--verify", *args], False)
-
-    def test_working_directory(self):
-        # Keep the real command parser and grammar, substituting only the
-        # version selector already exercised by test-harness-policy.sh.
-        os.environ["SESSION_CONTEXT_HOME"] = str(self.context)
-        for script, args in (("find-knowledge.sh", "--source docs -- iris"),
-                             ("doctor.sh", "--verify iris --repository-id orchard")):
-            plugin = self.root / "plugins/cache/demo/knowledge/1/scripts" / script
-            command = f"bash {plugin} {args}"
-            with patch.object(self.policy, "trusted_script", return_value=("codex", "knowledge", plugin.name)):
-                for role in ("executor", "orchestrator", "reviewer"):
-                    ctx = dataclasses.replace(self.ctx, semantic_role=role)
-                    self.policy.validate_bash(ctx, command, {})
-                    with self.assertRaises(self.policy.PolicyFailure):
-                        self.policy.validate_bash(ctx, command, {"workdir": str(self.root.parent)})
-
     def test_retired_commands(self):
         removed = ("context-diff", "context-search", "context-share", "context-verify", "promote", "explain", "catch-up")
         for name in removed:
@@ -205,38 +129,7 @@ class Cases:
         for name, args in (("search-contexts", ["iris"]), ("share-context", ["peer", "iris"]),
                            ("verify-context", ["iris", "--repository-id", "orchard"])):
             self.assertFalse((self.scripts / (name + ".sh")).exists())
-            for role in ("executor", "orchestrator", "reviewer"):
-                self.check(name, args, False, role)
-        self.check("diff-context", ["iris", "--versions"])
         self.assertTrue((self.scripts / "diff-context.sh").is_file())
-
-    def test_scoped_helpers(self):
-        find, verify = "find-knowledge", "doctor"
-        binding = ["--verify", "iris", "--repository-id", "orchard"]
-        os.environ["SESSION_CONTEXT_HOME"] = str(self.context)
-        for role in ("reviewer", "executor", "orchestrator"):
-            self.check(find, ["--source", "all", "--store", str(self.store), "--limit", "5", "--json", "--", "iris"], role=role)
-            self.check(find, ["--source", "docs", "iris"], role=role)
-            self.check(verify, binding+["--repo", str(self.root), "--json"], role=role)
-        for args in ([], ["--source", "all"], ["--limit", "0", "iris"], ["--limit", "51", "iris"],
-                     ["--source", "docs", "--store", str(self.store), "iris"], ["--json", "--json", "iris"],
-                     ["--source", "bad", "iris"], ["--store", str(self.root.parent), "iris"],
-                     ["--store", str(self.root/"tasks"), "iris"], ["--store", "../other", "iris"]):
-            self.check(find, args, False)
-        for args in (["--verify"], ["--verify", "iris"], ["--verify", "../other", "--repository-id", "iris"],
-                     ["--verify", "iris", "--repository-id", "bad-id"], ["--store", str(self.store), *binding],
-                     binding+["--repo", str(self.root.parent)], binding+["--repo", "tasks"], binding+["--force"]):
-            self.check(verify, args, False)
-        os.environ["SESSION_CONTEXT_HOME"] = str(self.root.parent)
-        self.check(verify, binding, False)
-        self.check(find, ["iris"], False)
-        self.check(find, ["--source", "docs", "iris"])
-        del os.environ["SESSION_CONTEXT_HOME"]
-        self.check(verify, binding, False)
-        self.check(find, ["iris"])
-        os.environ["KNOWLEDGE_MEMORY_HOME"] = str(self.root/"tasks")
-        self.check(find, ["iris"], False)
-        self.check(find, ["--source", "docs", "iris"])
 
 
 class Codex(Cases, unittest.TestCase):

@@ -5,8 +5,7 @@ orchestrator copies and workers, show/hide, ownership, stale records).
 Everything runs on a private tmux server (tmux_sandbox.py: every tmux call
 pinned to one -S socket under /tmp/swtmux-*), with a
 stand-in `codex` that only draws an input line, and a temporary XDG_STATE_HOME
-and HOME. The engine scripts are driven as subprocesses, so no test depends on
-the policy hook. Synthetic data only; no paid calls, real agents or user stores.
+and HOME. The engine scripts run as subprocesses. Synthetic data only; no paid calls, real agents or user stores.
 """
 import json
 import os
@@ -195,21 +194,6 @@ class CompactLayout(Base):
             self.assertNotEqual(self.script('workspace-plan', '--json').returncode, 0, invalid)
         self.assertEqual(self.sessions(), [])
 
-    def test_default_reviewer(self):
-        self.cfg = {'project': 'x'}
-        self.write()
-        env = dict(self.env, SESSION_WORKSPACE_CONFIG=str(self.path), SESSION_WORKSPACE_ROLE='reviewer',
-                   SESSION_WORKSPACE_PANE_NAME='x-main-reviewer-abcdef', SESSION_WORKSPACE_HARNESS_MODE='')
-        def read(**overrides):
-            r = subprocess.run(['python3', str(HERE / 'harness-policy.py'), '--decision-json'],
-                               env=dict(env, **overrides), input=json.dumps({'tool_name': 'Read',
-                               'tool_input': {'file_path': str(self.root.parent / 'elsewhere.txt')}}),
-                               text=True, capture_output=True, check=True)
-            return json.loads(r.stdout)['decision']
-        self.assertNotEqual(read(), 'deny')
-        self.assertEqual(read(SESSION_WORKSPACE_HARNESS_MODE='enforce'), 'deny')
-        self.path.write_text(json.dumps({'project': 'x', 'repos': None}))
-        self.assertEqual(read(), 'deny')
 
     def test_plan_and_paths(self):
         self.cfg['runtimes'] = {'executor': 'claude'}
@@ -639,52 +623,6 @@ HTTPServer(('127.0.0.1', port), SimpleHTTPRequestHandler).serve_forever()
             self.assertNotEqual(r.returncode, 0)
             self.assertIn('invalid worker selection', r.stderr)
         self.assertEqual(self.sessions(), [])
-
-    def test_reviewer_guidance_is_advisory(self):
-        self.managed()
-        self.reviewed()
-        self.cfg['defaults'] = {'reviewer': {'model': 'review-v1', 'effort': 'high'}}
-        self.write()
-        env = dict(self.env, SESSION_WORKSPACE_CONFIG=str(self.path), SESSION_WORKSPACE_ROLE='reviewer',
-                   SESSION_WORKSPACE_PANE_NAME='x-web-reviewer-abcdef', SESSION_WORKSPACE_HARNESS_MODE='')
-        # Inspect decisions only. Neither the read nor the edit is executed.
-        for tool in ('Read', 'Edit'):
-            payload = dict(tool_name=tool, tool_input={'file_path': str(self.root.parent / 'elsewhere.txt')})
-            def decide(e):
-                r = subprocess.run(['python3', str(HERE / 'harness-policy.py'), '--decision-json'],
-                                   env=e, input=json.dumps(payload), text=True, capture_output=True, check=True)
-                return json.loads(r.stdout)['decision']
-            self.assertNotEqual(decide(env), 'deny')
-            self.assertEqual(decide(dict(env, SESSION_WORKSPACE_HARNESS_MODE='enforce')), 'deny')
-
-    def test_compact_hook_skips_strict_runtime(self):
-        self.managed()
-        self.reviewed()
-        self.cfg['defaults'] = {'orchestrator': {'model': 'lead-v1'}}
-        self.write()
-        # A failing stand-in detects an unexpected policy invocation.
-        standin = self.root / 'bin/python3'
-        standin.write_text('#!/bin/sh\nexit 42\n')
-        standin.chmod(0o700)
-        env = dict(self.env, SESSION_WORKSPACE_CONFIG=str(self.path), SESSION_WORKSPACE_ROLE='reviewer',
-                   SESSION_WORKSPACE_PANE_NAME='x-web-reviewer-abcdef', SESSION_WORKSPACE_HARNESS_MODE='')
-
-        def hook(**overrides):
-            return subprocess.run(['bash', str(HERE / 'harness-hook.sh')], input='{}',
-                                  text=True, capture_output=True, env=dict(env, **overrides)).returncode
-
-        self.assertEqual(hook(), 0)
-        self.path.write_text(json.dumps({'project': 'x'}))
-        self.assertEqual(hook(), 0)
-        self.assertEqual(hook(SESSION_WORKSPACE_HARNESS_MODE='enforce'), 42)
-        for invalid in ({'project': 'x', 'repos': None}, {'project': ''}, {'project': 'x', 'mode': 'compact'}):
-            self.path.write_text(json.dumps(invalid))
-            self.assertEqual(hook(), 42)
-        self.write()
-        self.path.write_text(json.dumps(dict(self.cfg, schema_version=6, harness={'enabled': True})))
-        self.assertEqual(hook(), 42)
-        self.path.write_text('{')
-        self.assertEqual(hook(), 42)
 
     def test_autonomous_lifecycle(self):
         from concurrent.futures import ThreadPoolExecutor

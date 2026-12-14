@@ -14,11 +14,11 @@ Every plugin below ships for both providers at the same version number.
 
 | Plugin | Version | Purpose |
 |--------|---------|---------|
-| `session-manager` | 2.0.0 | List local sessions and delete sessions with explicit confirmation. |
-| `session-chat` | 0.19.1 | Name tmux panes, send messages, and dispatch tasks between sessions |
-| `session-scheduler` | 0.8.0 | Track and assign tasks, retain decision notes, and route work to reviewers |
-| `knowledge` | 0.9.0 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.26.1 | Tmux projects with autonomous workers, managed applications, Chrome DevTools and optional reviewed Git |
+| `session-manager` | 2.0.1 | List local sessions and delete sessions with explicit confirmation. |
+| `session-chat` | 0.19.2 | Name tmux panes, send messages, and dispatch tasks between sessions |
+| `session-scheduler` | 0.8.1 | Track and assign tasks, retain decision notes, and route work to reviewers |
+| `knowledge` | 0.9.1 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
+| `session-workspace` | 0.27.0 | Tmux projects with autonomous workers, managed applications, Chrome DevTools and optional reviewed Git |
 | `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.4.0 | Guide users through changed controls with a live, clickable tour in a running app |
 
@@ -49,7 +49,7 @@ rather than assumed: the `session-scheduler` Claude suite passes 81/81 under 3.2
 | `python3` | `knowledge` search and recall | Hard. `memory-search.sh` calls it unguarded, so `/knowledge:search`, `/knowledge:recall`, and auto-recall all need it. |
 | `python3` | `knowledge` v2 handoffs | Required to save or regenerate structured scope/items. Legacy v1 and plain snapshot writes retain their existing behavior. |
 | `python3` | `session-manager` on Codex | Required for session listing and deletion previews, including names from `session_index.jsonl`. |
-| `python3` | `session-workspace` harness policy | Required when a schema 2–6 harness is active or the hook must validate a claimed reviewer identity. |
+| `python3` | `session-workspace` | Used by project layout, environment and lifecycle helpers. |
 | `python3` | `knowledge` doctor, `session-chat` message surfacing | Optional. Both degrade rather than fail. |
 | `codex` CLI | `session-manager` on Codex | Required for native deletion. Single-session deletion exits 127 if the CLI is unavailable. Bulk deletion can return 1 when planning or deletion fails. |
 | GNU or BSD `date` plus a zoneinfo tree | `chronos` | Hard. It validates `AGENT_PLUGINS_TIME_ZONE` against the system zoneinfo. |
@@ -285,8 +285,7 @@ Use [Session Walkthrough](#session-walkthrough) for an interactive UI tour.
 `search --explain` still explains search results.
 
 Knowledge 0.8.0 retired five standalone skills on both providers. Existing
-snapshots, history and memory stay in place. Update Workspace to 0.23.0 or later
-at the same time so strict-mode policy matches the new commands.
+snapshots, history and memory stay in place.
 
 | Retired skill | What to use now |
 | --- | --- |
@@ -296,11 +295,10 @@ at the same time so strict-mode policy matches the new commands.
 | `context-verify` | Request `/knowledge:doctor --verify <name> --repository-id <id>` on Claude or `$knowledge:doctor --verify <name> --repository-id <id>` on Codex. |
 | `promote` | Explicitly invoke `consolidate` and name the source. Review each diff. Any source retirement requires separate approval after verification. |
 
-In strict mode, run `find` and `doctor --verify` from the pane's Git root
-with authorized stores. Supply an independently known repository ID for
-verification. `search` accepts `--explain`. Only the orchestrator can
-preview or remove a snapshot. Stop if preview fails and confirm the target
-before deleting.
+Use the project's configured stores for `find` and `doctor --verify`.
+Supply an independently known repository ID for verification. `search`
+accepts `--explain`. Preview a removal and confirm the target before deletion.
+Stop if preview fails.
 
 Distill uses existing, configured tracker tools; it does not ship a Jira client
 or configure credentials. Missing tracker access yields drafts. It avoids
@@ -314,8 +312,7 @@ or a tool-permission prompt. Document pre-write checks are not atomic CAS.
 the inbox, with evidence and writer-assigned session/pane provenance.
 `recall` can perform bounded targeted lookups when a new topic emerges.
 Implicit selection is best effort, not a guarantee on every task. Durable
-memory changes still require review. Under strict-v1, capture needs
-session-workspace 0.11.1 or later; old harnesses refuse the new helper path.
+memory changes still require review.
 
 The memory store is per repository and must be created once, from inside the
 repository:
@@ -448,8 +445,7 @@ exchange messages before assigning tasks.
 
 Scheduler 0.7.5 accepts a complete reviewer verdict through
 `task-done <id> --note-file <own draft>` or `task-block` with the same operands.
-Contracted tasks also require `--generation <N>`. Workspace 0.11.5 introduced
-the matching strict-v1 grammar. Install all three current plugins together on
+Contracted tasks also require `--generation <N>`. Install current plugins together on
 both providers. If the scheduler cannot verify the required chat version or
 find the draft checker, it refuses `--note-file` before reading the file.
 Inline verdicts still use the scheduler's verified actor.
@@ -484,7 +480,7 @@ write the ledger. With `--note-file`, they also record the verdict and attempt
 to notify the eligible assigner. The coordinator can read task status.
 Receipts stay in the scheduler handoff directory. Cleanup retains contracted tasks. All participating panes
 and consumers need scheduler 0.7.0. Verification needs Python 3 and Git, runs
-with an isolated environment, and preserves the active harness policy. Local
+with an isolated environment, and checks the assigned actor and pinned scripts. Local
 digests do not authenticate an external runner or authorize a release.
 
 For a consequential review or recovery, the author can put the choice,
@@ -517,32 +513,24 @@ workers immediately. Set [role defaults](plugins/session-workspace/README.md#mod
 for the orchestrator, executors and reviewers. Each worker can override its
 runtime, model and effort at launch. Reviewer read-only behavior is guidance. Add [managed apps and Chrome DevTools](plugins/session-workspace/README.md#managed-services-and-chrome-devtools)
 and [optional reviewed Git](plugins/session-workspace/README.md#optional-reviewed-git)
-without enabling strict roles. Enabled versioned harnesses enforce by default.
-[Legacy audit configurations migrate on load](plugins/session-workspace/README.md#migrating-a-project).
+without selecting a permission mode. See the
+[upgrade notes for existing projects](plugins/session-workspace/README.md#migrating-a-project).
 Restart old panes. See the [layout template](plugins/session-workspace/templates/workspace-layout.json)
 and use `workspace plan --json` to check the resolved paths. Prepare the
 [coordination directories](#coordination-directories) before the first launch.
 Choosing a worker model does not change which account pays for that provider.
 
-For Workspace on Claude, use Claude Code 2.1.332 or later. With strict-v1
-enabled, the same role rules apply to shell commands inside a skill and to
-ordinary tool calls. Check [skill shell commands](plugins/session-workspace/README.md#skill-shell-commands)
-before upgrading a strict workspace.
-
-Version 0.11.7 permits quoted literal paths such as `src/app/[id]/page.tsx`
-while retaining containment and symlink checks. For supported Git pathspec
-commands, use `git --literal-pathspecs <command> -- '<path>'`; the new permission
-allows no other global option except `-C .`. Task notes and chat message bodies
-can mention plugin cache paths. File operands keep their existing restrictions.
-See the session-workspace skill for the supported Git forms and limitations.
+Workspace 0.27.0 retires `strict-v1` on both providers. The provider and its
+selected mode, including Auto, decide file access and command approvals.
+Reviewers can inspect relevant files across repositories without `read_paths`.
+Workspace no longer blocks writes or shell commands by role. Keep native
+sandboxing, protected branches and the project's own authorization rules.
+Use Claude Code 2.1.332 or later as declared in the plugin manifest.
 
 For permission setup and proposed verifier execution, read the provider's
 session-workspace skill and its
 [owner-reviewed verifier guidance](plugins/session-workspace/skills/session-workspace/references/verifier-capability.md).
 These documents add no execution grants or sandbox exceptions.
-
-Since 0.11.1, strict-v1 permits `memory-auto-capture.sh [--store P] --staged FILE...`
-for orchestrators and executors. Reviewers are denied, and `--batch-dir` is refused.
 
 Version 0.11.0 adds `verification-recipe` and `blast-radius` skills. The first
 creates or maintains a project-local recipe with real behavior checks, isolated
@@ -677,46 +665,10 @@ the inline body, so the complete task remains available when either the
 `SESSION_CHAT_DISPATCH_INLINE_MAX` limit or the total hook-context limit is hit.
 The inline limit affects only the preview.
 
-The trusted dispatch helper saves the complete transport copy directly in the
-validated messages grant as `<epoch>-<pid>-<id>-<sender>-to-<recipient>.md`.
-This is normally `<workspace>/.tmp/messages`; configured store overrides remain
-supported. Editable drafts stay in `drafts/<own-pane>/` beneath that root.
-The policy takes roots and pane identity from the validated plan, never from
-an inherited store or pane-name override.
+The transport stores a separate copy. Stage long messages as data in a
+private temporary file or your own `drafts/<pane-name>/` directory inside
+the configured messages store. Never interpolate message text into a shell.
 
-Child shell reads allow only existing own drafts or private, single-link,
-regular delivered files sent by or addressed to that pane. The other
-endpoint can be outside the current plan. Multiple `-to-` separators require
-exactly one matching pair of plan names.
-Traversal, symlink components, other panes' messages/drafts, subdirectories,
-queue/archive/ledger state, and ungranted provider inboxes are denied. Reviewers
-previously had broader message-store reads; 0.10.0 deliberately narrows them.
-The existing read grammar applies: no pipes, redirection, expansion, globs,
-`sed`, or symlink-follow options. Own-draft writes and coordinator access are
-unchanged; delivered files are written by trusted helpers.
-The restricted read grammar rejects NUL-separated filename-list options in
-`sort`, `du`, `wc`, and `find`, including long-option abbreviations. File contents
-cannot supply unchecked read operands. Ordinary executor in-checkout shell
-commands retain their existing floor; this is not general process isolation.
-Git operands do not receive this message-read exception.
-
-Recursive reads that could enter the store are also denied, including `rg`,
-`find`, `du`, recursive `grep`, and `ls -R` from an ancestor directory. Name
-explicit safe subdirectories; glob exclusions do not grant an exception.
-Child shell workdirs cannot be inside the store. These are shell-operand
-guardrails, not filesystem isolation: Claude native `Read` remains ungated,
-and arbitrary executable internals and concurrent same-user filesystem swaps
-are not covered. Update both plugins and restart affected panes; there is no
-schema or store migration. Rollback restores the executor read failure and
-the broader reviewer access.
-
-Under strict-v1 (workspace 0.7.1), reviewers, executors, and confined coordinators
-with a validated `messages` grant may use native edit tools to create, revise,
-and delete their own `.md`/`.txt` drafts at
-`<messages-grant>/drafts/<pane-name>/<safe-name>.md`. Use a fresh filename whose
-stem starts with an ASCII letter/digit, contains only ASCII letters/digits,
-`.`, `_`, or `-`, and is at most 128 characters. Resolve the grant and identity
-from the validated workspace plan; inherited variables cannot grant access.
 Use the installed dispatch helper with `--reply-to` for replies. It creates a
 separate transport copy. After a delivered, durable queued, or unsubmitted
 result (exit 4, whose durable copy stays queued), session-chat consumes eligible
@@ -724,16 +676,14 @@ unchanged own-pane drafts unless `SESSION_CHAT_KEEP_DRAFTS=1`.
 Failed reads and hard transport failures retain the source. Changed or ineligible
 files remain intact. Do not delete a retained draft or resend a successful
 packet because cleanup kept its source.
-Shell staging/cleanup, transport-message edits, peer drafts, queue/archive/ledger
-state, symlinks, hardlinks, moves, and mixed draft/product patches remain blocked.
-No grant means no staging exception. Existing reviewer top-level drafts must be
-restaged in the new namespace; never move transport files. Update session-chat
-and session-workspace, then restart affected agents; no config/schema change is
-required. Downgrading restores the executor staging failure and reviewer
-transport-edit flaw. The root coordinator retains authority to edit the entire store, including
-transport messages. Confined coordinators must use native reads or trusted
-helpers to read the message store; arbitrary shell access is blocked even when
-the store is nested inside their checkout.
+
+Workspace avoids redundant directory options for stores already covered
+by the pane's working directory. For other stores Claude normally receives
+`permissions.additionalDirectories` through per-launch `--settings`. An
+existing `--settings` argument is preserved, with `--add-dir` used for
+additional stores. Codex uses `--add-dir` for additional writable stores,
+including protected metadata locations. No Workspace read allowlist is
+required. See [store access](plugins/session-workspace/README.md#permissions-and-shared-stores).
 
 A group with `pin_to_session: true` receives the coordination variables selected
 by `stores.pin`. To make panes write to
@@ -765,49 +715,12 @@ merges into the release branch after separate user confirmation. A v5 executor
 bound to one branch may commit and push that work branch. For those lanes,
 the separately authorized release merge runs in the main checkout.
 
-Since session-workspace 0.9.0, strict-v1 classifies remote-mutating `gh` commands by
-root and confined orchestrators even without a child-checkout operand. The active harness blocks these commands. Route authorized mutations through the executor. Reviewed
-single-command reads remain available: `run list/view`, `pr list/view/diff/checks`,
-`workflow list/view`, `release list/view` with `--repo`/`-R OWNER/NAME`,
-`repo view OWNER/NAME`, and `api repos/OWNER/NAME/...` or
-`api repositories/ID/...` with effective GET. No owner allowlist is applied.
-
-Use `--json`, `--jq` and supported `--limit` flags instead of pipelines. Aliases,
-extensions, unknown commands/options, path-valued repository selectors, browser
-launches, wrappers, inline environment assignments, expansions, redirections and
-composed shell commands are outside the allowance. Supply credentials through
-the existing launch-inherited secret contract, not inline assignments. API
-fields and `--input` require explicit uppercase `--method GET` or `-X GET`;
-otherwise they imply POST and are denied. File-backed fields and input still
-transmit file contents to GitHub even on GET, and confined orchestrators retain
-filesystem containment for those paths. Stdin inputs, command-line host
-overrides (`://` endpoints and `--hostname`), request headers and explicit API
-caching are unsupported. Inherited `GH_HOST` and gh configuration remain trusted
-launch environment; this does not guarantee a fixed destination host. A literal
-`gh` operand to a non-data command (for example `git log --author gh`) is also
-refused conservatively.
-
-The reviewed grammar is based on `gh` 2.100.0; unreviewed future options fail
-closed. Executor containment and reviewer command permissions are unchanged;
-delivering `GH_TOKEN` does not authorize reviewer `gh` calls. No configuration or
-store migration is needed. Update both provider plugins and restart affected
-agents; accept Codex hook trust when prompted. Downgrading restores the remote
-mutation gap and previous read restrictions. This is an argv guardrail for root
-and confined orchestrators, not subprocess isolation: script files and
-interpreters fed on stdin (and, for root, inline interpreter code) can still
-invoke gh. Where remote mutations must be impossible, withhold write-scoped
-GitHub credentials from orchestrators using per-role secret visibility.
-Unclassified MCP calls retain their existing limits. Git stderr-redirection and
-loop handling are unchanged.
-
 ### Hooks and restarts
 
 `chronos`, `knowledge`, and `session-chat` register lifecycle hooks;
 `session-manager`, `session-scheduler`, and `session-walkthrough` register none. `session-workspace`
-registers opt-in harness hooks for schemas v2–v6. An ordinary unbound pane
-runs with the harness inactive. A pane launched with an active harness fails
-closed when its validated mode, identity, read grants, guards or own environment scope drift. A pane claiming a reviewer identity also
-requires a readable workspace config before the hook can establish its mode.
+uses `SessionStart`, `UserPromptSubmit` and `Stop` for optional reminders
+and health notices. These hooks do not approve or deny operations.
 `knowledge` and `session-chat` use `SessionStart`, `UserPromptSubmit`, and
 `Stop` on both providers. `chronos` differs by provider: Claude registers
 `UserPromptSubmit` plus a throttled `PostToolBatch` refresh, while Codex registers
@@ -981,41 +894,6 @@ destructive exception that confirms its internal stop phase itself and exposes
 no separate `--confirmed` flag. Secrets declared in the config are handed to
 panes as a private `0600` temp file passed by path, never through `send-keys` or
 tmux metadata. See `plugins/session-workspace/README.md` for the config schema.
-
-Strict-v1 reviewers and executors can keep a child checkout as `cwd` while granting selected
-shell reads through per-pane `read_paths`, for example `["docs", "AGENTS.md"]`.
-Executor grants permit only single literal read commands under the reviewer
-read-command restrictions; executor workdirs and writes stay inside their own
-checkout. For example, use `cat ../docs/guide.md` from the child checkout.
-From session-workspace 0.7.1, executors also get restricted single-command reads
-of selected installed `girishattri-plugins` versions without `read_paths`. This covers skills,
-commands, references, and scripts as data, using separate `cat <absolute-path>`
-calls, for example. It adds no cache writes, cache workdirs, execution privileges,
-or store/inbox access; stale versions and unselected plugins remain outside scope.
-Confined orchestrator behavior is unchanged. No configuration or store migration
-is needed. Update the installed plugin and restart affected agents; downgrading
-restores the earlier executor cache-read restriction.
-Restricted ripgrep reads must start with `rg --no-config`, for example
-`rg --no-config pattern ../docs`, so inherited configuration cannot enable
-symlink traversal or preprocessors. Explicit follow/preprocessor options,
-`--hostname-bin` and `-z`/`--search-zip` are forbidden. This applies to all
-reviewer ripgrep reads and executor reads using grants outside their checkout;
-ordinary executor in-checkout shell behavior is unchanged. Update existing
-restricted-read commands when moving to 0.6.4; no config/store migration is needed.
-Relative entries resolve against the workspace root; canonical absolute paths
-can name external repositories. Existing files grant exact-file access and
-directories grant descendants. These grants never become `--add-dir`, write
-permissions, or knowledge-store grants, and do not change native-tool permissions.
-Configured stores, memory, secrets, provider homes, foreign v5 environments,
-symlink components, parent traversal, and overlapping grants are rejected.
-The engine pins `SESSION_WORKSPACE_READ_PATHS_JSON` at launch; do not set it
-manually. After adding/changing/removing paths, restart the affected workspace
-session. Before downgrading below 0.6.3, remove executor `read_paths`; before
-downgrading below 0.6.2, remove reviewer `read_paths` too. Restart affected sessions.
-Native provider restrictions still apply; hooks cannot prevent a same-uid filesystem swap racing a check.
-If a path disappears or becomes unsafe, plan/status show it as unavailable and
-only its configured pane blocks; other panes and stop remain usable. Restore the path,
-or change the configuration and restart. Launch refuses unavailable grants.
 
 ### Chronos
 
@@ -1209,10 +1087,8 @@ These checks do not themselves enable repository merge protection.
   pull requests.
 - CI splits those suites across parallel shard jobs (`release-checks`,
   `plugin-manifests`, `smoke-claude-scheduler`, `smoke-claude-workspace`,
-  `smoke-claude-policy`, `smoke-codex-workspace`, `smoke-codex-policy`,
-  `smoke-plugins`, `knowledge-evals`). The session-workspace and
-  harness-policy suites run on separate runners, since together they took
-  17 to 20 minutes against a 20-minute job timeout.
+  `smoke-codex-workspace`, `smoke-plugins`, `knowledge-evals`). Both
+  Workspace lifecycle suites use isolated tmux servers.
   `plugin-manifests` runs `claude plugin validate --strict` on every Claude
   plugin and on the marketplace, with Claude Code pinned in
   `.github/tools/claude` (2.1.346) and run from its platform package with
@@ -1237,39 +1113,12 @@ These checks do not themselves enable repository merge protection.
 - `python3 -B scripts/test-codex-install.py` installs all seven plugins into a
   disposable Codex home and checks skill names, duplicate wrappers, and helper
   references. It makes no model calls.
-- `python3 -B scripts/plugin-evals.py` validates portable `evals/*/case.json`
-  scenarios without model calls. The root runner's `expectations.executions`
-  grades completed command events, exit codes, counts, optional argument constraints,
-  trusted helper paths and pre/post whole-plugin content digests;
-  `json_contains` checks resulting JSON fields. Optional `postcheck` scripts
-  inspect actual artifacts and pinned scaffold baselines. Claude-native
-  `case.yaml` graders do not enforce these extra fields. Opt into native Claude
-  probes with `--provider claude --plugin knowledge --run --max-cases 3
-  --max-cost-usd 1 --timeout 180 --output <local-report.json>`.
-  The runner splits this ceiling between cases and supplies each native process
-  with `--max-budget-usd`. Codex model runs are unavailable until its native
-  execution interface provides an enforceable cost ceiling; static validation
-  and deterministic Codex tests remain available.
-  Cases can specify genuine `followups` with later prompts or manifest-bound
-  approval replies. The runner rejects approval fixtures unless the preceding
-  model turn displayed the current manifest hash. It retains native events,
-  eligible artifact hashes and decoded-text snapshots, per-turn checks, and
-  reported cumulative cost. Reports include conversation content; use a private
-  output location. An output within this repository must be git-ignored.
-  Event retention is capped at 8 MiB. Artifact retention is capped at 100 files,
-  100,000 bytes per file and 2 MiB total, with at most 1,000 entries inspected.
-  Reports identify skipped artifacts and truncated scans.
-  Probes use disposable stores, disable external integrations, and retain the
-  child workspace sandbox. On macOS, run from a normal terminal if an enclosing
-  sandbox prevents the child sandbox from starting. Model grades are report-only;
-  deterministic script suites remain the blocking checks. Event observations cannot
-  detect modify/run/restore or shell startup/function shadowing, and do not
-  authenticate execution. Claude probes disable all hooks, so spontaneous-recall
-  cases measure skill selection, not prompt-hook injection. The isolated Claude
-  environment supports native login, `ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN`.
-  Custom config directories, proxy/CA settings, and Bedrock/Vertex credentials
-  are not passed through. Unsupported authentication produces an execution or infrastructure error.
-  Native hook injection requires a separate trusted-hook test.
+- `python3 -B scripts/plugin-evals.py` validates portable `case.json` definitions
+  offline. Filter by `--plugin` or `--case`. Both `--provider` values select the same
+  fixtures. The validator checks expectations and file references without
+  executing scripts, calling models or grading outcomes. Use the deterministic
+  suites for release checks. The shipped Codex catalog is tested with
+  `python3 -B scripts/test-codex-install.py --catalog-modes`.
 - Follow [the plugin writing guide](shared/PLUGIN_WRITING.md) for new or changed
   procedural prose. This selectively applies ASD-STE100 clarity principles;
   it does not require dictionary compliance or certify the plugins.
@@ -1283,17 +1132,17 @@ These checks do not themselves enable repository merge protection.
   Its deterministic controls run with `python3 -B scripts/test-plugin-prose.py`.
   Use the [comparison procedure](shared/PROSE_EVALUATION.md) to assess behavior;
   fixture validation alone does not establish a benefit from wording changes.
-- Claude's matching scenarios include native prompts, graders, and scaffolds.
-  Run from the plugin directory with `claude plugin eval . --scaffold --no-publish
-  --runs 1 --ablation none --max-cost-usd 3`; use the native trust/tool options
-  appropriate to the reviewed fixture. Generated `evals/results/` reports stay
-  local and are gitignored.
+- Run native Claude comparisons only on explicit request with an agreed cost
+  ceiling. Inspect the selected `case.yaml`, scaffold, graders and tool access in
+  a disposable checkout. Check `claude plugin eval --help` for the installed
+  options. Keep reports private and use `--no-publish`. Report only the checks
+  that ran. Portable follow-ups and postchecks require separate evidence.
 - `session-scheduler` is intentionally a file-backed ledger layered on `session-chat`; keep scheduling state out of the transport plugin.
-- `session-workspace` owns tmux lifecycle, the optional role-policy harness and the `reviewed-git-v1` workflow in default projects and schemas 4–6. The project's root `workspace.sh` is a bootstrap. `workspace.json` supplies validated pane and Git coordinates. Correlated session-chat replies and the pinned scheduler ledger record gate evidence. Product-specific checks belong in `AGENTS.md`, and the user gives the required confirmations in conversation.
+- `session-workspace` owns tmux lifecycle, role mapping and the optional reviewed Git workflow.
 
 ### Peer orchestrators (schema 6)
 
-Enable the harness and set `peers.session` to the declared root orchestrator session.
+Enable role mapping and set `peers.session` to the declared root orchestrator session.
 From a user terminal, `workspace start development-2 --no-attach` creates a copy of
 `development`. Inside either orchestrator, `workspace start --checkout web --role executor`
 starts its worker in a separate tmux window. From a user terminal the same worker
@@ -1305,9 +1154,7 @@ Use `workspace status --json` for live visibility. A held worker name or checkou
 reports its holder and exits 3. A reached orchestrator or worker limit exits 1.
 Finish queued work before reusing a name under another owner.
 
-Use session-workspace 0.17.1 or later on both providers to protect the configured
-task ledger while peer orchestrators have no workers. A schema 6 config
-without `peers` retains schema 5 behavior. For migration and rollback, stop the
+A schema 6 config without `peers` retains schema 5 behavior. For migration and rollback, stop the
 current sessions under their current config before changing it.
 [Example config](codex/plugins/session-workspace/templates/workspace-peers.json) · [Configuration and migration](codex/plugins/session-workspace/skills/session-workspace/references/environments.md#peer-orchestrators-schema-6)
 
@@ -1315,7 +1162,7 @@ current sessions under their current config before changing it.
 
 Session-workspace supports independently named development/services groups for
 multiple child repositories, optional local orchestrators under a root coordinator,
-scoped task/routing checks, and multiple browser profiles. See the
+environment grouping and multiple browser profiles. See the
 [environment contract](codex/plugins/session-workspace/skills/session-workspace/references/environments.md)
 and [complete sample](codex/plugins/session-workspace/templates/workspace-multi-environment.json).
 Use `workspace start --environment web`, `workspace status --environment vue3`,
@@ -1332,24 +1179,13 @@ and [template](codex/plugins/session-workspace/templates/workspace-shared-root.j
 put two masters at `.` with separate workers in `component-a` and `component-b`.
 An unbound root master is optional; without one, every worker environment must
 name its own master. All agents can chat directly.
-Saved contexts and task assignments still follow their scoped routes. Root edits and the usual
-root shell floor remain available; all child-checkout mutations and `git push`
-remain blocked, with existing guard packs applied.
+Coordinate shared work with the other owners. Each provider handles tool permissions.
 
 `sessions[].panes[].runtime` (v5) is a declared `runtimes` key or `shell`. It takes
-precedence over `roles.<role>.runtime`; omission inherits the role. Harness panes
-cannot resolve to `shell`, and browser-selected panes must resolve to `shell`.
-This supports mixed providers under the same role without changing role policy.
-The existing Codex enforce caveats still apply.
-
-Task creation requires `--meta environment=<own-id>`; assignment checks that
-metadata on the stored task and permits only that master's workers. `root` is
-reserved for an unbound root master. When it manages an environment directly,
-its executor and reviewer accept the root's `environment=root` task tag. Shared-root writes remain user-coordinated;
-no new master lock is added. Service panes with commands stay in their environment
-checkout; command-less shells/browser panes can use any project-contained cwd.
-Those shells carry no harness policy, so checkout confinement protects no role
-boundary.
+precedence over `roles.<role>.runtime`. Omission inherits the role. Mapped agent
+panes require an agent runtime. Browser-selected panes use `shell`. Service
+panes with commands stay in their environment checkout. Command-less shells
+and browser panes can use any project-contained working directory.
 
 `browsers[]` uses `chrome/<project.id>/sessions/session-<sid>` instead of the singular
 `browser` profile at `chrome/<project.id>`. Doctor reports INFO and a manual copy
@@ -1362,14 +1198,9 @@ For migration from two v4 configs, merge sessions, preserve pane names, choose o
 old config first to release port allocations owned by its old project id. Keep the
 old configs; rollback requires stopping merged sessions before restoring them.
 
-The shared-root template has no unbound root orchestrator. Run workspace
-installation, browser MCP configuration (`workspace browser-config --browser
-services` or `vue3-services`) and shared-store cleanup from a user terminal outside
-the harness, or configure an unbound root to own those operations. Root-scoped
-masters retain these helper restrictions; do not unset launcher identity to bypass
-them. In mixed topologies, a root-scoped master can message a confined master, but
-the confined master cannot reply directly; use the unbound root as relay when one
-exists. See the shared-root template's adjacent `workspace-shared-root.md` notes.
+The shared-root template has no unbound root orchestrator. Agree on who
+manages installation, browser configuration and shared-store cleanup.
+All named panes can message each other directly.
 
 Session-workspace 0.12.0 removes the optional Jev integration. Before upgrading,
 remove top-level `integrations`, each environment's `jev` field, and `integrations`

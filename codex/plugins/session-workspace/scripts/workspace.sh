@@ -2,7 +2,6 @@
 # workspace.sh — session-workspace CLI dispatcher.
 # Verbs: plan | start | status | stop | doctor | reconcile | restart | install | browser-config | label
 #        show | hide  (schema v6 peers: move a worker pane into or out of its orchestrator's window)
-#        harness-status | harness-doctor  (read-only views of the opt-in harness)
 #
 # `install` is the odd one out: it takes no config and touches no tmux. It
 # installs this plugin's machine-wide `workspace` dispatcher onto PATH, and is
@@ -29,7 +28,7 @@ if [ "${1:-}" = "--contract" ]; then
 fi
 
 usage() {
-  echo "Usage: workspace.sh <plan|start|status|stop|doctor|reconcile|restart|install|browser-config|label|show|hide|harness-status|harness-doctor> [args...]" >&2
+  echo "Usage: workspace.sh <plan|start|status|stop|doctor|reconcile|restart|install|browser-config|label|show|hide> [args...]" >&2
   echo "       workspace.sh --contract" >&2
 }
 
@@ -83,12 +82,6 @@ case "$VERB" in
     ;;
   hide)
     exec bash "$HERE/workspace-hide.sh" "$@"
-    ;;
-  harness-status)
-    exec bash "$HERE/harness-status.sh" "$@"
-    ;;
-  harness-doctor)
-    exec bash "$HERE/harness-doctor.sh" "$@"
     ;;
   -h|--help)
     usage

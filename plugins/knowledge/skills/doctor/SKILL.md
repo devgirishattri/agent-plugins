@@ -14,8 +14,8 @@ Use this mode only when the user asks to verify a named v2 handoff.
 Require the caller's repository ID. Ask if missing. Never infer it from the
 handoff or the directory. Both names use canonical `snake_case`.
 Use the inherited `SESSION_CONTEXT_HOME`. If absent, stop and request a
-relaunch. In strict Workspace mode use the pane's Git root and authorized
-store. A different checkout requires a different pane.
+relaunch. Use `--repo` to select a different checkout when needed. Verify
+the repository ID against that checkout.
 
 Run one literal Bash segment without environment assignments, chaining,
 pipes or redirection. Omit optional flags unless requested.

@@ -160,7 +160,6 @@
   },
   "harness": {
     "enabled": true,
-    "profile": "strict-v1",
     "roles": {
       "orchestrator": "master",
       "executor": "executor",
@@ -169,11 +168,6 @@
     "gates": {
       "plan_review_ttl_minutes": 60,
       "audit_ttl_minutes": 60
-    },
-    "guards": {
-      "orchestrator": {
-        "deny_child_chdir": true
-      }
     }
   },
   "orchestration": {

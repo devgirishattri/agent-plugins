@@ -185,6 +185,10 @@ DRY_RUN=0
 
 CONFIG_PATH="$(resolve_project_config_path "$CONFIG_OVERRIDE")" || exit 1
 CONFIG_JSON="$(load_workspace_config_raw "$CONFIG_PATH")" || exit 1
+# Announce migration once on launch. Status, hook and adapter probes stay quiet.
+if jq -e '.harness | type == "object" and (has("profile") or has("mode"))' "$CONFIG_PATH" >/dev/null 2>&1; then
+  echo "Workspace: strict-v1 retired. Roles are advisory. Remove legacy profile, mode and read_paths. Restart panes after upgrading." >&2
+fi
 if ! validate_workspace_config "$CONFIG_JSON" "$CONFIG_PATH"; then
   echo "ERROR: config failed validation: $CONFIG_PATH" >&2
   print_validation_errors
@@ -428,7 +432,6 @@ if [ "$SW_PANE_SUBSET" -eq 1 ]; then
     .sessions |= map(if .id == $t then (.all_panes = .panes | .panes |= map(select(.name as $n | $sel | index($n) != null))) else . end)')"
 fi
 
-sw_require_available_read_paths "$PLAN_JSON" "$TARGET" || exit 1
 
 # Port safety. A whole-session start keeps its schema-v5-only preflight; a
 # --pane start checks every selected dev server on every schema version,

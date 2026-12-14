@@ -834,9 +834,17 @@ require_tokens(
 )
 require_order(root / "plugins/session-manager/commands/session-delete.md", "No, cancel (Recommended)", "Yes, delete all")
 require_order(root / "codex/plugins/session-manager/skills/session-delete/SKILL.md", "No, cancel (Recommended)", "Yes, delete it")
-require_tokens(root / "plugins/knowledge/commands/docs-review.md", "doc-reviewer")
+require_tokens(root / "plugins/knowledge/commands/docs-review.md", "doc-reviewer", "INCOMPLETE")
+reviewer = root / "plugins/knowledge/agents/doc-reviewer.md"
+budget = re.search(r"^maxTurns:\s*([1-9][0-9]*)$", reviewer.read_text().split("\n---\n", 1)[0], re.M)
+if not budget:
+    fail(f"{reviewer}: expected a positive maxTurns")
+require_tokens(reviewer, f"Your budget is {budget[1]} turns.", "INCOMPLETE", "PARTIAL")
+for provider in (root / "plugins", root / "codex/plugins"):
+    require_tokens(provider / "knowledge/skills/docs-create/SKILL.md",
+                   "at most one fix round", "Stop after the recheck", "blocked", "independent review")
 require_tokens(root / "codex/plugins/knowledge/skills/docs-review/SKILL.md", "fresh subagent", "do not edit files")
-require_tokens(root / "plugins/knowledge/commands/docs-create.md", "after every docs write or edit")
+require_tokens(root / "plugins/knowledge/commands/docs-create.md", "after every docs write or edit", "one fix round")
 require_tokens(root / "plugins/knowledge/skills/docs-create/SKILL.md", "Independent review", "Repeat after fixes")
 require_tokens(root / "codex/plugins/knowledge/skills/docs-create/SKILL.md", "Run an independent accuracy review", "actual parent directory")
 require_tokens(root / "plugins/knowledge/skills/context/SKILL.md", "SESSION_CONTEXT_HOME")
@@ -1029,8 +1037,6 @@ require_tokens(
     # they cannot be silently dropped from CI while still passing locally.
     "plugins/session-workspace/scripts/test-session-workspace.sh",
     "codex/plugins/session-workspace/scripts/test-session-workspace.sh",
-    "plugins/session-workspace/scripts/test-harness-policy.sh",
-    "codex/plugins/session-workspace/scripts/test-harness-policy.sh",
     "scripts/test-session-workspace-policy-parity.sh",
     # chronos is hook-only, so for a long time it had no suite at all and a
     # `test-*.sh` glob reported success by finding nothing. Pin both suites here
@@ -1220,11 +1226,8 @@ python3 scripts/test-deletion-boundaries.py
 python3 -B scripts/test-memory-inbox-boundaries.py
 python3 -B scripts/test-memory-dismissal.py
 python3 -B scripts/test-capture-capacity.py
-python3 -B scripts/test-reviewer-read-paths.py
 python3 -B scripts/test-message-drafts.py
-python3 -B scripts/test-skill-reads.py
-python3 -B scripts/test-argv-scope.py
-python3 -B scripts/test-plugin-evals.py
+python3 -B scripts/test-plugin-cases.py
 bash plugins/knowledge/scripts/test-runner-guard.sh
 bash codex/plugins/knowledge/scripts/test-runner-guard.sh
 python3 -B scripts/test-verification-evidence.py
@@ -1232,9 +1235,6 @@ python3 -B scripts/test-pr-status.py
 python3 -B scripts/test-task-contract.py
 python3 -B scripts/test-scheduler-state-model.py
 python3 -B scripts/test-contract-legacy.py
-python3 -B scripts/test-reliability-grammar.py
-python3 -B scripts/test-contract-harness.py --provider claude
-python3 -B scripts/test-contract-harness.py --provider codex
 python3 scripts/plugin-evals.py
 python3 scripts/test-shared-helpers.py
 python3 scripts/package-shared-helpers.py

@@ -21,9 +21,7 @@ plausible existing matches before adding a duplicate; use `recall` if needed.
 Respect an explicit user instruction not to remember something.
 Stage at most a few candidates per pass.
 
-Stage with the native file-editing tool outside the memory store. Under
-strict-v1, use a permitted scratch file within this pane's checkout.
-An arbitrary OS temporary path can fail the harness's literal-file containment check.
+Stage with the native file-editing tool outside the memory store.
 Use the candidate envelope below with `source: auto_capture` and a non-empty
 top-level `evidence:` scalar (one line, at most 300 bytes): an observed file/function,
 commit, tool result, or short user quote. Evidence is a provenance claim, not

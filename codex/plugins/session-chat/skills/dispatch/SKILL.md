@@ -34,26 +34,10 @@ A named agent can receive a dispatch directly across roles and projects. The rec
 
 Stage the prompt as data, never as shell source:
 
-Under an active strict-v1 harness, a reviewer, executor, or confined coordinator
-must stage in `<validated-messages-grant>/drafts/<validated-pane-name>/`.
-Resolve the grant and identity from the validated workspace plan or launch context;
-use `$session-workspace:workspace-plan` if needed. Never derive or export store
-variables to grant access. Choose a fresh name such as
-`reply-<incoming-id>-<nonce>.md`: the stem starts with an ASCII letter or digit,
-contains only ASCII letters, digits, `.`, `_`, or `-`, and is at most 128
-characters; the suffix is `.md` or `.txt`. Use native `apply_patch` to create,
-revise, or delete only your own draft. Shell staging and shell cleanup are blocked.
-Writes to transport messages, other panes' drafts, queue/archive/ledger state, symlinks,
-hardlinks, moves, and patches mixing drafts with other files are forbidden.
-If the messages grant or native writer is unavailable, report the missing
-capability; do not truncate the reply or fall back to shell interpolation.
-Any named agent can receive a dispatch. To read beyond a preview use the
-literal `cat '<absolute-path>'` from the hook. A file must be your own draft
-or a private single-link file directly in the validated messages grant with
-your pane as sender or recipient. Avoid symlinks, traversal and ambiguous
-names. Use the scheduler's verified copy for review decisions.
-Outside this harness, create a temporary directory with `mktemp -d` in a separate
-shell call and use a native tool to write the file there.
+Use a fresh private temporary directory or your own messages store under
+`drafts/<pane-name>/`. Keep the full body intact and use a fresh filename.
+To read past a preview, use the full delivery path from the hook. For task
+decisions check the Scheduler copy. Leave transport and ledger files alone.
 
 1. Use `apply_patch` to add `<draft-path>` with the verbatim prompt body.
    Never embed prompt text in a shell heredoc, `echo`, `printf`, command

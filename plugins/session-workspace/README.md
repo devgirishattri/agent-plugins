@@ -5,7 +5,7 @@ project-local `.agent-workspace/workspace.json`, replaces a hand-maintained
 per-project `workspace.sh` launcher script.
 
 The Claude package requires Claude Code 2.1.332 or later. See
-[skill shell commands](#skill-shell-commands) for the upgrade steps.
+[Migrating a project](#migrating-a-project) for the upgrade steps.
 
 ## Quick start
 
@@ -224,28 +224,31 @@ Look for `orchestration.active` and `orchestration.advisory` in
 reviewer for the target checkout and follows the [reviewed Git guide](skills/workspace-orchestrator/references/reviewed-git.md).
 The plan supplies instructions and approval deadlines. It never authorizes
 a Git operation. Worker roles remain advisory and hooks do not enforce
-the workflow. Versioned projects can opt into strict-v1 enforcement.
+the workflow. Use the same review steps in versioned projects.
 
 ## Migrating a project
 
-Workspace 0.26.0 has one default setup. Existing files with `repos` work
-unchanged. Do not add `mode` or `schema_version` to a new project. Versioned
-files retain their existing roles and resources. An enabled harness with
-`mode: "audit"` automatically migrates to `"enforce"` and prints a notice
-on stderr. The loader leaves the file unchanged. Restart affected panes.
-A stale audit launcher fails closed until restarted.
+Workspace 0.27.0 retires `strict-v1` in both providers. All layouts leave tool
+decisions to the model and its provider. The plugin no longer intercepts
+reads, writes or shell commands, including inline commands in Claude skills.
+If your project relied on those blocks, set the corresponding provider,
+filesystem or repository controls before upgrading.
 
-- For strict-v1, keep `harness.enabled: true`, `profile`, `roles` and
-  `gates`. Delete `harness.mode` or leave an existing `"enforce"` value.
-  Policy denials now block. Review approval records and expiry windows
-  are unchanged. A disabled harness stays disabled.
-- For advisory roles use the default file. Map service commands to `services`
-  and move any browser idle timeout into its browser entry. Check profile
-  paths before moving from a legacy single-browser configuration. Keep a
-  versioned file for fixed layouts, secret delivery or strict role enforcement. Never combine `repos` with `schema_version`.
-- Run `workspace plan --json`. Check `peers.advisory` or `harness.active`,
-  resolved directories, sessions, pane names and ports. Start new sessions
-  with the chosen configuration and review any changed hook trust prompts.
+1. Keep the default project file unchanged. For versioned projects, retain
+   `harness.enabled`, `roles` and `gates` when you use mapped roles. Remove
+   `harness.profile`, `harness.mode`, pane `read_paths` and the old
+   `protected_files` and `orchestrator.deny_child_chdir` guards. Old `audit`
+   and `enforce` values load as advisory roles. The loader leaves files intact.
+2. Check `workspace plan --json`. With a role map, `harness.advisory` is true
+   and `harness.active` is false. Confirm worker names, paths and ports.
+   Keep a versioned file for secret delivery or fixed layouts. Never combine
+   `repos` with `schema_version`.
+3. Upgrade both providers and Scheduler together. Restart existing panes to
+   discard inherited mode and read settings. Review changes to trusted hooks.
+   Old enforcement state prevents contracted verification until restart.
+4. Use `workspace plan`, `workspace status` and `workspace doctor`. The separate
+   harness commands are retired. For rollback restore the original project
+   file and matching plugin versions together, then restart the panes.
 
 ## Versioned workspaces
 
@@ -293,8 +296,6 @@ the CLI contract string both entry points use for their compatibility check.
 | `install` | `workspace-install [--target PATH] [--dry-run]` | Never (no tmux, no config) | Installs this plugin's `templates/workspace-dispatcher.sh` to `~/.local/bin/workspace` so `workspace <verb>` works machine-wide. Idempotent — an identical executable target reports `already current` and writes nothing, so it doubles as the refresh for that copy; an identical but non-executable target is chmod-repaired in place (no backup, no rewrite). Backs up only a differing existing target to `<target>.bak` before replacing it, verifies the result answers `--contract`, reports PATH membership, and prints (never writes) the `alias ws=workspace` line. |
 | `browser-config` | `workspace-browser-config [--browser SESSION_ID] [--config PATH] [--provider codex\|claude\|all] [--apply] [--json]` | Never | Derives project-scoped Codex and Claude MCP entries from `browser`. Dry-run by default; `--apply` writes and backs up project config files, but never touches tmux, and refuses conflicting unmanaged entries. |
 | `label` | `workspace label ENVIRONMENT [LABEL\|--clear] [--config PATH] [--json]` | Never (state file only) | Schema 5, and schema 6 without `peers`. Shows or sets the label of an environment's unnamed executor/reviewer panes, which are named `<project.id>-<environment>-<executor\|reviewer>[-<label>]`. Refuses while one of those workers runs, and refuses a label whose names the config would not accept. Refused under `peers`: give the label with `start --checkout ... --label`. See "Worker names". |
-| `harness-status` | `harness-status [--config PATH] [--json] [--probe]` | Never | Read-only view of the opt-in harness (mode/profile/roles/gates), the strict-v1 role floor for this pane's role (every role outside a pane), the optional guard packs, and whether this pane's engine identity matches the validated plan. `--probe` decides this pane's built-in floor cases without running them and exits 1 on any unexpected decision. |
-| `harness-doctor` | `harness-doctor [--config PATH] [--json]` | Never | Read-only checks for config, activation, all bundled hook registrations, schema-v3–v6 guards, `python3`, and live identity. Non-zero only on `ERROR`. |
 
 `TARGET` is a `sessions[].id` from the config, or `all` (the default).
 `--json` output on `plan`/`status`/`doctor` is produced from the same
@@ -390,16 +391,10 @@ the last pane ends the tmux session. Stopping the browser pane releases its port
   counting connections, and an open chrome-devtools connection then keeps it
   up; `status` shows which with `observing traffic` or
   `observing connections`.
-- **Harness.** Under strict-v1 the orchestrator may run exactly
-  `workspace-start.sh SESSION --pane NAME... [--no-attach] [--config PATH]`
-  and `workspace-stop.sh SESSION --pane NAME... --confirmed [--config PATH]`
-  through the trusted helper path, for configured service panes of that
-  session and the on-demand workers it coordinates. Executors and reviewers
-  stay refused, by any route.
 
 ### On-demand workers (`launch: "on_demand"`)
 
-In an active strict-v1 harness (schema 2-6, `harness.enabled: true`), an
+With a versioned role map (schemas 2–6, `harness.enabled: true`), an
 executor or reviewer pane can be marked `"launch": "on_demand"`. A full
 `workspace start` or `reconcile --apply` then leaves it down, reported as
 `[on-demand] ... not started (launch on_demand); start it with: workspace
@@ -432,10 +427,9 @@ workspace stop development --pane web-executor --confirmed
   `assigned`, a task it reviews is in `review`, its session-chat inbox queue
   holds unread messages (the plan's messages store and both providers'
   default inboxes), or its screen shows a running turn (`esc to interrupt`).
-  `--force` stops it anyway; it is the user's override, and the harness never
-  lets an agent pane pass it. After a pane stops, the session's standard
+  Reserve `--force` for a user-directed override. After a pane stops, the session's standard
   layout is applied again so the remaining panes share the window.
-- **Where it applies.** Only the harness executor and reviewer roles, and
+- **Where it applies.** Only the mapped executor and reviewer roles, and
   never in a `split_tree` session, whose layout builds every pane at once
   (validation refuses both). A session that holds only on-demand workers is
   not created by a full start; `start --pane` creates it with the named
@@ -560,100 +554,52 @@ when a key the pane's role is entitled to isn't present in the file or the calle
 caller's environment wins): `"fail"` aborts
 that pane's launch outright; `"warn"` starts the pane without it.
 
-## Harness, guard packs, and reviewed orchestration (opt-in, schemas v2–v6)
+## Permissions and shared stores
 
-`schema_version: 2` adds one optional, typed `harness` block that turns the
-workspace into a fail-closed multi-agent harness: one **orchestrator** pane,
-and per child checkout one **executor** / **reviewer** pair, with an
-executable role policy enforced by a `PreToolUse` hook on both providers.
-Claude also checks [shell commands inside skills](#skill-shell-commands).
-Everything else in the config is unchanged between v1 and v2; an existing
-v1 config keeps working with no edits (a v1 config with a `harness` key is
-rejected).
+Every role can inspect relevant files across project directories without a
+Workspace read grant. A reviewer can read another checkout directly. Keep the
+provider's selected approval mode, including Auto when enabled. The model
+decides which actions fit the task within that mode.
 
-`schema_version: 3` is v2 plus optional, declarative `harness.guards`.
-Without `guards`, a v3 normalized plan and policy decision are byte-identical
-to v2. Guard packs centralize reusable project hooks without accepting a
-script, command, regex, or permission exception.
+For versioned Claude roles or panes, set
+`agent.permission_mode` to `auto` to request [Auto](https://code.claude.com/docs/en/permission-modes)
+explicitly. Leave it unset to inherit the provider default. Codex uses its
+native approval configuration. Independent review, protected secrets,
+managed pane ownership, Scheduler contracts and explicit release approvals
+retain their own rules.
 
-`schema_version: 4` is v3 plus an optional top-level `orchestration` block
-(reviewed Git orchestration). v4 harness and guards behave exactly like v3,
-and a v4 config without `orchestration` produces a byte-identical normalized
-plan and policy decision to v3. Like guards, orchestration is closed, typed
-data: it names coordinates (targets, remotes, branches) and never accepts a
-command, script, regex, prompt fragment, custom gate, or permission bypass.
+`roles.<role>.grants` selects the stores the launcher makes available to that
+role. `stores.pin` selects exported coordination paths. Neither is a file read
+allowlist. Keep private stores scoped to the intended project.
 
-**Activation is explicit.** With no active launcher mode, an ordinary pane
-using schema v1 or a v2–v6 config with the harness disabled skips policy
-evaluation. A pane that claims a reviewer identity goes through the Python
-check so an unreadable or missing config fails closed. A pane launched with
-an active mode blocks when its validated mode, identity, read grants, guards or
-own environment scope drift. Restart the affected session to load the change.
-Set `enabled: true` with `profile: "strict-v1"`, `roles` and `gates` to enforce.
-Omit `mode`. The loader accepts the old values for compatibility and enforces both.
+- Workspace skips additional directory arguments for stores already under
+  the pane working directory when that coverage is clear. It keeps explicit
+  locations across symlinks and runtime directory overrides.
+- Claude receives additional stores as `permissions.additionalDirectories`
+  through one per-launch `--settings` argument. This avoids reintroducing
+  stores as extra project roots when they contain empty `.git` markers.
+  Custom `--settings` arguments stay intact. In that case Workspace falls
+  back to `--add-dir` for extra stores and a trust prompt can still appear.
+  See [Claude working directories](https://code.claude.com/docs/en/permissions#working-directories).
+- Codex uses `--add-dir` for additional writable locations, including protected
+  metadata paths such as `.agents/memory`. Removing an unnecessary grant
+  does not remove an existing Git marker. Leave Git metadata and user trust
+  settings alone. Normal first-time project and hook trust prompts can occur.
 
 ### Per-pane engine identity
 
-Every pane the engine launches receives seven base **engine-owned** variables
-(the six identity values plus `SESSION_WORKSPACE_READ_PATHS_JSON`, exported
-empty when the pane has no read paths); a guarded schema-v3–v6 launch also
-receives `SESSION_WORKSPACE_GUARDS_JSON`, and a schema-v5 config with
-`environments` adds `SESSION_WORKSPACE_SCOPE_JSON`. They live in the pane's own process environment — never mirrored into the tmux
-session env, never settable from `env.groups`/`pane_name_aliases` (both are
-validation errors) — and `workspace-plan` lists their names:
+The launcher exports the config, project root, pane name, role and cwd to
+the pane process. It clears `SESSION_WORKSPACE_HARNESS_MODE` and
+`SESSION_WORKSPACE_READ_PATHS_JSON` to prevent inherited legacy settings from
+affecting new workers. Optional guards and environment ownership use
+`SESSION_WORKSPACE_GUARDS_JSON` and `SESSION_WORKSPACE_SCOPE_JSON`. Inspect
+`workspace plan --json` for the variable names. Relaunch panes after changing
+their identity or settings.
 
-| Variable | Value |
-|---|---|
-| `SESSION_WORKSPACE_CONFIG` | absolute, canonical path of the config the pane was launched from |
-| `SESSION_WORKSPACE_PROJECT_ROOT` | canonical project root |
-| `SESSION_WORKSPACE_PANE_NAME` | the pane's configured name |
-| `SESSION_WORKSPACE_ROLE` | the pane's configured role name |
-| `SESSION_WORKSPACE_PANE_CWD` | the pane's resolved cwd |
-| `SESSION_WORKSPACE_HARNESS_MODE` | `enforce` when active, empty for v1, no `harness`, or `enabled: false` |
-| `SESSION_WORKSPACE_GUARDS_JSON` | canonical guard JSON for a guarded v3–v6 launch; absent for v1/v2 and v3–v6 without guards |
-| `SESSION_WORKSPACE_READ_PATHS_JSON` | canonical `[{path, kind}]` for a reviewer or executor with `read_paths`; exported empty for every other pane so an inherited value is cleared |
-| `XDG_STATE_HOME` | schema 6 with `peers` only: the launcher's resolved state home, exported to every pane so the hook and the engine read one state file. Not an identity value. `env.groups` may not set it. |
-| `SESSION_WORKSPACE_SCOPE_JSON` | canonical scope identity for a pane of a schema-v5 config with `environments`: its environment, the root orchestrator's name, and its own environment entry (`own`), or for the unbound root orchestrator the environments it coordinates directly (`direct`); under `peers`, a worker's environment, `own` entry and `owner`, and an orchestrator's `peer` (its own pane name); absent otherwise |
+### Optional reminders and health notices
 
-A pane launched with an active harness also gets
-`CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`. A Claude Code `@file` mention inserts
-the file's contents while the prompt is built, without a tool call, so no
-PreToolUse hook sees it, and a dispatched message carrying `@<path>` could pull
-a file from outside the pane's checkout into its context. With mentions off,
-Claude gets only the path and has to read it with its file tools, where Claude
-Code's permission checks and PreToolUse hooks apply. The engine sets this after
-`env.groups`, so a configured value cannot turn mentions back on, and
-`workspace-plan` lists it in each pane's `env_names`. Codex ignores it, and an
-inactive harness leaves mentions alone.
+Versioned workspaces can enable two groups of non-blocking notices.
 
-The policy cross-checks this identity against the validated config on every
-gated tool call and **fails closed** on any disagreement: unknown pane, role
-or cwd mismatch, project-root mismatch, `SESSION_CHAT_PANE_NAME` /
-`KNOWLEDGE_PANE_NAME` disagreeing with the engine name, a config that no
-longer validates, or config drift (harness enabled/disabled/mode-changed
-after launch). Integrity failures block. Resolve drift by restarting the
-configured session that contains the pane
-(`workspace restart <session-id>` / `/session-workspace:workspace-restart
-<session-id>`). Check `behavior.stop_scope` first. If it is `all`, a targeted restart stops all project-marked sessions and starts only the named session. A full start leaves on-demand workers down. The launcher supplies the identity variables.
-
-`SESSION_WORKSPACE_SCOPE_JSON` pins only the pane's own scope (0.13.2), so an
-environment added beside running ones, for example a new lane on a git
-worktree, drifts no running pane. A change to a pane's own environment entry
-still does. A pane launched by 0.13.1 or earlier pinned the whole scope; it
-keeps working until the environments change, then needs one restart.
-
-### Schema-v3 shared guards
-
-All packs are optional and additive. Policy denials block.
-Health and lifecycle packs add nonblocking context. Today they provide:
-
-- `protected_files`: for the orchestrator Edit/Write/NotebookEdit/apply-patch
-  family within the project root, deny `.env`, `.env.*`, common JS/PHP lockfiles,
-  `google-services.json`, and generic service-account/Firebase JSON names.
-  `extra_basenames` adds exact basenames only; it cannot remove defaults.
-- `orchestrator.deny_child_chdir`: deny `cd`/`chdir`/`pushd` and reviewed
-  `env -C`/`--chdir` hops into a configured child checkout. `git -C` and
-  `make -C` remain command options, not process-directory changes.
 - `lifecycle.session_reminder` and `.prompt_reminder`: generic role/routing
   context on SessionStart and UserPromptSubmit; no project command names.
 - `workspace_health` runs only in the configured orchestrator pane.
@@ -675,8 +621,8 @@ stopping.
 
 ### Schema-v4 reviewed Git orchestration
 
-`orchestration` (schema v4 or v5, requires `harness.enabled: true` with
-`profile: strict-v1` and `stores.pin` including `messages` + `scheduler`)
+`orchestration` (schemas 4–6, requires `harness.enabled: true` and
+`stores.pin` including `messages` and `scheduler`)
 declares the fixed `reviewed-git-v1` profile plus one or more targets:
 
 ```json
@@ -723,9 +669,7 @@ a fixed Git floor (fetch/status reads, commit on work, normal pushes of the
 configured work/release refs, the reviewed `--no-ff` work-to-release merge,
 optional `--ff-only` alignment — never a force push, leading `+`, ref
 deletion, history rewrite, or `checkout -B` on release). That Git floor is
-the workflow's contract. The hook blocks lane-branch violations by executors and pushes by orchestrators. The hook
-does not refuse `git push --force`, `git reset --hard` or `git checkout -B`
-in an executor without a lane branch. Protect
+the workflow's contract. Workspace does not filter Git commands. Protect
 release branches on the remote for every workflow. Deploy is gated by a
 six-check executor preflight: both branches exist locally and at the remote,
 release-to-work has commits to ship, work-to-release is empty, both local
@@ -743,771 +687,14 @@ evidence collected under the previous coordinates, so in-flight workflows
 restart at plan review. Restart the affected session after identity or launcher changes,
 including changes to `project.root` or a pane's name, role, cwd or runtime. Check
 `behavior.stop_scope` first. A full start leaves on-demand workers down. Restart after changes to
-`harness` mode/roles, or `harness.guards` — because those are baked into the
-engine-owned launch identity the policy cross-checks.
-
-### The strict-v1 floor (immutable, not configurable)
-
-Configuration selects *which* panes hold each role; it cannot add scripts,
-regexes, shell fragments, commands, or permission exceptions. `harness-status`
-prints a summary of this floor on its `floor (strict-v1, not configurable):`
-lines, generated from `ROLE_FLOOR` and the enforcement tables in
-`harness-policy.py` (`--floor-json`), and `harness-status --probe` decides
-each role's built-in floor cases through the hook's own code path
-(`--probe-json`). Its `optional guard packs:` line lists only
-`harness.guards`, which adds to the floor; an empty packs line never means a
-role floor is off. The floor:
-
-- **Draft staging (reviewer, executor, environment-scoped coordinator)** —
-  from 0.7.1 the only message-store write is the pane's own drafts
-  directory, `<messages grant>/drafts/<pane-name>/<name>.md|.txt` (the grant
-  is normally `.tmp/messages` and comes from the workspace plan, never
-  inherited environment overrides). Native create/edit/delete only; shell
-  writes and `rm` stay denied. The dispatch helper attempts to remove an eligible, unchanged own draft after delivery, durable queueing or unsubmitted input (exit 4). `SESSION_CHAT_KEEP_DRAFTS=1` keeps it. A hard failure or an identity or content mismatch also retains the draft. Leave retained drafts in place.
-  The target's parent must canonicalise to
-  exactly that directory; names not starting with an ASCII letter or digit (or using other than letters, digits, `.`, `_`, `-`; stem at most 128), symlinked directories, hardlinked or
-  non-regular targets, moves, other panes' drafts, the store top level,
-  delivered dispatch files, queue/archive/ledger state, and patches touching
-  any other path are denied. A pane whose role has no `messages` grant gets
-  no staging exception (fail closed); an executor keeps its ordinary checkout
-  write authority, which is not a substitute staging contract. The root
-  orchestrator's existing authority over store and transport files is
-  unchanged. Arbitrary executor shell commands (anything outside the single
-  literal read grammar) and confined-coordinator shell commands may not name
-  a granted messages store, even one nested inside their cwd.
-- **Message reads (0.10.0)** — reviewer and executor shell reads of any
-  messages store or provider inbox follow "Message store access" below.
-- **Reviewer** — native edit/write/patch/notebook tools are limited to draft
-  staging above. Shell is
-  default-deny, with two carve-outs: (a) exact read forms (0.12.11, see
-  "Reviewer exact read forms" below): listed read programs (`cat head tail
-  wc ls stat file diff grep rg find sort ...`, `sed -n 'N[,M]p'` and
-  listed read-only `git` forms) joined only by `|`, `||`, `&&` or `;`,
-  whose path operands — including bare `.`/`..`, path option values such
-  as `git config --file FILE`, and git revision words — resolve through symlinks
-  inside its own checkout, the coordination stores the plan grants it (a
-  messages store or either provider's inbox only as scoped by "Message
-  store access" below), or the *selected version* directory of an installed
-  plugin — no redirection, substitution, double quotes, backslashes,
-  unquoted `^`/`~`/globs, `cd`, wrappers or unlisted assignment prefixes,
-  path-written executables, `awk`/`perl`, `tail -f`, `find -exec`, or reads
-  of sibling checkouts via `../`; (b) trusted
-  coordination helpers (below) include direct Session Chat messages between
-  named panes, scheduler `task-done`/`task-block` (never `--force`,
-  never `task-new`/`task-assign`), context save/load/list and internal diff,
-  read-only knowledge recall/search/graph/lint/doctor and the docs
-  validators. Never memory/docs writes.
-- **Executor** — edit targets must resolve (through symlinks) inside its
-  configured pane cwd. Arbitrary shell stays available for builds/tests/git
-  inside the checkout, but every path-like operand must resolve inside that
-  cwd (absolute, `../`, bare `..`, quoted paths with spaces, `-C`/`--chdir`
-  values, and symlink escapes alike) — the fixed `/dev/null` sink/source is
-  the only exempt operand; `cd`/`chdir`/`pushd`/`popd` are
-  tracked across a composed command so later operands resolve against the
-  directory the shell would actually be in, and a `cd` whose target leaves
-  the cwd (or `cd -`, a bare `cd`, `pushd` with no operand) is refused;
-  operands that only exist after a shell expansion (`"$TARGET"`, backticks,
-  unquoted globs/braces) fail closed; from 0.13.1 an unquoted word that is
-  exactly `{}` (the `find -exec` placeholder) is decided like `'{}'` when it
-  is an argument of an ordinary command, because no shell expands it, while a
-  `{}` that can start a command (first word, after `then`, `else`, `do`,
-  `time`, an assignment or a redirection) stays refused, because zsh reads it
-  there as an empty `{ }` group; redirection targets (`> file`,
-  `>> "escape link"`, `2> /tmp/x`, `< ../x`) are path operands too;
-  attached `-C..`/`-Cdir` and `--chdir=` values are resolved; from 0.7.4,
-  paths attached to short options (`-f/x`, `-o/x`, `-t/x`, clustered
-  `-uo/x`) and every operand after a standalone `--` (even one starting with
-  `-`) are path operands too, for reviewer reads, executor containment, and
-  orchestrator child-write checks alike (`grep`/`rg`/`sort` know which
-  letters take a pattern versus a file, so `grep -e/api/` stays a pattern;
-  reviewers may never use `sort -o`/`-T` or any abbreviation of
-  `--output`/`--temporary-directory`/`--compress-program`; from 0.12.7 they
-  may not give `uniq` an output operand (`uniq in out`, or BSD's
-  `uniq in -c`), run `file -C`, set the clock with `date -s`/`--set` or a
-  non-`+FORMAT` operand, load operands from a list with `file -f` or
-  `shasum`/`cksum -c`, or run `git reflog` other than bare,
-  `show`, `list` or `exists`, so `expire`, `delete` and `drop` are refused); redirection
-  targets are checked against the shell's cwd and can never be consumed as a
-  data value (`grep -e > out`); a bare operand
-  that names an existing entry (a planted symlink) is canonicalized;
-  `xargs`, inline code (`bash -c`, `python -c`, `node -e`, `eval`; from
-  0.12.7 also attached and clustered forms such as `python3 -c"..."`,
-  `python3 -Bc`, `perl -lne`, `ruby -e'...'`, `php -nr`, `node -p`,
-  `--eval=`/`--print=`, `perl -E`, `php -B/-R/-E`, a `data:` URL module
-  load, and versioned binaries such as `python3.12`; from 0.12.8 also a
-  program on stdin, from a pipe, heredoc, here-string, `<` redirect or `-`
-  (`echo code | python3`, `bash <<EOF`, `node <<<'...'`, `bash -s`), the same
-  forms behind a launch prefix (`timeout`, `nice`, `stdbuf`, `ionice`,
-  `setsid`, `taskset`, `chrt`, shell keywords such as `then`/`do`/`!`, and
-  `find -exec`), and a command on the next line of a multi-line command), and any
-  sandbox/approval-escape flag are refused. Any named agent may be contacted
-  via the selected helpers. Direct `tmux send-keys`/`paste-buffer` and copied or
-  relative session-chat helpers are refused as routing bypasses. Executors
-  additionally get `task-review` and `memory-remember` (including the
-  read-only `--list --dismissed`, from 0.7.2); reviewers get neither.
-  `memory-write` — including the knowledge 0.3.30 `dismiss`/`restore` verbs —
-  stays orchestrator-only.
-- **Project root, ancestors and home (every role, 0.18.1)** — `rm`, `mv`,
-  `rmdir` and `find -delete` are refused when an operand can remove or move
-  the project root, one of its ancestors, or the home directory
-  (`shell.project_root`). The check resolves `cd`/`pushd` hops, the supported
-  launch wrappers, brace lists, `$HOME`, `$PWD` and
-  `$SESSION_WORKSPACE_PROJECT_ROOT`, and the text of an inline `sh -c` or
-  `eval`. Only these four commands and literal paths are covered: other
-  utilities, and paths that a running program constructs, are outside this
-  rule. A destructive `find` starting at a protected directory can be refused
-  even when its name predicates narrow the matches. Ordinary subdirectories
-  stay governed by the role rules.
-- **Installed helpers are literal segments (every role, 0.18.1)** — a helper
-  from the selected plugin cache runs only as its own `bash <helper> ...`
-  segment. A helper named inside `bash -c`, `sh -c`, `zsh -c`, `eval`,
-  `env -S`, a here-document, a here-string or piped shell input is refused
-  (`helper.launch` / `helper.segment`). Hook limit: the hook inspects the
-  visible command text. A program loaded from a separate file (a script, a
-  compiled binary, computed code) is outside command inspection. The
-  session-chat and session-scheduler helpers therefore verify the acting pane
-  themselves, from the calling process's tmux ancestry. That verification
-  trusts the tmux server and its pane metadata: a process that controls the
-  server can rename a pane or drive it, and non-peer workspaces permit raw
-  tmux administration. Treat tmux control as a trust boundary. A raw tmux
-  command that visibly launches a named helper must pass the helper rules.
-- **Scheduler ledger tripwire (orchestrator, 0.18.1)** — the task ledger is
-  `<pinned scheduler store>/tasks`; the plan exposes that store to the policy
-  also when no role holds a scheduler grant. A ledger path in `xargs` or
-  `parallel` input, in inline interpreter code (`python -c`, `node -e`,
-  `perl -e`, `ruby -e`) or in interpreter input from a here-document is
-  refused (`orchestrator.state_write`), and so is a direct write to the
-  ledger. Use the scheduler helpers to change the ledger. The same hook limit
-  applies: a program loaded from a separate file, and a path computed inside a
-  program, are outside this check.
-- **Child reads and write destinations (orchestrator, 0.18.1)** — an ordinary
-  `cp` or a shell redirection may read a child file and write outside every
-  child checkout; the destination decides, and a destination inside a child
-  or a symlink into one is refused. A loop may run read commands on child
-  files, and `cd`/`pushd` into a child permit reads. Writes, installs,
-  commits, pushes and every form of child `git config` or `git fetch` stay
-  refused (`orchestrator.child_write`). The checks follow literal command
-  operands and child paths bound by a `for` loop, also in a visible shell
-  program supplied on standard input, with `-c`, or with `eval`. Other
-  variable assignments, and filenames that a pipeline produces, have limited
-  coverage.
-- **Orchestrator** — may not edit or run mutating commands against any
-  child checkout root (read-only commands and `git` reads against a child
-  are fine), and never runs `git push` — including behind `env`, `command`,
-  `exec`, `nohup`, or an assignment prefix (pushes go through the owning
-  executor and the project's own release gate); `cd child && ...`,
-  `git -Cchild`, `make -Cchild`, `env --chdir=child` and write
-  redirections into a child count as child mutations; its own root, the
-  config,
-  and files outside the workspace are not otherwise gated. Its shell is
-  otherwise free. It owns `task-new`/`task-assign`
-  (only to configured executor/reviewer panes), `tasks-clean`,
-  `messages-clean`, memory/docs writes, and every workspace mutator,
-  including the single-pane `workspace-start.sh SESSION --pane NAME` and
-  `workspace-stop.sh SESSION --pane NAME --confirmed` forms (configured
-  service panes of that session, and the on-demand workers it coordinates;
-  never `--force`). It may not stop or restart the session that holds its
-  own pane, by any route (rule `orchestrator.self_stop`; see "On-demand
-  workers"). Executors and reviewers are refused
-  the lifecycle verbs (`start`, `stop`, `restart`, `reconcile`, `install`,
-  `browser-config`, `label`) by any route, including the `workspace` dispatcher on
-  `PATH`, under rule `coordination.write`.
-- **Unknown tools are allowed** for every role (`Read`, `Grep`, `Glob`,
-  `WebFetch`, ...). Classification is by tool *name*, never by the shape of
-  the payload, so the plugin is a floor, not a tool allowlist.
-- **One literal wrapper grammar for any role.** The launch wrappers
-  `parse_wrappers` recognizes, and the complete set of options it accepts:
-  `NAME=value` prefixes (any number, at any hop); `env` with
-  `-i`/`--ignore-environment`, `-u NAME`/`--unset NAME`/`--unset=NAME` (a
-  literal variable name), `-C DIR`/`-CDIR`/`--chdir DIR`/`--chdir=DIR` (a
-  literal directory; nested `env -C` hops compose in order, each resolved
-  through symlinks against the previous hop and checked, while a repeated
-  `-C`/`--chdir` within one `env` behaves like `env` itself — the last
-  value wins, against that `env`'s starting cwd — with every given value
-  still checked), `NAME=value` assignments, and a terminating `--`;
-  `command CMD` (`command -v`/`-V` is a lookup query, not a wrapper);
-  `builtin CMD`; and bare `exec CMD`, `nohup CMD`, `time CMD` with no
-  options. An unsupported, missing, or dynamic wrapper option — `exec -a`/
-  `-l`/`-c`, `nohup --`, `time -o`/`-p`, `/usr/bin/time -o`,
-  `env -S`/`--split-string=` (a re-parsed argv), `env -u` without a name,
-  `env --unset=` with an empty or invalid name, `env --default-signal`,
-  `command -p`, `builtin -x` — is refused (`shell.wrapper`), and the
-  privilege wrappers `sudo`, `doas`, `su`, `runuser`, `pkexec` at any hop
-  (`env sudo`, `command doas`, `FOO=1 sudo`, a later segment) are refused
-  outright (`shell.privilege`) — a privileged or re-parsed argv is never
-  modelled.
-- **No permission-widening escape hatch for any role**: a shell command
-  carrying `--dangerously-bypass-approvals-and-sandbox`,
-  `--dangerously-bypass-hook-trust`, `--dangerously-skip-permissions`, or
-  `--permission-mode bypassPermissions` (a nested agent launch) is refused
-  everywhere, matching the engine's own refusal of those flags in
-  `runtimes.*.args`.
-- **Read roots are exact, and scoped by surface.** A *reviewer's* shell
-  operands, and *trusted-helper* operands for any child role (a dispatch
-  prompt file, `--store`, a context snapshot), may resolve inside: the
-  pane's own cwd; the coordination stores the plan *grants* that pane
-  (`roles.<r>.grants`, i.e. the same directories it receives as
-  `--add-dir`); `~/.claude/messages` and `~/.codex/messages` (helper
-  operands only: shell reads of any messages store or provider inbox follow
-  "Message store access" below); and the
-  *selected version* directory of an installed plugin (never another
-  version, never an unselected plugin). An *executor's* arbitrary shell is
-  narrower still: every operand must resolve inside its pane cwd alone
-  (`/dev/null` excepted).
-  A reviewer's *shell* operands and tool `cwd`/`workdir` (never helper
-  operands) may additionally resolve inside that pane's `read_paths` (see
-  "Reviewer read paths" below). An executor's `read_paths` admit only
-  single literal read commands under the reviewer read grammar (see
-  "Executor read paths").
-  Inherited `SESSION_*_HOME` / `SESSION_CHAT_TARGET_MESSAGES_DIR` values
-  and the rest of a marketplace cache are deliberately not trusted. A plain `memory-search.sh --recall`
-  without `--store` still works for a pane without a memory grant (the
-  script resolves its own store); only an explicit `--store` outside the
-  granted roots is refused.
-- **Chat is direct.** Every role can send, reply or dispatch directly to
-  named agents on the same tmux server. Task assignment and saved context
-  sharing continue to follow ownership.
-
-### Message store access
-
-From session-workspace 0.10.0 (paired with session-chat 0.17.13), reviewers
-and executors can read complete file dispatches; before this, an executor
-could not read a task body past the inline cap, and a reviewer could read the
-whole store.
-
-- **How to read.** The session-chat incoming hook prints the
-  literal `Full task read command: cat '<absolute-path>'` before the inline
-  body; run it verbatim. The inline copy is capped by
-  `SESSION_CHAT_DISPATCH_INLINE_MAX` (default 6000 characters) and the hook's
-  total context cap; the file is not, so never split a task into parts to
-  fit.
-- **What is readable** (`coordination.message_read`, allow): a file directly
-  in this pane's plan `messages` grant named
-  `<epoch>-<pid>-<id>-<sender>-to-<recipient>.md`, with this pane as sender
-  or recipient. Multiple separators require one matching plan pair. The file
-  is private (no group/other bits), owned by this user, regular, single-link,
-  and reached with no symlink component and no `..`. Existing own drafts
-  (`drafts/<own-pane>/<name>.md|.txt`) are readable too.
-- **Grammar.** Only the existing single literal non-`git` read grammar
-  (`cat`, `head`, `tail`, `wc`, `rg --no-config`, ...): no pipes,
-  redirection, expansion, globs, `sed`/`awk`/`perl`, or symlink-follow
-  options. A piped or copied read of an own message falls back to the
-  executor floor and is refused there; a reviewer's is refused by its exact
-  read forms (`coordination.message_read`, 0.12.11). NUL-separated file-list options
-  (`sort`/`du`/`wc --files0-from` and every abbreviation, `find
-  -files0-from`) are refused in the restricted read grammar for every
-  reviewer and executor read (`reviewer.file_list`; `coordination.message_read`
-  when the list is a message): this closes a pre-existing reviewer bypass
-  where a list file named paths the policy never saw. An executor's general
-  shell floor can still pass an in-checkout list file (arbitrary-shell
-  residual).
-- **What is denied** (`coordination.message_read`, deny): other panes'
-  messages and drafts, off-plan or ambiguous senders, files involving removed
-  panes, queue/archive/ledger state, subdirectories, `git` operands in any
-  store, and ungranted provider inboxes (`~/.claude/messages`,
-  `~/.codex/messages`). Every plan messages grant is guarded, so a pane
-  without its own grant cannot borrow checkout access to a store nested in
-  its cwd. Identity and roots come from the validated plan only; inherited
-  `SESSION_CHAT_TARGET_MESSAGES_DIR` or `SESSION_CHAT_PANE_NAME` cannot
-  widen them.
-- **Traversal** (`coordination.message_traversal`, deny): recursive reads
-  that would enter a store from an ancestor directory — `rg`, `find`, `du`,
-  recursive `grep` (`-r`, `-R`, `-d`), `ls -R`, including an implicit cwd —
-  and child tool workdirs inside a store. Name explicit subdirectories
-  outside the store; glob exclusions do not grant an exception. Executor
-  operands resolve against the effective tool workdir.
-- Own-draft writes and coordinator privileges remain unchanged.
-- **Known limits.** strict-v1 does not gate Claude's native `Read`; operand
-  checks cannot see what an arbitrary program opens (an executor's general
-  shell floor can still recurse through `cp -r` or a script); the checks are
-  not atomic against same-uid filesystem swaps.
-- **Rollout.** No schema or store migration. Update session-chat and
-  session-workspace, then restart affected panes. Rollback restores the
-  executor read failure and the broader reviewer access.
-
-### Reviewer read paths
-
-A reviewer keeps its child checkout as `cwd`, and can be granted extra
-**shell reads** per pane:
-
-```json
-{ "name": "component-a-review", "role": "reviewer", "cwd": "component-a",
-  "read_paths": ["docs", "AGENTS.md", "/Users/<you>/src/<external-repo>"] }
-```
-
-- Relative entries resolve against the project root and must stay inside it;
-  absolute entries must already be canonical (for example `/private/tmp/...`,
-  not `/tmp/...` on macOS) and may name an external repository.
-- A file grants that exact file only (not its parent or siblings); a
-  directory grants its descendants.
-- Validation (fatal for the whole config): at most 16 entries; literal paths
-  only (no `$`, backticks, globs, leading `-`/`~`, control characters, `..`);
-  no duplicate or nested entries; no overlap in either direction with
-  `stores.base`, `stores.overrides.*`, `stores.memory.root`,
-  `secrets.env_file`, or the Claude/Codex homes; not `$HOME` or any ancestor
-  of it; in a v5 config, not inside another environment's cwd or panes.
-- Disk state (per pane): a missing path, a non-file/non-directory, or a path
-  with a symlink component is reported as `kind: "unavailable"` with an
-  `error` in `workspace-plan`. `start`, `restart` (checked before it stops
-  anything) and reconcile/adopt refuse to launch that session; a running
-  pane is blocked with `identity.read_paths` until the
-  path is restored. Other panes, `stop`, and `status` are unaffected.
-- The reviewer policy also refuses recursive symlink-follow options (`rg
-  -L/--follow`, `grep -R/-S/--dereference-recursive/--dereference-files`,
-  `find -L/-follow`, `du -L`, `ls -L`, `diff -r`) and `diff` with a directory
-  operand, because traversal below a checked operand cannot be verified.
-- Relative operands resolve against the effective tool `cwd`/`workdir`;
-  conflicting `cwd`/`workdir` or a non-directory workdir is refused, and
-  trusted helpers must run from the configured pane cwd.
-- **Scope of the grant.** `read_paths` never becomes `--add-dir`, a write
-  permission, or a helper/knowledge-store grant, and the agent argv is
-  unchanged. strict-v1 does not gate native `Read`/`Grep`/`Glob` tools, so
-  Claude's own permission layer still decides native reads outside the cwd
-  (a prompt, or a refusal under `permission_mode: dontAsk`). The hook check
-  is not atomic against a same-uid process swapping the filesystem between
-  the check and the read.
-
-### Reviewer exact read forms (0.12.11)
-
-Every reviewer shell command passes one exact-form grammar before any shell
-sees it. Per-tool option parsing kept producing new bypasses (option values
-read as files, BSD and GNU disagreeing on `--`, zsh globbing), so the floor
-now admits only forms it lists and refuses everything else. The tables are
-`EXACT_FORMS` and `EXACT_GIT` in `harness-policy.py`; `--floor-json` counts
-them, and `workspace.json` cannot add to them.
-
-- **Words.** Each word is plain (letters, digits and `_ . / : , + = @ % -`)
-  or exactly one single-quoted run with nothing attached. The one join
-  allowed is the POSIX `'it'\''s'` idiom that session-chat prints for a
-  path holding an apostrophe; it is literal in bash and zsh alike. `^`, `~`, `*`,
-  `?`, brackets, braces, spaces and `$` appear only inside single quotes
-  (zsh `EXTENDED_GLOB` reads `^x` and `a~b` as globs; a leading `=` is zsh
-  `EQUALS` expansion and is refused, as is `==` inside a word). A quoted
-  word is never empty or made only of `; & | ( ) < >`. Double quotes,
-  backslashes, control characters, comments, redirection, grouping,
-  substitution and `&` are refused (`reviewer.shell`).
-- **Composition.** Segments join only with `|`, `||`, `&&` and `;`, and
-  every segment is judged on its own.
-- **Program and assignments.** The program word is a bare listed name, never
-  quoted and never a path (`/tmp/cat`, `./cat`), and wrappers (`env`,
-  `command`, `time`, ...) stay refused. Assignments are allowed only to
-  `LC_*`, `LANG`, `LANGUAGE`, `TZ`, `NO_COLOR`, `FORCE_COLOR`, `TERM`,
-  `COLUMNS` and `LINES`, with a plain value that holds no `/`; `PATH=`,
-  `LD_PRELOAD=`, `DYLD_*=` and `BASH_ENV=` are refused.
-- **Options.** Options are whole words spelled as listed: no clusters beyond
-  the listed ones (`ls -la`, `nl -ba`), no attached values (`head -n5`,
-  `--lines=5`) except the git ones listed as `OPTION=` (`--format=`,
-  `--pretty=`, `--sort=`, `--date=`, ...), no abbreviations. A value option
-  takes the next word, and that value never starts with `-`. Options come
-  before operands; `--` is allowed only right after them (so BSD `cat x --`
-  cannot open a file named `--`), and a bare `-` is refused.
-  `grep --context` takes only an attached value on GNU and BSD, so it is a
-  flag and the next word is the pattern; short `grep -C N` takes the next
-  word on both. `grep -f`/`--file`, `rg -f`/`--file`, `date -d` and
-  `find -L/-E/-f/-newer/-samefile` are refused (`reviewer.form`), and known
-  write, follow and file-list forms keep their specific rules
-  (`reviewer.sed`, `reviewer.sort`, `reviewer.uniq`,
-  `reviewer.symlink_follow`, `reviewer.file_list`).
-- **Programs with their own form.** `sed` runs only as
-  `sed -n 'N[,M]p' FILE...`. `jq` is not listed: a program can load
-  modules from a search path it sets itself (`include "x" {search:"/tmp"}`).
-  `find` takes its starting paths first, then listed primaries only.
-  `diff` compares two regular files (a directory diff follows leaf
-  symlinks). `rg` must start with `rg --no-config`.
-- **Paths.** Every operand the grammar returns, including path option values
-  such as `git config --file FILE` and git revision words, is checked
-  with symlinks resolved: inside the pane checkout, a granted read path, the
-  pane's own message files, or the selected plugin version. `$` and backtick
-  stay dynamic even inside quotes (`path.dynamic`). A message file is read
-  by one command on its own, never inside a pipeline or list.
-- **Git.** `git [--no-pager|-P] [--literal-pathspecs] SUBCOMMAND` with the
-  listed subcommands and options. `-C` is refused: git would read the
-  repository config found there, where `core.fsmonitor` or a pager runs a
-  command. Git reads a word it cannot resolve as a
-  revision as a working-tree path (and `git diff A B` with an outside path
-  as `--no-index`), so revision words are checked as paths too, and a
-  revision part never starts with `.` or `/`, holds `//` or has a dot-led
-  component. A glob-bearing pathspec, or a glob word outside `REV -- PATH`,
-  needs a global `--literal-pathspecs` (and no other global option) on `diff`,
-  `ls-files`, `status`, `log` or `show`; pathspec magic (`:(top)`) is
-  refused. `git blame` runs only as `git blame [REV] -- PATH`.
-  `git diff --no-index` compares exactly two regular files. `git config`
-  reads need `--file PATH` (or `-f PATH`) naming a checked regular file,
-  except exactly `git config --get core.hooksPath` and
-  `git config --get-all remote.origin.fetch`; `git config --list` without
-  it would print the global config, where credentials live. `git reflog`
-  reads only as `git reflog [--oneline] [-n N]` or
-  `git reflog show [-n N] [--date=FORMAT] [REV]`, `git remote` only bare
-  (0.12.12: `-v`, `get-url` and `show -n` print the remote URL, which can
-  hold a credential), and `git tag` takes patterns (also after `--`) only
-  with `-l`/`--list`.
-
-**Upgrading.** No config or store migration. Reviewer commands that 0.12.10
-allowed in a form outside the grammar are now refused with a reason that
-names the form; rewrite them in the listed spelling, for example
-`head -n 5 FILE` instead of `head -5 FILE`, `git diff 'HEAD~1' -- FILE`
-instead of `git diff HEAD~1 -- FILE`, and single quotes instead of double
-quotes. Reviewers lose `git -C DIR` (run git from the pane checkout),
-`grep -f FILE` (use `-e PATTERN`) and `jq` (read JSON with `cat`, `grep` or
-`sed -n`). Pipelines of listed forms (`git log --oneline | head -n 5`) are
-now allowed. Executor, orchestrator and coordinator floors are unchanged.
-Downgrading restores the 0.12.10 reviewer bypasses.
-
-### Executor read paths
-
-An executor may carry the same `read_paths` field with the same validation
-and disk-state rules. The grant is narrower than a reviewer's:
-
-- Only a single literal command from the reviewer read grammar (same
-  allowlist, no pipes/redirection/`sed`/expansion, same symlink-follow and
-  `diff` limits) may name a granted path, for example
-  `cat ../docs/guide.md` from `component-a`. Anything else falls back to
-  the unchanged executor containment floor, so composed commands, writes,
-  scripts and ungranted siblings are still refused.
-- The executor's readable base is its own checkout, its grants, and (from
-  0.7.1) the selected installed `girishattri-plugins` version directories; it does not
-  gain the reviewer's shell reads of coordination stores. Messages are
-  readable only as scoped by "Message store access" (0.10.0).
-- Tool `cwd`/`workdir` must still stay inside the checkout; relative
-  operands resolve against that effective workdir.
-- Edits (native or shell) remain confined to the checkout, apart from
-  native writes to its own drafts (draft staging above).
-
-**Attached option values (0.7.4).** No config migration; update the plugin
-and restart affected agents. Commands that 0.7.3 wrongly allowed — a path
-attached to a short option or placed after `--` that escapes the pane's
-scope — are now denied; `cd -- -dir` inside scope is now accepted. Known
-limit: only `grep`, `rg`, and `sort` have reviewed option tables; for every
-other command any path-looking suffix of a short-option cluster is checked
-conservatively, which can deny an unusual in-scope form (use a separate
-argument instead). The policy is not a full grammar for arbitrary
-executables. Downgrading restores the 0.7.3 gap.
-
-**Selected plugin reads (0.7.1).** Without any `read_paths`, the same
-single literal read grammar may also name files inside the *selected*
-version directory of an installed `girishattri-plugins` plugin on either
-provider (skills, commands, references, scripts as data), so an executor
-can read the instructions it was told to use, for example
-`cat <claude-cache>/session-chat/<version>/commands/reply.md` (Claude) or
-`cat <codex-cache>/session-chat/<version>/skills/reply/SKILL.md` (Codex).
-Other versions, unselected plugins, other marketplaces, symlinks whose
-canonical target escapes the allowed read roots, composed commands, cache
-writes/edits, cache workdirs, and execution stay denied; helpers still run only through the reviewed helper
-grammar. Confined orchestrators are unchanged. No config migration;
-downgrading restores the earlier denial.
-
-**Provider skill reads (0.7.3).** Reviewers and executors may also use the
-same single literal, non-`git` read grammar on provider-installed skill
-documentation: Codex system skills under `<codex-home>/skills/.system/<skill>/`
-(only while Codex's system-skills marker file exists) and user skills under
-`<codex-home>/skills/<skill>/` and `<claude-home>/skills/<skill>/`. The skill
-directory must contain a regular `SKILL.md`; every file read must be a
-regular single-link file inside that same skill directory, with no symlink
-or hidden path component (other than Codex's `.system`). The grant covers
-reads only — never workdirs, helper operands, writes, or execution — and
-never other provider-home content (`auth.json`, `config.toml`, sessions,
-logs, caches, marketplace clones). **Known limit:** skills shipped by
-plugins from marketplaces other than `girishattri-plugins` remain denied,
-because their active selection cannot yet be determined reliably. No config
-migration; downgrading restores the earlier denial.
-
-**Migration / rollback.** Omitted and `[]` are identical to earlier
-releases, so existing configs need no change. Adding, changing, or removing
-`read_paths` pins new launch identity: restart the affected session
-(`workspace restart <session-id>`). Before downgrading to a release without
-this field, remove `read_paths` from the config and restart, or validation
-will reject the unknown key.
-Executor `read_paths` need 0.6.3 or later: before downgrading below 0.6.3,
-remove `read_paths` from every executor pane and restart, even though
-0.6.2 still accepts the field on reviewers (it rejects it on executors).
-
-**Orchestrator `gh` grammar (0.9.0).** Root and confined orchestrators
-route every command whose argv shows a `gh` attempt (the executable, or a
-`gh` argument to a non-data command such as a launcher) through one closed
-parser before the generic floor; `gh` hidden inside interpreter strings or
-script files is not detected. Direct remote mutations (`pr merge/create/close/comment/review/edit/...`,
-`run rerun/cancel/delete`, `workflow run/enable/disable`,
-`release create/delete/upload/edit`, `repo create/edit/delete/fork/sync/...`,
-and `gh api` with any non-GET method, or with fields/`--input` and no
-explicit method) are denied as `orchestrator.gh_mutation`. Reviewed literal
-reads are allowed as `orchestrator.gh_read`: `run list/view`,
-`pr list/view/diff/checks`, `workflow list/view`, `release list/view` with an
-explicit `--repo`/`-R OWNER/NAME` (numeric run/PR selectors), positional
-`repo view OWNER/NAME`, and `gh api repos/OWNER/NAME/...` or
-`repositories/ID/...` with effective GET. With an explicit uppercase `GET`,
-`-f`/`-F` fields and `--input FILE`/`-F key=@FILE` are allowed; gh 2.100.0
-sends file contents to GitHub even on GET, and confined coordinators keep
-path containment for those files. Every other gh-shaped command is
-`orchestrator.gh_unsupported`: other subcommands, aliases, extensions, a
-path-spelled executable, env assignments, wrappers or launchers (`timeout`,
-`nice`, `find -exec`, ...), shell composition, expansions, redirections,
-stdin inputs, command-line host overrides (`://` endpoints, `--hostname`),
-headers, `--cache`, browser flags, path-valued `-R`, and unknown flags. The
-inherited `GH_HOST`/gh configuration remains trusted launch environment, so
-this is not a fixed-host guarantee. No owner allowlist or config key
-is added; executor and reviewer rules are unchanged. Downgrading restores
-the earlier remote-mutation gap and read denials.
-
-### Trusted helpers: exact provenance, literal argv
-
-For **every role**, an installed-plugin helper is recognized only as one
-literal, uncomposed `bash <script> args...` segment where `<script>` is the
-canonical path of the **selected** installed version under
-`~/.claude/plugins/cache/girishattri-plugins/<plugin>/<version>/scripts/<name>.sh`
-or the Codex equivalent under `~/.codex/plugins/cache/...`. Rejected: any
-prefix or wrapper (`FOO=1`, `env`, `exec`, `sh`), operators, pipes,
-redirection, `$`/backtick expansion outside single quotes, multi-line
-arguments, `..`/`~`/unnormalized paths, a symlink at any component below the
-cache root, a stale or unselected version, a script from another
-marketplace or a copy elsewhere, and any basename without a reviewed argv
-grammar. "Selected" means: on Claude, the `installPath`/`version` recorded in
-`~/.claude/plugins/installed_plugins.json` (user scope, or a project scope
-whose `projectPath` is this workspace); on Codex, the plugin enabled in
-`~/.codex/config.toml` at the version of the marketplace manifest under
-`~/.codex/.tmp/marketplaces/`. Every allowed helper carries an exact
-per-basename argv grammar (`harness-policy.py`'s `HELPERS` table) — there is
-no grammar-less pass for any role.
-
-The knowledge docs validators take their documented operands:
-`validate-links.sh [docs-directory]`, `check-todos.sh [docs-directory]` and
-`check-freshness.sh [docs-directory] [days-threshold]`. The directory must be
-literal (no glob, `~`, `..` component, or leading `-`) and must resolve,
-symlinks included, to an existing directory inside the pane's own cwd: the
-workspace root for the orchestrator, the checkout for executors and
-reviewers. A relative directory resolves against that cwd. The threshold is
-an integer from 1 to 3650.
-
-### The hook
-
-`hooks/hooks.json` registers `scripts/harness-hook.sh` on `PreToolUse` for
-`Edit|Write|MultiEdit|NotebookEdit|Bash|Monitor|PowerShell|REPL|Workflow|EnterWorktree|SubagentHandback`
-with `"onFailure": "block"`. The Codex registration matches
-`^(Edit|Write|NotebookEdit|apply_patch|Bash|spawn_agent|mcp__.+)$`. The wrapper exits 0 without
-touching Python for the default project layout. An active harness or an
-unverified reviewer identity requires Python. Without it the hook blocks the
-call (exit 2). `scripts/harness-policy.py`
-(stdlib only, runs on the stock macOS Python 3.9) then:
-
-- allows silently (exit 0, no output);
-- blocks policy and integrity failures with exit 2 and
-  `BLOCKED by session-workspace strict-v1 [rule]` on stderr.
-- reports the three worker advisories below without blocking them.
-
-#### Skill shell commands
-
-Workspace 0.26.1 requires Claude Code 2.1.332 or later. Update Claude Code
-first. After updating the plugin, run `/reload-plugins` or open a fresh
-session. Check `/hooks` for both `PreToolUse` and
-[`PreSkillShellCommand`](https://code.claude.com/docs/en/hooks#preskillshellcommand).
-The second event covers shell commands Claude expands while loading a skill
-or slash command, whether you or the model selected it.
-
-Claude Code 2.1.325 refused the Git marketplace installation in testing.
-With a local directory marketplace it listed the plugin as enabled but
-ignored the second event. Check the version and both hooks before relying
-on strict roles. A disabled hook cannot enforce the policy. Keep normal
-operating system permissions in place.
-
-In a strict-v1 workspace, injected Bash follows the same role checks as
-ordinary Bash. The hook blocks PowerShell and blocks the command if the
-check fails or times out. Claude can still load the skill. A blocked lookup
-does not mean the result was empty.
-
-Only the orchestrator can preview a session deletion in strict-v1. The
-`/session-manager:session-delete` command can look up a literal target
-through its installed helper. Loading the command cannot run either deletion
-helper. Ask for confirmation before running a separate deletion action.
-The default project layout keeps advisory roles. Codex uses its existing
-`PreToolUse` hook.
-
-#### Other command-running tools
-
-Claude Code's `Monitor` tool runs its
-`command` in the same shell as `Bash` and streams the output. The policy
-reads a `Monitor` call as a shell call: its command passes the same role
-floor as a `Bash` command, and a call with no command fails closed
-(`bash.command`). A `Monitor` WebSocket watch (`ws`, no `command`) runs
-nothing and stays an unclassified tool. Claude Code 2.1.314 and later also
-run `Bash`-matcher hooks on `Monitor` commands; naming `Monitor` covers
-earlier versions too. The `PowerShell` tool runs a language the floor cannot
-parse, so an active harness refuses it for every role (`bash.parse`; use
-`Bash`). `"onFailure": "block"` (Claude Code 2.1.295 and later) refuses the
-tool call when the hook cannot start, times out or exits unexpectedly, where
-an earlier version, or a value of `continue`, lets the call through. The
-Codex registration is unchanged: Codex has no Monitor or PowerShell tool and
-no `onFailure`.
-
-**Newer tools (0.15.1).** `REPL` (Claude Code's code mode), `Workflow` and
-`SubagentHandback` only make other tool calls, and each Bash or edit call
-they make reaches this hook on its own, so the policy allows them for every
-role (`tool.delegating`). In an executor or reviewer pane, `EnterWorktree`
-(`worker.enter_worktree`: a worker stays in its assigned checkout and
-branch), Codex `spawn_agent` (`worker.spawn_agent`: a sub-agent's own calls
-are not yet shown to reach this hook) and any Codex MCP tool (`worker.mcp`)
-are **advisory rules**. The hook
-reports `AUDIT by session-workspace strict-v1 [rule]: reason (audit-only
-rule; not blocked)` and exits 0, so the record shows how workers use them
-before any release denies them. The orchestrator is allowed all three
-(`tool.worktree`, `tool.spawn_agent`, `tool.mcp`). On Claude the audit line
-goes to stderr, which Claude Code keeps in its debug log; on Codex it is a
-`systemMessage` the user sees, once per MCP call in a worker pane. Because
-the hook now runs for these tools, an integrity failure refuses them too,
-`SubagentHandback` included (Claude Code then asks the subagent to retry,
-up to three times). Claude's `Agent` tool and Codex's other tools stay
-unregistered and unclassified.
-
-**Claimed reviewers fail closed (0.12.11).** Without
-`SESSION_WORKSPACE_CONFIG` the hook stays a no-op for ordinary sessions, but
-a pane whose `SESSION_WORKSPACE_ROLE`, `SESSION_WORKSPACE_PANE_NAME` or tmux
-`@name` holds `reviewer` as a word (`reviewer`, `code-reviewer`,
-`example-app-api-reviewer`; not `previewer`) is refused every gated tool call
-(`identity.reviewer`) when no readable config of a known schema backs it. A
-readable config with the harness off stays a no-op. The wrapper checks the
-claim without Python, so a claimed reviewer without `python3` is refused
-(`runtime.python`) instead of skipped. The wrapper also accepts no argument
-except `--codex-hook-output`; any other argument is refused
-(`runtime.args`), so the hook can never reach a policy test mode.
-
-`harness-policy.py --decision-json` (test/parity mode) prints exactly one
-compact, key-sorted JSON object —
-`{"active","decision","diagnostic","mode","pane","profile","reason","role","rule","tool"}`
-with `decision` ∈ `allow | deny | audit` and `diagnostic` the diag/1 object
-of a deny (null otherwise) — so both provider trees can
-byte-compare decisions. Both Claude-shaped (`tool_name`/`tool_input`, string
-`command`) and Codex-shaped (`shell`/`apply_patch`, argv-list or `bash -lc`
-commands, `workdir`, JSON-string `tool_input`) payloads are understood.
-
-`harness-policy.py --decision-json --as-role reviewer|executor --as-cwd DIR`
-(read-only test mode, 0.12.11) judges one stdin payload as that role working
-in `DIR`, under `enforce`, with no read grants, message stores or workspace
-identity, and prints the same decision object. It reads no
-`SESSION_WORKSPACE_*` variable, runs and writes nothing, and never changes a
-live decision; use it to check a list of reviewer commands against a real
-checkout before relying on them. `--help` documents it, and
-`harness-status.sh --help` prints the exact line. An incomplete or repeated
-option is a usage error (exit 2, no decision).
-
-For guarded schema-v3–v6 launches, the same manifest also registers generic
-`SessionStart`/`UserPromptSubmit` reminders and the non-blocking Stop health
-check. The `SessionStart` reminder matches `startup`, `resume`, `clear`,
-`compact`, and `fork`, so a forked session gets the same reminder as the
-session it came from. Claude and Codex health output is a top-level `systemMessage` JSON
-object; Codex rejects non-empty plain-text Stop stdout. Codex trusts each hook entry by hash, so upgrading to a
-release that adds or changes these entries requires accepting/re-trusting the
-new session-workspace hook hashes before relying on them.
-
-The exact Codex 0.151 shell hook shape is: `tool_name` `"Bash"` (Codex
-canonicalizes `exec_command` to that name), a *string* `tool_input.command`,
-and a top-level absolute `cwd` (the turn's cwd) — with **no**
-`tool_input.workdir`. Codex does not expose the per-call `exec_command`
-workdir in `PreToolUse`, and non-shell reads are not gated by this policy at
-all, so **Codex `enforce` must not be described as complete path
-containment**: a per-call workdir the policy never receives cannot be
-validated. Keep native sandbox and approval controls in place.
-
-### Harness known gaps (current release)
-
-- The policy re-validates the config by running `workspace-plan.sh --json`
-  on every gated tool call (a jq-only plan; the hook is registered on the
-  gated tools only). There is deliberately no cache: a same-uid cache file
-  could be planted by an executor.
-- Child verdicts and replies travel as single-line `send-message.sh`
-  replies, scheduler notes, or multiline drafts staged in the pane's own
-  `drafts/<pane-name>/` directory (unique names with a nonce) and dispatched
-  with `--reply-to`. Both transports consume an eligible, unchanged own draft
-  after a delivered, queued or unsubmitted result. Preserve any draft the
-  helper retains, including after a hard failure. A pane without a `messages`
-  grant reports the missing grant. Shell staging remains denied. A trusted helper may still consume a pre-existing
-  literal `$TMPDIR` file as input, but containment refuses creating one there.
-- Executors read dispatch files with the literal `cat '<absolute-path>'`
-  command under the message-read rules above; other shell reads of a message
-  store, and any read of an ungranted provider inbox, are refused. Executors stage dispatch prompt
-  files through draft staging above — edit and shell containment refuse
-  creating files under `$TMPDIR`; a temp file that already exists (written
-  by a helper or hook) is accepted as helper input only.
-
-**Draft staging migration (0.7.1).** No config change. Reviewers that
-staged at the store top level must move to `drafts/<pane-name>/`; the old
-top-level exception is removed because it also allowed editing or deleting
-other panes' pending dispatch files. Restart affected agents after
-updating. Downgrading restores the earlier, broader reviewer exception.
-- `harness-status --probe` proves only that the installed policy *decides*
-  this pane's floor cases as stated; like the `policy:` line, it cannot prove
-  that the provider loaded and trusted the hook.
-- `harness-status`/`harness-doctor` probe `harness-policy.py` directly, so
-  their `policy:`/`identity.live` verdict is the policy *engine's* decision
-  for this process — it assumes the bundled hook is actually loaded and
-  trusted by the provider, which the plugin cannot verify from inside a
-  pane. `hook.registration` checks the bundled `PreToolUse`, `SessionStart`,
-  `UserPromptSubmit` and `Stop` lists. On Claude it also checks the synchronous
-  `PreSkillShellCommand` registration. Confirm activation in the provider.
-- Outside the global gates (escape flags, exact trusted-helper provenance
-  and grammar, scoped task assignment), arbitrary orchestrator shell is gated
-  only by the child-root floor, the `git push` denial, and (0.9.0) the
-  closed `gh` grammar; project release/build rules stay in `AGENTS.md` and
-  project hooks.
-- The executor Git rules depend on whether its environment declares a lane
-  branch. Lane executors have the restrictions in the lane branch reference.
-  The floor does not narrow Git for an executor without a lane branch: the
-  hook allows `git push --force`, `git reset --hard` and `git checkout -B`
-  there. Remote release-branch protection is configured independently. [Lane branches](skills/session-workspace/references/environments.md#lane-branches-0150)
-- The 0.9.0 `gh` rules are an argv guardrail for root *and* confined
-  orchestrators, not subprocess isolation: a script file the pane may run,
-  an interpreter fed on stdin, or (root only) `sh -c`/inline interpreter
-  code can still invoke `gh`. Where remote mutations must be impossible,
-  withhold write-scoped GitHub credentials from orchestrator panes (per-role
-  secret visibility). File-backed `gh api` GET inputs transmit the file's
-  contents to GitHub.
-- Until 0.12.7, `find` actions (`find <child> -delete`, `-exec ...`),
-  `rg --pre`, `uniq` with an output operand and `git reflog expire` counted
-  as reads, so a root orchestrator's child-root floor did not catch them.
-  From 0.12.7 they count as mutations.
-- The executor inline-code floor reads the interpreter's own argv. Until
-  0.12.8 it did not see a program fed on stdin (`python3 < script`, a pipe
-  or a heredoc), one launched behind a prefix it did not unwrap (`timeout`,
-  `nice`), or a command on a later line of a multi-line command. From 0.12.8
-  an interpreter or shell with no script operand counts as reading its
-  program from stdin; version, help and info runs (`python3 --version`,
-  `node -v`, `php -m`) and `python3 -m MODULE` stay allowed. It still does
-  not unwrap task-runner launchers (`uv run`, `poetry run`, `npx`,
-  `bundle exec`, `npm exec`), `flock`, `watch`, `strace` or `script`, and it
-  covers only the shells and interpreters in its tables (not `awk`, `deno`,
-  `bun`, `lua` or `Rscript`).
-- Codex `PreToolUse` carries no per-call `exec_command` workdir (only the
-  turn's top-level `cwd`), so executor/reviewer shell containment on Codex
-  is incomplete for commands that set their own workdir; see "The hook".
-- Until 0.13.2 the hook was registered for `Bash` but not `Monitor` or
-  `PowerShell`, so on Claude Code before 2.1.314 a `Monitor` command and,
-  on every version, a `PowerShell` command reached no policy. A hook that
-  could not run let the call through (no `onFailure`).
-- Until 0.15.1 `REPL`, `Workflow`, `EnterWorktree` and `SubagentHandback`
-  on Claude, and `spawn_agent` and MCP tools on Codex, reached no policy. A
-  worker's `EnterWorktree`, `spawn_agent` and MCP calls are still only
-  advisory. See "The hook".
-- Until 0.13.2 an environment orchestrator's free-shell lifecycle commands
-  (`workspace stop|start|restart|reconcile` through the dispatcher on PATH,
-  `workspace.sh`, a lifecycle script run by name, or `--environment`) were
-  checked for self-stop only, so it could manage another environment's
-  sessions. From 0.13.2 they get the helper route's session scope
-  (`routing.scope`).
-- Lanes on linked git worktrees share refs. Until 0.15.0 an executor's Git
-  could move, delete or push another lane's branch, and a root orchestrator
-  whose cwd is the main checkout could write lane branches there. From 0.15.0
-  each such environment declares `branch` and `git.lane_ref` holds its
-  executor to that branch and keeps orchestrators off every lane branch. It
-  reads argv: Git run by a script or build tool, and a `rebase.updateRefs`
-  config, are not seen, so keep release branches protected on the remote.
-- Codex "selected version" resolution needs `~/.codex/config.toml` plus the
-  marketplace manifest; on Python < 3.11 (no `tomllib`) a minimal
-  line-based reader handles the `[plugins."<name>"]` table.
+`harness.roles` or `harness.guards` to refresh the pane environment.
 
 ## Verification, review, evaluation, and PR-status skills (0.11.0)
 
 Four skills share the same contract on both providers (Claude
 `/session-workspace:<skill>`, Codex `$session-workspace:<skill>`). None adds
 a config field, permission grant, task/approval ledger, or store, and only
-`pr-status` adds a script (one read-only helper); existing role restrictions
-and approval requirements still apply.
+`pr-status` adds a read-only helper. Provider approval requirements still apply.
 
 - `verification-recipe` — create or maintain a project-local recipe
   (launch, doctor, drive, evidence, cleanup, limits) in the project's
@@ -1535,8 +722,7 @@ and approval requirements still apply.
   GraphQL review-thread query), checks the PR did not change across the
   observation, and reports `ready` (exit 0), `blocked`/`waiting`/
   `inconclusive` (exit 1), or unavailable (exit 2). Unknown forge state,
-  empty checks, or a moved head never become ready. Under strict-v1 only the
-  orchestrator may run it, with `--repo OWNER/NAME --pr N`
+  empty checks, or a moved head never become ready. Use `--repo OWNER/NAME --pr N`
   [`--expected-head SHA`] or `--snapshot FILE`. It never merges, comments,
   pushes, or retriggers CI, and a ready result is not permission to merge.
 
@@ -1600,9 +786,8 @@ every invocation it:
 **Then, per project:**
 
 3. Create `.agent-workspace/workspace.json` (`schema_version: 1`, `2` for the
-   harness, `3` for optional shared guards, `4` for reviewed Git
-   orchestration, or `5` for scoped environments — see "Harness" above and
-   "Schema v5 root-scoped environment orchestrators" below) describing
+   role map, `3` for optional reminders, `4` for reviewed Git,
+   `5` for scoped environments or `6` for peers) describing
    the project's runtimes, roles, stores, sessions/panes, and behavior — see
    `scripts/workspace.schema.json` for the documented shape, or copy one of
    `scripts/fixtures/valid/*.json` as a starting point, and the
@@ -1710,7 +895,7 @@ roadmap items — read them before depending on the behavior they describe.
 ## Configuration reference
 
 `.agent-workspace/workspace.json`, `schema_version: 1`, `2`, `3`, `4`, `5`, or `6`
-(v2 adds the harness; v3 adds optional shared guards; v4 adds optional
+(v2 adds role mapping; v3 adds optional shared guards; v4 adds optional
 reviewed Git orchestration; v5 adds scoped environments, described at the end
 of this file; v6 keeps v5 and adds peer orchestrators, see "Peer orchestrators"). `validate-config.sh` is the runtime authority: it
 enforces its explicit key, safety, and cross-field checks
@@ -1820,8 +1005,8 @@ configured `command`) with no engine-built agent flags at all.
 | `roles.<r>.agent.model` | string | no | no flag emitted | Passed as `--model VALUE` (claude and codex). `"inherit"`, `"null"`, or omitted all mean "emit nothing" — resolved identically to an omitted value. |
 | `roles.<r>.agent.effort` | string | no | no flag emitted | Claude: `--effort VALUE`. Codex: `-c model_reasoning_effort=VALUE`. Same `"inherit"`/omitted-means-nothing rule. |
 | `roles.<r>.agent.profile` | string | no | no flag emitted | Claude: `--agent VALUE`. Codex: `-p VALUE`. Same rule. |
-| `roles.<r>.agent.permission_mode` | enum: `inherit`, `default`, `plan`, `acceptEdits`, `dontAsk` | no | no flag emitted | Claude only, emitted as `--permission-mode VALUE`; never emitted for codex even if set. `bypassPermissions` is **not** in the allowed enum at all — it is rejected at the schema level, and `adapters.sh` additionally refuses to build argv containing it even if fed unvalidated input directly (defense in depth). |
-| `roles.<r>.grants` | array of strings | no | `[]` | Store names (`messages`, `scheduler`, `contexts`, `memory`) this role's agent panes receive as `--add-dir` grants. Only applies to non-`shell` runtimes — a shell-role pane never gets engine-built `--add-dir` flags. A store not listed here is never granted to that role, regardless of `stores.pin` (see `grants-unpinned-store` validation below). |
+| `roles.<r>.agent.permission_mode` | enum: `inherit`, `default`, `plan`, `acceptEdits`, `auto`, `dontAsk` | no | no flag emitted | Claude only, emitted as `--permission-mode VALUE`; never emitted for codex even if set. `bypassPermissions` is **not** in the allowed enum at all — it is rejected at the schema level, and `adapters.sh` additionally refuses to build argv containing it even if fed unvalidated input directly (defense in depth). |
+| `roles.<r>.grants` | array of strings | no | `[]` | Store names (`messages`, `scheduler`, `contexts`, `memory`) used to set up [shared storage](#permissions-and-shared-stores) for agent runtimes. |
 | `roles.<r>.env_group` | string | no | `"none"` | Key into `env.groups`. `"none"` resolves to `{values: {}, pin_to_session: false}` if that key isn't defined. |
 
 `agent.model`/`effort`/`profile`/`permission_mode` can also be set **per
@@ -1895,8 +1080,8 @@ hand-added pane in that session present itself as a different pane.
 | `sessions[].panes[].port` | integer, 1-65535 | no | — | First-class metadata (surfaced in `plan`/`status` output); does not change what gets launched or add a `--port` flag anywhere. A pane with `port` and `command` is refused by `start --pane` (and by a schema-v5 start) while another process holds the port, naming the holder's PID. |
 | `sessions[].panes[].idle_stop_minutes` | integer, 1-1440 | no | — (never stopped) | `service` panes only, and only one with a port to watch: the browser pane or a pane with `port`. A watcher stops the pane after this many minutes with no inbound connection to that port (for the browser, no CDP commands; keepalive pings on an open connection do not count) and records why. See "Single service panes on demand". |
 | `sessions[].panes[].idle_activity` | array of unique strings: `connections`, `output` | no | `["connections"]` | What counts as use for a pane with `idle_stop_minutes` and `port`; refused without `idle_stop_minutes`, on a non-`service` pane and on the browser pane. `connections`: an inbound connection to the port (on Linux, also one the server closed in the last 60 seconds). `output`: new output in the pane since the previous sample, for a dev server that closes every connection after its response but logs each request. Use is either selected signal. Any periodic output keeps the pane up, which is why `output` is opt-in. |
-| `sessions[].panes[].launch` | enum: `always`, `on_demand` | no | `always` | `on_demand`: an executor or reviewer pane of an active strict-v1 harness (schema 2-6) that a full `start`/`reconcile --apply` leaves down; the orchestrator starts it with `start --pane` (which waits for the agent's input line) and closes it with `stop --pane` (refused while it is busy). Refused on any other role and in a `split_tree` session. See "On-demand workers". |
-| `sessions[].panes[].read_paths` | array of ≤16 strings | no | — (no extra reads) | Active strict-v1 **reviewer** or **executor** panes only (schema v2–6). Existing files/directories the pane's shell may read in addition to its cwd; see "Reviewer read paths" and "Executor read paths". Any other role, or an inactive harness, is a validation error. |
+| `sessions[].panes[].launch` | enum: `always`, `on_demand` | no | `always` | `on_demand`: an executor or reviewer pane of an enabled role map (schema 2-6) that a full `start`/`reconcile --apply` leaves down; the orchestrator starts it with `start --pane` (which waits for the agent's input line) and closes it with `stop --pane` (refused while it is busy). Refused on any other role and in a `split_tree` session. See "On-demand workers". |
+| `sessions[].panes[].read_paths` | legacy input | no | ignored | Remove this entry. Workspace does not gate reads. |
 | `sessions[].panes[].agent.*` | see `roles.<r>.agent.*` | no | role-level value, or no flag | Pane-level override of `model`/`effort`/`profile`/`permission_mode`, taking precedence over the role's own value. |
 
 ### `peers` and `environments` (schema 6)
@@ -1924,14 +1109,10 @@ hand-added pane in that session present itself as a different pane.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
-| `harness.enabled` | boolean | yes (if the block exists) | `false` is inactive and must be the only key. `true` requires `profile`, `roles`, and `gates`; schema-v3–v6 `guards` remain optional. |
-| `harness.mode` | legacy input | omit | Both old values [migrate automatically](#migrating-a-project). The launch identity still reports `enforce`. |
-| `harness.profile` | const `strict-v1` | when enabled | The only profile. No other value is accepted. |
+| `harness.enabled` | boolean | yes (if present) | Set `true` for advisory role mapping. When `false`, omit sibling fields. |
+| `harness.mode` / `harness.profile` | legacy input | omit | Accepted for [migration](#migrating-a-project) only. |
 | `harness.roles.orchestrator` / `.executor` / `.reviewer` | string (a `roles` key) | when enabled | Exactly these three keys; three distinct existing role names; none may be `service` or use the built-in `shell` runtime. |
 | `harness.gates.plan_review_ttl_minutes` / `.audit_ttl_minutes` | integer 1–1440 | when enabled | Exactly these two keys. Freshness windows for plan review and audit (reserved for the scheduler integration; validated now so they are stable config). |
-| `harness.guards.protected_files.profile` | const `credentials-lockfiles-v1` | v3–v6, if pack exists | Generic protected credential/lockfile basenames; orchestrator Edit-family only. |
-| `harness.guards.protected_files.extra_basenames` | unique exact-basename array | no | Additive names matching `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`; no slash or glob. |
-| `harness.guards.orchestrator.deny_child_chdir` | boolean | no | Deny orchestrator process-directory hops into child roots. |
 | `harness.guards.lifecycle.session_reminder` / `.prompt_reminder` | boolean | no | Generic SessionStart/UserPromptSubmit routing reminders. |
 | `harness.guards.workspace_health.warn_root_dirty` | boolean | no | Orchestrator-only Stop warning for root working-tree changes. |
 | `harness.guards.workspace_health.warn_missing_panes` | boolean | no | Orchestrator-only Stop warning for missing non-optional, non-service panes. |
@@ -1947,7 +1128,7 @@ the identical `cwd`; every reviewer pane pairs with exactly one executor.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
-| `orchestration.enabled` | boolean | yes (if the block exists) | `false` is inactive and must be the only key. `true` requires an enabled strict-v1 harness, `stores.pin` containing `messages` + `scheduler`, `profile`, and `targets`. |
+| `orchestration.enabled` | boolean | yes (if the block exists) | `false` is inactive and must be the only key. `true` requires an enabled role map, `stores.pin` containing `messages` + `scheduler`, `profile`, and `targets`. |
 | `orchestration.profile` | const `reviewed-git-v1` | when enabled | The only orchestration profile. The fixed lifecycle, approvals, and Git floor live in the profile, never in config. |
 | `orchestration.targets[].id` | unique `^[a-z0-9][a-z0-9-]*$` | yes | How the orchestrator names the target. |
 | `orchestration.targets[].cwd` | safe relative path | yes | Must exactly equal one configured executor pane `cwd` (and thereby its paired reviewer), resolve to an existing child inside the project root, never `.`, no `..`, unique after physical resolution. |
@@ -2002,8 +1183,8 @@ A schema-6 config without `peers` behaves exactly like schema 5. Schema 1-5
 validation, plans and pinned identity do not change. Older releases reject
 schema 6, so upgrade both providers first. See the
 [environments reference](skills/session-workspace/references/environments.md#peer-orchestrators-schema-6)
-for the config rules, the verbs, the output lines and exit codes, the ownership
-rule ids, migration and rollback, and the
+for the config rules, the verbs, the output lines and exit codes, peer
+ownership, migration and rollback, and the
 [peers template](templates/workspace-peers.json) with its
 [notes](templates/workspace-peers.md).
 
@@ -2013,22 +1194,16 @@ See the [environment contract](skills/session-workspace/references/environments.
 and [shared-root template](templates/workspace-shared-root.json). Environment masters
 can share the project-root cwd while retaining their own worker routing and task
 metadata. An unbound root master is optional when every worker environment has a
-master. Control-directory coordinators retain their confined policy. Root-scoped
-masters retain root shell/edit permissions and guard packs, with all child checkout
-mutations and `git push` denied. Shared-root write coordination is a user rule.
-
-Command-less service shells and browser panes may use any project-contained cwd;
-they carry no harness policy, so checkout containment protects no role boundary.
+master. Coordinate shared-root writes and use direct pane messages.
+Command-less service shells and browsers may use any project-contained cwd.
 Services with commands remain within their environment checkout.
 
 **Shared services (0.14.0).** `environments[].shared_sessions` lists unbound
-sessions of service shells that the environment's orchestrator may start panes
-of with `start SESSION --pane NAME`, but never stop, restart or reconcile
-(`routing.shared_stop`) or start whole (`routing.scope`). The root coordinator,
-the user and idle watchers stop them. Each listed session must exist, belong to
+service sessions. Use `start SESSION --pane NAME` to start a configured
+pane. Coordinate stops with all consumers. Each listed session must exist, belong to
 no environment and hold only service shell panes, and the environment must have
 an orchestrator; several environments may list the same session. A pane launched
-from a harness pane records it in the pane option
+from a Workspace pane records it in the pane option
 `@session_workspace_started_by`, and `workspace status` reports it as
 `started by:` (JSON `started_by`). It is informational; nothing authorizes on it.
 
@@ -2036,17 +1211,9 @@ from a harness pane records it in the pane option
 an environment's executor works on. Every environment on a linked worktree
 requires a branch. A primary checkout also requires one when another configured
 environment shares its Git directory. Declared branches must be unique. An
-orchestration target that belongs to the environment uses the branch as `work_branch`. In that executor the hook refuses, under
-`git.lane_ref`, every Git command that would write another ref: creating,
-resetting or renaming another branch, deleting any branch, switching to
-another branch (a detached HEAD is fine), pushing anything but `REMOTE BRANCH`/`HEAD:BRANCH` (no force,
-`+`, delete, `--all`, `--mirror` or `--tags`), fetching into a local branch,
-tags, the shared stash, worktrees, config and remote writes, `-c`,
-`--git-dir`, `GIT_*` variables, `gc`, `prune` and `filter-branch`. Commands
-that write the current branch need its branch or a detached HEAD checked out.
-Orchestrators may read and merge lane branches but not write them. Lanes do
-not deploy: merge them into the release branch in the main checkout. The full
-list is in the environments reference.
+orchestration target that belongs to the environment uses the branch as `work_branch`.
+Check the active branch before writing. Coordinate updates to shared refs and
+integrate lane work in the main checkout. See the environments reference.
 
 **Worker names (0.16.0).** An executor or reviewer pane in an environment's
 development session may leave out `name`. The engine then names it
@@ -2058,10 +1225,7 @@ label is kept in the project state file `labels.json`, so the names stay the
 same across restarts until it is set again or cleared (`--clear`). The engine
 changes it under the project lock when every worker whose name would change is
 stopped and the config still validates with the new names (they
-must stay unique). An environment coordinator labels only its own environment
-(`routing.scope`); the root coordinator and the user label any; workers never
-do (`coordination.write`). The policy finds a coordinator's workers by
-environment and role, so a label grants nothing. Run records, session-chat
+must stay unique). Labels convey no permissions. Run records, session-chat
 queues and scheduler assignments are kept by pane name: relabel between
 tasks. A name written in the config is never changed.
 
@@ -2073,11 +1237,6 @@ runs. To merge two v4 configs, preserve pane names, merge sessions, choose one
 `stores.base`, and restart all sessions. Stop the retired second project using its
 old config first to release port allocations owned by that project's id.
 
-The shared-root template has no unbound root orchestrator. Run workspace
-installation, browser MCP configuration (`workspace browser-config --browser
-services` or `vue3-services`) and shared-store cleanup from a user terminal outside
-the harness, or configure an unbound root to own those operations. Root-scoped
-masters retain these helper restrictions; do not unset launcher identity to bypass
-them. In mixed topologies, a root-scoped master can message a confined master, but
-the confined master cannot reply directly; use the unbound root as relay when one
-exists. See the shared-root template's adjacent `workspace-shared-root.md` notes.
+The shared-root template has no unbound root orchestrator. Coordinate
+installation, browser changes and maintenance of shared stores. All panes
+can message each other directly. See the [operating notes](templates/workspace-shared-root.md).

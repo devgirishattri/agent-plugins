@@ -15,7 +15,6 @@ fail() {
 # These helpers have no provider-specific behavior; keep the reviewed bytes equal.
 for helper in session-chat/scripts/own-draft-check.sh \
               session-scheduler/diagnostics/registry.json \
-              session-workspace/diagnostics/registry.json \
               session-scheduler/scripts/review/evidence.py \
               session-scheduler/scripts/verdict-file.py \
               session-scheduler/scripts/task-contract.py; do

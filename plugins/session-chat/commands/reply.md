@@ -26,13 +26,13 @@ The token goes at the very start of the message body. Only that leading position
      bash ${CLAUDE_PLUGIN_ROOT}/scripts/send-message.sh --reply-to <message-id> [--task <task-id>] "<pane>" "<message>"
      ```
    - **Long or multiline** → `/dispatch` transport with **data-safe staging**. Never embed the body in a shell heredoc or command, because arbitrary content is unsafe as shell source:
-     1. Choose a fresh temp path (e.g. `$(mktemp)` via a separate Bash call, or a file under your scratchpad dir). **Under an active strict-v1 harness as a child pane**, use only your own drafts directory: `<messages-grant>/drafts/<your-pane-name>/reply-<message-id>-<nonce>.md`. Find the grant in `/session-workspace:workspace-plan` and the name with `/whoami`. Use native `Write` with a fresh filename. The stem must start with an ASCII letter or digit and contain at most 128 ASCII letters, digits, dots, underscores or hyphens. Avoid shell writes, links and other panes' drafts. With no `messages` grant, report that the grant is missing. Do not shorten a long reply to fit a single-line send.
+     1. Choose a fresh private temporary path or an unused file in your own messages store under `drafts/<pane-name>/`. Keep the full message intact.
      2. Use the **Write tool** to write the **verbatim reply body** to that path. Never interpolate the body into a bash command.
      3. Dispatch it. The script reads the file with `cat`, so nothing in it is shell-evaluated:
         ```
         bash ${CLAUDE_PLUGIN_ROOT}/scripts/dispatch-to-session.sh --reply-to <message-id> [--task <task-id>] "<pane>" "<prompt-file-path>"
         ```
-     4. The transport can remove an eligible, unchanged own draft after delivery, queueing or an unsubmitted result (exit 4). It prints `Removed delivered draft: …` when it removes the file. Keep retained drafts. Outside strict-v1, an ordinary temporary prompt file can be cleaned up after delivery.
+     4. After delivery, queueing or an unsubmitted result, the transport may remove an eligible unchanged own draft. Keep retained drafts. Clean up a separate temporary file after success. Preserve the source after a hard failure.
    - Put a complete verdict or packet in **one** reply. Do not send a short reply and then follow-ups that complete it. A correction is one full replacement packet that names the message id it replaces.
 
 3. Report the result:

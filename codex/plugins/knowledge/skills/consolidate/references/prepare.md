@@ -18,9 +18,7 @@ create every staged-target / staged-index file at a scratch location outside
 the store. For example, create a directory once with a separate `mktemp -d`
 call, under the OS temp directory. This keeps every helper invocation a single
 literal segment. It also keeps the store itself untouched by anything but the
-writer. Under strict-v1, use a permitted scratch directory inside this pane's
-checkout instead. An arbitrary OS temp path can fail the harness's literal-file
-containment check. Record the literal path of the directory. Put every staged
+writer. Record the literal path of the directory. Put every staged
 file of this run inside that directory. Step 9 removes it. If `distill`
 composes this workflow, use Distill's scratch directory. Do not create another.
 

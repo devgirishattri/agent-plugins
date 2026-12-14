@@ -1,6 +1,6 @@
 {
   "name": "session-manager",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "List local Codex sessions and delete sessions with explicit confirmation.",
   "author": {
     "name": "Girish Attri",

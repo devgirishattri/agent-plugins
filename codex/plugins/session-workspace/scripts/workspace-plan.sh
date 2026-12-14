@@ -10,7 +10,7 @@
 #   --running  also observe tmux, read-only, and add `running` to every pane:
 #              true for a live managed pane whose runtime or command was
 #              really launched, false otherwise, null when tmux is not
-#              installed. Opt-in on purpose: the harness, hooks, and every
+#              installed. Opt-in on purpose: the hooks and every
 #              lifecycle verb read `plan --json` as a deterministic,
 #              tmux-free description of the config, so live state never
 #              enters it unless asked for.
@@ -142,7 +142,6 @@ PLAN_JSON="$(printf '%s' "$CONFIG_JSON" | jq -c \
   --argjson browser_profiles "$BROWSER_PROFILES" \
   --argjson cwd_map "$CWD_MAP_RESOLVED" \
   --argjson env_cwd_map "$ENV_CWD_MAP" \
-  --argjson read_paths_map "$VALIDATED_READ_PATHS" \
   -L "$HERE" -f "$HERE/compute-plan.jq")"
 
 if [ "$TARGET" != "all" ]; then
@@ -192,12 +191,8 @@ printf 'session-workspace plan — %s\n' "$CONFIG_PATH"
 printf '%s\n' "$PLAN_JSON" | jq -r '
   "project: \(.project.id) (\(.project.display_name))  root=\(.project.root)",
   "secret_keys_by_role (names only): " + (.secret_keys_by_role | tojson),
-  (if .harness.active then
-     "harness: active  mode=\(.harness.mode)  profile=\(.harness.profile)",
-     (if .harness.guards then "guards: " + (.harness.guards | tojson) else empty end)
-   else
-     "harness: inactive"
-   end),
+  "roles: advisory (provider permissions apply)",
+  (if .harness.guards then "configured notices: " + (.harness.guards | {lifecycle,workspace_health} | tojson) else empty end),
   (if .peers.advisory then
      "project: advisory roles, independent workers",
      (.peers.defaults | to_entries[] | "  default \(.key): runtime=\(.value.runtime) model=\(.value.model) effort=\(.value.effort)"),
@@ -267,7 +262,6 @@ printf '%s\n' "$PLAN_JSON" | jq -c '.sessions[]' | while IFS= read -r session; d
     printf '    role=%s  runtime=%s  program=%s\n' "$p_role" "$p_rt" "$p_prog"
     printf '    cwd=%s\n' "$p_cwd"
     printf '%s\n' "$pane" | jq -r '"    secret_keys (names only): " + (.secret_keys | tojson)'
-    printf '%s\n' "$pane" | jq -r 'if (.read_paths // [] | length) > 0 then "    read_paths (shell only): " + (.read_paths | tojson) else empty end'
     [ -n "$p_command" ] && printf '    command: %s\n' "$p_command"
     [ -n "$p_port" ] && printf '    port: %s\n' "$p_port"
     [ -n "$p_idle" ] && printf '    idle_stop_minutes: %s\n' "$p_idle"

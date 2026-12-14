@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-12-14 — Workspace 0.27.0 and companion updates
+
+- Knowledge 0.9.1 limits documentation review to an independent pass, one
+  authorized correction round and one fresh recheck. Partial coverage leaves
+  review open. Claude’s reviewer now sees its 40-turn budget.
+- Workspace 0.27.0 retires `strict-v1` for both providers. All projects use
+  advisory roles. The provider handles read, write and command decisions.
+  Remove obsolete `harness.profile`, `harness.mode` and `read_paths` entries.
+  Keep role maps, reviewed Git settings and optional reminders. Restart all
+  panes after upgrading. The two harness commands and tool gates are gone.
+- Workspace skips redundant working directory grants and passes external
+  Claude stores through per-launch settings to avoid repeated trust prompts.
+  Versioned Claude roles and panes accept `agent.permission_mode: "auto"`.
+  The verification guide explains which outcomes require independent evidence.
+- Scheduler 0.8.1 keeps contract checks independent of Workspace. Restart
+  panes carrying old enforcement state before verifying. Chat 0.19.2,
+  Manager 2.0.1 and Knowledge 0.9.1 drop obsolete role and staging advice.
+- The source checkout keeps offline scenario validation and deterministic
+  tests. The custom paid runner, the 30-day usage trial and the alternate
+  Codex catalog profile are retired. Native Claude comparisons remain optional.
+
 ## 2026-12-14 — Workspace 0.26.1
 
 - Check shell commands that run while Claude loads a skill or slash command.
@@ -9,7 +30,7 @@
   Block both deletion helpers during expansion. A separate action still
   requires explicit confirmation.
 - Upgrade Claude Code to 2.1.332 or later before updating Workspace.
-  Reload plugins and [check both hooks](plugins/session-workspace/README.md#skill-shell-commands).
+  Reload plugins and check both hooks for that release.
 
 ## 2026-12-13 — Workspace, Chronos, Walkthrough and Knowledge
 

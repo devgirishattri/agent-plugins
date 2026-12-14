@@ -23,8 +23,7 @@ GitHub does not provide an atomic snapshot across these queries. A thread can
 change after its page is read. Recheck at the existing merge preflight. This
 observation is not a lock on PR state.
 It needs existing GitHub authentication; never expose credentials or change
-account settings to make a status check work. Under strict-v1 only the
-orchestrator may use the live helper; other roles route the request through it.
+account settings to make a status check work.
 
 Report the returned head and each blocker, pending check, or unknown. `ready`
 (exit 0) requires a clean, mergeable, nondraft open PR, no unresolved threads,

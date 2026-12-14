@@ -233,8 +233,7 @@ PY
 
 # read_command <trusted-file>: one literal, single-quoted `cat` of the file's
 # canonical absolute path (parent resolved with pwd -P, so no symlinked
-# component such as macOS /tmp survives). The strict-v1 read grammar accepts
-# only unaliased literal operands; an embedded apostrophe is closed, escaped,
+# component such as macOS /tmp survives). An embedded apostrophe is closed, escaped,
 # and reopened so the command stays one literal argument.
 read_command() {
   local file="$1" dir path sq="'"

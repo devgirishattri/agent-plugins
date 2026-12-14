@@ -60,12 +60,10 @@ if sw_inst_peers "$CONFIG_JSON"; then
   sw_caller_check_session_verb "restart" "$TARGET_GIVEN" "$TARGET" 0 0 ""
 fi
 
-# Check before stop: an unavailable reviewer grant must not tear down a
-# healthy session only to fail its subsequent start.
+# Validate the target and configuration before stopping a healthy session.
 declare -a PLAN_ARGS=("$TARGET" --json)
 [ -n "$CONFIG_OVERRIDE" ] && PLAN_ARGS+=(--config "$CONFIG_OVERRIDE")
-PLAN_JSON="$(bash "$HERE/workspace-plan.sh" "${PLAN_ARGS[@]}")" || exit 1
-sw_require_available_read_paths "$PLAN_JSON" "$TARGET" || exit 1
+bash "$HERE/workspace-plan.sh" "${PLAN_ARGS[@]}" >/dev/null || exit 1
 
 declare -a STOP_ARGS=("$TARGET" --confirmed)
 [ -n "$CONFIG_OVERRIDE" ] && STOP_ARGS+=(--config "$CONFIG_OVERRIDE")

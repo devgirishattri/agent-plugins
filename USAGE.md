@@ -118,15 +118,16 @@ for idle stop, multiple browsers and global browser sessions.
 
 For independent Git review, add [`reviewed_git`](plugins/session-workspace/README.md#optional-reviewed-git).
 The orchestrator follows the configured workflow with advisory roles.
-Keep a versioned file for strict-v1, secret delivery or fixed panes.
-An enabled harness enforces by default. [Legacy audit configurations](plugins/session-workspace/README.md#migrating-a-project)
-migrate to enforcement on load. Restart affected panes after upgrading.
+Keep a versioned file for secret delivery or fixed panes. All layouts leave
+reads and tool decisions to the provider. Reviewers can inspect related
+repositories without Workspace directory grants. The provider's Auto mode,
+sandbox, trust settings and the project's own rules still apply.
 
-Use Claude Code 2.1.332 or later for Workspace 0.26.1. Run `/reload-plugins`
-after updating an existing Claude session. In strict-v1, [commands inside
-skills](plugins/session-workspace/README.md#skill-shell-commands) also follow
-the role policy. If a session lookup is blocked, ask the orchestrator to
-preview it. Deleting a session still needs your confirmation.
+[Upgrade both Workspace copies](plugins/session-workspace/README.md#migrating-a-project)
+together and restart existing panes. An older configuration can keep its role
+map and review windows. Remove obsolete `harness.profile`, `harness.mode` and `read_paths`
+from the role map and pane definitions. Deleting a session still needs your
+confirmation.
 
 ## Send a request
 

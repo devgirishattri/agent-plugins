@@ -63,7 +63,7 @@ def main(argv: List[str]) -> int:
         return 0
     harness = plan.get("harness", {})
     guards = harness.get("guards")
-    if not harness.get("active") or guards != guards_env or not isinstance(guards, dict):
+    if guards != guards_env or not isinstance(guards, dict):
         return 0
     panes = [p for s in plan.get("sessions", []) for p in s.get("panes", []) if isinstance(p, dict)]
     current = [p for p in panes if p.get("name") == pane_name]

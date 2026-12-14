@@ -19,7 +19,7 @@
 # is refused, and left running, while it is busy: a scheduler task assigned to
 # it is still `assigned`, a task it reviews is in `review`, its session-chat
 # inbox holds unread messages, or its screen shows a running turn. `--force`
-# stops it anyway (the user's override; the harness never admits it).
+# stops it anyway (a user-directed override).
 # each pane carrying this project's markers for that name is asked to stop
 # (C-c), given up to the grace period to exit, then its pane is killed. The
 # rest of the session keeps running; killing a session's last pane ends the

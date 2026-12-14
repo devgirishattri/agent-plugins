@@ -19,7 +19,7 @@ The usual project/roles/runtimes/stores/sessions fields are also required. Names
 are explicit references, not conventions. Prefix tmux and pane names with
 `${PROJECT_ID}-` to avoid server-wide collisions. Every environment owns a
 nonoverlapping child cwd and disjoint session lists. Service sessions contain only
-shell panes. With the harness active each environment has one executor/reviewer
+shell panes. With role mapping enabled, each environment has one executor/reviewer
 pair at its repository root. Its optional orchestrator is in a development session,
 uses the configured orchestrator role and is non-optional. Its cwd may be the
 workspace root (root-scoped), or a distinct control directory outside all child
@@ -28,7 +28,7 @@ may remain at workspace root. Without one, every environment with workers must
 declare an orchestrator; otherwise root coordinates workers without a local coordinator.
 Command-bearing service panes stay inside their environment checkout. Command-less
 service shells and selected browser panes may live anywhere inside the project
-root. They carry no harness policy, so checkout containment protects no role boundary.
+root.
 Unbound shell sessions can host shared services; group selection leaves them alone.
 
 ## Lifecycle and boundaries
@@ -50,14 +50,9 @@ stop/restart). Failure identifies the session and leaves earlier operations appl
 there is no automatic rollback that could kill pre-existing work. Recheck status.
 `behavior.stop_scope` must be `selected` when environments exist.
 
-Saved contexts follow coordinator and worker ownership. Chat can reach any
-named agent. Root may manage all sessions;
-environment coordinators manage only their explicit environment/session ids, on
-every route: the helper, `workspace` on PATH, `workspace.sh` and a lifecycle
-script run by name (0.13.2). Control-directory
-coordinators keep native writes and ordinary shell paths inside that directory. Trusted helpers supply
-bounded coordination. Keep native sandboxing in place. Codex hooks cannot
-guarantee complete path containment.
+Use status to identify each session's coordinator before changing it. Panes can
+message any named agent. Roles guide collaboration. The provider handles file
+and command permissions across checkouts.
 
 The launcher pins `SESSION_WORKSPACE_SCOPE_JSON`. Never repair/export identity
 manually. Since 0.13.2 it holds only the pane's own scope: its environment, the
@@ -68,15 +63,9 @@ environment entry (its repository, sessions or coordinator) still requires
 restarting that environment's sessions. A pane launched by 0.13.1 or earlier
 pinned the whole scope and needs one restart after the next environment change.
 
-Environments may sit on linked git worktrees of one repository (keep them out
-of dot directories: use `worktrees/web`, not `.worktrees/web`). Their worktrees
-share one git common dir, and the policy treats it, and the main checkout that
-holds it, as child content: an orchestrator cannot edit them or run a mutating
-command against them (`orchestrator.child_write`). A main checkout that holds
-the project root or the orchestrator's own cwd stays writable for it; its
-`.git` does not. Each environment on a shared repository declares its
-`branch`, and Git commands that would write another lane's branch are refused
-(`git.lane_ref`, see Lane branches).
+Keep linked worktrees outside dot directories. They share Git metadata with
+the primary checkout, so verify the branch and coordinate with the owner before
+making changes. See Lane branches.
 
 
 ## Root-scoped environment orchestrators
@@ -98,49 +87,17 @@ fixture is `scripts/fixtures/valid/shared-root-orchestrators-v5.json`.
 
 Set both masters' `cwd` to `.`. `sessions[].panes[].runtime` overrides the role
 runtime with a declared runtime key or `shell` (v5 only); omission inherits the
-role. Harness panes must resolve to agent runtimes, browser panes to `shell`.
-Policy is selected by role, regardless of runtime. Codex enforce limitations
-remain unchanged.
-
-A root-scoped master retains the root orchestrator shell/edit floor and guard
-packs: root edits are allowed, all child checkout mutations and `git push` are
-blocked. Agents can message each other directly. The owning environment is pinned in launch scope
-identity. `task-new` requires `--meta environment=<own-id>`; `task-assign` checks
-that stored metadata and permits only its own workers (it has no `--meta` flag).
-`environment=root` is reserved for an unbound root coordinator. Root-scoped
-masters share root stores and memory; there is no additional coordination lock,
-so users coordinate concurrent root writes. Control-directory policy is unchanged.
-Chat is symmetric across environments. A worker, root-scoped master or
-control-directory master can send, dispatch or reply directly to any named
-agent. No coordinator relay is needed. Saved contexts retain their scoped routes.
-
-Root-scoped masters still cannot run workspace installation, browser MCP config
-or shared-store cleanup helpers. In the shared-root template, which has no unbound
-root, run those operations from a user terminal outside the harness. Alternatively,
-add an unbound root orchestrator to own them. Never unset launcher identity inside
-an active pane to bypass policy.
+role. Mapped agent panes need agent runtimes. Browser panes need `shell`.
+Root-scoped coordinators share the project root and stores. Coordinate changes
+to shared files, service configuration and maintenance before acting.
 
 ## Tasks, review and knowledge
 
-Scoped task creation requires exactly one `--meta environment=<id>` (`root` for
-root coordination). A worker in an environment that has no local orchestrator
-(the unbound root runs it) uses `--meta environment=root`, the tag the root uses.
-This applies to `task-review`, `task-done`, `task-block` and `task-contract.sh`.
-Environments with their own orchestrator still use `environment=<id>`. Under
-`peers`, `task-new` needs no `environment` tag. Assignment/done/block/review checks the task's environment via
-the configured scheduler grant. Root delegates to local coordinators through messages; coordinator panes cannot
-be scheduler assignees or close tasks. Local coordinators create and assign tasks
-to their own executor/reviewer pair, then report their results to root through
-messages. Cross-environment work uses linked tasks and direct messages. Shared storage or dependencies do not grant authority.
-Unbound existing tasks require deliberate recreation/migration, never auto-retagging.
-
-Reviewed Git targets expose `environment` and owning `orchestrator`. Root delegates
-to that owner; approval packets must retain target id, resolved cwd, task, revision
-and actual diff. In v5, local coordinators request target AGENTS.md, Git status,
-divergence and revision evidence from their executor/reviewer. Their shell reads
-remain confined to the control directory; they do not run target-checkout Git
-queries themselves. This replaces direct target inspection in the generic
-lifecycle instructions. Reviewers independently verify executor evidence.
+Use environment metadata to distinguish tasks across lanes. Identify the
+responsible coordinator and the assigned workers in the plan and status.
+For a reviewed Git target, preserve its ID, resolved cwd, task, revision and
+actual diff in approval packets. Any role can inspect the target directly.
+Reviewers verify the executor's evidence independently.
 Context snapshots should use environment-prefixed names and
 structured repository bindings; verify handoffs before resuming in a repository.
 Memory retains existing shared/per-pane topology. No new memory system, scheduler state machine or chat transport is introduced.
@@ -157,10 +114,9 @@ Application-specific health checks and dependency graphs are not provided.
 Use top-level `browsers` instead of `browser` for multiple bindings. Entries use the
 existing browser shape with unique session ids, ports and `mcp_server_name` values;
 profiles are separated by project and session. Selected browser panes cannot set
-their own command/port. An unbound root orchestrator can use
-`browser-config --browser service-web` to select an entry for rendering/applying
-MCP config. Without an unbound root, use a user terminal outside the harness; the
-shared-root template selectors are `services` and `vue3-services`. Singular browser configs retain their
+their own command/port. Use `browser-config --browser service-web` to select
+an entry for preview or application. The shared-root template uses `services`
+and `vue3-services`. Singular browser configs retain their
 existing profile location. Switching to `browsers[]` changes
 `chrome/<project.id>` to `chrome/<project.id>/sessions/session-<sid>` beneath the
 existing browser profile base. When the legacy directory exists but a session's
@@ -182,13 +138,10 @@ shell) can serve several environments. List it in each environment that uses it:
 hold only service shell panes, in an environment with an orchestrator. Several
 environments may list the same session. That environment's orchestrator may
 start a shared pane, one or more at a time, with `start shared-services --pane
-NAME` (a running pane is kept). It may not stop, restart or reconcile a shared
-session, or start it whole: `stop`, `restart` and `reconcile` are refused under
-`routing.shared_stop`, and a whole-session `start` under `routing.scope`. The
-root coordinator, the user and the pane's idle watcher (`idle_stop_minutes`)
-stop it, so a service another environment still uses never goes down under it.
-`workspace status` shows `started by:` (JSON `started_by`) for a pane launched
-from a harness pane, so you can see which environment brought it up. A dev
+NAME` (a running pane is kept). Coordinate any stop, restart or reconciliation
+with the other consumers first. Check for an idle watcher before relying on a
+shared pane. `workspace status` shows `started_by` when a pane was launched
+from another Workspace pane. A dev
 server serves one checkout: keep it in its environment's own `services`
 session on its own port, not in a shared one.
 
@@ -209,35 +162,9 @@ All declared branches must be unique. An orchestration target in that environmen
 `work_branch`. It is part of the environment's pinned entry, so changing it
 restarts only that environment's panes.
 
-In that environment's executor the hook applies `git.lane_ref`:
-
-- It may create, reset (`checkout -B`, `switch -C`, `branch -f`, `update-ref`)
-  and set the upstream of only its branch, deletes no branch, and switches
-  only to its branch or a detached HEAD (`git switch --detach REV` to inspect
-  another revision).
-  Restoring files (`git checkout REV -- PATH`, `git restore`) is unaffected.
-- Commands that write the current branch (`commit`, `merge`, `rebase`,
-  `reset`, `pull`, `cherry-pick`, `revert`, `am`, `bisect`) need its branch or
-  a detached HEAD checked out.
-- `git push REMOTE BRANCH` (or `HEAD`, `HEAD:BRANCH`) is the only push: no
-  force, leading `+`, delete, `--all`, `--mirror`, `--tags`, URL, or bare push.
-- `fetch` and `pull` may write only remote-tracking refs or its branch.
-- Refused outright: `tag`, `stash` (except `list`/`show`), `worktree` (except
-  `list`), notes, replace and reflog writes, config and remote writes,
-  `symbolic-ref` writes, `gc`, `prune`, `filter-branch`, `rebase
-  --update-refs`, `-c`/`--git-dir`/`--work-tree`, and `GIT_*` variables.
-  Subcommands outside the reviewed list (aliases included) are refused; spell
-  the subcommand out.
-
-Every orchestrator is refused Git commands that would write a declared lane
-branch (`branch -D`, `checkout`, `switch`, `update-ref`, a fetch refspec, rebasing
-it); reading and merging a lane branch stay allowed. Lanes do not
-deploy: their executors cannot write the release branch. Merge lane branches
-into it in the main checkout, by hand or, when that checkout is the project
-root, through the root coordinator (which still cannot push).
-These are argv rules: a script or build tool can still run Git, and a
-`rebase.updateRefs` config still applies, so keep release branches protected
-on the remote.
+Check the active branch before editing or publishing. Coordinate changes to
+shared refs and integrate lane work in the main checkout. Git branch rules on
+the remote still apply. Workspace does not intercept Git commands.
 
 ## Worker names (0.16.0)
 
@@ -267,13 +194,9 @@ set again. The engine sets it under the project lock when every worker whose
 name would change is stopped. For an on-demand worker use `workspace stop SESSION --pane NAME --confirmed`.
 For an always-on worker, check `behavior.stop_scope` and stop the containing session before relabeling.
 Start the session again after relabeling if it was running. The engine validates the new names so they
-stay unique. An environment coordinator labels only its own
-environment (`routing.scope`); the root coordinator and the user may label
-any. Workers cannot (`coordination.write`). A name written in the config is
-never changed, and a worker with one is not labeled.
+stay unique. Explicitly configured names do not change.
 
-The policy finds a coordinator's workers by environment and role, never by
-name, so a label grants nothing. Run records, session-chat queues, scheduler
+Labels identify panes. Run records, session-chat queues, scheduler
 assignments and per-pane memory are kept by pane name, so relabel between
 tasks: work queued for the old name stays with the old name.
 
@@ -304,7 +227,7 @@ orchestrators.
 ### What the config may contain
 
 - `peers.session` names one declared session. It has exactly one pane: the
-  harness orchestrator role, `cwd` at the project root, not optional, no `launch`.
+  configured orchestrator role, `cwd` at the project root, not optional, no `launch`.
   The session uses the `standard` layout and does not set `retain_layout`.
 - No other declared pane has the orchestrator, executor or reviewer role.
 - `peers.limits.orchestrators` (integer, 1 or more) caps orchestrator sessions,
@@ -360,7 +283,7 @@ workspace hide NAME
   example `sample-web-executor` or `sample-web-executor-auth`. The name does not
   contain the owner. A label gives a second worker of the same role.
 - The owner is the calling orchestrator. The owner's tmux session must be
-  running. Without harness identity (the user), give `--owner PANE`. An
+  running. Without a pane identity (the user), give `--owner PANE`. An
   orchestrator may not use `--owner` (`orchestrator.peer_lifecycle`).
 - The worker starts hidden unless `--show`. It prints
   `worker: sample-web-executor (checkout web, role executor, owner sample-master, hidden)` (`shown` with `--show`),
@@ -393,33 +316,9 @@ pick another label.
 
 ### Ownership rules
 
-The engine refuses at the verb. The strict-v1 hook refuses on every route:
-the helper, `workspace` on PATH, `workspace.sh` and a lifecycle script run by name.
-These are the rule ids (an orchestrator is the caller unless it says otherwise):
-
-| Rule | Refuses |
-|---|---|
-| `routing.owner` | Out-of-scope task assignment or worker lifecycle management. |
-| `task.scope` | `task-assign` on a task whose `assigner` is another orchestrator. A worker `task-review`, `task-done` or `task-block` on a task whose `assigner` is not its owner, that does not name the worker as assignee or reviewer, or whose reviewer is its assignee. `task-assign --reviewer` equal to the assignee. |
-| `coordination.message_read` | A worker reading unrelated mail or an unsafe or ambiguous delivery file. |
-| `orchestrator.peer_lifecycle` | Start, stop, restart or `reconcile --apply` of an orchestrator session. A bare `start` or `start all`. `--force`. `--owner`. |
-| `orchestrator.self_stop` | Stop or restart of the caller's own session, as before. |
-| `orchestrator.tmux` | Raw tmux except the read verbs (`list-panes`, `list-windows`, `list-sessions`, `list-clients`, `display-message`, `capture-pane`, `show-options`, `show-window-options`, `show-environment`, `has-session` and their short forms, and bare `-V`). Any word containing `;`, `$`, a backslash, a backtick or `#(`, which also refuses a `\;` chain. A format modifier (`#{E:...}`, `#{T:...}`, `#{S:...}`, `#{s/.../...:...}` and any other `#{...:...}`). A `tmux` word in a segment run by `eval`, `xargs`, `find`, `parallel`, `watch`, `script`, `expect`, `su`, `sudo`, `doas`, `ssh`, `at`, `batch`, `awk` (and `gawk`, `mawk`, `nawk`), `sed`, `busybox`, `make`, an editor (`vi`, `vim`, `nvim`, `ex`, `emacs`), `tclsh`, `wish` or a process wrapper (`timeout`, `nice`, `setsid`, `stdbuf`, `flock`, `ionice`, `chroot`, `caffeinate`, `unbuffer`, `nohup`, ...); in a command whose shell or interpreter reads its code from a pipe, a here-string or a here-document; in the inline code of a shell (`sh -c`, `bash -lc`, ...) or an interpreter (`python3 -c`, `perl -e`, `node --eval`, `php -r`, `osascript -e`, any version suffix); or in a `git -c` value. A script file's arguments are data, so a message that mentions tmux is allowed. Tmux's own leading options (`-L`, `-S`, `-f`, `-c`, `-T`, `-2`, `-u`, `-v`, `-N`, `-l`, `-C`, `-D`) are skipped. |
-| `orchestrator.state_write` | The engine owns `<state home>/session-workspace`. Scheduler helpers own `tasks/` under the scheduler store selected by `stores.pin`, including when all workers are stopped. Each task's `assigner` identifies its owner. The rule refuses direct edits and shell mutations inside either directory. It also refuses shell mutations against their parent directories below the project root or home directory. A refusal names the operand when its expansion could reach a protected path. Reads can discard output through `/dev/null`. |
-| `identity.override` | A command that runs a workspace route and sets or unsets `SESSION_WORKSPACE_*`, `SESSION_CHAT_PANE_NAME`, `KNOWLEDGE_PANE_NAME`, `TMUX`, `TMUX_PANE`, `TMUX_TMPDIR`, `XDG_STATE_HOME`, `HOME`, or a variable that changes what the engine runs (`PATH`, `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `CDPATH`, `IFS`, `GLOBIGNORE`, `BASH_FUNC_*`, `LD_*`, `DYLD_*`, `PYTHON*`, `PERL5LIB`, `PERL5OPT`, `PERLLIB`, `RUBYOPT`, `RUBYLIB`, `NODE_OPTIONS`, `NODE_PATH`, `JQ_LIBRARY_PATH`), or exports a shell function (`export -f`, `declare -fx`, `typeset -fx`, or `set -a` / `set -o allexport` before a definition), which replaces a command the engine runs by name. Applies to every role. |
-
-These rules classify commands; they keep an orchestrator from acting on another
-owner's workers by mistake, or by an ordinary command. They do not contain an
-orchestrator that builds a command at run time (for example a program name
-assembled from parts in `python3 -c`, a script file it wrote, or code piped
-into a shell). Treat peer
-orchestrators as agents you trust with the project, not as isolated tenants.
-| `orchestrator.child_write` | Writes in any `environments[].cwd`. Every environment `cwd` is child content, whether or not a worker runs there. |
-
-A worker may run no lifecycle route, `show` and `hide` included
-(`coordination.write`). Shared-store cleanup helpers
-(`tasks-clean.sh`, `messages-clean.sh`, session deletion) stay available to every
-peer orchestrator and act on the stores of all of them.
+The lifecycle engine checks who is operating on a managed pane. Use status to
+find the owner before starting, moving or stopping a worker. Workspace does
+not filter file reads, tool calls or shell commands.
 
 The engine checks `SESSION_WORKSPACE_PANE_NAME` against the project’s pane
 marker on `$TMUX_PANE`. The marker can supply a missing name. Conflicting
@@ -449,17 +348,15 @@ The launcher pins `SESSION_WORKSPACE_SCOPE_JSON` for each pane. A worker holds
 `{"environment":"<checkout>","own":{<its environment entry>},"owner":"<owner pane>"}`.
 An orchestrator holds `{"environment":null,"peer":"<its own pane name>"}`. The
 engine also exports `XDG_STATE_HOME` (the launcher's state home) to every pane,
-so the hook and the engine read one state file. A relative `XDG_STATE_HOME` is
+so each pane sees the same state file. A relative `XDG_STATE_HOME` is
 ignored and the state home is `$HOME/.local/state`.
 
 - Starting or stopping an orchestrator or a worker changes no other pane's
   pinned values and needs no restart.
 - Changing an environment entry in the config still needs a restart of the panes
   that pin it.
-- A worker pins its owner at launch. If the state file changes so that the
-  worker's record names another owner, every tool call of that worker is refused
-  (`identity.scope`) until you restart it. If its record disappears, the refusal
-  is `identity.pane`.
+- If a worker's record disappears or names a different owner, check status and
+  restart the affected worker to refresh its launch identity.
 
 ### State file and hidden workers
 
@@ -512,9 +409,8 @@ Consumers read fields. They never parse pane names.
 
 ### Scheduler and reviewed orchestration under peers
 
-- `task-new` needs no `environment` tag. Task scope follows the owner: an
-  orchestrator assigns only to its own workers, and a worker's transitions need
-  the owner as `assigner` (`task.scope`).
+- `task-new` needs no `environment` tag under peers. Coordinate assignments
+  with the worker's owner. Scheduler checks contracted task identities.
 - An orchestrator's workers are the registry rows it owns. Route peers are all
   other orchestrator panes.
 - `orchestration.targets[]` rows in the plan carry `environment` and have
@@ -525,13 +421,10 @@ Consumers read fields. They never parse pane names.
 
 ### Limits of the model
 
-- These are argv rules on reviewed routes. They are a guardrail, not isolation.
-  A root-scoped orchestrator keeps a free shell. Inline interpreter code
-  (`python3 -c`, `sh -c`) is not inspected, so it can still run tmux or write files.
+- The provider handles tool permissions for every pane.
 - Several orchestrators share the project root. Write coordination for shared
   root files is a user rule.
-- There is no per-checkout runtime override and no `read_paths` for workers the
-  engine starts. They use the role's runtime and settings.
+- Generated workers inherit the runtime and settings of their role.
 - There is no label verb. Give the label at `start --checkout`.
 - Run records, session-chat queues, scheduler assignments and per-pane memory are
   kept by pane name. That is why a name with unread messages or unfinished tasks
@@ -547,7 +440,7 @@ From schema 4 or from a schema-5 shared-root config:
    Finish assigned work, reviews and active turns, and read each pane's queued
    messages. From a user terminal, stop the sessions you will migrate while
    their current config is active.
-2. Set `schema_version` to `6` and enable the harness. For a schema 4 config,
+2. Set `schema_version` to `6` and enable role mapping. For a schema 4 config,
    add an `environments` entry per checkout (`id`, `cwd`, `services`).
 3. Remove the environment `orchestrator`, `shared_sessions` and `development`
    fields. Add `peers.session` and, if wanted, `executors` and `peers.limits`.

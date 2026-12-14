@@ -41,8 +41,8 @@ Use a reviewed mechanism that executes the verified immutable contents and
 bound dependencies. Until that mechanism exists, do not claim content-bound
 execution. Retain the native sandbox and approval requirements throughout.
 
-`read_paths` permits scoped reading; it does not permit executing a script from
-that root. Existing package-script execution is not evidence that another
+Reading a verifier does not authorize its execution.
+Existing package-script execution is not evidence that another
 execution route is safe. A verifier copied into the checkout still needs its
 own authorization and source/dependency review.
 

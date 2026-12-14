@@ -74,7 +74,7 @@ fi
 
 ensure_tmux
 
-# A prompt file that is this pane's own strict-v1 draft is removed after a
+# A prompt file that is this pane's own draft is removed after a
 # durable outcome (see own_draft_identity). Its identity and SHA-256 are taken
 # BEFORE the body is read and re-checked right after the read and again before
 # removal, so cleanup only removes a source file that is unchanged since it was

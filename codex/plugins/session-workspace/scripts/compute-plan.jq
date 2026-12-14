@@ -52,9 +52,7 @@ def memory_shard(name; pid; strip_prefix; strip_suffixes; fallback):
 # and the root orchestrator's name; the unbound root orchestrator pins the
 # environments it coordinates directly (those without a local orchestrator).
 # Adding, changing or removing ANOTHER environment therefore leaves a running
-# pane's identity intact, while a change to its own entry still fails it
-# closed until it restarts. The policy reads everything else (route peers,
-# owned sessions) from the validated config on each call.
+# pane's identity intact. Restart it to pick up changes to its own entry.
 #
 # Peers (schema 6): a worker pins its checkout's own entry and its owner, an
 # orchestrator only its own pane name. Neither depends on which other
@@ -91,8 +89,8 @@ def coordination_var_name(store):
 | ([($cfg.sessions // [])[] | (.panes // [])[]]) as $all_panes
 | (($cfg.schema_version == 5 or $cfg.schema_version == 6)) as $envs_schema
 | (($cfg.schema_version == 6) and ($cfg | has("peers"))) as $peers
-| (($cfg.schema_version == 2 or $cfg.schema_version == 3 or ($cfg.schema_version == 4 or $cfg.schema_version == 5 or $cfg.schema_version == 6)) and ($cfg.harness.enabled // false)) as $harness_active
-| (($cfg.schema_version == 3 or ($cfg.schema_version == 4 or $cfg.schema_version == 5 or $cfg.schema_version == 6)) and $harness_active and ($cfg.harness | has("guards"))) as $guards_configured
+| (($cfg.schema_version == 2 or $cfg.schema_version == 3 or ($cfg.schema_version == 4 or $cfg.schema_version == 5 or $cfg.schema_version == 6)) and ($cfg.harness.enabled // false)) as $role_map
+| (($cfg.schema_version == 3 or ($cfg.schema_version == 4 or $cfg.schema_version == 5 or $cfg.schema_version == 6)) and $role_map and ($cfg.harness | has("guards"))) as $guards_configured
 | ($cfg.stores.base // ".tmp") as $store_base
 | ($cfg.stores.overrides // {}) as $store_overrides
 | ($cfg.stores.pin // []) as $pin
@@ -116,8 +114,8 @@ def coordination_var_name(store):
     "SESSION_WORKSPACE_PANE_CWD",
     "SESSION_WORKSPACE_HARNESS_MODE",
     "SESSION_WORKSPACE_READ_PATHS_JSON"
-  ] + (if $envs_schema and ($cfg.environments // [] | length) > 0 then ["SESSION_WORKSPACE_SCOPE_JSON"] else [] end) + [
-  ] + (if $guards_configured then ["SESSION_WORKSPACE_GUARDS_JSON"] else [] end)) as $engine_always
+  ] + (if $envs_schema and ($cfg.environments // [] | length) > 0 then ["SESSION_WORKSPACE_SCOPE_JSON"] else [] end)
+    + (if $guards_configured then ["SESSION_WORKSPACE_GUARDS_JSON"] else [] end)) as $engine_always
 |
 ({
   schema_version: $cfg.schema_version,
@@ -129,10 +127,9 @@ def coordination_var_name(store):
     display_name: ($cfg.project.display_name // $pid),
     root: $root
   },
-  harness: (if $harness_active then ({
-    active: true,
-    mode: "enforce",  # launch identity for existing hooks
-    profile: $cfg.harness.profile,
+  harness: (if $role_map then ({
+    active: false,
+    advisory: true,
     roles: $cfg.harness.roles,
     gates: $cfg.harness.gates
   } + (if $guards_configured then {guards: $cfg.harness.guards} else {} end)) else {active: false} end),
@@ -195,7 +192,7 @@ def coordination_var_name(store):
               optional: ($p.optional // false),
               # "on_demand": a full start/reconcile leaves this worker pane
               # down; the orchestrator (or the user) starts and stops it with
-              # `start/stop SESSION --pane NAME` (validated: active-harness
+              # `start/stop SESSION --pane NAME` (validated: versioned
               # executor or reviewer only). "always" for every other pane.
               launch: ($p.launch // "always"),
               cwd_raw: ($p.cwd // null),
@@ -237,7 +234,6 @@ def coordination_var_name(store):
                 profile: resolve_field($p.agent.profile; $role.agent.profile),
                 permission_mode: resolve_field($p.agent.permission_mode; $role.agent.permission_mode)
               },
-              read_paths: (($ARGS.named.read_paths_map // {})[$p.name] // []),
               grants: [
                 ($role.grants // [])[] | . as $g
                 | if $g == "memory" then
@@ -254,7 +250,6 @@ def coordination_var_name(store):
                 (($group.values // {}) | keys)
                 + $aliases
                 + $engine_always
-                + (if $harness_active then ["CLAUDE_CODE_DISABLE_FILE_MENTIONS"] else [] end)
                 + (if $peers then ["XDG_STATE_HOME"] else [] end)
                 + (if $pin_to_session then [$pin[] | coordination_var_name(.)] else [] end)
                 | unique
@@ -277,8 +272,7 @@ def coordination_var_name(store):
   } end)
 } + (if $peers then {
   # scheduler_store: the scheduler store a config pins, whether or not any
-  # pane is granted it or any worker runs. The policy guards a peer
-  # orchestrator's task ledger from it; it grants no pane anything.
+  # pane is granted it or any worker runs. This field describes a location.
   peers: ({session: $cfg.peers.session, limits: ($cfg.peers.limits // {}),
           scheduler_store: (if ($pin | index("scheduler")) != null then store_path($store_base; $store_overrides; "scheduler") else null end)} + (if $cfg.peers.advisory then
             {advisory: true, defaults: ($cfg.roles | del(.service) | map_values(compact_choice(.; {})))}
@@ -288,7 +282,7 @@ def coordination_var_name(store):
     | {name, role: .worker.role, checkout: .worker.checkout, owner: .worker.owner, visible: .worker.visible, running: null, session: $s.id}
       + (if $cfg.peers.advisory then compact_choice($cfg.roles[.role]; .) else {} end)
   ]
-} elif $harness_active and ($pin | index("scheduler")) != null then {
+} elif $role_map and ($pin | index("scheduler")) != null then {
   scheduler_store: store_path($store_base; $store_overrides; "scheduler")
 } else {} end)
 + (if ($cfg.schema_version == 4 or $cfg.schema_version == 5 or $cfg.schema_version == 6) and ($cfg | has("orchestration")) then {

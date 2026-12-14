@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
 """Opt-in task evidence and attempt admission over the existing scheduler store.
 
-Trust boundary: the local host, selected helpers, and (when active) harness
-identity. These records are not signatures and do not resist a malicious uid.
+Trust boundary: the local host and selected helpers verify the assigned actor
+using scheduler identity. These records are not signatures and do not resist a malicious uid.
 """
 import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path
 import re
 import signal
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -26,49 +24,11 @@ NAME=re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
 NOTICE="Local helper/host trust only; no same-user tamper resistance, external runner authentication, or release authorization."
 
 
-def policy_check(command,repo,actor=None):
-    config=os.environ.get('SESSION_WORKSPACE_CONFIG','')
-    mode=os.environ.get('SESSION_WORKSPACE_HARNESS_MODE','')
-    if not config and not mode: return 'inactive-command-reviewed'
-    # Resolve the policy only from the same provider cache as this installed
-    # scheduler. The policy then validates its own selection and live identity.
-    if HERE.parent.parent.name!='session-scheduler' or HERE.parent.parent.parent.name!='girishattri-plugins':
-        fail('active harness requires an installed selected scheduler')
-    market=HERE.parent.parent.parent
-    provider_home=market.parents[2]
-    if (HERE.parent/'.codex-plugin/plugin.json').exists():
-        manifest=read_json(provider_home/'.tmp/marketplaces/girishattri-plugins/codex/plugins/session-workspace/.codex-plugin/plugin.json')
-        version=manifest.get('version','')
-    else:
-        registry=read_json(provider_home/'plugins/installed_plugins.json')
-        entries=registry.get('plugins',{}).get('session-workspace@girishattri-plugins',[])
-        entries=[entry for entry in entries if entry.get('scope')=='user' or entry.get('projectPath')==os.environ.get('SESSION_WORKSPACE_PROJECT_ROOT')]
-        scoped=[entry for entry in entries if entry.get('scope')!='user']
-        version=(scoped or entries or [{}])[0].get('version','')
-    if not isinstance(version,str) or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',version): fail('selected harness version unavailable')
-    candidates=[market/'session-workspace'/version/'scripts/harness-policy.py']
-    for candidate in candidates:
-        regular(candidate)
-        module_spec=importlib.util.spec_from_file_location('contract_policy',candidate)
-        module=importlib.util.module_from_spec(module_spec)
-        # dataclasses consult sys.modules during module execution.
-        import sys
-        sys.modules[module_spec.name]=module;module_spec.loader.exec_module(module)
-        ctx,denial=module.load_context()
-        if denial: fail('harness identity unavailable')
-        if ctx is None:
-            if mode: fail('partial harness identity')
-            return 'inactive-command-reviewed'
-        if ctx.pane_name!=actor or ctx.semantic_role!='executor':
-            fail('harness executor identity differs from the verification actor')
-        try:
-            module.trusted_script(ctx,str(candidate.with_name('harness-status.sh')))
-            module.trusted_script(ctx,str(HERE/'task-contract.sh'))
-        except module.PolicyFailure: continue
-        decision=module.evaluate(json.dumps({'tool_name':'Bash','tool_input':{'command':shlex.join(command),'cwd':str(repo),'workdir':str(repo)}}))
-        if decision.decision!='allow': fail('inner check denied by harness policy: '+decision.rule)
-        return 'harness-decided'
-    fail('selected harness evaluator unavailable')
+def check_launcher():
+    # An old pane expects an enforcement engine that no longer ships.
+    # Do not run its check under a different permission model mid-task.
+    if os.environ.get('SESSION_WORKSPACE_HARNESS_MODE'):
+        fail('legacy Workspace pane: restart with the current plugins before verification')
 
 
 def fail(message): raise ValueError(message)
@@ -383,7 +343,8 @@ class Store:
             for name,digest in c['pinned_checks'].items():
                 if hashlib.sha256(repo_file(Path(spec['repository']),name).read_bytes()).hexdigest()!=digest: fail('pinned check script changed')
             before=subject(spec)
-            decisions=[policy_check(['bash' if check['script'].endswith('.sh') else 'python3',str(Path(spec['repository'])/check['script']),*check['args']],Path(spec['repository']),self.actor) for check in spec['checks']]
+            check_launcher()
+            decisions=['inactive-command-reviewed' for _ in spec['checks']]
             revision=self.reserve(data,'verifying',sum(x['timeout_seconds'] for x in spec['checks'])+60)
         results=[]
         # Checks receive no launcher identity, credentials or canonical stores.
@@ -394,7 +355,7 @@ class Store:
                 name='log-'+uuid.uuid4().hex;log=self.artifact(name)
                 command=['bash' if check['script'].endswith('.sh') else 'python3',str(Path(spec['repository'])/check['script']),*check['args']]
                 if hashlib.sha256(repo_file(Path(spec['repository']),check['script']).read_bytes()).hexdigest()!=c['pinned_checks'][check['script']]: fail('pinned check changed before execution')
-                policy_check(command,Path(spec['repository']),self.actor)
+                check_launcher()
                 with log.open('xb') as output:
                     os.chmod(log,0o600)
                     process=subprocess.Popen(command,cwd=spec['repository'],env=env,stdin=subprocess.DEVNULL,stdout=output,stderr=subprocess.STDOUT,start_new_session=True)

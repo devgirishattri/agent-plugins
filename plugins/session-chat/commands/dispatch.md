@@ -16,13 +16,13 @@ Use the transport directly for a known target. Skip routine health checks and re
    "Usage: `/dispatch [--priority high] [--ttl <minutes>] [--task <task-id>] <session-name> <task prompt>`"
 
 3. Stage the prompt to a file with the **Write tool**, then dispatch that file. Do NOT embed the task text in a shell heredoc or command. Arbitrary content is unsafe as shell source. A body line equal to a heredoc delimiter would end the heredoc. The following text would then run as shell. The Write tool writes the body as data, never as shell:
-   1. Choose a fresh temp path (e.g. `$(mktemp)` obtained via a separate Bash call, or a file under your scratchpad dir). **Under an active strict-v1 harness as a child pane**, use only your own drafts directory: `<messages-grant>/drafts/<your-pane-name>/<name>-<nonce>.md`. Find the grant in `/session-workspace:workspace-plan` and the name with `/whoami`. Use native `Write` with a fresh filename. The stem must start with an ASCII letter or digit and contain at most 128 ASCII letters, digits, dots, underscores or hyphens. Avoid shell writes, links and other panes' drafts. With no `messages` grant there is no staging exception. Report the missing grant. Do not substitute another location.
+   1. Choose a fresh private temporary path or an unused file in your own messages store under `drafts/<pane-name>/`. Keep the full message intact.
    2. Use the **Write tool** to write the **verbatim prompt body** to that path. Never interpolate the body into a bash command.
    3. Dispatch it. The script reads the file with `cat`, so nothing in it is shell-evaluated:
    ```
    bash ${CLAUDE_PLUGIN_ROOT}/scripts/dispatch-to-session.sh [--priority high] [--ttl <minutes>] [--task <task-id>] "<target>" "<prompt-file-path>"
    ```
-   4. Under strict-v1, the transport removes your own draft after a delivered, queued or unsubmitted result (`Removed delivered draft: …`); do not delete it yourself. Outside strict-v1, optionally remove the temp file with `rm -f "<prompt-file-path>"`. After a hard failure, keep the draft for the retry.
+   4. After delivery, queueing or an unsubmitted result, the transport may remove an eligible unchanged own draft. Keep retained drafts. Clean up a separate temporary file after success. Preserve the source after a hard failure.
 
 4. Report the script's result **verbatim**. Both success cases are fine, but they mean different things:
    - `Dispatched task to '<target>'` — the prompt landed live in the recipient's pane now.

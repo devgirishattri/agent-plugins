@@ -245,14 +245,13 @@ while IFS= read -r session_json; do
       --arg pane "$p_name" --arg role "$p_role" --arg runtime "$p_runtime" \
       --argjson agent "$p_agent" --arg cwd "$p_cwd" --arg pane_id "${found_pane:-}" \
       --arg process "${cur_cmd:-}" --arg health "$health" --arg readiness "$readiness" --arg port "$p_port" \
-      --argjson read_paths "$(printf '%s' "$pane_json" | jq -c '.read_paths // []')" \
       --argjson session_exists "$session_exists" --argjson session_managed "$session_managed" \
       --argjson running "$running" --argjson endpoint "$endpoint" --argjson run_record "$run_record" \
       --argjson idle_stop_minutes "$(printf '%s' "$pane_json" | jq -c '.idle_stop_minutes // null')" \
       --argjson idle_activity "$(printf '%s' "$pane_json" | jq -c '.idle_activity // null')" \
       --arg launch "$(printf '%s' "$pane_json" | jq -r '.launch // "always"')" \
       --arg started_by "${started_by:-}" --argjson worker "$worker_json" \
-      '{session:$session, session_name:$session_name, session_exists:($session_exists == 1), session_managed:($session_managed == 1), pane:$pane, role:$role, runtime:$runtime, model:($agent.model // "inherit"), effort:($agent.effort // "inherit"), cwd:$cwd, read_paths:$read_paths, pane_id:$pane_id, process:$process, health:$health, running:$running, readiness:$readiness, port:(if $port == "" then null else ($port|tonumber) end), idle_stop_minutes:$idle_stop_minutes, idle_activity:$idle_activity, launch:$launch, started_by:(if $running and $started_by != "" then $started_by else null end), idle:$run_record.idle, last_stop:$run_record.last_stop}
+      '{session:$session, session_name:$session_name, session_exists:($session_exists == 1), session_managed:($session_managed == 1), pane:$pane, role:$role, runtime:$runtime, model:($agent.model // "inherit"), effort:($agent.effort // "inherit"), cwd:$cwd, pane_id:$pane_id, process:$process, health:$health, running:$running, readiness:$readiness, port:(if $port == "" then null else ($port|tonumber) end), idle_stop_minutes:$idle_stop_minutes, idle_activity:$idle_activity, launch:$launch, started_by:(if $running and $started_by != "" then $started_by else null end), idle:$run_record.idle, last_stop:$run_record.last_stop}
        + (if $endpoint == null then {} else {endpoint:$endpoint} end)
        + (if $worker == null then {} else {worker:$worker} end)')"
     ROWS="$(printf '%s' "$ROWS" | jq -c --argjson r "$row" '. + [$r]')"
@@ -279,7 +278,6 @@ printf '%s\n' "$ROWS" | jq -r '
   group_by(.session_name)[] |
   "== session: \(.[0].session_name) == (exists=\(.[0].session_exists) managed=\(.[0].session_managed))",
   (.[] | "  pane: \(.pane)  role=\(.role) runtime=\(.runtime) model=\(.model) effort=\(.effort)\n    cwd=\(.cwd)\n    pane_id=\(.pane_id // "(none)")  process=\(.process // "(n/a)")  health=\(.health)  running=\(if .running then "yes" else "no" end)  readiness=\(.readiness)",
-    (if (.read_paths | length) > 0 then "    read_paths (shell only): " + (.read_paths | tojson) else empty end),
     (if .started_by != null then "    started by: \(.started_by)" else empty end),
     (if .worker != null then "    worker: checkout \(.worker.checkout), role \(.worker.role), owner \(.worker.owner), \(if .worker.visible then "shown" else "hidden" end)" else empty end),
     (if .launch == "on_demand" then

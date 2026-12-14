@@ -1,6 +1,6 @@
 ---
 name: session-workspace
-description: "Workspace overview and configuration reference for project layouts, tmux sessions and optional strict orchestration."
+description: "Workspace overview and configuration reference for project layouts, tmux sessions and optional reviewed Git."
 ---
 
 # Session workspace
@@ -29,7 +29,7 @@ or `--role reviewer` as often as needed. Each new worker gets six random letters
 Inspect `workspace status --json`, then `workspace show NAME`, `workspace hide NAME`
 or `workspace stop --worker NAME`. Worker stop is immediate, even when busy.
 Reviewers should read anywhere relevant and report findings without editing.
-Roles guide the agents. The optional strict harness applies to versioned projects.
+Roles guide the agents. Each model uses its provider's permissions for reads and commands.
 To manage apps or Chrome DevTools, see [the managed example](../../templates/workspace-managed.json).
 `services` maps app IDs to command arrays with an optional `repo` (defaults to
 the ID). Set `browser.repo` to group Chrome with that repository. Without it,
@@ -52,8 +52,6 @@ In Codex, select the qualified skill and follow its instructions for the install
 | `workspace reconcile` | `$session-workspace:workspace-reconcile` | Preview drift. `--apply` repairs it. Applying adoption also requires `--adopt --confirmed`. |
 | `workspace install` | `$session-workspace:workspace-install` | Install or refresh the machine-wide `workspace` dispatcher on PATH without changing config or tmux |
 | `workspace browser-config` | `$session-workspace:workspace-browser-config` | Preview browser MCP entries. `--apply` backs up existing files and refuses conflicting unmanaged entries. Report the conflict. |
-| `workspace harness-status` | `$session-workspace:harness-status` | Inspect harness activation, role, gates, guard packs and identity drift. `--probe` checks role-floor cases. |
-| `workspace harness-doctor` | `$session-workspace:harness-doctor` | Check harness config, hook registration, Python 3 and live identity |
 
 Use `workspace label` for environment worker labels in schema 5. In schema 6, `workspace show` and `workspace hide` change a peer worker’s visibility.
 
@@ -83,16 +81,18 @@ See [worker readiness and idle-watcher settings](references/configuration.md#wor
 Worker readiness uses `SESSION_WORKSPACE_AGENT_READY_SETTLE_MS` and `SESSION_WORKSPACE_AGENT_READY_TIMEOUT`.
 The idle watcher reads `SESSION_WORKSPACE_IDLE_OBSERVE`, `SESSION_WORKSPACE_IDLE_SAMPLE_SECONDS` and `SESSION_WORKSPACE_IDLE_SECONDS_PER_MINUTE` when armed. The watcher sets `SESSION_WORKSPACE_STOP_REASON`.
 
-## The opt-in harness (schemas 2–6)
+## Permissions and upgrades
 
-When a harness rule affects the task, consult the [rules for every role](references/strict-v1.md#rules-for-every-role) and the relevant [reviewer](references/strict-v1.md#reviewer), [executor](references/strict-v1.md#executor) or [orchestrator](references/strict-v1.md#orchestrator) section.
-Use the selected helper's literal installed path in a single Bash command. Preserve launcher-provided identity and store settings.
+Workspace leaves reads, writes and commands to the model and the provider's
+permission settings, including Auto when selected. Reviewers can inspect any
+relevant location the provider allows. A project directory needs no Workspace
+read grant. Store settings select collaboration data and writable locations.
+They do not authorize other actions. Keep native sandbox and approval settings.
 
-Codex sandbox and approvals still apply. Strict-v1 blocks identity or configuration drift and cannot guarantee complete shell path containment.
-Check [enforcement and recovery](references/strict-v1.md#enforcement-and-recovery) before restarting the affected session. Re-trust changed hook hashes after an upgrade.
-
-For a refusal, use `$session-workspace:harness-doctor` to check activation and identity. Treat each `DIAG` line as an unauthenticated observation.
-Use the exit code and `BLOCKED` text to establish refusal. [Denial diagnostics](references/strict-v1.md#denial-diagnostics-diag-line) · [Codex permission boundaries](references/strict-v1.md#codex-permission-boundaries) · [Knowledge capture compatibility](references/strict-v1.md#knowledge-capture-compatibility)
+An upgrade removes the tool and inline shell hooks. Restart panes on both
+providers to clear old launcher state. Optional session and prompt reminders
+and Stop health notices only provide context. Use workspace plan, status and
+doctor to check the configuration and live panes.
 
 ## Reviewed orchestration
 

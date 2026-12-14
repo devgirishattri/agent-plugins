@@ -85,9 +85,6 @@ evidence. Verify material claims from current project sources.
   Codex does not run prompt/agent hook handlers. Do not force a continuation on
   every Stop just to capture memory; SessionEnd cannot run a full Distill pass.
   The retired `KNOWLEDGE_AUTO_CAPTURE` variable remains unused.
-- **Strict-v1 compatibility** — implicit capture through the wrapper needs
-  session-workspace 0.11.1's reviewed `--staged FILE` helper grammar. Older
-  harnesses refuse it; report that limitation, never bypass the harness.
 - **Capture bridge** — `assets/capture-snippet.md` remains optional guidance
   for environments whose skill selection misses captures. Do not require the
   user to repeatedly invoke remember.

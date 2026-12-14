@@ -19,17 +19,15 @@ and `-`. Follow the canonical skill for envelope and conflict behavior.
    command reference. Do not infer it from cwd or hardcode a cache version.
 
 4. For file dispatch, follow `$session-chat:dispatch`'s canonical staging
-   instructions: strict-v1 children use native `apply_patch` in their validated
-   `<messages-grant>/drafts/<pane-name>/` namespace, with a fresh safe `.md` or
-   `.txt` filename. Other sessions may use a separately created temporary
-   directory. Preserve the verbatim body as data; never interpolate it into shell
-   source. Dispatch using the installed `dispatch-to-session.sh` helper.
+   instructions. Use native `apply_patch` in a private temporary directory or
+   your own draft directory in the configured messages store. Preserve the
+   verbatim body as data and never interpolate it into shell source.
+   Dispatch using the installed `dispatch-to-session.sh` helper.
    After a delivered, durable queued or unsubmitted result, the transport consumes eligible
    own-pane drafts unless `SESSION_CHAT_KEEP_DRAFTS=1`. Do not delete retained
    drafts or resend successful messages. Preserve drafts after hard failure.
    Outside that namespace, remove your temporary file with `apply_patch` after
-   success. Shell staging/cleanup stays blocked for strict-v1 children.
-   A missing grant or native writer is an actionable error.
+   success.
    Put complete verdicts in one file; corrections identify the replaced message.
 
 5. Relay the script's `Dispatched task ...` or `Queued dispatch ...` result accurately. Delivery alone does not establish completion.

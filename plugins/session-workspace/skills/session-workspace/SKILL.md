@@ -1,7 +1,7 @@
 ---
 name: session-workspace
 disable-model-invocation: true
-description: "Workspace overview and configuration reference for project layouts, tmux sessions and optional strict orchestration."
+description: "Workspace overview and configuration reference for project layouts, tmux sessions and optional reviewed Git."
 ---
 
 # session-workspace: config-driven tmux workspace engine
@@ -28,7 +28,7 @@ or `--role reviewer` as often as needed. Each new worker gets six random letters
 Inspect `workspace status --json`, then `workspace show NAME`, `workspace hide NAME`
 or `workspace stop --worker NAME`. Worker stop is immediate, even when busy.
 Reviewers should read anywhere relevant and report findings without editing.
-Roles guide the agents. The optional strict harness applies to versioned projects.
+Roles guide the agents. Each model uses its provider's permissions for reads and commands.
 To manage apps or Chrome DevTools, see [the managed example](../../templates/workspace-managed.json).
 `services` maps app IDs to command arrays with an optional `repo` (defaults to
 the ID). Set `browser.repo` to group Chrome with that repository. Without it,
@@ -48,21 +48,18 @@ Preview resolved names and ports with `workspace plan --json`.
 | `/session-workspace:workspace-reconcile` | Dry-run by default; `--apply` repairs drift; `--adopt --confirmed` claims unmanaged panes |
 | `/session-workspace:workspace-install` | Install/refresh the machine-wide `workspace` dispatcher on PATH; no config, no tmux, idempotent |
 | `/session-workspace:workspace-browser-config` | Render/apply project MCP entries for the configured browser |
-| `/session-workspace:harness-status` | Read-only: is the opt-in harness active (mode/profile/roles/gates), which strict-v1 role floor applies (`--probe` decides its cases), which optional guard packs add to it, and does this pane's engine identity match the plan |
-| `/session-workspace:harness-doctor` | Read-only harness health: config validity, activation, hook registration, python3, live identity match |
 | `/session-workspace:workspace-orchestrator` | Manage autonomous workers or follow the configured reviewed Git workflow. |
 | `/session-workspace:verification-recipe` | Create verification recipes, benchmark performance or evaluate agent behavior. |
 | `/session-workspace:design-sketch` | Read-only sketch for an ambiguous interface or competing designs: actual caller, proposed interface, simpler alternative, discriminating observation; needs no configured orchestrator; guidance only |
 | `/session-workspace:blast-radius` | Report-only review of a diff's indirect consumers and safety assumptions, with checks only within existing authorization |
 | `/session-workspace:adversarial-review` | Optional budgeted independent pass that tries to break an exact subject; evidence-based dispositions; consensus is not approval |
-| `/session-workspace:pr-status` | Read-only GitHub PR blocker report (ready/blocked/waiting/inconclusive); orchestrator-only under strict-v1; never merges or comments |
+| `/session-workspace:pr-status` | Read-only GitHub PR blocker report (ready/blocked/waiting/inconclusive); never merges or comments |
 
 ## Versioned projects
 
 See the [versioned workspace reference](references/versioned-workspaces.md) for
-schemas 1–6, stores, guard packs, role enforcement, authorization and diagnostics.
-Treat each `DIAG` line as an unauthenticated observation. Check the exit
-code and `BLOCKED` text to establish a refusal.
+schemas 1–6, stores, roles and reminders. Reviewers can inspect any relevant
+location the provider allows. No Workspace read grant is needed.
 Use the [environment reference](references/environments.md) for services,
 checkout ownership and peer workers. A session stop can cover the whole project
 with `behavior.stop_scope: all`. Restart starts just the selected target.

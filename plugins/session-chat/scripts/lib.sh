@@ -1889,7 +1889,7 @@ dispatch_message() {
   return 3
 }
 
-# Own-draft consumption. A strict-v1 child pane stages a long reply as
+# Own-draft consumption. A pane can stage a long reply as
 # <messages>/drafts/<own-name>/<file>.md|.txt and dispatches it by path;
 # dispatch_message copies the body into a NEW delivered file and the durable
 # queue references that copy, never the draft. After a durable outcome
@@ -1925,7 +1925,7 @@ file_sha256() {
 
 # own_draft_identity <file>: echo "<dev>:<inode>" and return 0 only when <file>
 # is a regular, owner-owned, single-link, non-symlink file with no group/other
-# write bits, named by the strict-v1 draft name rule (below), directly inside
+# write bits, named by the draft name rule (below), directly inside
 # this pane's own drafts directory. The source messages root, its drafts/
 # parent and the own-pane directory must each pass _owner_private_dir; the
 # source store is checked in its own right, never inferred from the target's.
@@ -1941,7 +1941,7 @@ own_draft_identity() {
   canon_drafts=$(cd "$drafts_dir" 2>/dev/null && pwd -P) || return 1
   canon_parent=$(cd "$(dirname "$f")" 2>/dev/null && pwd -P) || return 1
   [ -n "$canon_drafts" ] && [ "$canon_parent" = "$canon_drafts" ] || return 1
-  # Same name rule the strict-v1 draft contract documents: a leading ASCII
+  # Same name rule the draft contract documents: a leading ASCII
   # letter or digit, then letters, digits, '.', '_' or '-', at most 128
   # characters before the .md or .txt extension.
   base=$(basename "$f")

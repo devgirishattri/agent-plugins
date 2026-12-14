@@ -44,7 +44,7 @@ The target is a single doc path (e.g. `docs/AUTH_FLOW.md`) or a directory (e.g. 
 
 3. **Run the plugin's validation scripts.** Use the absolute `PLUGIN_ROOT` of this installed skill. Resolve it from this selected skill's source path by going up two directories from `<plugin-root>/skills/docs-review/SKILL.md`; never derive it from the project working directory or a versioned cache path. For a file target, set `DOCS_DIR` to its parent; for a directory target, use that directory. With multiple files, run once per unique parent. Never silently substitute a hard-coded `docs/` directory.
 
-   Replace `<PLUGIN_ROOT>` and `<DOCS_DIR>` with the resolved literal paths before each separate invocation. Strict-v1 requires the target directory to be inside the pane's working directory.
+   Replace `<PLUGIN_ROOT>` and `<DOCS_DIR>` with the resolved literal paths before each separate invocation.
 
    ```bash
    bash "<PLUGIN_ROOT>/scripts/check-todos.sh" "<DOCS_DIR>"

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Codex policy and packaged helpers, always on synthetic, isolated stores."""
-from datetime import date
+"""Codex packaged helpers, always on synthetic, isolated stores."""
 import hashlib
 import json
 import os
@@ -16,7 +15,6 @@ from unittest.mock import patch
 PLUGINS = Path(__file__).resolve().parents[1] / "codex/plugins"
 CHAT = PLUGINS / "session-chat/scripts"
 SCHED = PLUGINS / "session-scheduler/scripts"
-POLICY = runpy.run_path(str(PLUGINS / "session-workspace/scripts/harness-policy.py"))
 REQUEST = "abcdef12"
 SUBJECT = "a" * 64
 
@@ -45,23 +43,6 @@ class Cases(unittest.TestCase):
         self.path.write_text(json.dumps(self.task))
         self.path.chmod(0o600)
 
-    def context(self, role):
-        return POLICY["Context"]("enforce", role, {"reviewer":"auditor", "orchestrator":"owner", "executor":"worker"}[role],
-                                 self.base, self.base, self.base/"config", "owner", frozenset(["worker"]),
-                                 frozenset(["auditor"]), (), (self.store,), (self.mail,), self.base/"a", self.base/"b",
-                                 {}, scoped=True, peers=True, owner="owner", plan_panes=frozenset(self.people),
-                                 scheduler_root=self.store, audit_ttl_minutes=10)
-
-    def policy(self, script, args, allowed, role="orchestrator"):
-        plugin = script.parents[1].name
-        try:
-            with patch.dict(os.environ, self.env, clear=True):
-                POLICY["validate_helper"](self.context(role), plugin, script.name, args)
-        except POLICY["PolicyFailure"] as error:
-            self.assertFalse(allowed, (args, str(error)))
-        else:
-            self.assertTrue(allowed, args)
-
     def run_helper(self, script, args, success=True):
         result = subprocess.run(["bash", str(script), *args], env=self.env, cwd=self.base,
                                 capture_output=True, text=True, timeout=15)
@@ -75,36 +56,6 @@ class Cases(unittest.TestCase):
         path.chmod(0o600)
         return path
 
-    def test_scheduler_assignment_policy(self):
-        self.task["status"] = "done"
-        self.save()
-        drafts = self.mail / "drafts"
-        drafts.mkdir(mode=0o700)
-        for actor in ("owner", "worker"):
-            (drafts / actor).mkdir(mode=0o700)
-            file = drafts / actor / "task.md"
-            file.write_text("fixture")
-            file.chmod(0o600)
-        new = ["fixture", "--stage", "execute", "--workflow", "demo", "--meta", "approval_mode=git",
-               "--reviewer", "auditor", "--assign", "worker"]
-        for policy in [POLICY, runpy.run_path(str(PLUGINS.parents[1]/"plugins/session-workspace/scripts/harness-policy.py"))]:
-            with patch.dict(globals(), POLICY=policy):
-                for actor in ("owner", "worker"):
-                    prompt = ["--prompt-file", str(drafts / actor / "task.md")]
-                    self.policy(SCHED/"task-new.sh", new + prompt, actor == "owner")
-                    self.policy(SCHED/"task-assign.sh", ["worker", "sample", *prompt], actor == "owner")
-                self.policy(SCHED/"task-new.sh", new + ["--prompt", "test"], True)
-                self.policy(SCHED/"task-new.sh", new + ["--prompt", "test"], False, "executor")
-                for bad in (["--prompt", " "], ["--prompt", "a", "b"], ["--force", "yes", "--prompt", "task"]):
-                    self.policy(SCHED/"task-new.sh", new + bad, False)
-                for pane in ("foreign", "auditor"):
-                    self.policy(SCHED/"task-new.sh", new[:-1] + [pane, "--prompt", "fixture"], False)
-                for flag in ("--board", "--doctor"):
-                    self.policy(SCHED/"task-status.sh", [flag], True)
-                    self.policy(SCHED/"task-status.sh", [flag, "one"], False)
-                for ttl in ("10", "11"):
-                    self.policy(SCHED/"task-status.sh", ["sample", "--approval", REQUEST, SUBJECT, ttl], ttl == "10")
-
     def test_cleanup_store_binding(self):
         fallback = self.base / "provider/messages"
         fallback.mkdir(mode=0o700, parents=True)
@@ -112,11 +63,8 @@ class Cases(unittest.TestCase):
         fake.write_text("unrelated")
         for script, var in [(CHAT/"clean-messages.sh", "SESSION_CHAT_TARGET_MESSAGES_DIR"),
                             (SCHED/"tasks-clean.sh", "SESSION_SCHEDULER_HOME")]:
-            self.policy(script, [], True)
             for path in ["", "relative", "/", str(self.base / "foreign")]:
                 with self.subTest(script=script.name, path=path), patch.dict(self.env, {var:path, "CODEX_HOME":str(fallback.parent)}):
-                    self.policy(script, [], False)
-                    self.policy(script, ["--apply","--preview-sha256",SUBJECT], False)
                     if path in ("", "relative"):
                         self.run_helper(script, [], False)
             with patch.dict(self.env, {"CODEX_HOME":str(fallback.parent)}):
@@ -262,7 +210,6 @@ acquire_task_lock() {
         path.write_text(raw)
         path.chmod(0o600)
         sha = hashlib.sha256(path.read_bytes()).hexdigest()
-        helper = SCHED/"task-status.sh"
         def delivery(sender, uid, recipient="auditor"):
             name = f"12345-7-{uid}-{sender}-to-{recipient}.md"
             file = self.mail/name
@@ -272,20 +219,15 @@ acquire_task_lock() {
             return ["sample","--review-delivery",name,hashlib.sha256(wire.encode()).hexdigest()]
         original = delivery("worker",REQUEST)
         forwarded = delivery("owner","deadbeef")
-        self.policy(CHAT / "dispatch-to-session.sh", ["--reply-to", REQUEST, "auditor", str(path)], True)
         for args in [original, forwarded]:
-            self.policy(helper,args,True,"reviewer")
-            self.policy(helper,args,False,"executor")
             result = self.evidence("auditor",args)
             self.assertIn(raw,result)
             self.assertIn("Review request\t"+REQUEST,result)
             self.evidence("worker",args,False)
         for args in [delivery("worker","1234abcd"), delivery("other","deadbeef"),
                      delivery("owner","deadbeef","worker"), ["sample","--review-delivery","../bad",sha]]:
-            self.policy(helper,args,False,"reviewer")
             self.evidence("auditor",args,False)
         with patch.dict(self.env,SESSION_CHAT_TARGET_MESSAGES_DIR=str(self.base/"other")):
-            self.policy(helper,forwarded,False,"reviewer")
             self.evidence("auditor",forwarded,False)
         copy = self.mail/forwarded[2]
         # Reissuing the very same packet must invalidate an earlier owner copy.
@@ -303,77 +245,7 @@ acquire_task_lock() {
         self.evidence("auditor",forwarded[:3]+[hashlib.sha256(copy.read_bytes()).hexdigest()],False)
         copy.unlink()
         copy.symlink_to(path)
-        self.policy(helper,forwarded,False,"reviewer")
         self.evidence("auditor",forwarded,False)
-
-    def test_session_discovery(self):
-        # Exercise the public Bash gate. Only the selected provider lookup
-        # is stubbed. The other provider uses the same helper basenames.
-        import shlex
-        gate = POLICY["validate_bash"]
-        def check(name, args, allow, role="orchestrator", provider="codex"):
-            path = self.base / "plugins/cache/fixture/session-manager/1/scripts" / name
-            command = shlex.join(["bash", str(path), *args])
-            def selected(ctx, token):
-                self.assertEqual(token, str(path))
-                return provider, "session-manager", name
-            with self.subTest(name=name, args=args, role=role, provider=provider):
-                with patch.dict(gate.__globals__, trusted_script=selected):
-                    if allow:
-                        gate(self.context(role), command, {"command": command})
-                    else:
-                        with self.assertRaises(POLICY["PolicyFailure"]):
-                            gate(self.context(role), command, {"command": command})
-
-        tool = "list-sessions.sh"
-        check(tool, [], True)
-        check(tool, ["--archived-only"], True)
-        check(tool, [str(self.base / "sample space"), "--archived-only", "--json"], True)
-        check(tool, ["--archived", "--json"], True)
-        check(tool, ["--json"], False, "reviewer")
-        check(tool, ["--archived-only"], False, "executor")
-        check(tool, ["--archived", "--archived-only"], False)
-        check(tool, ["--json", "--json"], False)
-        check(tool, ["--project=/sample"], False)
-        check(tool, ["--typo"], False)
-        check(tool, ["all", "--archived-only"], False, provider="claude")
-        check(tool, ["sample"], True, provider="claude")
-
-        # Selection is read-only. The internal lookup is never a direct skill call.
-        preview = "prepare-delete.sh"
-        check(preview, [], True)
-        check(preview, [""], True)
-        check(preview, ["sample title"], True)
-        check(preview, ["sample title"], False, "reviewer")
-        check(preview, ["sample title"], False, "executor")
-        check(preview, ["sample title"], False, provider="claude")
-        check(preview, ["sample", "--archived"], False)
-        check(preview, ["--all"], False)
-        check("search-sessions.sh", ["sample title"], False)
-        check("delete-session.sh", ["--archived-only", "--json"], False)
-        bulk = "delete-all-sessions.sh"
-        check(bulk, ["--plan"], True)
-        check(bulk, ["--plan"], False, provider="claude")
-        for provider in ("codex", "claude"):
-            check(bulk, ["--confirmed"], True, provider=provider)
-            check(bulk, [], False, provider=provider)
-            check(bulk, ["--confirmed", "/other-project"], False, provider=provider)
-            check(bulk, ["--archived"], False, provider=provider)
-            check(bulk, ["--confirmed"], False, "executor", provider)
-            check(bulk, ["--confirmed"], False, "reviewer", provider)
-
-    def test_pilot(self):
-        summarize = runpy.run_path(str(Path(__file__).with_name("codex-pilot-summary.py")))["summarize"]
-        skill = "session-chat:reply"
-        row = dict(date="2026-12-01", role="reviewer", skill=skill, profile="full",
-                   choice="skill", reads=1, operations=2, refusal="policy", recovered=True, outcome="verified")
-        start = date(2026, 12, 1)
-        sample = [json.dumps({**row, "date": "2026-12-%02d" % n}) for n in (1,30,31)]
-        result, = summarize(sample, start, {skill})
-        self.assertEqual((result["eligible"], result["operations"], result["recovered"]), (2,4,2))
-        for invalid in [dict(note="synthetic text"), dict(outcome="failed"), dict(skill="unknown")]:
-            with self.assertRaisesRegex(ValueError, "invalid anonymous observation"):
-                summarize([json.dumps({**row, **invalid})], start, {skill})
 
     def test_filters(self):
         old = self.message("worker")
@@ -381,13 +253,11 @@ acquire_task_lock() {
         for name in ["list-messages.sh", "clean-messages.sh"]:
             script = CHAT / name
             for args in [[], ["--sender", "worker", "--recipient", "auditor"], ["--older-than", "7d"]]:
-                self.policy(script, args, True)
                 output = self.run_helper(script, args)
                 self.assertIn(old.name, output)
                 self.assertEqual(other.name in output, not args and name == 'list-messages.sh')
             aliases = ["--from", "worker", "--to", "auditor"]
             listing = name == "list-messages.sh"
-            self.policy(script, aliases, listing)
             result = self.run_helper(script, aliases, listing)
             if listing:
                 self.assertIn(old.name, result)
@@ -395,17 +265,8 @@ acquire_task_lock() {
             for args in [["--from","worker","--sender","owner"], ["--to","worker","--recipient","owner"],
                          ["--sender"], ["--recipient","--apply"],
                          ["--sender","worker","--sender","owner"], ["--older-than","99999999999999999999d"]]:
-                self.policy(script, args, False)
                 self.run_helper(script, args, False)
         self.assertTrue(old.exists() and other.exists())
-        # Codex may see both selected caches. Never suggest Codex-only flags
-        # to an executable using the other basename.
-        for name in ("messages-list.sh", "messages-clean.sh"):
-            self.policy(CHAT / name, ["--from", "worker", "--to", "auditor"], True)
-            self.policy(CHAT / name, ["--sender", "worker"], False)
-            self.policy(CHAT / name, ["--older-than", "7d"], False)
-            self.policy(CHAT / name, ["--older-than", "7"], name == "messages-clean.sh")
-            self.policy(CHAT / name, ["--apply", "--preview-sha256", SUBJECT], False)
 
     def test_preview(self):
         msg = self.message("worker")
@@ -413,19 +274,12 @@ acquire_task_lock() {
         self.save()
         for script in [CHAT / "clean-messages.sh", SCHED / "tasks-clean.sh"]:
             args = ["--older-than", "7d"]
-            self.policy(script, args, True)
-            self.policy(script, args + ["--apply"], False)
-            self.policy(script, args, False, "reviewer")
-            self.policy(script, ["--older-than","7"], True)
             bare = self.run_helper(script, ["--older-than", "7"])
             self.assertIn("older-than=7s\tseconds=7" if script.parent == CHAT else "older-than=7d\tseconds=604800", bare)
             prev = self.run_helper(script, args)
             self.assertIn("older-than=7d\tseconds=604800", prev)
             token = re.search(r"Preview SHA256\s+([a-f0-9]{64})", prev)[1]
             apply = ["--apply","--preview-sha256", token]
-            self.policy(script, args + apply, True)
-            self.policy(script, ["--older-than","7"] + apply, False)
-            self.policy(script, ["--older-than","7d","--older-than","1d"] + apply, False)
             self.run_helper(script, ["--older-than","6d"] + apply, False)
             if script.parent == CHAT:
                 added = self.message("owner")
@@ -441,20 +295,6 @@ acquire_task_lock() {
             self.assertFalse(added.exists())
             self.assertFalse((msg if script.parent == CHAT else self.path).exists())
 
-    def test_context(self):
-        script = PLUGINS / "knowledge/scripts/remove-context.sh"
-        for flag in ["--dry-run", "--confirmed"]:
-            self.policy(script, ["sample", flag], True)
-            self.policy(script, ["sample", flag], False, "reviewer")
-        self.policy(script, ["sample", "--dry-run","--confirmed"], False)
-
-    def test_search(self):
-        ctx = self.context("reviewer")
-        for cmd in ["rg --no-config -n -e 'sample' src", "sed -n '10,30p' src/sample.py"]:
-            POLICY["validate_reviewer_exact"](ctx, cmd, self.base)
-        with self.assertRaises(POLICY["PolicyFailure"]):
-            POLICY["validate_reviewer_exact"](ctx, "rg -n -e sample src", self.base)
-
     def evidence(self, actor, args, allowed=True):
         result = subprocess.run(["python3","-I","-B",str(SCHED/"review/evidence.py"), actor, *args],
                                 env=self.env, capture_output=True, text=True, timeout=8)
@@ -463,52 +303,17 @@ acquire_task_lock() {
             self.assertEqual(result.stdout, "")
         return result.stdout
 
-    def test_verdict_forms(self):
-        # The ordinary cases exercise literal user notes. Their short IDs
-        # grant no reviewed Git approval. Test that separate workflow below.
-        draft = self.mail / "drafts/auditor/verdict.md"
-        draft.parent.mkdir(parents=True, mode=0o700)
-        draft.write_text("fixture")
-        draft.chmod(0o600)
-        for operation, note in [("done", "APPROVE aa33bb7"), ("block", "Duplicate callback at sample.py:20"),
-                                ("block", "Old response overwrites view at screen.py:42")]:
-            helper = SCHED / f"task-{operation}.sh"
-            self.policy(helper, ["sample", note], True, "reviewer")
-            self.policy(helper, ["sample", "--note-file", str(draft)], True, "reviewer")
-            self.policy(helper, ["sample", "--note-file", str(draft), note], False, "reviewer")
-            self.policy(helper, ["sample", "--force", note], False, "reviewer")
-        for n, tail in [(8, ["--note-file", str(draft)]), (9, ["APPROVE 38f205f"])]:
-            self.task["contract"] = dict(generation=n, owner="owner", reviewer="auditor")
-            self.save()
-            self.policy(SCHED / "task-done.sh", ["sample", "--generation", str(n), *tail], True, "reviewer")
-
     def test_packet(self):
-        reviewer = self.context("reviewer")
         target = self.message("worker")
-        self.assertTrue(POLICY["own_message_readable"](reviewer, target, target))
-        unrelated = target.with_name(target.name.replace("-to-auditor.", "-to-another."))
-        self.assertNotEqual(target, unrelated)
-        unrelated.write_bytes(target.read_bytes())
-        unrelated.chmod(0o600)
-        self.assertFalse(POLICY["own_message_readable"](reviewer, unrelated, unrelated))
-        owner = self.message("owner")
-        self.assertTrue(POLICY["own_message_readable"](reviewer, owner, owner))
         packet = Path(self.task["meta"]["review_prompt_file"])
         raw = f"Review task ID: sample\nTask name: example\nReviewer: auditor\nReview request: REVIEW {SUBJECT} tests\n" + "x"*7300 + "\n"
         packet.write_text(raw)
         packet.chmod(0o600)
         args = ["sample","--review-packet", REQUEST, hashlib.sha256(raw.encode()).hexdigest()]
-        self.policy(SCHED/"task-status.sh", args, True, "reviewer")
-        self.policy(SCHED/"task-status.sh", args, False, "executor")
         self.assertIn(raw, self.evidence("auditor", args))
         self.assertIn(raw, self.evidence("auditor", args))
         self.evidence("worker", args, False)
         self.evidence("auditor", args[:2]+["12345678",args[3]], False)
-        self.task["assigner"]="other"
-        self.save()
-        self.policy(SCHED/"task-status.sh", args, False, "reviewer")
-        self.task["assigner"]="owner"
-        self.save()
         packet.write_text(raw+"changed")
         self.evidence("auditor", args, False)
         packet.unlink()
@@ -615,12 +420,6 @@ acquire_task_lock() {
         self.task["history"].append(verdict)
         self.save()
         args = ["sample","--approval",REQUEST,SUBJECT,"10"]
-        self.policy(SCHED/"task-status.sh",args,True)
-        self.policy(SCHED/"task-status.sh",args,False,"reviewer")
-        self.policy(SCHED/"task-status.sh",args[:-1]+["11"],False)
-        for other in ["", str(self.base)]:
-            with patch.dict(self.env, SESSION_SCHEDULER_HOME=other):
-                self.policy(SCHED/"task-status.sh",args,False)
         self.assertIn("Review request\t" + REQUEST, self.run_helper(SCHED/"task-status.sh", ["sample"]))
         receipt = json.loads(self.evidence("owner",args))
         self.assertEqual(receipt["subject"], SUBJECT)
