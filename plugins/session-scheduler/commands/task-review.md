@@ -12,7 +12,7 @@ commit ID or SHA-256 of the complete change. Keep a draft-only request local.
 
 Lead with the result. Add text only for errors or the follow-ups below. The note is required. For other tasks, summarize what to audit.
 
-When the work included a consequential choice, write the decision, its reason, the evidence and the observed result in the same single-line note. See "Decision notes" in the `session-scheduler` skill. Pass a note that the user supplied verbatim.
+When the work included a consequential choice, write the decision, its reason, the evidence and the observed result in the same single-line note. See "Decision notes" in [the scheduler guide](../references/workflow.md#decision-notes). Pass a note that the user supplied verbatim.
 
 **Draft or submit.** Decide this before you run anything. If the user asked only to draft, write, or show a review note, do not run the helper. Show the note and stop. Submit only when authorized by the user or the assignment.
 

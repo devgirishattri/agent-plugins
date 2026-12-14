@@ -128,13 +128,13 @@ write_transcript "$TFILE" \
   "$(binding_line "sess-1" "$FAKE_CWD")" \
   "$(custom_title_line "First Title" "sess-1")" \
   '{"type":"other-event"}' \
-  "$(custom_title_line "Trade Pro Master" "sess-1")"
+  "$(custom_title_line "Sample App Master" "sess-1")"
 PAYLOAD=$(printf '{"session_id":"sess-1","transcript_path":"%s","cwd":"%s"}' "$TFILE" "$FAKE_CWD")
 run_script "$PAYLOAD" >/dev/null 2>&1
-if log_has_name "Trade-Pro-Master"; then
+if log_has_name "Sample-App-Master"; then
   pass "case1 happy path: last title wins, sanitized"
 else
-  fail "case1 happy path" "expected @name Trade-Pro-Master, log: $(cat "$STUB_LOG")"
+  fail "case1 happy path" "expected @name Sample-App-Master, log: $(cat "$STUB_LOG")"
 fi
 
 # --- Case 2: transcript_path null, resolve via candidate b (session_id + cwd) ---

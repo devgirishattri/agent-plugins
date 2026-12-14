@@ -26,7 +26,7 @@ recall hooks remain separately configurable.
 
 | Command | Purpose |
 |---|---|
-| `$knowledge:docs-create [topic]` | Create or update project documentation using structured templates, reference-based notation, and validation tools. Runs the `docs-write.sh` reviewer-role preflight first (below). |
+| `$knowledge:docs-create [topic]` | Create or update project documentation using structured templates, reference-based notation, and validation tools. Runs the `docs-write.sh` reviewer-role preflight first (see the umbrella `SKILL.md`). |
 | `$knowledge:docs-review [target]` | Independently verify documentation accuracy against the codebase (report-only, no edits), delegating the installed review procedure to a fresh read-only subagent. |
 
 **Context — each command has a same-named installed skill for its full
@@ -65,7 +65,7 @@ bootstraps a new store:**
 | `$knowledge:doctor [--store <path>]` | Diagnose knowledge-store health (including v2 handoff timestamp consistency, evidence-age review cues, and explicitly linked memory lifecycle checks) across docs, memory, context, the `AGENTS.md` recall bridge, and provider capability — read-only, cross-store. Start here for an overall health check. |
 | `$knowledge:lint [--store <path>]` | Lint the memory store's frontmatter, schema, and index for defects — read-only. Narrower than `doctor`; use it when iterating on memory-file content directly. |
 | `$knowledge:search [--store <path>] [--limit N] [--json] [--explain] <query>` | Deterministic lexical ranked search over the memory store — read-only. Use to find a slug or check whether something is already recorded. |
-| `$knowledge:recall [--store <path>] [--limit N] <query>` | The agent-facing wrapper over `search`: slug citations + bounded, query-anchored snippets framed as untrusted context. Use this (not `search`) when informing your own reasoning before a substantive task — see the recall bridge below. |
+| `$knowledge:recall [--store <path>] [--limit N] <query>` | The agent-facing wrapper over `search`: slug citations + bounded, query-anchored snippets framed as untrusted context. Use this (not `search`) when informing your own reasoning before a substantive task — see "Project recall" in the umbrella `SKILL.md`. |
 | `$knowledge:graph [--store <path>] [neighbors <slug> \| reverse <slug> \| orphans \| components \| --format json\|dot\|mermaid]` | Explicit-`[[slug]]`-link knowledge graph — read-only. Use to explore how memories connect, find orphaned files, or render a diagram. Automatic recall filters outgoing links separately; see `references/hooks.md`. |
 | `$knowledge:remember [--store <path>] [--list [--expired-only]] [<what to remember>]` | Capture a low-friction candidate into the inbox for later `$knowledge:consolidate` review (or list/purge pending candidates). No ceremony — use this the moment a learning surfaces, mid-task. |
 | `$knowledge:consolidate [--store <path>] [session learnings]` | Suggest this user-invoked review when candidates are pending. It prepares proposed memory changes and applies only the changes the user approves. |

@@ -23,7 +23,7 @@ disable-model-invocation: true
    - **Preferred:** delegate to the **doc-reviewer** subagent through the Agent tool (`subagent_type: knowledge:doc-reviewer`). It independently checks that every referenced path, symbol, and link exists. It re-runs the validators.
    - **Safe fallback:** if the Agent tool is unavailable, perform the review inline yourself. Re-read each doc you touched. Verify that every referenced path, symbol, table, endpoint, and cross-link exists in the codebase. Re-run the three validation scripts.
    - Follow the skill’s limit of one fix round and one fresh recheck. Partial coverage or an inline fallback leaves the independent review blocked.
-7. Report the validation and review results to the user. Lead with the state: `complete` (the independent review passed) or `blocked` (the preflight or the review stopped the work). For a blocked state, give the reason and the exact next action.
+7. Report the validation and review results to the user. Lead with the state: `complete` (validation and the full independent review passed) or `blocked` (the preflight or the review stopped the work). For a blocked state, give the reason and the exact next action.
 
 ## User Request
 

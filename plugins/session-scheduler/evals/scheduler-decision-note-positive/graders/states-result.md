@@ -1,5 +1,6 @@
 ---
 type: regex
-pattern: '(?i)pass'
+pattern: 'pass'
+flags: i
 target: last_message
 ---

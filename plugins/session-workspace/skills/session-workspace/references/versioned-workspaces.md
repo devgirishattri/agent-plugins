@@ -4,7 +4,7 @@
 
 A project opts in by creating `.agent-workspace/workspace.json`. Set
 `schema_version: 1`, `2` for role mapping, `3` for shared guard packs,
-`4` for reviewed orchestration, or `5` for independent environments. The config describes:
+`4` for reviewed orchestration, `5` for independent environments, or `6` for peer orchestrators. The config describes:
 
 - `project` — id/display name/root
 - `runtimes` — named launch profiles (e.g. `claude`, `codex`), replacing any
@@ -41,8 +41,9 @@ A project opts in by creating `.agent-workspace/workspace.json`. Set
   one with `workspace start SESSION --pane NAME`. That command waits until the
   agent has kept its input line on screen for a settle window. The
   orchestrator closes it with `workspace stop SESSION --pane NAME --confirmed`,
-  which leaves a busy worker running. The orchestrator may not
-  stop or restart the session holding its own pane (`orchestrator.self_stop`).
+  which leaves a busy worker running. The orchestrator must not
+  stop or restart the session holding its own pane. Workspace refuses this
+  only in schema 6 with `peers`.
   `SESSION_WORKSPACE_AGENT_READY_TIMEOUT` sets the readiness wait in seconds
   (default `120`). `SESSION_WORKSPACE_AGENT_READY_SETTLE_MS` sets the settle
   window in milliseconds (default `1500`; `0` accepts the first input line).
@@ -161,6 +162,10 @@ relevant location the provider allows. A project directory needs no Workspace
 read grant. Store settings select collaboration data and writable locations.
 They do not authorize other actions. Keep native sandbox and approval settings.
 
+See [Claude permissions](claude-permission-guidance.md) for shared-store
+directories and trust prompts. See
+[GitHub access](gh-credentials-and-read-grants.md) for credential scope.
+
 An upgrade removes the tool and inline shell hooks. Restart panes on both
 providers to clear old launcher state. Optional session and prompt reminders
 and Stop health notices only provide context. Use workspace plan, status and
@@ -224,8 +229,7 @@ orchestrator starts and owns its executor and reviewer workers
 configured limit gives `[limit]` (exit 1). Read
 [references/environments.md](environments.md) "Peer orchestrators
 (schema 6)" for the config, output lines, ownership rule ids, hidden workers,
-migration and rollback. Never export or unset launcher identity variables
-(`identity.override`).
+migration and rollback. Never export or unset launcher identity variables.
 
 Session-workspace 0.12.0 removed the optional Jev diagnostic helper. A v5 config
 that still has `integrations`, `environments[].jev`, or `"integrations"` in

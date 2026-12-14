@@ -85,7 +85,7 @@ own workers on that checkout:
 3. `[held]` (exit 3) or `[limit]` (exit 1) means you may not start it. Report
    the line. Do not use `--owner`, `--force` or raw tmux.
 4. Direct chat is open between named panes. For this reviewed workflow,
-   assign tasks to your own workers (`routing.owner`, `task.scope`).
+   assign tasks to your own workers.
    Tasks need no `environment` tag.
 5. Use `workspace show NAME` or `workspace hide NAME` to change visibility.
    Use `workspace stop --worker NAME --confirmed` when idle. On `[busy]`,
@@ -101,8 +101,8 @@ delegates to that local coordinator, which follows the same immutable reviewed
 lifecycle. Root delegates to locals through messages, never scheduler assignment.
 Local coordinators create tasks with `--meta environment=<id>` for their own
 executor/reviewer pair and report results to root through messages. Coordinators
-cannot close tasks. For target AGENTS.md and read-only Git evidence, locals request
-executor/reviewer reports instead of running queries outside their control cwd;
+do not close tasks. Locals can read target AGENTS.md files and Git evidence directly
+or request executor/reviewer reports;
 reviewers independently verify executor evidence. Bind every packet/approval to
 target, repository, task and diff revision.
 Read `../../session-workspace/references/environments.md` before grouped lifecycle use.

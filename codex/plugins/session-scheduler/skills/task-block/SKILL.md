@@ -23,7 +23,7 @@ the reviewer while in review. Refresh stale evidence. Omit generation on ordinar
 Run one literal Bash segment without wrappers, prefixes, substitutions, pipes, redirects or chaining.
 Request scoped approval for the exact installed helper on the first attempt if it can notify.
 Approval covers transport only. Keep the assigned recipient and permissions.
-Choose one inline note or one existing private draft in your pane's grant. Never mix them.
+Choose one inline note or one existing private draft in your pane's own drafts directory. Never mix them.
 
 ```bash
 bash "<PLUGIN_ROOT>/scripts/task-block.sh" "<id>" [--generation N] "<note>"

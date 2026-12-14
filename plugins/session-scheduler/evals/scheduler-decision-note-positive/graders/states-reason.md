@@ -1,5 +1,6 @@
 ---
 type: regex
-pattern: '(?i)double.?post|duplicat'
+pattern: 'double.?post|duplicat'
+flags: i
 target: last_message
 ---

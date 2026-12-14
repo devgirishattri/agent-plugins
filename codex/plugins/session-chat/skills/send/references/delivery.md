@@ -62,7 +62,7 @@ Session-chat uses umask `077`, enforces directories `0700` and files `0600`, and
 ## Message Files
 
 Use `$session-chat:messages-list` to inspect trusted dispatch message files in `${SESSION_CHAT_TARGET_MESSAGES_DIR:-${CODEX_HOME:-~/.codex}/messages}`. Cleanup requires the launch-inherited absolute `SESSION_CHAT_TARGET_MESSAGES_DIR`, including for a preview.
-Strict mode verifies the configured mailbox. Confirm the exact preview before using `--apply` and its digest.
+Confirm the exact preview before using `--apply` and its digest.
 Listing and cleanup skip ambiguous sender and recipient names and warn. Never widen a filter to recover them.
 
 ## Priorities and TTL

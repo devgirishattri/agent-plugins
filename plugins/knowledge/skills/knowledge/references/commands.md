@@ -8,7 +8,7 @@ This file holds the full per-command contracts and the search and recall ranking
 
 | Command | Purpose |
 |---|---|
-| `/knowledge:docs-create [topic]` | Create or update project documentation using structured templates, reference-based notation, and validation tools. Runs the `docs-write.sh` reviewer-role preflight first (below). |
+| `/knowledge:docs-create [topic]` | Create or update project documentation using structured templates, reference-based notation, and validation tools. Runs the `docs-write.sh` reviewer-role preflight first (see the umbrella `SKILL.md`). |
 | `/knowledge:docs-review [target]` | Independently verify documentation accuracy against the codebase (report-only, no edits), delegating to the `doc-reviewer` subagent. |
 
 **Context — see the installed `context` skill for the full lifecycle:**
@@ -36,7 +36,7 @@ Context snapshot and handoff names are canonical knowledge item names. They are 
 | `/knowledge:lint [--store <path>]` | Lint the memory store's frontmatter, schema, and index for defects — read-only. Narrower than `doctor`; use it when iterating on memory-file content directly. |
 | `/knowledge:search [--store <path>] [--limit N] [--json] [--explain] <query>` | Deterministic lexical ranked search over the memory store — read-only. Use to find a slug or check whether something is already recorded; `--explain` shows which field each query term matched. |
 | `/knowledge:find [--source all\|docs\|memory\|context] [--store <path>] [--limit N] [--json] <query>` | Cross-store, current-repository search: the memory search as-is plus a full-query match over `README.md`/`docs/**` and the inherited context store, grouped by source with authority (human-curated / agent-maintained / session-working-state) and lifetime (durable / ephemeral) labels — never merged or ranked across stores. Read-only, local only. |
-| `/knowledge:recall [--store <path>] [--limit N] <query>` | The agent-facing wrapper over `search`: slug citations + bounded, query-anchored snippets framed as untrusted context. Use this (not `search`) when informing your own reasoning before a substantive task — see the recall bridge below. |
+| `/knowledge:recall [--store <path>] [--limit N] <query>` | The agent-facing wrapper over `search`: slug citations + bounded, query-anchored snippets framed as untrusted context. Use this (not `search`) when informing your own reasoning before a substantive task — see the recall bridge in the umbrella `SKILL.md`. |
 | `/knowledge:graph [--store <path>] [neighbors <slug> \| reverse <slug> \| orphans \| components \| --format json\|dot\|mermaid]` | Explicit-`[[slug]]`-link knowledge graph — read-only. Use to explore how memories connect, find orphaned files, or render a diagram. (Automatic recall's opt-in graph tier follows these links selectively; see `references/hooks.md`.) |
 | `/knowledge:remember [--store <path>] [--list [--expired-only]] [<what to remember>]` | Capture a low-friction candidate into the inbox for later `/knowledge:consolidate` review (or list/purge pending candidates). No ceremony — use this the moment a learning surfaces, mid-task. Also selected implicitly for verified lessons (`source: auto_capture` with required `evidence:`, inbox only). |
 | `/knowledge:consolidate [--store <path>] [session learnings]` | Drain the inbox and this session's learnings into reviewed create/UPDATE diffs against `MEMORY.md`, applying only after approval. Suggest this user-run review when pending candidates warrant attention. |

@@ -442,9 +442,10 @@ workspace stop development --pane web-executor --confirmed
   such as `services`. It may not stop or restart the session that holds its
   own pane, by any route (`stop` or `restart` of that session or `all`,
   `--all`, an environment stop or restart covering it, or any stop while
-  `behavior.stop_scope` is `all`), under rule `orchestrator.self_stop`. That
+  `behavior.stop_scope` is `all`). That
   would end its own turn and leave the workers it started without a
-  coordinator. `--pane` stops of workers and services stay allowed.
+  coordinator. Workspace refuses this only in schema 6 with `peers`
+  (`orchestrator.peer_lifecycle`). Use `--pane` stops for workers and services.
 
 ## Safety model
 
@@ -867,7 +868,7 @@ roadmap items — read them before depending on the behavior they describe.
   needs) calls `tmux split-window` without `-c`, so the new pane inherits
   the split source's cwd, not the pane's configured `cwd`. Normally this is
   invisible because the pane is immediately respawned with `-c` set from
-  the plan. But with `--no-agents` (on `start`/`reconcile`) or a
+  the plan. But with `--no-agents` (on `start`) or a
   service-role pane under `--no-services`, `_sw_launch_pane` returns before
   that respawn ever runs — so a pane created that way is left sitting in
   whatever directory the split happened from, not the configured `cwd`.
@@ -1112,7 +1113,7 @@ hand-added pane in that session present itself as a different pane.
 | `harness.enabled` | boolean | yes (if present) | Set `true` for advisory role mapping. When `false`, omit sibling fields. |
 | `harness.mode` / `harness.profile` | legacy input | omit | Accepted for [migration](#migrating-a-project) only. |
 | `harness.roles.orchestrator` / `.executor` / `.reviewer` | string (a `roles` key) | when enabled | Exactly these three keys; three distinct existing role names; none may be `service` or use the built-in `shell` runtime. |
-| `harness.gates.plan_review_ttl_minutes` / `.audit_ttl_minutes` | integer 1–1440 | when enabled | Exactly these two keys. Freshness windows for plan review and audit (reserved for the scheduler integration; validated now so they are stable config). |
+| `harness.gates.plan_review_ttl_minutes` / `.audit_ttl_minutes` | integer 1–1440 | when enabled | Exactly these two keys. Freshness windows for plan review and audit. The plan exposes them as `orchestration.gates` for the reviewed Git workflow. |
 | `harness.guards.lifecycle.session_reminder` / `.prompt_reminder` | boolean | no | Generic SessionStart/UserPromptSubmit routing reminders. |
 | `harness.guards.workspace_health.warn_root_dirty` | boolean | no | Orchestrator-only Stop warning for root working-tree changes. |
 | `harness.guards.workspace_health.warn_missing_panes` | boolean | no | Orchestrator-only Stop warning for missing non-optional, non-service panes. |
@@ -1124,7 +1125,7 @@ coordinator. Every executor pane declares a non-`.` `cwd` that
 does not resolve to the project root and has exactly one reviewer pane with
 the identical `cwd`; every reviewer pane pairs with exactly one executor.
 
-### `orchestration` (optional, schema v4 or v5)
+### `orchestration` (optional, schema v4, v5 or v6)
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|

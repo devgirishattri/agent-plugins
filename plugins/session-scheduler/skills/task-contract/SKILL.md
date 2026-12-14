@@ -90,7 +90,7 @@ unaffected.
    external effects; stop or fence the old worker before reassigning. Nothing
    is retried automatically.
 
-   Write the reconcile `--note` as one line. State the decision, its reason, the evidence and the observed result. The result covers what happened to the earlier attempt, what you verified and what remains unknown. Before you reconcile an uncertain review dispatch, read the assignee's review note in the `review-dispatching` history event with `/task-status <id>`. See "Decision notes" in the `session-scheduler` skill.
+   Write the reconcile `--note` as one line. State the decision, its reason, the evidence and the observed result. The result covers what happened to the earlier attempt, what you verified and what remains unknown. Before you reconcile an uncertain review dispatch, read the assignee's review note in the `review-dispatching` history event with `/task-status <id>`. See "Decision notes" in [the scheduler guide](../../references/workflow.md#decision-notes).
 
 ## Reading the state
 

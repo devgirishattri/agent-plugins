@@ -43,7 +43,7 @@ If the script reports `SESSION_SCHEDULER_HOME` is not set, stop and request a
 pane relaunch with the correct environment instead of deriving another ledger.
 
 - `--stage NAME` — optional pipeline stage label (suggested: `plan`, `dispatch`, `execute`, `audit`, `push`).
-- `--depends-on id1,id2` — comma-separated existing task ids; assignment is gated until every dependency is `done`.
+- `--depends-on id1,id2` — comma-separated existing task IDs. Ordinary prerequisites must be `done` unless `--force` overrides their status. A contracted prerequisite always requires valid admission.
 - `--reviewer PANE` — route `task-review` automatically to this independent reviewer.
 - `--workflow ID` — group related tasks; `--workflow-id` is accepted as an alias.
 

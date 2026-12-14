@@ -63,7 +63,7 @@ shopt -u nullglob
 contract_kept=()   # contracted tasks that cleanup always retains
 candidates=()      # task JSON paths
 candidate_ids=()   # their ids (from file content, validated)
-for f in "${files[@]}"; do
+for f in ${files[@]+"${files[@]}"}; do
   updated=$(jq -r '.updated_at' "$f" 2>/dev/null) || continue
   status=$(jq -r '.status' "$f" 2>/dev/null) || continue
   id=$(jq -r '.id' "$f" 2>/dev/null) || continue
@@ -101,7 +101,7 @@ kept_lines=("${contract_kept[@]+"${contract_kept[@]}"}")
 final_ids=()
 for cid in "${candidate_ids[@]+"${candidate_ids[@]}"}"; do
   referrers=""
-  for f in "${files[@]}"; do
+  for f in ${files[@]+"${files[@]}"}; do
     rid=$(jq -r '.id' "$f" 2>/dev/null) || continue
     [ "$rid" = "$cid" ] && continue
     is_candidate "$rid" && continue

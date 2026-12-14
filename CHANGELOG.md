@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-12-14 — Documentation corrections after the Workspace 0.27.0 release
+
+- Scheduler 0.8.2 fixes Claude cleanup, the task board and `task-status
+  --board` on an empty task ledger. Under the bash 3.2 that macOS ships they
+  stopped with `files[@]: unbound variable`. Codex was not affected.
+- Workspace 0.27.1 corrects guidance that still named retired `strict-v1`
+  rules. Only schema 6 with `peers` refuses an orchestrator's own session
+  stop. The guides now list schema 6, give the full `--checkout` error and
+  the `--browser` option, and link the permission and GitHub access
+  references again.
+- Knowledge 0.9.2 repairs pointers to the main Knowledge skill, removes the
+  retired `promote` name and gives the Codex documentation reviewer the
+  `INCOMPLETE` verdict.
+- Scheduler 0.8.2 and Chat 0.19.3 remove the remaining strict-mode
+  statements from the Codex guides. The Codex task and message cleanup
+  commands now agree with their skills. They apply a deletion with the
+  digest that the preview prints, so a changed selection is refused.
+  Task cleanup keeps a surviving task's base prompt.
+- Three Scheduler evaluation graders now use `flags: i` in place of an
+  inline flag that the grader cannot compile. The root guides list the
+  `codex-catalog` CI job and the current Workspace version.
+
 ## 2026-12-14 — Workspace 0.27.0 and companion updates
 
 - Knowledge 0.9.1 limits documentation review to an independent pass, one

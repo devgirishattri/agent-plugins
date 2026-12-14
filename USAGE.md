@@ -87,7 +87,7 @@ workspace status --json
   same live label fails. Check status before retrying a timeout. A worker can
   still be waiting for provider trust or sign-in.
 - Ask reviewers to read relevant files and report findings without editing.
-  Worker roles are guidance in the default layout. Provider permissions remain in force.
+  Workspace treats worker roles as guidance. Provider permissions remain in force.
   Parallel executors in one checkout share the same files.
 - Use `workspace show NAME` or `workspace hide NAME` to change visibility.
   `workspace stop --worker NAME` immediately interrupts even a busy worker.
@@ -167,9 +167,8 @@ does not authorize publication. See the [Scheduler workflow](plugins/session-sch
   A receiving pane using the same context store can run
   `$knowledge:context-load checkout_form`. Check evidence from the intended
   repository with `$knowledge:doctor --verify checkout_form --repository-id web`
-  only if `web` is its independently known repository ID. In strict mode,
-  verify from the pane's Git root with its authorized context store. Use
-  another pane for a different checkout.
+  only if `web` is its independently known repository ID. Use `--repo PATH`
+  to verify a different checkout.
 - For a reusable lesson, `remember` stages a candidate. Invoke `consolidate`
   yourself to review the changes. Use `distill` for a reviewable session
   wrap-up. Source retirement requires separate confirmation.

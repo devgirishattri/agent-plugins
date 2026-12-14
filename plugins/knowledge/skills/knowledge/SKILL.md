@@ -74,7 +74,7 @@ Three write boundaries exist. Each has its own stated role rule. There is no uni
   - Role detection is plugin-neutral. The first non-empty value wins, in this order: `KNOWLEDGE_PANE_NAME`, then `SESSION_CHAT_PANE_NAME`, then the tmux pane `@name` option. A `*-reviewer` name refuses.
   - If no name resolves, tmux membership decides. Outside tmux, the session is truly solo and writes proceed. Inside tmux, a missing name is an unresolved fleet identity and also fails closed (exit 6).
   - To fix an unresolved identity, export `KNOWLEDGE_PANE_NAME` from your project's canonical pane-name variable if it differs.
-- **Context.** Reviewers may save coordination snapshots. Sending a notification requires separate authorization through Session Chat. If the preview fails or policy refuses it, report the refusal and stop before deletion.
+- **Context.** Reviewers may save coordination snapshots. Sending a notification requires separate authorization through Session Chat. `context-remove` deletes a snapshot only after a preview and explicit confirmation. If the preview fails or policy refuses it, report the refusal and stop before deletion.
 - **Docs.** `docs-create` and its explicitly invoked TODO/ISSUES maintenance are gated by the `docs-write.sh` reviewer-role preflight (described below). The refusal is **workflow-level**. The skill hard-requires the preflight. It is not a technical funnel like `memory-write.sh`, because docs edits are direct model edits.
 
 `doctor`, `search`, `recall`, `graph`, and `lint` are read-only. They run anywhere, including reviewer panes.

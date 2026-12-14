@@ -296,8 +296,8 @@ workspace hide NAME
 - A failed start removes the record it added.
 - `workspace label` is refused under `peers`: give the label when you start
   a worker, with `--label`.
-- On a config without `peers`, `--checkout` gives
-  `ERROR: --checkout needs a schema-6 config with peers`. If the owner's tmux
+- On a versioned config without `peers`, `--checkout` gives
+  `ERROR: --checkout needs a schema-6 config with peers or a project layout`. If the owner's tmux
   session is not running, the error is `ERROR: the tmux session of <owner> ("<name>") is not running; start it first: workspace start <session id>`.
 
 ### `[held]`, `[limit]` and `[kept]`
@@ -425,7 +425,7 @@ Consumers read fields. They never parse pane names.
 - Several orchestrators share the project root. Write coordination for shared
   root files is a user rule.
 - Generated workers inherit the runtime and settings of their role.
-- There is no label verb. Give the label at `start --checkout`.
+- `workspace label` is refused. Give the label at `start --checkout`.
 - Run records, session-chat queues, scheduler assignments and per-pane memory are
   kept by pane name. That is why a name with unread messages or unfinished tasks
   from another owner is `[held]`.

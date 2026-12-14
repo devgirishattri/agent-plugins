@@ -1,7 +1,7 @@
 ---
 disable-model-invocation: true
 description: Render or apply browser MCP configuration for Codex and Claude
-argument-hint: "[--config PATH] [--provider codex|claude|all] [--apply] [--json]"
+argument-hint: "[--browser SESSION_ID] [--config PATH] [--provider codex|claude|all] [--apply] [--json]"
 allowed-tools: Bash(bash:*)
 ---
 

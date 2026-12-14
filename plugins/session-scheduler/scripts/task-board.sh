@@ -20,7 +20,7 @@ rows=""
 total=0
 n_created=0; n_assigned=0; n_review=0; n_blocked=0; n_overdue=0; n_stale=0
 
-for f in "${files[@]}"; do
+for f in ${files[@]+"${files[@]}"}; do
   status=$(jq -r '.status // ""' "$f" 2>/dev/null) || continue
   case "$status" in
     created)  n_created=$((n_created + 1)) ;;
