@@ -1,5 +1,35 @@
 # Changelog
 
+## 2026-12-14 — Cleanup preview digests on Claude and macOS verification fixes
+
+- Scheduler 0.8.3 and Chat 0.19.4 add a preview digest to Claude task and
+  message cleanup. A preview prints `Preview SHA256` and the commands apply
+  with `--apply --preview-sha256 <digest>`. The digest covers the store, the
+  filters and the content of every file that the apply removes. The helper
+  refuses a changed selection before it removes a file. Task cleanup first
+  takes the lock of every selected task, then selects and compares a second
+  time. If it cannot take a lock, it removes nothing. A direct `--apply`
+  without a digest still selects at apply time.
+- Claude cleanup now reads `--older-than` as a decimal number. `010` means
+  10 days. Earlier releases read it as octal 8 and stopped on `08` and `09`.
+- Chat 0.19.4 stops Claude message cleanup with an error when `--older-than`,
+  `--from` or `--to` has no value. Earlier releases did not return. It also
+  stops when the messages directory is a symlink or otherwise unsafe.
+  Earlier releases ignored that check and continued.
+- Claude task cleanup stops before any removal when it cannot list the files
+  that a task owns. Both Claude cleanup helpers refuse a store path that
+  contains a line break.
+- Scheduler 0.8.3 handles a denied stop signal during contract verification
+  on both providers. macOS can deny the signal while the last process in a
+  check's group exits. Verification continues only when the check process
+  has been reaped and its group is gone. Otherwise it reports when the
+  reservation expires and review stays blocked until the owner reconciles.
+- Workspace 0.27.2 removes the minimum Claude Code version from the Claude
+  manifest. Only a hook that 0.27.0 removed needed it. Older Claude Code
+  versions are untested.
+- The provider parity test now passes with the default macOS `TMPDIR`, which
+  ends with a slash.
+
 ## 2026-12-14 — Documentation corrections after the Workspace 0.27.0 release
 
 - Scheduler 0.8.2 fixes Claude cleanup, the task board and `task-status

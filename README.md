@@ -15,10 +15,10 @@ Every plugin below ships for both providers at the same version number.
 | Plugin | Version | Purpose |
 |--------|---------|---------|
 | `session-manager` | 2.0.1 | List local sessions and delete sessions with explicit confirmation. |
-| `session-chat` | 0.19.3 | Name tmux panes, send messages, and dispatch tasks between sessions |
-| `session-scheduler` | 0.8.2 | Track and assign tasks, retain decision notes, and route work to reviewers |
+| `session-chat` | 0.19.4 | Name tmux panes, send messages, and dispatch tasks between sessions |
+| `session-scheduler` | 0.8.3 | Track and assign tasks, retain decision notes, and route work to reviewers |
 | `knowledge` | 0.9.2 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.27.1 | Tmux projects with autonomous workers, managed applications, Chrome DevTools and optional reviewed Git |
+| `session-workspace` | 0.27.2 | Tmux projects with autonomous workers, managed applications, Chrome DevTools and optional reviewed Git |
 | `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.4.0 | Guide users through changed controls with a live, clickable tour in a running app |
 
@@ -492,8 +492,11 @@ New scheduler IDs use `task-<epoch>-<8hex>` from OS randomness. Existing task
 IDs remain valid. Creation refuses collisions among cooperating scheduler
 writers under the shared task lock, then atomically publishes complete JSON.
 Task cleanup on both providers keeps a surviving task’s base prompt when its ID
-overlaps another task’s review or acknowledgement filename. On Codex, apply a
-cleanup with the digest that its preview prints. [Codex task cleanup](codex/plugins/session-scheduler/skills/tasks-clean/SKILL.md)
+overlaps another task’s review or acknowledgement filename. On both providers,
+apply a task or message cleanup with the digest that its preview prints. The
+helper refuses a changed selection before it removes a file.
+[Claude task cleanup](plugins/session-scheduler/commands/tasks-clean.md),
+[Codex task cleanup](codex/plugins/session-scheduler/skills/tasks-clean/SKILL.md)
 
 Ordinary done/block/review failures report `DIAG` JSON with separate transition,
 notification and bookkeeping observations. The scheduler ships its reason
@@ -504,7 +507,7 @@ uncertain transition. Contract-engine and other helper diagnostics remain deferr
 
 ### session-workspace
 
-Workspace 0.27.1 uses [one project layout](plugins/session-workspace/README.md#quick-start).
+Workspace 0.27.2 uses [one project layout](plugins/session-workspace/README.md#quick-start).
 Start with `{"project":"x"}` in `.agent-workspace/workspace.json`. Choose a
 unique ID. The orchestrator and checkout `main` default to `.`. Set `orchestrator`
 and `repos` to choose other directories. No mode selection is needed.
@@ -525,7 +528,8 @@ selected mode, including Auto, decide file access and command approvals.
 Reviewers can inspect relevant files across repositories without `read_paths`.
 Workspace no longer blocks writes or shell commands by role. Keep native
 sandboxing, protected branches and the project's own authorization rules.
-Use Claude Code 2.1.332 or later as declared in the plugin manifest.
+Workspace 0.27.2 removes the minimum Claude Code version from the plugin
+manifest. Older Claude Code versions are untested.
 
 For permission setup and proposed verifier execution, read the provider's
 session-workspace skill and its

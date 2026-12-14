@@ -4,10 +4,11 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 from tmux_test_fixtures import run_in_pane
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -192,6 +193,51 @@ class Contracts(ContractFixture):
                 self.store.actor='owner';self.store.attach(self.specfile);self.assign()
                 self.assertEqual(self.verify()['state'],state)
                 with self.assertRaises(ValueError): self.review()
+
+    def test_denied_stop_after_group_exit(self):
+        self.assign()
+        with patch.object(os, 'killpg', side_effect=[None, PermissionError(), ProcessLookupError()]) as send:
+            self.assertEqual(self.verify()['state'], 'passed')
+        group = send.call_args_list[0].args[0]
+        self.assertEqual(send.call_args_list, [call(group, signal.SIGTERM), call(group, signal.SIGKILL), call(group, 0)])
+        contract = self.read()['contract']
+        self.assertEqual(contract['phase'], 'idle')
+        self.assertNotIn('reservation', contract)
+        self.assertEqual(self.review()['state'], 'review')
+
+    def test_denied_stop_without_confirmed_exit(self):
+        self.assign()
+        assigned = self.path.read_bytes()
+        for probe in (None, PermissionError()):
+            with self.subTest(probe=probe):
+                self.path.write_bytes(assigned)
+                with patch.object(os, 'killpg', side_effect=[None, PermissionError(), probe]):
+                    with self.assertRaisesRegex(PermissionError, 'reservation') as error:
+                        self.verify()
+                contract = self.read()['contract']
+                self.assertEqual(contract['phase'], 'verifying')
+                self.assertNotIn('receipt', contract)
+                expiry = contract['reservation']['expires_at']
+                self.assertIn(str(expiry), str(error.exception))
+                with self.assertRaisesRegex(ValueError, 'unresolved'): self.review()
+                self.store.actor = 'owner'
+                with self.assertRaisesRegex(ValueError, 'not expired'): self.store.reconcile(1, 'too early')
+                with patch.object(self.mod.time, 'time', return_value=expiry):
+                    self.store.reconcile(1, 'worker fenced')
+                self.assertNotIn('reservation', self.read()['contract'])
+
+    def test_denied_stop_after_wait_timeout(self):
+        process = Mock(pid=123, returncode=None)
+        process.wait.side_effect = subprocess.TimeoutExpired('check', 1)
+        process.poll.return_value = None
+        with patch.object(os, 'killpg', side_effect=[None, PermissionError(), ProcessLookupError()]):
+            with self.assertRaises(PermissionError): self.mod.stop_group(process)
+        process.wait.assert_called_once_with(timeout=1)
+        # The same stop can finish if the leader exits just after the timed wait.
+        process.poll.return_value = 0
+        with patch.object(os, 'killpg', side_effect=[None, PermissionError(), ProcessLookupError()]) as send:
+            self.mod.stop_group(process)
+        self.assertEqual(send.call_args_list[-1], call(process.pid, 0))
 
     def test_cli_invalid_active_and_legacy_guard(self):
         result=subprocess.run(['python3',str(self.module_path),'inspect','absent'],capture_output=True,text=True)

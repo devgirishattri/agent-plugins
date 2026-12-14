@@ -364,7 +364,16 @@ class Store:
                         code=process.wait(timeout=check['timeout_seconds'])
                         if code!=0: state='failed'
                     except subprocess.TimeoutExpired: code=None;state='inconclusive'
-                    finally: stop_group(process)
+                    finally:
+                        try:
+                            stop_group(process)
+                        except PermissionError as exc:
+                            expiry = c['reservation']['expires_at']
+                            raise PermissionError(
+                                f"Permission denied when stopping check {check['id']}. "
+                                f"Verification reservation expires at {expiry} (Unix time). "
+                                "Stop or fence the worker before the owner reconciles the task."
+                            ) from exc
                 results.append({'id':check['id'],'exit_code':code,'result':state,'log':name,'log_sha256':hashlib.sha256(log.read_bytes()).hexdigest()})
         after=subject(spec)
         state='passed' if before==after and all(x['result']=='passed' for x in results) else 'failed'
@@ -493,12 +502,27 @@ class Store:
 
 
 def stop_group(process):
-    try: os.killpg(process.pid,signal.SIGTERM)
-    except ProcessLookupError: pass
-    try: process.wait(timeout=1)
-    except subprocess.TimeoutExpired: pass
-    try: os.killpg(process.pid,signal.SIGKILL)
-    except ProcessLookupError: pass
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(process.pid, sig)
+        except ProcessLookupError:
+            break
+        except PermissionError:
+            # macOS can deny a signal while the last group members exit.
+            # A reaped leader alone cannot rule out live descendants.
+            time.sleep(0.01)
+            if process.poll() is None:
+                raise
+            try:
+                os.killpg(process.pid, 0)
+            except ProcessLookupError:
+                return
+            raise
+        if sig == signal.SIGTERM:
+            try:
+                process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
     process.wait()
 
 

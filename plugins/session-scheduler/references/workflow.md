@@ -53,7 +53,7 @@ The following diagram shows an ordinary task. Contracted tasks use generation-bo
 Legal status transitions for ordinary tasks:
 `created→assigned`, `created→blocked`, `assigned→review`, `assigned→done`, `assigned→blocked`, `assigned→assigned` (reassignment), `review→done` (approve), `review→blocked` (reject), `blocked→assigned`. Anything else is rejected with the current status and legal next steps; override with `--force` (or `SESSION_SCHEDULER_FORCE=1`), which records "forced" in history.
 
-`/tasks-clean` removes tasks past `--older-than DAYS` (default 7; a bare integer is days on both providers). It removes **any status** by default; narrow with `--status done|blocked`. It is a dry run by default.
+`/tasks-clean` removes tasks past `--older-than DAYS` (default 7; a bare integer is days on both providers). It removes **any status** by default; narrow with `--status done|blocked`. It is a dry run by default. The dry run prints `Preview SHA256`. After confirmation, the command passes that value with `--apply --preview-sha256 HASH`; if the list or any file it would remove changed, nothing is deleted.
 
 - It deletes every artifact the task owns, by exact name: base prompt, review packet, ack packets, verdict artifacts and notices (`prompts/<id>-verdict-<event>.md`, from the task's recorded events), `handoffs/<id>/`, and any leftover lock.
 - It keeps a task that a surviving task still lists in `depends_on`. It reports this as `kept … (referenced by …)`.
@@ -118,7 +118,7 @@ Known limitation: two simultaneous *reassignments of the same task* still race o
 | `/task-done <id> [--force] [note]` / `<id> --note-file <own draft>` | Executor or reviewer calls this; an ordinary inline completion records duration and can acknowledge the assigner. With `--note-file`, the reviewer's complete verdict is one verdict event (see the verdict section). |
 | `/task-block <id> [--force] <reason>` / `<id> --note-file <own draft>` | Executor or reviewer calls this when blocked/rejecting; reason or note file required. |
 | `/task-status --board` | Stage-grouped dashboard: id, name, status, assignee, age, flags, unmet deps + totals. |
-| `/tasks-clean [--older-than DAYS] [--status S] [--apply]` | Dry-run by default. Removes owned prompt/packet/handoff files too; keeps referenced prerequisites; sweeps aged orphans. |
+| `/tasks-clean [--older-than DAYS] [--status S] [--apply]` | Dry-run by default; a confirmed apply is bound to the previewed list and files. Removes owned prompt/packet/handoff files too; keeps referenced prerequisites; sweeps aged orphans. |
 | `/session-scheduler:task-contract` | Opt-in verification contracts: pinned checks, generation-bound receipts, reviewer admission. Contracted tasks reject `--force` and route through the engine. |
 | `/task-status --doctor` | Diagnose dirs (tasks/prompts/handoffs/locks), session-chat install, context home (reported, never created), legacy knowledge-store residue, jq/tmux, date math. |
 

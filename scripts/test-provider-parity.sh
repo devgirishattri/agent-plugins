@@ -4,7 +4,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/provider-parity-test.XXXXXX")"
+# macOS supplies a trailing slash. Exercise that spelling on CI too.
+tmp_parent="${TMPDIR:-/tmp/}"
+TMP="$(mktemp -d "${tmp_parent%/}/provider-parity-test.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
 fail() {
@@ -737,6 +739,13 @@ for provider in claude codex; do
   [ -f "$SESSION_SCHEDULER_HOME/tasks/$CLAUDE_ID.json" ] \
     || fail "$provider tasks-clean treated a bare --older-than integer as something shorter than days"
 done
+
+# A doubled slash still has to fail even when it names the same ledger.
+if SESSION_SCHEDULER_HOME="$TMP//${SESSION_SCHEDULER_HOME##*/}" \
+    bash "$CODEX_SCRIPTS/tasks-clean.sh" --older-than 1 >"$TMP/invalid-store.out" 2>&1; then
+  fail "Codex tasks-clean accepted a doubled slash in the store path"
+fi
+grep -Fq 'invalid scheduler store' "$TMP/invalid-store.out" || fail "unexpected tasks-clean refusal"
 
 export PATH="$parity_original_path"
 unset TMUX TMUX_PANE TEST_PANE_NAME TEST_PANE_PID SESSION_CHAT_PANE_NAME
