@@ -13,7 +13,12 @@ PASS=0; FAIL=0; FAILURES=()
 pass() { PASS=$((PASS+1)); echo "  PASS  $1"; }
 fail() { FAIL=$((FAIL+1)); FAILURES+=("$1: $2"); echo "  FAIL  $1 — $2"; }
 
-cleanup() { rm -rf "$TMP"; }
+BG_PIDS=()   # background processes a test still has running
+cleanup() {
+  local p
+  for p in "${BG_PIDS[@]+"${BG_PIDS[@]}"}"; do kill "$p" 2>/dev/null; done
+  rm -rf "$TMP"
+}
 trap cleanup EXIT
 
 # Stub session-chat dispatch + send so tests don't need tmux.
@@ -2882,6 +2887,373 @@ else fail "task_board_empty_ledger" "rc=$rc out=$out"; fi
 out=$(SESSION_SCHEDULER_HOME="$EMPTY_HOME" bash "$HERE/task-status.sh" --board 2>&1); rc=$?
 if [ "$rc" -eq 0 ] && echo "$out" | grep -q "No active tasks"; then pass "task_status_board_empty_ledger"
 else fail "task_status_board_empty_ledger" "rc=$rc out=$out"; fi
+
+# --- Preview digest: --apply --preview-sha256 deletes only the previewed list ---
+PD_OLD="2020-01-01T00:00:00Z"
+PD_NEW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+pd_task() {  # pd_task <home> <id> <updated_at>
+  jq -n --arg id "$2" --arg ts "$3" '{id:$id,status:"done",updated_at:$ts,depends_on:[]}' > "$1/tasks/$2.json"
+}
+pd_home() {  # pd_home <name>: an isolated ledger holding one eligible task, "a"
+  mkdir -p "$TMP/$1/tasks"; pd_task "$TMP/$1" a "$PD_OLD"; printf '%s\n' "$TMP/$1"
+}
+pd_old_orphan() { mkdir -p "$1/handoffs/$2"; touch -t 202001010000 "$1/handoffs/$2"; }
+pd_run() { local h="$1"; shift; SESSION_SCHEDULER_HOME="$h" bash "$HERE/tasks-clean.sh" --older-than 30 "$@" 2>&1; }
+pd_sha() { awk -F'\t' '$1 == "Preview SHA256" { print $2 }'; }
+pd_refused() {  # pd_refused <home> <stderr text> <args...>: non-zero with that text on stderr
+  local h="$1" want="$2" err rc
+  shift 2
+  err=$(SESSION_SCHEDULER_HOME="$h" bash "$HERE/tasks-clean.sh" --older-than 30 "$@" 2>&1 >/dev/null); rc=$?
+  [ "$rc" -eq 1 ] && printf '%s\n' "$err" | grep -q -- "$want"
+}
+
+H=$(pd_home pd-ok); pd_task "$H" keep "$PD_NEW"; pd_old_orphan "$H" gone-orphan
+out=$(pd_run "$H"); sha=$(printf '%s\n' "$out" | pd_sha)
+if [[ "$sha" =~ ^[a-f0-9]{64}$ ]] && echo "$out" | grep -qF -- "--apply --preview-sha256 $sha"; then
+  pass "tasks_clean_preview_sha256_line"
+else fail "tasks_clean_preview_sha256_line" "out=$out"; fi
+out=$(pd_run "$H" --apply --preview-sha256 "$sha"); rc=$?
+if [ "$rc" -eq 0 ] && [ ! -e "$H/tasks/a.json" ] && [ ! -e "$H/handoffs/gone-orphan" ] && [ -f "$H/tasks/keep.json" ]; then
+  pass "tasks_clean_digest_apply_deletes_previewed"
+else fail "tasks_clean_digest_apply_deletes_previewed" "rc=$rc sha=$sha out=$out"; fi
+
+pd_bad=""
+for kind in task orphan; do
+  H=$(pd_home "pd-changed-$kind"); pd_task "$H" b "$PD_NEW"
+  sha=$(pd_run "$H" | pd_sha)
+  if [ "$kind" = task ]; then pd_task "$H" b "$PD_OLD"; b="$H/tasks/b.json"
+  else pd_old_orphan "$H" late-orphan; b="$H/handoffs/late-orphan"; fi
+  pd_refused "$H" "selection changed.*Preview again" --apply --preview-sha256 "$sha" || pd_bad="$pd_bad [$kind not refused]"
+  [ -f "$H/tasks/a.json" ] && [ -e "$b" ] || pd_bad="$pd_bad [$kind deleted on refusal]"
+  # Control: a fresh preview of the grown selection applies.
+  sha=$(pd_run "$H" | pd_sha)
+  pd_run "$H" --apply --preview-sha256 "$sha" >/dev/null
+  [ ! -e "$H/tasks/a.json" ] && [ ! -e "$b" ] || pd_bad="$pd_bad [$kind control]"
+done
+if [ -z "$pd_bad" ]; then pass "tasks_clean_digest_changed_selection_refused"
+else fail "tasks_clean_digest_changed_selection_refused" "bad=$pd_bad"; fi
+
+H=$(pd_home pd-emptied); sha=$(pd_run "$H" | pd_sha); pd_bad=""
+pd_task "$H" a "$PD_NEW"
+pd_refused "$H" "selection changed" --apply --preview-sha256 "$sha" || pd_bad="$pd_bad [not refused]"
+[ -f "$H/tasks/a.json" ] || pd_bad="$pd_bad [deleted]"
+# Control: the same list selected again, later, still matches (time is not bound).
+pd_task "$H" a "$PD_OLD"
+pd_run "$H" --apply --preview-sha256 "$sha" >/dev/null
+[ ! -e "$H/tasks/a.json" ] || pd_bad="$pd_bad [control]"
+if [ -z "$pd_bad" ]; then pass "tasks_clean_digest_emptied_selection_refused"
+else fail "tasks_clean_digest_emptied_selection_refused" "bad=$pd_bad"; fi
+
+H=$(pd_home pd-filters); sha=$(pd_run "$H" --status "done" | pd_sha); pd_bad=""
+pd_refused "$H" "selection changed" --apply --preview-sha256 "$sha" || pd_bad="$pd_bad [dropped --status accepted]"
+[ -f "$H/tasks/a.json" ] || pd_bad="$pd_bad [deleted]"
+pd_run "$H" --status "done" --apply --preview-sha256 "$sha" >/dev/null
+[ ! -e "$H/tasks/a.json" ] || pd_bad="$pd_bad [control]"
+if [ -z "$pd_bad" ]; then pass "tasks_clean_digest_binds_filters"
+else fail "tasks_clean_digest_binds_filters" "bad=$pd_bad"; fi
+
+H=$(pd_home pd-args); sha=$(pd_run "$H" | pd_sha); pd_bad=""
+pd_refused "$H" "only valid with --apply" --preview-sha256 "$sha" || pd_bad="$pd_bad [no --apply accepted]"
+[ -f "$H/tasks/a.json" ] || pd_bad="$pd_bad [deleted]"
+if [ -z "$pd_bad" ]; then pass "tasks_clean_digest_without_apply_refused"
+else fail "tasks_clean_digest_without_apply_refused" "bad=$pd_bad"; fi
+pd_bad=""
+for bad_sha in "" abc "${sha%?}" "${sha}0" "$(printf 'A%.0s' {1..64})"; do
+  pd_refused "$H" "requires 64 lowercase hex" --apply --preview-sha256 "$bad_sha" || pd_bad="$pd_bad [accepted '$bad_sha']"
+done
+pd_refused "$H" "requires 64 lowercase hex" --apply --preview-sha256 || pd_bad="$pd_bad [missing value accepted]"
+[ -f "$H/tasks/a.json" ] || pd_bad="$pd_bad [deleted]"
+# Control for both refusal tests: the well-formed digest applies on this ledger.
+pd_run "$H" --apply --preview-sha256 "$sha" >/dev/null
+[ ! -e "$H/tasks/a.json" ] || pd_bad="$pd_bad [control]"
+if [ -z "$pd_bad" ]; then pass "tasks_clean_digest_malformed_refused"
+else fail "tasks_clean_digest_malformed_refused" "bad=$pd_bad"; fi
+
+H=$(pd_home pd-legacy)
+out=$(pd_run "$H" --apply); rc=$?
+if [ "$rc" -eq 0 ] && [ ! -e "$H/tasks/a.json" ]; then pass "tasks_clean_legacy_apply_without_digest"
+else fail "tasks_clean_legacy_apply_without_digest" "rc=$rc out=$out"; fi
+
+# A hasher that fails must refuse a digest apply, never match it.
+H=$(pd_home pd-nohash); sha=$(pd_run "$H" | pd_sha); pd_bad=""
+mkdir -p "$TMP/pd-shim"; printf '#!/bin/sh\nexit 1\n' > "$TMP/pd-shim/shasum"; chmod +x "$TMP/pd-shim/shasum"
+out=$(PATH="$TMP/pd-shim:$PATH" pd_run "$H"); pd_rc=$?
+[ "$pd_rc" -eq 1 ] && echo "$out" | grep -q "no preview digest" && [ -z "$(printf '%s\n' "$out" | pd_sha)" ] || pd_bad="$pd_bad [preview]"
+PATH="$TMP/pd-shim:$PATH" pd_refused "$H" "cannot check --preview-sha256" --apply --preview-sha256 "$sha" || pd_bad="$pd_bad [apply not refused]"
+[ -f "$H/tasks/a.json" ] || pd_bad="$pd_bad [deleted]"
+PATH="$TMP/pd-shim:$PATH" pd_run "$H" --apply >/dev/null
+[ ! -e "$H/tasks/a.json" ] || pd_bad="$pd_bad [legacy control]"
+if [ -z "$pd_bad" ]; then pass "tasks_clean_digest_without_working_hasher"
+else fail "tasks_clean_digest_without_working_hasher" "bad=$pd_bad"; fi
+
+# The digest binds content: a change inside the same list refuses too.
+# pd_stale <label> <home> <mutation> <must-survive path>...: preview, mutate,
+# apply the old digest (refused, nothing removed), then preview again and apply.
+pd_stale() {
+  local label="$1" h="$2" mutate="$3" sha p
+  shift 3
+  sha=$(pd_run "$h" | pd_sha)
+  [ -n "$sha" ] || pd_bad="$pd_bad [$label no digest]"
+  eval "$mutate"
+  pd_refused "$h" "selection changed" --apply --preview-sha256 "$sha" || pd_bad="$pd_bad [$label not refused]"
+  for p in "$h/tasks/a.json" "$@"; do [ -e "$p" ] || pd_bad="$pd_bad [$label deleted $p]"; done
+  sha=$(pd_run "$h" | pd_sha)   # control: the current content applies
+  pd_run "$h" --apply --preview-sha256 "$sha" >/dev/null
+  [ ! -e "$h/tasks/a.json" ] || pd_bad="$pd_bad [$label control]"
+}
+
+pd_bad=""
+H=$(pd_home pd-add-prompt); mkdir -p "$H/prompts"
+pd_stale prompt "$H" 'echo late > "$H/prompts/a-review.md"' "$H/prompts/a-review.md"
+H=$(pd_home pd-add-handoff); mkdir -p "$H/handoffs/a"; echo one > "$H/handoffs/a/one.md"
+pd_stale handoff "$H" 'echo late > "$H/handoffs/a/new.txt"' "$H/handoffs/a/new.txt" "$H/handoffs/a/one.md"
+if [ -z "$pd_bad" ]; then pass "tasks_clean_digest_added_artifact_refused"
+else fail "tasks_clean_digest_added_artifact_refused" "bad=$pd_bad"; fi
+
+pd_bad=""
+H=$(pd_home pd-status)
+pd_stale status "$H" 'jq ".status = \"blocked\"" "$H/tasks/a.json" > "$H/a.tmp" && mv "$H/a.tmp" "$H/tasks/a.json"'
+if [ -z "$pd_bad" ]; then pass "tasks_clean_digest_status_change_refused"
+else fail "tasks_clean_digest_status_change_refused" "bad=$pd_bad"; fi
+
+pd_bad=""
+H=$(pd_home pd-edit-prompt); mkdir -p "$H/prompts"; echo one > "$H/prompts/a.md"
+pd_stale prompt-edit "$H" 'echo two > "$H/prompts/a.md"' "$H/prompts/a.md"
+H=$(pd_home pd-edit-orphan); pd_old_orphan "$H" o; echo one > "$H/handoffs/o/x.md"; touch -t 202001010000 "$H/handoffs/o"
+pd_stale orphan-edit "$H" 'echo two > "$H/handoffs/o/x.md"' "$H/handoffs/o/x.md"
+H=$(pd_home pd-empty-dir); mkdir -p "$H/handoffs/a"
+pd_stale empty-dir "$H" 'mkdir "$H/handoffs/a/sub"' "$H/handoffs/a/sub"
+if [ -z "$pd_bad" ]; then pass "tasks_clean_digest_content_change_refused"
+else fail "tasks_clean_digest_content_change_refused" "bad=$pd_bad"; fi
+
+# A surviving task's base prompt is neither bound nor removed.
+H=$(pd_home pd-owned); pd_task "$H" a-review "$PD_NEW"; mkdir -p "$H/prompts"
+echo base > "$H/prompts/a-review.md"; sha=$(pd_run "$H" | pd_sha); echo edited > "$H/prompts/a-review.md"
+pd_run "$H" --apply --preview-sha256 "$sha" >/dev/null; rc=$?
+if [ "$rc" -eq 0 ] && [ ! -e "$H/tasks/a.json" ] && [ -f "$H/prompts/a-review.md" ]; then
+  pass "tasks_clean_digest_ignores_surviving_task_prompt"
+else fail "tasks_clean_digest_ignores_surviving_task_prompt" "rc=$rc sha=$sha"; fi
+
+# --older-than is decimal: "010" means ten days, never octal eight.
+H="$TMP/pd-decimal"; mkdir -p "$H/tasks"
+pd_task "$H" nine "$(jq -rn 'now - 9 * 86400 | floor | todate')"
+pd_task "$H" eleven "$(jq -rn 'now - 11 * 86400 | floor | todate')"
+pd_dec() { SESSION_SCHEDULER_HOME="$H" bash "$HERE/tasks-clean.sh" "$@" 2>&1; }
+pd_bad=""
+out=$(pd_dec --older-than 010); sha=$(printf '%s\n' "$out" | pd_sha)
+echo "$out" | grep -qF "eleven.json" && ! echo "$out" | grep -qF "nine.json" || pd_bad="$pd_bad [selection]"
+[ -n "$sha" ] && [ "$sha" = "$(pd_dec --older-than 10 | pd_sha)" ] || pd_bad="$pd_bad [digest differs]"
+for days in 08 09; do
+  pd_dec --older-than "$days" >/dev/null || pd_bad="$pd_bad [$days fails]"
+done
+pd_dec --older-than 010 --apply --preview-sha256 "$sha" >/dev/null
+[ -f "$H/tasks/nine.json" ] && [ ! -e "$H/tasks/eleven.json" ] || pd_bad="$pd_bad [apply]"
+if [ -z "$pd_bad" ]; then pass "tasks_clean_older_than_is_decimal"
+else fail "tasks_clean_older_than_is_decimal" "bad=$pd_bad out=$out"; fi
+
+# >>> preview digest: lookup failures and exact bytes
+# A failed verdict lookup stops the run; it never shortens the delete list.
+pd_ve=0123456789abcdef
+pd_events() {  # pd_events <home>: task "a" records one verdict event
+  jq --arg ve "$pd_ve" '.meta.verdict_events[$ve] = {}' "$1/tasks/a.json" > "$1/a.tmp" && mv "$1/a.tmp" "$1/tasks/a.json"
+}
+# A jq that fails only its first verdict_events query while "armed" is present.
+PD_JQ="$TMP/pd-jq-shim"; mkdir -p "$PD_JQ"
+cat > "$PD_JQ/jq" <<SHIM
+#!/bin/sh
+case "\$*" in
+  *verdict_events*) mv "$PD_JQ/armed" "$PD_JQ/fired" 2>/dev/null && exit 5 ;;
+esac
+exec "$(command -v jq)" "\$@"
+SHIM
+chmod +x "$PD_JQ/jq"
+pd_arm() { : > "$PD_JQ/armed"; : > "$PD_JQ/fired"; mv "$PD_JQ/fired" "$PD_JQ/idle"; }
+pd_lookup="could not list the files that task a owns. Nothing was deleted."
+pd_bad=""
+for mode in digest bare preview; do
+  H=$(pd_home "pd-lookup-$mode"); pd_events "$H"; mkdir -p "$H/prompts"
+  v="$H/prompts/a-verdict-$pd_ve.md"
+  sha=$(pd_run "$H" | pd_sha)
+  [ -n "$sha" ] || pd_bad="$pd_bad [$mode no digest]"
+  echo late > "$v"
+  pd_arm
+  case "$mode" in
+    digest) PATH="$PD_JQ:$PATH" pd_refused "$H" "$pd_lookup" --apply --preview-sha256 "$sha" || pd_bad="$pd_bad [$mode not refused]" ;;
+    bare) PATH="$PD_JQ:$PATH" pd_refused "$H" "$pd_lookup" --apply || pd_bad="$pd_bad [$mode not refused]" ;;
+    preview)
+      out=$(PATH="$PD_JQ:$PATH" pd_run "$H"); rc=$?
+      [ "$rc" -eq 1 ] && echo "$out" | grep -qF "$pd_lookup" || pd_bad="$pd_bad [$mode rc=$rc]"
+      [ -z "$(printf '%s\n' "$out" | pd_sha)" ] || pd_bad="$pd_bad [$mode printed a digest]" ;;
+  esac
+  [ ! -e "$PD_JQ/armed" ] || pd_bad="$pd_bad [$mode shim unused]"
+  [ -f "$H/tasks/a.json" ] && [ -f "$v" ] || pd_bad="$pd_bad [$mode deleted]"
+done
+# Control: with the real jq, the added verdict file is a changed selection.
+H=$(pd_home pd-lookup-real); pd_events "$H"; mkdir -p "$H/prompts"
+v="$H/prompts/a-verdict-$pd_ve.md"
+sha=$(pd_run "$H" | pd_sha); echo late > "$v"
+pd_refused "$H" "selection changed" --apply --preview-sha256 "$sha" || pd_bad="$pd_bad [real jq not refused]"
+[ -f "$H/tasks/a.json" ] && [ -f "$v" ] || pd_bad="$pd_bad [real jq deleted]"
+# Control: an unchanged task with a verdict and its notice applies completely.
+echo notice > "$H/prompts/a-verdict-$pd_ve-notice.md"
+sha=$(pd_run "$H" | pd_sha)
+pd_run "$H" --apply --preview-sha256 "$sha" >/dev/null; rc=$?
+[ "$rc" -eq 0 ] && [ ! -e "$H/tasks/a.json" ] && [ ! -e "$v" ] && [ ! -e "$H/prompts/a-verdict-$pd_ve-notice.md" ] || pd_bad="$pd_bad [verdict control rc=$rc]"
+if [ -z "$pd_bad" ]; then pass "tasks_clean_failed_verdict_lookup_deletes_nothing"
+else fail "tasks_clean_failed_verdict_lookup_deletes_nothing" "bad=$pd_bad"; fi
+
+# A line break in the store path, as given or as resolved, is refused.
+pd_lf_fill() { mkdir -p "$1/tasks"; pd_task "$1" a "$PD_OLD"; }
+pd_lf_msg="store path contains a line break: refusing. Nothing was deleted."
+pd_bad=""
+H="$TMP/pd-lf/data"; pd_lf_fill "$H"; sha=$(pd_run "$H" | pd_sha)
+PD_LF="$TMP/pd-lf/data"$'\n'
+PD_LFP="$TMP/pd-lf/parent"$'\n'; mkdir -p "$PD_LFP"; ln -s "$PD_LFP" "$TMP/pd-lf/via"
+for store in "$PD_LF" "$TMP/pd-lf/via/s"; do
+  for mode in preview bare digest; do
+    pd_lf_fill "$store"
+    case "$mode" in
+      preview) pd_refused "$store" "$pd_lf_msg" || pd_bad="$pd_bad [$mode not refused]"
+        [ -z "$(pd_run "$store" | pd_sha)" ] || pd_bad="$pd_bad [printed a digest]" ;;
+      bare) pd_refused "$store" "$pd_lf_msg" --apply || pd_bad="$pd_bad [$mode not refused]" ;;
+      digest) pd_refused "$store" "$pd_lf_msg" --apply --preview-sha256 "$sha" || pd_bad="$pd_bad [$mode not refused]" ;;
+    esac
+    [ -f "$store/tasks/a.json" ] || pd_bad="$pd_bad [$mode deleted]"
+  done
+done
+# Control: the identical ledger without the line break previews and applies.
+pd_run "$H" --apply --preview-sha256 "$sha" >/dev/null; rc=$?
+[ -n "$sha" ] && [ "$rc" -eq 0 ] && [ ! -e "$H/tasks/a.json" ] || pd_bad="$pd_bad [control rc=$rc]"
+if [ -z "$pd_bad" ]; then pass "tasks_clean_line_break_store_refused"
+else fail "tasks_clean_line_break_store_refused" "bad=$pd_bad"; fi
+
+# A link target's trailing line break reaches the digest input. The ledger guard
+# refuses every link under handoffs/, so no run gets as far as hashing one: the
+# first check pins that, and the bytes are compared at function level.
+pd_bad=""
+H=$(pd_home pd-link); mkdir -p "$H/handoffs/a"; ln -s name "$H/handoffs/a/link"
+pd_refused "$H" "nested symlink in ledger" --apply || pd_bad="$pd_bad [ledger accepted a link]"
+[ -f "$H/tasks/a.json" ] && [ -L "$H/handoffs/a/link" ] || pd_bad="$pd_bad [deleted]"
+pd_fields() {
+  ( eval "$(sed -n '/^manifest_fields() {$/,/^}$/p' "$HERE/tasks-clean.sh")"
+    manifest_fields "$H" "$H/handoffs/a/link" | od -An -c )
+}
+pd_plain=$(pd_fields)
+[ "$pd_plain" = "$(printf 'path=handoffs/a/link\0symlink=name\0' | od -An -c)" ] || pd_bad="$pd_bad [unchanged link bytes]"
+ln -sfn $'name\n' "$H/handoffs/a/link"
+[ "$(pd_fields)" = "$(printf 'path=handoffs/a/link\0symlink=name\n\0' | od -An -c)" ] || pd_bad="$pd_bad [line break lost]"
+# Control for the ledger refusal: the same ledger without the link applies.
+rm -f "${H:?}/handoffs/a/link"
+pd_run "$H" --apply >/dev/null; rc=$?
+[ "$rc" -eq 0 ] && [ ! -e "$H/tasks/a.json" ] || pd_bad="$pd_bad [ledger control rc=$rc]"
+if [ -z "$pd_bad" ]; then pass "tasks_clean_digest_link_target_bytes"
+else fail "tasks_clean_digest_link_target_bytes" "bad=$pd_bad"; fi
+# <<< preview digest: lookup failures and exact bytes
+
+# --- Preview digest: a change or a held lock between the check and the delete ---
+# A hasher wrapper creates $PD_MARK after a stdin-form run returns, which is how
+# the preview digest is computed (files are hashed with file arguments).
+PD_MARKBIN="$TMP/pd-mark-shim"; mkdir -p "$PD_MARKBIN"
+for tool in shasum sha256sum; do
+  real=$(command -v "$tool") || continue
+  stdin_args=0; [ "$tool" = shasum ] && stdin_args=2   # "-a 256"
+  cat > "$PD_MARKBIN/$tool" <<SHIM
+#!/bin/sh
+"$real" "\$@"; rc=\$?
+[ "\$#" -eq $stdin_args ] && [ -n "\${PD_MARK:-}" ] && : > "\$PD_MARK"
+exit \$rc
+SHIM
+  chmod +x "$PD_MARKBIN/$tool"
+done
+pd_hold() {  # pd_hold <home> <id>: a live process holds the task lock; sets PD_HOLDER
+  sleep 120 & PD_HOLDER=$!; BG_PIDS+=("$PD_HOLDER")
+  mkdir -p "$1/locks/$2.lock"; printf '%s\n' "$PD_HOLDER" > "$1/locks/$2.lock/pid"
+}
+pd_release() {  # pd_release <home> <id>: drop the lock in one rename, stop the holder
+  mv "$1/locks/$2.lock" "$1/released-$2"
+  kill "$PD_HOLDER" 2>/dev/null; wait "$PD_HOLDER" 2>/dev/null
+}
+pd_full() {  # pd_full <name>: task "a" with a prompt and a handoff, plus an aged orphan
+  local h
+  h=$(pd_home "$1"); mkdir -p "$h/prompts" "$h/handoffs/a" "$h/handoffs/o"
+  echo p > "$h/prompts/a.md"; echo one > "$h/handoffs/a/one.md"; echo x > "$h/handoffs/o/x.md"
+  touch -t 202001010000 "$h/handoffs/o"
+  printf '%s\n' "$h"
+}
+pd_intact() { [ -f "$1/tasks/a.json" ] && [ -f "$1/prompts/a.md" ] && [ -f "$1/handoffs/a/one.md" ] && [ -f "$1/handoffs/o/x.md" ]; }
+pd_gone() { [ ! -e "$1/tasks/a.json" ] && [ ! -e "$1/prompts/a.md" ] && [ ! -e "$1/handoffs/a" ] && [ ! -e "$1/handoffs/o" ]; }
+pd_no_locks() { [ -z "$(ls -A "$1/locks")" ]; }
+
+pd_bad=""
+# "forged": a task file written straight into the store names task "a" as a
+# prerequisite, so the second selection is empty, and carries the confirmed
+# digest inside its id. With no orphan, no genuine digest line follows it.
+for case in handoff current orphan forged control; do
+  H=$(pd_full "pd-wait-$case")
+  [ "$case" != forged ] || rm -rf "$H/handoffs/o"
+  sha=$(pd_run "$H" | pd_sha)
+  [ -n "$sha" ] || pd_bad="$pd_bad [$case no digest]"
+  pd_hold "$H" a
+  PATH="$PD_MARKBIN:$PATH" PD_MARK="$H/marked" SESSION_SCHEDULER_HOME="$H" SESSION_SCHEDULER_LOCK_TIMEOUT_SECS=60 \
+    bash "$HERE/tasks-clean.sh" --older-than 30 --apply --preview-sha256 "$sha" > "$H/apply.out" 2>&1 &
+  apply=$!; BG_PIDS+=("$apply")
+  i=0
+  while [ ! -e "$H/marked" ] && [ "$i" -lt 600 ] && kill -0 "$apply" 2>/dev/null; do sleep 0.05; i=$((i + 1)); done
+  [ -e "$H/marked" ] && kill -0 "$apply" 2>/dev/null || pd_bad="$pd_bad [$case apply not waiting]"
+  case "$case" in
+    handoff) echo late > "$H/handoffs/a/late.md" ;;
+    current) pd_task "$H" a "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ;;
+    orphan) echo late > "$H/handoffs/o/late.md"; touch -t 202001010000 "$H/handoffs/o" ;;
+    forged)
+      jq -n --arg id "zz"$'\n'"Preview SHA256"$'\t'"$sha"$'\n'"yy" --arg ts "$PD_NEW" \
+        '{id:$id,status:"todo",updated_at:$ts,depends_on:["a"]}' > "$H/tasks/x.json"
+      echo late > "$H/handoffs/a/late.md" ;;
+  esac
+  pd_release "$H" a
+  wait "$apply"; rc=$?
+  BG_PIDS=()
+  out=$(cat "$H/apply.out")
+  if [ "$case" = control ]; then
+    [ "$rc" -eq 0 ] && pd_gone "$H" || pd_bad="$pd_bad [control rc=$rc out=$out]"
+  else
+    [ "$rc" -eq 1 ] && echo "$out" | grep -q "selection changed" || pd_bad="$pd_bad [$case not refused rc=$rc out=$out]"
+    if [ "$case" = forged ]; then
+      [ -f "$H/tasks/a.json" ] && [ -f "$H/prompts/a.md" ] && [ -f "$H/handoffs/a/one.md" ] && [ -f "$H/handoffs/a/late.md" ] \
+        || pd_bad="$pd_bad [$case deleted]"
+    else
+      pd_intact "$H" || pd_bad="$pd_bad [$case deleted]"
+    fi
+  fi
+  pd_no_locks "$H" || pd_bad="$pd_bad [$case lock left]"
+done
+if [ -z "$pd_bad" ]; then pass "tasks_clean_digest_change_during_lock_wait_refused"
+else fail "tasks_clean_digest_change_during_lock_wait_refused" "bad=$pd_bad"; fi
+
+# Task "a" sorts first, so its lock is already taken when "b" times out.
+pd_bad=""
+H=$(pd_full pd-timeout); pd_task "$H" b "$PD_OLD"; sha=$(pd_run "$H" | pd_sha)
+pd_hold "$H" b
+out=$(SESSION_SCHEDULER_LOCK_TIMEOUT_SECS=1 pd_run "$H" --apply --preview-sha256 "$sha"); rc=$?
+[ "$rc" -eq 1 ] && echo "$out" | grep -qF "could not take the lock of task b. Nothing was deleted. Try again later." \
+  || pd_bad="$pd_bad [not refused rc=$rc out=$out]"
+pd_intact "$H" && [ -f "$H/tasks/b.json" ] || pd_bad="$pd_bad [deleted]"
+[ ! -e "$H/locks/a.lock" ] || pd_bad="$pd_bad [lock of a left]"
+[ "$(cat "$H/locks/b.lock/pid" 2>/dev/null)" = "$PD_HOLDER" ] || pd_bad="$pd_bad [holder lock touched]"
+pd_release "$H" b
+# Control: the same digest applies once the lock is free.
+out=$(SESSION_SCHEDULER_LOCK_TIMEOUT_SECS=1 pd_run "$H" --apply --preview-sha256 "$sha"); rc=$?
+[ "$rc" -eq 0 ] && pd_gone "$H" && [ ! -e "$H/tasks/b.json" ] || pd_bad="$pd_bad [control rc=$rc out=$out]"
+pd_no_locks "$H" || pd_bad="$pd_bad [control lock left]"
+# A bare --apply keeps only the locked task and still sweeps the orphan.
+H=$(pd_full pd-timeout-bare); pd_task "$H" b "$PD_OLD"
+pd_hold "$H" b
+out=$(SESSION_SCHEDULER_LOCK_TIMEOUT_SECS=1 pd_run "$H" --apply); rc=$?
+[ "$rc" -eq 0 ] && echo "$out" | grep -qF "kept b: its task lock could not be taken" && [ -f "$H/tasks/b.json" ] && pd_gone "$H" \
+  || pd_bad="$pd_bad [legacy rc=$rc out=$out]"
+pd_release "$H" b
+BG_PIDS=()
+if [ -z "$pd_bad" ]; then pass "tasks_clean_digest_lock_timeout_deletes_nothing"
+else fail "tasks_clean_digest_lock_timeout_deletes_nothing" "bad=$pd_bad"; fi
 
 echo
 echo "=== Results: $PASS passed, $FAIL failed ==="

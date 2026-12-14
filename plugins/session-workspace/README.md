@@ -4,7 +4,9 @@ Config-driven tmux workspace engine. One shared engine, driven by a
 project-local `.agent-workspace/workspace.json`, replaces a hand-maintained
 per-project `workspace.sh` launcher script.
 
-The Claude package requires Claude Code 2.1.332 or later. See
+Since 0.27.2 the Claude package declares no minimum Claude Code version.
+The hooks it still registers need no recent client feature. Releases are
+checked on current Claude Code versions, and older versions are untested. See
 [Migrating a project](#migrating-a-project) for the upgrade steps.
 
 ## Quick start

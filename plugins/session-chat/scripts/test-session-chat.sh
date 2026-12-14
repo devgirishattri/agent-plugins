@@ -2722,6 +2722,251 @@ for w in sv-swallow sv-never sv-never-wrap sv-claude sv-off sv-split; do
   tmux -L "$SOCKET" kill-window -t "$SESSION:$w" 2>/dev/null || true
 done
 
+# --- Preview digest: messages-clean --apply --preview-sha256 ---
+MC_ROOT=$(mktemp -d)
+MC_OLD=$(( $(date +%s) - 20 * 86400 ))
+MC_A="$MC_OLD-11-0123456789abcdef-peer-to-worker.md"
+MC_B="$MC_OLD-12-0123456789abcdef-peer-to-worker.md"
+MC_KEEP="$(date +%s)-13-0123456789abcdef-peer-to-worker.md"
+mc_msg() { printf 'body\n' > "$1/$2"; chmod 600 "$1/$2"; }
+mc_dir() {  # mc_dir <name>: an isolated store holding one eligible message, A
+  mkdir -p "$MC_ROOT/$1"; mc_msg "$MC_ROOT/$1" "$MC_A"; printf '%s\n' "$MC_ROOT/$1"
+}
+mc_run() { local d="$1"; shift; env HOME="$MC_ROOT" SESSION_CHAT_TARGET_MESSAGES_DIR="$d" bash "$HERE/messages-clean.sh" "$@" 2>&1; }
+mc_sha() { awk -F'\t' '$1 == "Preview SHA256" { print $2 }'; }
+mc_refused() {  # mc_refused <dir> <stderr text> <args...>: non-zero with that text on stderr
+  local d="$1" want="$2" err rc
+  shift 2
+  err=$(env HOME="$MC_ROOT" SESSION_CHAT_TARGET_MESSAGES_DIR="$d" bash "$HERE/messages-clean.sh" "$@" 2>&1 >/dev/null); rc=$?
+  [ "$rc" -eq 1 ] && printf '%s\n' "$err" | grep -q -- "$want"
+}
+
+D=$(mc_dir ok); mc_msg "$D" "$MC_KEEP"
+mc_out=$(mc_run "$D"); sha=$(printf '%s\n' "$mc_out" | mc_sha)
+if [[ "$sha" =~ ^[a-f0-9]{64}$ ]] && echo "$mc_out" | grep -qF -- "--apply --preview-sha256 $sha"; then
+  pass "messages_clean_preview_sha256_line"
+else
+  fail "messages_clean_preview_sha256_line" "out=$mc_out"
+fi
+mc_out=$(mc_run "$D" --apply --preview-sha256 "$sha"); mc_rc=$?
+if [ "$mc_rc" -eq 0 ] && [ ! -e "$D/$MC_A" ] && [ -f "$D/$MC_KEEP" ]; then
+  pass "messages_clean_digest_apply_deletes_previewed"
+else
+  fail "messages_clean_digest_apply_deletes_previewed" "rc=$mc_rc sha=$sha out=$mc_out"
+fi
+
+D=$(mc_dir changed); sha=$(mc_run "$D" | mc_sha); mc_bad=""
+mc_msg "$D" "$MC_B"
+mc_refused "$D" "selection changed.*Preview again" --apply --preview-sha256 "$sha" || mc_bad="$mc_bad [not refused]"
+[ -f "$D/$MC_A" ] && [ -f "$D/$MC_B" ] || mc_bad="$mc_bad [deleted on refusal]"
+sha=$(mc_run "$D" | mc_sha)   # control: a fresh preview of the grown selection applies
+mc_run "$D" --apply --preview-sha256 "$sha" >/dev/null
+[ ! -e "$D/$MC_A" ] && [ ! -e "$D/$MC_B" ] || mc_bad="$mc_bad [control]"
+if [ -z "$mc_bad" ]; then
+  pass "messages_clean_digest_changed_selection_refused"
+else
+  fail "messages_clean_digest_changed_selection_refused" "bad=$mc_bad"
+fi
+
+# Both "nothing to delete" exits must still report the changed selection.
+D=$(mc_dir emptied); sha=$(mc_run "$D" | mc_sha); mc_bad=""
+mv "$D/$MC_A" "$MC_ROOT/held"
+mc_refused "$D" "selection changed" --apply --preview-sha256 "$sha" || mc_bad="$mc_bad [empty store accepted]"
+mc_msg "$D" "$MC_KEEP"
+mc_refused "$D" "selection changed" --apply --preview-sha256 "$sha" || mc_bad="$mc_bad [no candidate accepted]"
+mv "$MC_ROOT/held" "$D/$MC_A"   # control: the same list, later, still matches
+mc_run "$D" --apply --preview-sha256 "$sha" >/dev/null
+[ ! -e "$D/$MC_A" ] && [ -f "$D/$MC_KEEP" ] || mc_bad="$mc_bad [control]"
+if [ -z "$mc_bad" ]; then
+  pass "messages_clean_digest_emptied_selection_refused"
+else
+  fail "messages_clean_digest_emptied_selection_refused" "bad=$mc_bad"
+fi
+
+D=$(mc_dir filters); sha=$(mc_run "$D" --from peer | mc_sha); mc_bad=""
+mc_refused "$D" "selection changed" --apply --preview-sha256 "$sha" || mc_bad="$mc_bad [dropped --from accepted]"
+[ -f "$D/$MC_A" ] || mc_bad="$mc_bad [deleted]"
+mc_run "$D" --from peer --apply --preview-sha256 "$sha" >/dev/null
+[ ! -e "$D/$MC_A" ] || mc_bad="$mc_bad [control]"
+if [ -z "$mc_bad" ]; then
+  pass "messages_clean_digest_binds_filters"
+else
+  fail "messages_clean_digest_binds_filters" "bad=$mc_bad"
+fi
+
+D=$(mc_dir args); sha=$(mc_run "$D" | mc_sha); mc_bad=""
+mc_refused "$D" "only valid with --apply" --preview-sha256 "$sha" || mc_bad="$mc_bad [no --apply accepted]"
+[ -f "$D/$MC_A" ] || mc_bad="$mc_bad [deleted]"
+if [ -z "$mc_bad" ]; then
+  pass "messages_clean_digest_without_apply_refused"
+else
+  fail "messages_clean_digest_without_apply_refused" "bad=$mc_bad"
+fi
+mc_bad=""
+for bad_sha in "" abc "${sha%?}" "${sha}0" "$(printf 'A%.0s' {1..64})"; do
+  mc_refused "$D" "requires 64 lowercase hex" --apply --preview-sha256 "$bad_sha" || mc_bad="$mc_bad [accepted '$bad_sha']"
+done
+mc_refused "$D" "requires 64 lowercase hex" --apply --preview-sha256 || mc_bad="$mc_bad [missing value accepted]"
+[ -f "$D/$MC_A" ] || mc_bad="$mc_bad [deleted]"
+mc_run "$D" --apply --preview-sha256 "$sha" >/dev/null   # control for both refusal tests
+[ ! -e "$D/$MC_A" ] || mc_bad="$mc_bad [control]"
+if [ -z "$mc_bad" ]; then
+  pass "messages_clean_digest_malformed_refused"
+else
+  fail "messages_clean_digest_malformed_refused" "bad=$mc_bad"
+fi
+
+D=$(mc_dir legacy)
+mc_out=$(mc_run "$D" --apply); mc_rc=$?
+if [ "$mc_rc" -eq 0 ] && [ ! -e "$D/$MC_A" ]; then
+  pass "messages_clean_legacy_apply_without_digest"
+else
+  fail "messages_clean_legacy_apply_without_digest" "rc=$mc_rc out=$mc_out"
+fi
+
+# A hasher that fails must refuse a digest apply, never match it.
+D=$(mc_dir nohash); sha=$(mc_run "$D" | mc_sha); mc_bad=""
+mkdir -p "$MC_ROOT/shim"; printf '#!/bin/sh\nexit 1\n' > "$MC_ROOT/shim/shasum"; chmod +x "$MC_ROOT/shim/shasum"
+mc_out=$(PATH="$MC_ROOT/shim:$PATH" mc_run "$D"); mc_rc=$?
+[ "$mc_rc" -eq 1 ] && echo "$mc_out" | grep -q "no preview digest" && [ -z "$(printf '%s\n' "$mc_out" | mc_sha)" ] || mc_bad="$mc_bad [preview]"
+PATH="$MC_ROOT/shim:$PATH" mc_refused "$D" "cannot check --preview-sha256" --apply --preview-sha256 "$sha" || mc_bad="$mc_bad [apply not refused]"
+[ -f "$D/$MC_A" ] || mc_bad="$mc_bad [deleted]"
+PATH="$MC_ROOT/shim:$PATH" mc_run "$D" --apply >/dev/null
+[ ! -e "$D/$MC_A" ] || mc_bad="$mc_bad [legacy control]"
+if [ -z "$mc_bad" ]; then
+  pass "messages_clean_digest_without_working_hasher"
+else
+  fail "messages_clean_digest_without_working_hasher" "bad=$mc_bad"
+fi
+# The digest binds content: same name, different bytes.
+D=$(mc_dir replaced); sha=$(mc_run "$D" | mc_sha); mc_bad=""
+printf 'different\n' > "$D/$MC_A"
+mc_refused "$D" "selection changed" --apply --preview-sha256 "$sha" || mc_bad="$mc_bad [not refused]"
+[ "$(cat "$D/$MC_A" 2>/dev/null)" = different ] || mc_bad="$mc_bad [deleted]"
+sha=$(mc_run "$D" | mc_sha)   # control: the current content applies
+mc_run "$D" --apply --preview-sha256 "$sha" >/dev/null
+[ ! -e "$D/$MC_A" ] || mc_bad="$mc_bad [control]"
+if [ -z "$mc_bad" ]; then
+  pass "messages_clean_digest_same_name_replacement_refused"
+else
+  fail "messages_clean_digest_same_name_replacement_refused" "bad=$mc_bad"
+fi
+
+# --older-than is decimal: "010" means ten days, never octal eight.
+D="$MC_ROOT/decimal"; mkdir -p "$D"; mc_bad=""
+MC_9="$(( $(date +%s) - 9 * 86400 ))-14-0123456789abcdef-peer-to-worker.md"
+MC_11="$(( $(date +%s) - 11 * 86400 ))-15-0123456789abcdef-peer-to-worker.md"
+mc_msg "$D" "$MC_9"; mc_msg "$D" "$MC_11"
+mc_out=$(mc_run "$D" --older-than 010); sha=$(printf '%s\n' "$mc_out" | mc_sha)
+echo "$mc_out" | grep -qF "$MC_11" && ! echo "$mc_out" | grep -qF "$MC_9" || mc_bad="$mc_bad [selection]"
+[ -n "$sha" ] && [ "$sha" = "$(mc_run "$D" --older-than 10 | mc_sha)" ] || mc_bad="$mc_bad [digest differs]"
+for days in 08 09; do
+  mc_run "$D" --older-than "$days" >/dev/null || mc_bad="$mc_bad [$days fails]"
+done
+mc_run "$D" --older-than 010 --apply --preview-sha256 "$sha" >/dev/null
+[ -f "$D/$MC_9" ] && [ ! -e "$D/$MC_11" ] || mc_bad="$mc_bad [apply]"
+if [ -z "$mc_bad" ]; then
+  pass "messages_clean_older_than_is_decimal"
+else
+  fail "messages_clean_older_than_is_decimal" "bad=$mc_bad out=$mc_out"
+fi
+# An option that needs a value, given last with none, errors instead of looping.
+# The alarm turns a loop into rc 142; macOS has no timeout(1).
+D=$(mc_dir missing-value); mc_bad=""
+mc_timed() { env HOME="$MC_ROOT" SESSION_CHAT_TARGET_MESSAGES_DIR="$D" perl -e 'alarm 5; exec @ARGV' bash "$HERE/messages-clean.sh" "$@" 2>&1; }
+for opt in --older-than:7 --from:peer --to:worker; do
+  val=${opt#*:}; opt=${opt%:*}
+  mc_out=$(mc_timed --apply "$opt"); mc_rc=$?
+  [ "$mc_rc" -eq 1 ] && echo "$mc_out" | grep -q -- "$opt requires a value" || mc_bad="$mc_bad [$opt rc=$mc_rc]"
+  [ -f "$D/$MC_A" ] || mc_bad="$mc_bad [$opt deleted]"
+  mc_out=$(mc_timed "$opt" "$val"); mc_rc=$?   # control: the same option with a value
+  [ "$mc_rc" -eq 0 ] && echo "$mc_out" | grep -qF "$MC_A" || mc_bad="$mc_bad [$opt control rc=$mc_rc]"
+done
+if [ -z "$mc_bad" ]; then
+  pass "messages_clean_missing_option_value_refused"
+else
+  fail "messages_clean_missing_option_value_refused" "bad=$mc_bad"
+fi
+# >>> preview digest: refused stores and exact bytes
+# A store the guard refuses is never listed, hashed or cleaned.
+mc_unsafe="messages directory is missing or unsafe: "
+mc_bad=""
+D=$(mc_dir link-target); sha=$(mc_run "$D" | mc_sha)
+ln -s "$D" "$MC_ROOT/linked"
+for mode in preview bare digest; do
+  mc_msg "$D" "$MC_A"
+  case "$mode" in
+    preview) mc_refused "$MC_ROOT/linked" "$mc_unsafe" || mc_bad="$mc_bad [link $mode not refused]"
+      [ -z "$(mc_run "$MC_ROOT/linked" | mc_sha)" ] || mc_bad="$mc_bad [link printed a digest]" ;;
+    bare) mc_refused "$MC_ROOT/linked" "$mc_unsafe" --apply || mc_bad="$mc_bad [link $mode not refused]" ;;
+    digest) mc_refused "$MC_ROOT/linked" "$mc_unsafe" --apply --preview-sha256 "$sha" || mc_bad="$mc_bad [link $mode not refused]" ;;
+  esac
+  [ -f "$D/$MC_A" ] || mc_bad="$mc_bad [link $mode deleted]"
+done
+# The guard can also fail after a safe preview: chmod fails at apply.
+D=$(mc_dir chmod-fails); sha=$(mc_run "$D" | mc_sha)
+mkdir -p "$MC_ROOT/chmod-shim"; printf '#!/bin/sh\nexit 1\n' > "$MC_ROOT/chmod-shim/chmod"; chmod +x "$MC_ROOT/chmod-shim/chmod"
+PATH="$MC_ROOT/chmod-shim:$PATH" mc_refused "$D" "$mc_unsafe" --apply --preview-sha256 "$sha" || mc_bad="$mc_bad [chmod digest not refused]"
+[ -f "$D/$MC_A" ] || mc_bad="$mc_bad [chmod digest deleted]"
+mc_msg "$D" "$MC_A"
+PATH="$MC_ROOT/chmod-shim:$PATH" mc_refused "$D" "$mc_unsafe" --apply || mc_bad="$mc_bad [chmod bare not refused]"
+[ -f "$D/$MC_A" ] || mc_bad="$mc_bad [chmod bare deleted]"
+# Control: the same fixture as a real owned directory previews and applies.
+mc_msg "$D" "$MC_A"; sha=$(mc_run "$D" | mc_sha)
+mc_run "$D" --apply --preview-sha256 "$sha" >/dev/null; mc_rc=$?
+[ -n "$sha" ] && [ "$mc_rc" -eq 0 ] && [ ! -e "$D/$MC_A" ] || mc_bad="$mc_bad [control rc=$mc_rc]"
+if [ -z "$mc_bad" ]; then
+  pass "messages_clean_unsafe_store_refused"
+else
+  fail "messages_clean_unsafe_store_refused" "bad=$mc_bad"
+fi
+
+# A line break in the store path, as given or as resolved, is refused.
+mc_lf_msg="store path contains a line break: refusing. Nothing was deleted."
+mc_bad=""
+D="$MC_ROOT/lf/data"; mkdir -p "$D"; mc_msg "$D" "$MC_A"; sha=$(mc_run "$D" | mc_sha)
+MC_LF="$MC_ROOT/lf/data"$'\n'
+MC_LFP="$MC_ROOT/lf/parent"$'\n'; mkdir -p "$MC_LFP"; ln -s "$MC_LFP" "$MC_ROOT/lf/via"
+for store in "$MC_LF" "$MC_ROOT/lf/via/s"; do
+  mkdir -p "$store"
+  for mode in preview bare digest; do
+    mc_msg "$store" "$MC_A"
+    case "$mode" in
+      preview) mc_refused "$store" "$mc_lf_msg" || mc_bad="$mc_bad [$mode not refused]"
+        [ -z "$(mc_run "$store" | mc_sha)" ] || mc_bad="$mc_bad [printed a digest]" ;;
+      bare) mc_refused "$store" "$mc_lf_msg" --apply || mc_bad="$mc_bad [$mode not refused]" ;;
+      digest) mc_refused "$store" "$mc_lf_msg" --apply --preview-sha256 "$sha" || mc_bad="$mc_bad [$mode not refused]" ;;
+    esac
+    [ -f "$store/$MC_A" ] || mc_bad="$mc_bad [$mode deleted]"
+  done
+done
+# Control: the identical store without the line break previews and applies.
+mc_run "$D" --apply --preview-sha256 "$sha" >/dev/null; mc_rc=$?
+[ -n "$sha" ] && [ "$mc_rc" -eq 0 ] && [ ! -e "$D/$MC_A" ] || mc_bad="$mc_bad [control rc=$mc_rc]"
+if [ -z "$mc_bad" ]; then
+  pass "messages_clean_line_break_store_refused"
+else
+  fail "messages_clean_line_break_store_refused" "bad=$mc_bad"
+fi
+
+# A link target that only gains a trailing line break is a changed selection.
+mc_bad=""
+D="$MC_ROOT/linked-message"; mkdir -p "$D"; ln -s name "$D/$MC_A"
+sha=$(mc_run "$D" | mc_sha)
+ln -sfn $'name\n' "$D/$MC_A"
+mc_refused "$D" "selection changed" --apply --preview-sha256 "$sha" || mc_bad="$mc_bad [not refused]"
+[ -L "$D/$MC_A" ] || mc_bad="$mc_bad [deleted]"
+ln -sfn name "$D/$MC_A"   # control: the unchanged link applies
+mc_run "$D" --apply --preview-sha256 "$sha" >/dev/null; mc_rc=$?
+[ -n "$sha" ] && [ "$mc_rc" -eq 0 ] && [ ! -L "$D/$MC_A" ] || mc_bad="$mc_bad [control rc=$mc_rc]"
+if [ -z "$mc_bad" ]; then
+  pass "messages_clean_digest_link_target_newline_refused"
+else
+  fail "messages_clean_digest_link_target_newline_refused" "bad=$mc_bad"
+fi
+# <<< preview digest: refused stores and exact bytes
+rm -rf "$MC_ROOT"
+
 rm -rf "$E_ROOT"
 
 # --- Summary ---

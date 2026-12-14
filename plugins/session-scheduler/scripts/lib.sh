@@ -1263,13 +1263,15 @@ verdict_notice_path() { prompt_path "${1}-verdict-${2}-notice"; }
 # Exact artifact names a task owns, from its recorded events (read before the
 # task file is removed). One path per line: the verdict and its notice.
 task_verdict_artifacts() {
-  local id="$1" ve
+  local id="$1" ve events
   task_exists "$id" || return 0
+  events=$(jq -r '((.meta | objects | .verdict_events) // {}) | keys[]' "$(task_path "$id")" 2>/dev/null) || return 1
   while IFS= read -r ve; do
     [[ "$ve" =~ ^[a-f0-9]{16}$ ]] || continue
     verdict_artifact_path "$id" "$ve"
     verdict_notice_path "$id" "$ve"
-  done < <(jq -r '((.meta | objects | .verdict_events) // {}) | keys[]' "$(task_path "$id")" 2>/dev/null)
+  done <<<"$events"
+  return 0
 }
 
 # verdict_note_prepare <task-id> <note-file> [<inline-summary>]
