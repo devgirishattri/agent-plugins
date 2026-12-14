@@ -466,17 +466,16 @@ assert_harness_invalid "harness: unknown mode rejected" \
   "unsupported legacy harness.mode" '.harness.mode = "permissive"'
 jq '.harness.mode = "audit"' "$HARNESS_BASE" > "$HARNESS_BAD"
 if bash "$HERE/workspace-plan.sh" --config "$HARNESS_BAD" --json >"$TMPROOT/migrated.json" 2>"$TMPROOT/migrated.err" &&
-  jq -e '.harness.active and .harness.mode == "enforce"' "$TMPROOT/migrated.json" >/dev/null &&
-  grep -q 'now enforces strict-v1' "$TMPROOT/migrated.err" &&
+  jq -e '(.harness.active == false) and .harness.advisory and (.harness | has("mode") | not)' "$TMPROOT/migrated.json" >/dev/null &&
   jq -e '.harness.mode == "audit"' "$HARNESS_BAD" >/dev/null; then
-  pass "harness: legacy audit migrates to enforcement without rewriting the project"
+  pass "harness: legacy audit migrates to advisory roles without rewriting the project"
 else
   fail "harness: legacy audit migration" "$(cat "$TMPROOT/migrated.err")"
 fi
 assert_harness_invalid "harness: false is not an omitted mode" \
   "unsupported legacy harness.mode" '.harness.mode = false'
 assert_harness_invalid "harness: unknown profile rejected" \
-  "harness.profile must be strict-v1" '.harness.profile = "custom"'
+  "unsupported legacy harness.profile" '.harness.profile = "custom"'
 assert_harness_invalid "harness: duplicate semantic roles rejected" \
   "must name three distinct roles" '.harness.roles.reviewer = "executor"'
 assert_harness_invalid "harness: unknown semantic role rejected" \
@@ -524,23 +523,6 @@ if printf '%s' "$V3_PLAN" | jq -e '.harness.guards.protected_files.profile == "c
 else
   fail "schema v3 plan exposes guards and launcher guard identity" "$V3_PLAN"
 fi
-V3_GUARDS="$(jq -cS '.harness.guards' "$HARNESS_V3")"
-V3_ROOT="$(cd "$HERE/fixtures/valid" && pwd -P)"
-V3_STATUS="$(env -u SESSION_CHAT_PANE_NAME -u KNOWLEDGE_PANE_NAME SESSION_WORKSPACE_CONFIG="$V3_ROOT/harness-v3.json" SESSION_WORKSPACE_PROJECT_ROOT="$V3_ROOT" \
-  SESSION_WORKSPACE_PANE_NAME=harness-sample-master SESSION_WORKSPACE_ROLE=master SESSION_WORKSPACE_PANE_CWD="$V3_ROOT" \
-  SESSION_WORKSPACE_HARNESS_MODE=enforce SESSION_WORKSPACE_GUARDS_JSON="$V3_GUARDS" \
-  bash "$HERE/harness-status.sh" --config "$V3_ROOT/harness-v3.json" --json)"
-if printf '%s' "$V3_STATUS" | jq -e '.guards.lifecycle.prompt_reminder == true and .identity.matches == true and .policy.decision == "allow"' >/dev/null; then
-  pass "harness-status exposes schema-v3 guards and accepts matching identity"
-else
-  fail "harness-status exposes schema-v3 guards and accepts matching identity" "$V3_STATUS"
-fi
-V3_DOCTOR="$(env -u SESSION_WORKSPACE_CONFIG -u SESSION_WORKSPACE_GUARDS_JSON bash "$HERE/harness-doctor.sh" --config "$HARNESS_V3" --json)"
-if printf '%s' "$V3_DOCTOR" | jq -e '([.checks[] | select(.id == "guards.configuration") | .status] == ["OK"]) and .status.guards.workspace_health.warn_root_dirty == true' >/dev/null; then
-  pass "harness-doctor exposes validated schema-v3 guard configuration"
-else
-  fail "harness-doctor exposes validated schema-v3 guard configuration" "$V3_DOCTOR"
-fi
 for hook in guard-lifecycle.sh guard-health.sh; do
   NOOP="$(env -u SESSION_WORKSPACE_CONFIG -u SESSION_WORKSPACE_GUARDS_JSON bash "$HERE/$hook" --event prompt 2>&1)"
   if [ -z "$NOOP" ]; then pass "$hook has a silent no-env fast path"; else fail "$hook has a silent no-env fast path" "$NOOP"; fi
@@ -575,7 +557,7 @@ GH_CONFIG="$GH_ROOT/.agent-workspace/workspace.json"
 GH_GUARDS="$(jq -cS '.harness.guards' "$GH_CONFIG")"
 GH_ENV=(env PATH="$GH_BIN:$PATH" SESSION_WORKSPACE_CONFIG="$GH_CONFIG" SESSION_WORKSPACE_PROJECT_ROOT="$GH_ROOT" \
   SESSION_WORKSPACE_PANE_NAME=harness-sample-master SESSION_WORKSPACE_ROLE=master SESSION_WORKSPACE_PANE_CWD="$GH_ROOT" \
-  SESSION_WORKSPACE_HARNESS_MODE=enforce SESSION_WORKSPACE_GUARDS_JSON="$GH_GUARDS")
+  SESSION_WORKSPACE_HARNESS_MODE= SESSION_WORKSPACE_GUARDS_JSON="$GH_GUARDS")
 GH_CLAUDE="$(printf '{}' | "${GH_ENV[@]}" bash "$HERE/guard-health.sh")"
 if printf '%s' "$GH_CLAUDE" | jq -e '.systemMessage | contains("uncommitted") and contains("non-optional workspace panes are missing") and contains("production is ahead of main by 1")' >/dev/null 2>&1; then
   pass "schema-v3 Stop health emits bounded Claude systemMessage diagnostics"
@@ -595,7 +577,7 @@ else
   fail "schema-v3 SessionStart reminder is generic structured context" "$GL_SESSION"
 fi
 GL_PROMPT="$("${GH_ENV[@]}" bash "$HERE/guard-lifecycle.sh" --event prompt)"
-if printf '%s' "$GL_PROMPT" | jq -e '(.hookSpecificOutput.hookEventName == "UserPromptSubmit") and (.hookSpecificOutput.additionalContext | contains("strict-v1 gates"))' >/dev/null 2>&1; then
+if printf '%s' "$GL_PROMPT" | jq -e '(.hookSpecificOutput.hookEventName == "UserPromptSubmit") and (.hookSpecificOutput.additionalContext | contains("coordinate work"))' >/dev/null 2>&1; then
   pass "schema-v3 UserPromptSubmit reminder uses Claude additionalContext"
 else
   fail "schema-v3 UserPromptSubmit reminder uses Claude additionalContext" "$GL_PROMPT"
@@ -603,7 +585,7 @@ fi
 GL_CODEX_SESSION="$("${GH_ENV[@]}" bash "$HERE/guard-lifecycle.sh" --event session --codex-hook-output)"
 GL_CODEX_PROMPT="$("${GH_ENV[@]}" bash "$HERE/guard-lifecycle.sh" --event prompt --codex-hook-output)"
 if printf '%s' "$GL_CODEX_SESSION" | jq -e '(.hookSpecificOutput.hookEventName == "SessionStart") and (.hookSpecificOutput.additionalContext | contains("pane harness-sample-master"))' >/dev/null 2>&1 && \
-   printf '%s' "$GL_CODEX_PROMPT" | jq -e '(.hookSpecificOutput.hookEventName == "UserPromptSubmit") and (.hookSpecificOutput.additionalContext | contains("strict-v1 gates"))' >/dev/null 2>&1; then
+   printf '%s' "$GL_CODEX_PROMPT" | jq -e '(.hookSpecificOutput.hookEventName == "UserPromptSubmit") and (.hookSpecificOutput.additionalContext | contains("coordinate work"))' >/dev/null 2>&1; then
   pass "schema-v3 lifecycle reminders use Codex-valid additionalContext JSON"
 else
   fail "schema-v3 lifecycle reminders use Codex-valid additionalContext JSON" "session=$GL_CODEX_SESSION prompt=$GL_CODEX_PROMPT"
@@ -612,7 +594,7 @@ GH_LAST_CONFIG="$GH_ROOT/.agent-workspace/workspace-last-schema.json"
 jq 'del(.schema_version) + {schema_version: 3}' "$GH_CONFIG" > "$GH_LAST_CONFIG"
 GH_LAST_ENV=(env PATH="$GH_BIN:$PATH" SESSION_WORKSPACE_CONFIG="$GH_LAST_CONFIG" SESSION_WORKSPACE_PROJECT_ROOT="$GH_ROOT" \
   SESSION_WORKSPACE_PANE_NAME=harness-sample-master SESSION_WORKSPACE_ROLE=master SESSION_WORKSPACE_PANE_CWD="$GH_ROOT" \
-  SESSION_WORKSPACE_HARNESS_MODE=enforce SESSION_WORKSPACE_GUARDS_JSON="$GH_GUARDS")
+  SESSION_WORKSPACE_HARNESS_MODE= SESSION_WORKSPACE_GUARDS_JSON="$GH_GUARDS")
 GL_LAST="$("${GH_LAST_ENV[@]}" bash "$HERE/guard-lifecycle.sh" --event prompt)"
 GH_LAST="$(printf '{}' | "${GH_LAST_ENV[@]}" bash "$HERE/guard-health.sh")"
 if printf '%s' "$GL_LAST" | jq -e '.hookSpecificOutput.hookEventName == "UserPromptSubmit"' >/dev/null 2>&1 && \
@@ -625,7 +607,7 @@ GH_V4_CONFIG="$GH_ROOT/.agent-workspace/workspace-schema-v4.json"
 jq '.schema_version = 4' "$GH_CONFIG" > "$GH_V4_CONFIG"
 GH_V4_ENV=(env PATH="$GH_BIN:$PATH" SESSION_WORKSPACE_CONFIG="$GH_V4_CONFIG" SESSION_WORKSPACE_PROJECT_ROOT="$GH_ROOT" \
   SESSION_WORKSPACE_PANE_NAME=harness-sample-master SESSION_WORKSPACE_ROLE=master SESSION_WORKSPACE_PANE_CWD="$GH_ROOT" \
-  SESSION_WORKSPACE_HARNESS_MODE=enforce SESSION_WORKSPACE_GUARDS_JSON="$GH_GUARDS")
+  SESSION_WORKSPACE_HARNESS_MODE= SESSION_WORKSPACE_GUARDS_JSON="$GH_GUARDS")
 GL_V4="$("${GH_V4_ENV[@]}" bash "$HERE/guard-lifecycle.sh" --event prompt)"
 GH_V4="$(printf '{}' | "${GH_V4_ENV[@]}" bash "$HERE/guard-health.sh")"
 if printf '%s' "$GL_V4" | jq -e '.hookSpecificOutput.hookEventName == "UserPromptSubmit"' >/dev/null 2>&1 && \
@@ -640,7 +622,7 @@ GH_V5_CONFIG="$GH_ROOT/.agent-workspace/workspace-schema-v5.json"
 jq '.schema_version = 5' "$GH_CONFIG" > "$GH_V5_CONFIG"
 GH_V5_ENV=(env PATH="$GH_BIN:$PATH" SESSION_WORKSPACE_CONFIG="$GH_V5_CONFIG" SESSION_WORKSPACE_PROJECT_ROOT="$GH_ROOT" \
   SESSION_WORKSPACE_PANE_NAME=harness-sample-master SESSION_WORKSPACE_ROLE=master SESSION_WORKSPACE_PANE_CWD="$GH_ROOT" \
-  SESSION_WORKSPACE_HARNESS_MODE=enforce SESSION_WORKSPACE_GUARDS_JSON="$GH_GUARDS")
+  SESSION_WORKSPACE_HARNESS_MODE= SESSION_WORKSPACE_GUARDS_JSON="$GH_GUARDS")
 GL_V5="$("${GH_V5_ENV[@]}" bash "$HERE/guard-lifecycle.sh" --event prompt)"
 GH_V5="$(printf '{}' | "${GH_V5_ENV[@]}" bash "$HERE/guard-health.sh")"
 GH_V5_CODEX="$(printf '{}' | "${GH_V5_ENV[@]}" bash "$HERE/guard-health.sh" --codex-hook-output)"
@@ -749,8 +731,8 @@ assert_orchestration_invalid "orchestration: enabled=false rejects siblings" \
   "orchestration.enabled=false must not include" '.orchestration.enabled = false'
 assert_orchestration_invalid "orchestration: fixed profile enforced" \
   "orchestration.profile must be reviewed-git-v1" '.orchestration.profile = "custom"'
-assert_orchestration_invalid "orchestration: strict-v1 harness required" \
-  "enabled orchestration requires harness.enabled=true" '.harness = {enabled:false}'
+assert_orchestration_invalid "orchestration: versioned role map required" \
+  "enabled orchestration requires a versioned role map with harness.enabled=true" '.harness = {enabled:false}'
 assert_orchestration_invalid "orchestration: messages and scheduler stores required" \
   "requires stores.pin to include messages and scheduler" '.stores.pin = ["messages"]'
 assert_orchestration_invalid "orchestration: at least one target required" \
@@ -842,16 +824,15 @@ fi
 PLAN_HARNESS_JSON="$(bash "$HERE/workspace-plan.sh" --config "$HARNESS_BASE" --json 2>&1)"
 if printf '%s' "$PLAN_HARNESS_JSON" | jq -e '
   .harness == {
-    "active": true,
-    "mode": "enforce",
-    "profile": "strict-v1",
+    "active": false,
+    "advisory": true,
     "roles": {"orchestrator":"master","executor":"executor","reviewer":"reviewer"},
     "gates": {"plan_review_ttl_minutes":60,"audit_ttl_minutes":60}
   }
 ' >/dev/null 2>&1; then
-  pass "harness: normalized plan exposes the active typed policy"
+  pass "harness: normalized plan exposes the advisory roles"
 else
-  fail "harness: normalized plan exposes the active typed policy" "$PLAN_HARNESS_JSON"
+  fail "harness: normalized plan exposes the advisory roles" "$PLAN_HARNESS_JSON"
 fi
 if printf '%s' "$PLAN_D_JSON" | jq -e '.harness == {"active":false}' >/dev/null 2>&1; then
   pass "harness: unchanged schema v1 plan is explicitly inactive"
@@ -859,7 +840,7 @@ else
   fail "harness: unchanged schema v1 plan is explicitly inactive" "$PLAN_D_JSON"
 fi
 
-echo "== harness surfaces: status/doctor verbs, hook registration, OK line schema version =="
+echo "== harness surfaces: hook registration, OK line schema version =="
 HARNESS_OK_LINE="$(bash "$HERE/validate-config.sh" --config "$HARNESS_BASE" 2>&1)"
 if printf '%s' "$HARNESS_OK_LINE" | grep -q "schema_version 2)"; then
   pass "validate-config OK line reports schema_version 2 for the harness fixture"
@@ -872,304 +853,10 @@ if printf '%s' "$V1_OK_LINE" | grep -q "schema_version 1)"; then
 else
   fail "validate-config OK line still reports schema_version 1 for a v1 config" "$V1_OK_LINE"
 fi
-HS_JSON="$(env -u SESSION_WORKSPACE_CONFIG -u SESSION_WORKSPACE_PROJECT_ROOT -u SESSION_WORKSPACE_PANE_NAME -u SESSION_WORKSPACE_ROLE -u SESSION_WORKSPACE_PANE_CWD -u SESSION_WORKSPACE_HARNESS_MODE -u SESSION_CHAT_PANE_NAME -u KNOWLEDGE_PANE_NAME bash "$HERE/workspace.sh" harness-status --config "$HARNESS_BASE" --json 2>&1)"
-if printf '%s' "$HS_JSON" | jq -e '.active == true and .mode == "enforce" and .profile == "strict-v1" and .roles.orchestrator == "master" and .identity.present == false and .identity.matches == null' >/dev/null 2>&1; then
-  pass "harness-status (via dispatcher): active fixture reports mode/profile/roles and no live identity"
+if jq -e '(.hooks | keys) == ["SessionStart","Stop","UserPromptSubmit"]' "$HERE/../hooks/hooks.json" >/dev/null; then
+  pass "Workspace hooks only provide status and reminders"
 else
-  fail "harness-status (via dispatcher): active fixture reports mode/profile/roles and no live identity" "$HS_JSON"
-fi
-HS_HUMAN="$(env -u SESSION_WORKSPACE_CONFIG -u SESSION_WORKSPACE_PROJECT_ROOT -u SESSION_WORKSPACE_PANE_NAME -u SESSION_WORKSPACE_ROLE -u SESSION_WORKSPACE_PANE_CWD -u SESSION_WORKSPACE_HARNESS_MODE -u SESSION_CHAT_PANE_NAME -u KNOWLEDGE_PANE_NAME bash "$HERE/harness-status.sh" --config "$HARNESS_BASE" 2>&1)"
-if printf '%s' "$HS_HUMAN" | grep -q "^state: active  mode=enforce  profile=strict-v1" && printf '%s' "$HS_HUMAN" | grep -q "^identity: not present"; then
-  pass "harness-status human renderer: active state and identity lines"
-else
-  fail "harness-status human renderer: active state and identity lines" "$HS_HUMAN"
-fi
-HS_V1="$(env -u SESSION_WORKSPACE_CONFIG -u SESSION_WORKSPACE_PROJECT_ROOT -u SESSION_WORKSPACE_PANE_NAME -u SESSION_WORKSPACE_ROLE -u SESSION_WORKSPACE_PANE_CWD -u SESSION_WORKSPACE_HARNESS_MODE -u SESSION_CHAT_PANE_NAME -u KNOWLEDGE_PANE_NAME bash "$HERE/harness-status.sh" --config "$HERE/fixtures/valid/project-d.json" --json 2>&1)"
-if printf '%s' "$HS_V1" | jq -e '.active == false and .mode == "inactive"' >/dev/null 2>&1; then
-  pass "harness-status: schema v1 config reports inactive"
-else
-  fail "harness-status: schema v1 config reports inactive" "$HS_V1"
-fi
-HS_OFF="$(env -u SESSION_WORKSPACE_CONFIG -u SESSION_WORKSPACE_PROJECT_ROOT -u SESSION_WORKSPACE_PANE_NAME -u SESSION_WORKSPACE_ROLE -u SESSION_WORKSPACE_PANE_CWD -u SESSION_WORKSPACE_HARNESS_MODE -u SESSION_CHAT_PANE_NAME -u KNOWLEDGE_PANE_NAME bash "$HERE/harness-status.sh" --config "$HARNESS_OFF" --json 2>&1)"
-if printf '%s' "$HS_OFF" | jq -e '.active == false' >/dev/null 2>&1; then
-  pass "harness-status: schema v2 enabled=false reports inactive"
-else
-  fail "harness-status: schema v2 enabled=false reports inactive" "$HS_OFF"
-fi
-HARNESS_FIX_ROOT="$(cd "$HERE/fixtures/valid" && pwd -P)"
-HARNESS_CFG_ABS="$HARNESS_FIX_ROOT/harness-v2.json"
-HS_MATCH="$(env -u SESSION_CHAT_PANE_NAME -u KNOWLEDGE_PANE_NAME SESSION_WORKSPACE_CONFIG="$HARNESS_CFG_ABS" SESSION_WORKSPACE_PROJECT_ROOT="$HARNESS_FIX_ROOT" \
-  SESSION_WORKSPACE_PANE_NAME=harness-sample-component-reviewer SESSION_WORKSPACE_ROLE=reviewer \
-  SESSION_WORKSPACE_PANE_CWD="$HARNESS_FIX_ROOT/component-a" SESSION_WORKSPACE_HARNESS_MODE=enforce \
-  bash "$HERE/harness-status.sh" --config "$HARNESS_CFG_ABS" 2>&1)"
-if printf '%s' "$HS_MATCH" | grep -q "^identity: MATCH  pane=harness-sample-component-reviewer role=reviewer"; then
-  pass "harness-status: a matching engine identity reports MATCH"
-else
-  fail "harness-status: a matching engine identity reports MATCH" "$HS_MATCH"
-fi
-HS_MISMATCH="$(env -u SESSION_CHAT_PANE_NAME -u KNOWLEDGE_PANE_NAME SESSION_WORKSPACE_CONFIG="$HARNESS_CFG_ABS" SESSION_WORKSPACE_PROJECT_ROOT="$HARNESS_FIX_ROOT" \
-  SESSION_WORKSPACE_PANE_NAME=harness-sample-component-reviewer SESSION_WORKSPACE_ROLE=executor \
-  SESSION_WORKSPACE_PANE_CWD="$HARNESS_FIX_ROOT/component-a" SESSION_WORKSPACE_HARNESS_MODE=enforce \
-  bash "$HERE/harness-status.sh" --config "$HARNESS_CFG_ABS" 2>&1)"
-if printf '%s' "$HS_MISMATCH" | grep -q "^identity: MISMATCH  pane=harness-sample-component-reviewer role=executor"; then
-  pass "harness-status: a forged role reports MISMATCH (human renderer)"
-else
-  fail "harness-status: a forged role reports MISMATCH (human renderer)" "$HS_MISMATCH"
-fi
-
-echo "== harness-status: strict-v1 role floor and optional guard packs =="
-# hs_as PANE ROLE CWD CONFIG HARNESS_SCRIPTS_DIR [args...]: harness-status
-# inside one launched pane identity (enforce mode, schema v2, no guards).
-hs_as() {
-  local pane="$1" role="$2" cwd="$3" config="$4" dir="$5"
-  shift 5
-  env -u SESSION_CHAT_PANE_NAME -u KNOWLEDGE_PANE_NAME -u SESSION_WORKSPACE_GUARDS_JSON \
-    -u SESSION_WORKSPACE_SCOPE_JSON -u SESSION_WORKSPACE_READ_PATHS_JSON \
-    SESSION_WORKSPACE_CONFIG="$config" SESSION_WORKSPACE_PROJECT_ROOT="$(dirname "$config")" \
-    SESSION_WORKSPACE_PANE_NAME="$pane" SESSION_WORKSPACE_ROLE="$role" \
-    SESSION_WORKSPACE_PANE_CWD="$cwd" SESSION_WORKSPACE_HARNESS_MODE=enforce \
-    bash "$dir/harness-status.sh" --config "$config" "$@"
-}
-HS_FLOOR_HEAD='^floor (strict-v1, not configurable):$'
-HS_FLOOR_REVIEWER="^  reviewer -> readonly (edit family denied, except this pane's own message drafts \\[12 edit tools\\]; shell default-deny except listed exact read forms \\["
-HS_FLOOR_EXECUTOR='^  executor -> containment (edit family and path operands confined to the pane checkout \['
-HS_FLOOR_MASTER='^  master -> child_write (no edit or mutating shell against a child checkout), push (no git push), gh ('
-HS_FLOOR_ALL='^  all roles -> helpers (selected installed version only, reviewed argv, gated by role \['
-HS_FLOOR_CASES=(
-  "master|harness-sample-master|$HARNESS_FIX_ROOT|$HS_FLOOR_MASTER"
-  "executor|harness-sample-component-executor|$HARNESS_FIX_ROOT/component-a|$HS_FLOOR_EXECUTOR"
-  "reviewer|harness-sample-component-reviewer|$HARNESS_FIX_ROOT/component-a|$HS_FLOOR_REVIEWER"
-)
-for hs_case in "${HS_FLOOR_CASES[@]}"; do
-  IFS='|' read -r hs_role hs_pane hs_cwd hs_line <<<"$hs_case"
-  HS_ROLE_OUT="$(hs_as "$hs_pane" "$hs_role" "$hs_cwd" "$HARNESS_CFG_ABS" "$HERE" 2>&1)"
-  HS_ROLE_LINES="$(printf '%s\n' "$HS_ROLE_OUT" | grep -c -e "$HS_FLOOR_REVIEWER" -e "$HS_FLOOR_EXECUTOR" -e "$HS_FLOOR_MASTER")"
-  if printf '%s\n' "$HS_ROLE_OUT" | grep -q "$HS_FLOOR_HEAD" \
-    && printf '%s\n' "$HS_ROLE_OUT" | grep -q "$hs_line" \
-    && [ "$HS_ROLE_LINES" = 1 ] \
-    && printf '%s\n' "$HS_ROLE_OUT" | grep -q "$HS_FLOOR_ALL" \
-    && printf '%s\n' "$HS_ROLE_OUT" | grep -qx 'optional guard packs: none (schema-v2-compatible behavior)' \
-    && ! printf '%s\n' "$HS_ROLE_OUT" | grep -q '^guards:' \
-    && [ "$(printf '%s\n' "$HS_ROLE_OUT" | grep -n "$HS_FLOOR_HEAD" | cut -d: -f1)" -lt "$(printf '%s\n' "$HS_ROLE_OUT" | grep -n '^optional guard packs:' | cut -d: -f1)" ]; then
-    pass "harness-status ($hs_role pane): prints only that role's floor, before the renamed optional guard packs line"
-  else
-    fail "harness-status ($hs_role pane): prints only that role's floor, before the renamed optional guard packs line" "$HS_ROLE_OUT"
-  fi
-  HS_ROLE_JSON="$(hs_as "$hs_pane" "$hs_role" "$hs_cwd" "$HARNESS_CFG_ABS" "$HERE" --json 2>&1)"
-  if printf '%s' "$HS_ROLE_JSON" | jq -e --arg name "$hs_role" '
-      .floor.profile == "strict-v1" and .floor.configurable == false and .floor.view == "pane"
-      and (.floor.roles | length) == 1 and .floor.roles[0].name == $name
-      and (.floor.roles[0].floors | length) > 0 and (.floor.all.floors | length) > 0
-      and has("guards") and .guards == null and .probe == null' >/dev/null 2>&1; then
-    pass "harness-status --json ($hs_role pane): floor object for the resolved role; guards kept for compatibility"
-  else
-    fail "harness-status --json ($hs_role pane): floor object for the resolved role; guards kept for compatibility" "$HS_ROLE_JSON"
-  fi
-  HS_PROBE_OUT="$(hs_as "$hs_pane" "$hs_role" "$hs_cwd" "$HARNESS_CFG_ABS" "$HERE" --probe 2>&1)"
-  HS_PROBE_RC=$?
-  if [ "$HS_PROBE_RC" -eq 0 ] && printf '%s\n' "$HS_PROBE_OUT" | grep -q "^probe (decides this pane's floor cases, runs nothing): .* cases, all as expected$" \
-    && printf '%s\n' "$HS_PROBE_OUT" | grep -q '^  deny   ' && printf '%s\n' "$HS_PROBE_OUT" | grep -q '^  allow  ' \
-    && ! printf '%s\n' "$HS_PROBE_OUT" | grep -q 'UNEXPECTED'; then
-    pass "harness-status --probe ($hs_role pane): every built-in floor case is decided as expected"
-  else
-    fail "harness-status --probe ($hs_role pane): every built-in floor case is decided as expected" "rc=$HS_PROBE_RC $HS_PROBE_OUT"
-  fi
-done
-HS_ALL_OUT="$(env -u SESSION_WORKSPACE_CONFIG -u SESSION_WORKSPACE_PROJECT_ROOT -u SESSION_WORKSPACE_PANE_NAME -u SESSION_WORKSPACE_ROLE -u SESSION_WORKSPACE_PANE_CWD -u SESSION_WORKSPACE_HARNESS_MODE -u SESSION_CHAT_PANE_NAME -u KNOWLEDGE_PANE_NAME bash "$HERE/harness-status.sh" --config "$HARNESS_CFG_ABS" --probe 2>&1)"
-HS_ALL_RC=$?
-if [ "$HS_ALL_RC" -eq 0 ] && printf '%s\n' "$HS_ALL_OUT" | grep -q "$HS_FLOOR_REVIEWER" && printf '%s\n' "$HS_ALL_OUT" | grep -q "$HS_FLOOR_EXECUTOR" \
-  && printf '%s\n' "$HS_ALL_OUT" | grep -q "$HS_FLOOR_MASTER" && printf '%s\n' "$HS_ALL_OUT" | grep -q "$HS_FLOOR_ALL" \
-  && ! printf '%s\n' "$HS_ALL_OUT" | grep -q '(confined) ->' \
-  && printf '%s\n' "$HS_ALL_OUT" | grep -qx 'probe: not run (harness is not active in this process)'; then
-  pass "harness-status without a pane identity: floor for every role; --probe reports not run"
-else
-  fail "harness-status without a pane identity: floor for every role; --probe reports not run" "rc=$HS_ALL_RC $HS_ALL_OUT"
-fi
-HS_V3_OUT="$(env -u SESSION_CHAT_PANE_NAME -u KNOWLEDGE_PANE_NAME SESSION_WORKSPACE_CONFIG="$V3_ROOT/harness-v3.json" SESSION_WORKSPACE_PROJECT_ROOT="$V3_ROOT" \
-  SESSION_WORKSPACE_PANE_NAME=harness-sample-master SESSION_WORKSPACE_ROLE=master SESSION_WORKSPACE_PANE_CWD="$V3_ROOT" \
-  SESSION_WORKSPACE_HARNESS_MODE=enforce SESSION_WORKSPACE_GUARDS_JSON="$V3_GUARDS" \
-  bash "$HERE/harness-status.sh" --config "$V3_ROOT/harness-v3.json" 2>&1)"
-HS_V3_PACKS="$(printf '%s\n' "$HS_V3_OUT" | sed -n 's/^optional guard packs: //p' | jq -cS . 2>/dev/null)"
-if [ "$HS_V3_PACKS" = "$V3_GUARDS" ] && printf '%s\n' "$HS_V3_OUT" | grep -q "$HS_FLOOR_MASTER" \
-  && ! printf '%s\n' "$HS_V3_OUT" | grep -q '^guards:'; then
-  pass "harness-status (schema v3 guards): packs print as optional guard packs, after the master floor"
-else
-  fail "harness-status (schema v3 guards): packs print as optional guard packs, after the master floor" "$HS_V3_OUT"
-fi
-# The floor is rendered from harness-policy.py's own tables: an edited table
-# changes the printed floor, and enforcement that stops denying fails --probe.
-HS_DRIFT="$TMPROOT/floor-drift-scripts"
-mkdir -p "$HS_DRIFT"
-cp -p "$HERE"/*.sh "$HERE"/*.jq "$HERE"/*.py "$HS_DRIFT"/
-python3 - "$HS_DRIFT/harness-policy.py" <<'PY'
-import sys
-path = sys.argv[1]
-text = open(path, encoding="utf-8").read()
-edits = [
-    ('    "cksum": (_flags(""), {}, "paths", (1, None)),\n', ''),
-    ('("push", "no git push", ("orchestrator.push",), ())', '("push", "no git push to any remote", ("orchestrator.push",), ())'),
-]
-for old, new in edits:
-    assert text.count(old) == 1, old
-    text = text.replace(old, new)
-open(path, "w", encoding="utf-8").write(text)
-PY
-HS_DRIFT_OUT="$(env -u SESSION_WORKSPACE_CONFIG -u SESSION_WORKSPACE_PROJECT_ROOT -u SESSION_WORKSPACE_PANE_NAME -u SESSION_WORKSPACE_ROLE -u SESSION_WORKSPACE_PANE_CWD -u SESSION_WORKSPACE_HARNESS_MODE -u SESSION_CHAT_PANE_NAME -u KNOWLEDGE_PANE_NAME bash "$HS_DRIFT/harness-status.sh" --config "$HARNESS_CFG_ABS" 2>&1)"
-HS_DRIFT_JSON="$(env -u SESSION_WORKSPACE_CONFIG -u SESSION_WORKSPACE_PROJECT_ROOT -u SESSION_WORKSPACE_PANE_NAME -u SESSION_WORKSPACE_ROLE -u SESSION_WORKSPACE_PANE_CWD -u SESSION_WORKSPACE_HARNESS_MODE -u SESSION_CHAT_PANE_NAME -u KNOWLEDGE_PANE_NAME bash "$HS_DRIFT/harness-status.sh" --config "$HARNESS_CFG_ABS" --json 2>&1)"
-HS_BASE_READS="$(printf '%s\n' "$HS_ALL_OUT" | grep -o 'listed exact read forms \[[0-9]* read programs' | grep -o '[0-9]*')"
-if printf '%s\n' "$HS_DRIFT_OUT" | grep -q "push (no git push to any remote)" \
-  && printf '%s\n' "$HS_DRIFT_OUT" | grep -q "listed exact read forms \[$((HS_BASE_READS - 1)) read programs" \
-  && printf '%s' "$HS_DRIFT_JSON" | jq -e '[.floor.roles[] | select(.name == "reviewer") | .floors[].clauses[].tables.EXACT_FORMS // empty | index("cksum")] == [null]' >/dev/null 2>&1; then
-  pass "harness-status: editing a policy table (EXACT_FORMS, ROLE_FLOOR) changes the printed floor"
-else
-  fail "harness-status: editing a policy table (EXACT_FORMS, ROLE_FLOOR) changes the printed floor" "base=$HS_BASE_READS $HS_DRIFT_OUT"
-fi
-python3 - "$HS_DRIFT/harness-policy.py" <<'PY'
-import sys
-path = sys.argv[1]
-text = open(path, encoding="utf-8").read()
-old = '                raise PolicyFailure("orchestrator.push", "orchestrator cannot run git push; route it to the owning executor")\n'
-assert text.count(old) == 1
-text = text.replace(old, '                pass  # simulated drift: push is no longer denied\n')
-open(path, "w", encoding="utf-8").write(text)
-PY
-HS_DRIFT_PROBE="$(hs_as harness-sample-master master "$HARNESS_FIX_ROOT" "$HARNESS_CFG_ABS" "$HS_DRIFT" --probe 2>&1)"
-HS_DRIFT_RC=$?
-if [ "$HS_DRIFT_RC" -eq 1 ] && printf '%s\n' "$HS_DRIFT_PROBE" | grep -q '1 NOT as expected$' \
-  && printf '%s\n' "$HS_DRIFT_PROBE" | grep -q '^  UNEXPECTED allow allow (expected deny orchestrator.push): git push'; then
-  pass "harness-status --probe: a floor rule that stops denying is reported UNEXPECTED with exit 1"
-else
-  fail "harness-status --probe: a floor rule that stops denying is reported UNEXPECTED with exit 1" "rc=$HS_DRIFT_RC $HS_DRIFT_PROBE"
-fi
-HD_OUT="$(env -u SESSION_WORKSPACE_CONFIG -u SESSION_WORKSPACE_PROJECT_ROOT -u SESSION_WORKSPACE_PANE_NAME -u SESSION_WORKSPACE_ROLE -u SESSION_WORKSPACE_PANE_CWD -u SESSION_WORKSPACE_HARNESS_MODE -u SESSION_CHAT_PANE_NAME -u KNOWLEDGE_PANE_NAME bash "$HERE/workspace.sh" harness-doctor --config "$HARNESS_BASE" 2>&1)"
-HD_RC=$?
-if [ "$HD_RC" -eq 0 ] && printf '%s' "$HD_OUT" | grep -q "\[OK\] harness.activation" && printf '%s' "$HD_OUT" | grep -q "\[OK\] hook.registration" && printf '%s' "$HD_OUT" | grep -q "\[INFO\] identity.live"; then
-  pass "harness-doctor (via dispatcher): active fixture is OK with an INFO identity line, exit 0"
-else
-  fail "harness-doctor (via dispatcher): active fixture is OK with an INFO identity line, exit 0" "rc=$HD_RC $HD_OUT"
-fi
-HD_MIS="$(env -u SESSION_CHAT_PANE_NAME -u KNOWLEDGE_PANE_NAME SESSION_WORKSPACE_CONFIG="$HARNESS_CFG_ABS" SESSION_WORKSPACE_PROJECT_ROOT="$HARNESS_FIX_ROOT" \
-  SESSION_WORKSPACE_PANE_NAME=harness-sample-component-reviewer SESSION_WORKSPACE_ROLE=executor \
-  SESSION_WORKSPACE_PANE_CWD="$HARNESS_FIX_ROOT/component-a" SESSION_WORKSPACE_HARNESS_MODE=enforce \
-  bash "$HERE/harness-doctor.sh" --config "$HARNESS_CFG_ABS" --json 2>&1)"
-HD_MIS_RC=$?
-if [ "$HD_MIS_RC" -ne 0 ] && printf '%s' "$HD_MIS" | jq -e '.summary.errors == 1 and ([.checks[] | select(.id == "identity.live") | .status] == ["ERROR"])' >/dev/null 2>&1; then
-  pass "harness-doctor: a mismatched identity is an ERROR and exits non-zero"
-else
-  fail "harness-doctor: a mismatched identity is an ERROR and exits non-zero" "rc=$HD_MIS_RC $HD_MIS"
-fi
-HD_V1="$(env -u SESSION_WORKSPACE_CONFIG -u SESSION_WORKSPACE_PROJECT_ROOT -u SESSION_WORKSPACE_PANE_NAME -u SESSION_WORKSPACE_ROLE -u SESSION_WORKSPACE_PANE_CWD -u SESSION_WORKSPACE_HARNESS_MODE -u SESSION_CHAT_PANE_NAME -u KNOWLEDGE_PANE_NAME bash "$HERE/harness-doctor.sh" --config "$HERE/fixtures/valid/project-d.json" --json 2>&1)"
-if [ $? -eq 0 ] && printf '%s' "$HD_V1" | jq -e '([.checks[] | select(.id == "harness.activation") | .status] == ["INFO"]) and ([.checks[] | select(.id == "runtime.python3") | .status] == ["INFO"])' >/dev/null 2>&1; then
-  pass "harness-doctor: schema v1 config is INFO-only (inactive, python3 not required)"
-else
-  fail "harness-doctor: schema v1 config is INFO-only (inactive, python3 not required)" "$HD_V1"
-fi
-HD_PARTIAL="$(env -u SESSION_CHAT_PANE_NAME -u KNOWLEDGE_PANE_NAME SESSION_WORKSPACE_CONFIG="$HARNESS_CFG_ABS" SESSION_WORKSPACE_HARNESS_MODE=enforce \
-  bash "$HERE/harness-doctor.sh" --config "$HARNESS_CFG_ABS" --json 2>&1)"
-HD_PARTIAL_RC=$?
-if [ "$HD_PARTIAL_RC" -ne 0 ] && printf '%s' "$HD_PARTIAL" | jq -e '
-  ([.checks[] | select(.id == "identity.env") | .status] == ["ERROR"]) and
-  ([.checks[] | select(.id == "identity.live") | .status] == ["ERROR"]) and
-  .status.identity.partial == true and .status.policy.decision == "deny"' >/dev/null 2>&1; then
-  pass "harness-doctor: a PARTIAL identity (config+mode only) is ERROR on identity.env and identity.live, exits non-zero"
-else
-  fail "harness-doctor: a PARTIAL identity (config+mode only) is ERROR on identity.env and identity.live, exits non-zero" "rc=$HD_PARTIAL_RC $HD_PARTIAL"
-fi
-HD_ALIAS="$(env -u KNOWLEDGE_PANE_NAME SESSION_WORKSPACE_CONFIG="$HARNESS_CFG_ABS" SESSION_WORKSPACE_PROJECT_ROOT="$HARNESS_FIX_ROOT" \
-  SESSION_WORKSPACE_PANE_NAME=harness-sample-component-reviewer SESSION_WORKSPACE_ROLE=reviewer \
-  SESSION_WORKSPACE_PANE_CWD="$HARNESS_FIX_ROOT/component-a" SESSION_WORKSPACE_HARNESS_MODE=enforce \
-  SESSION_CHAT_PANE_NAME=someone-else \
-  bash "$HERE/harness-doctor.sh" --config "$HARNESS_CFG_ABS" --json 2>&1)"
-HD_ALIAS_RC=$?
-if [ "$HD_ALIAS_RC" -ne 0 ] && printf '%s' "$HD_ALIAS" | jq -e '
-  ([.checks[] | select(.id == "identity.alias") | .status] == ["ERROR"]) and
-  ([.checks[] | select(.id == "identity.live") | .status] == ["ERROR"]) and
-  .status.policy.rule == "identity.alias"' >/dev/null 2>&1; then
-  pass "harness-doctor: SESSION_CHAT_PANE_NAME alias drift is ERROR (identity.alias + policy probe agree)"
-else
-  fail "harness-doctor: SESSION_CHAT_PANE_NAME alias drift is ERROR (identity.alias + policy probe agree)" "rc=$HD_ALIAS_RC $HD_ALIAS"
-fi
-HD_OK="$(env SESSION_WORKSPACE_CONFIG="$HARNESS_CFG_ABS" SESSION_WORKSPACE_PROJECT_ROOT="$HARNESS_FIX_ROOT" \
-  SESSION_WORKSPACE_PANE_NAME=harness-sample-component-reviewer SESSION_WORKSPACE_ROLE=reviewer \
-  SESSION_WORKSPACE_PANE_CWD="$HARNESS_FIX_ROOT/component-a" SESSION_WORKSPACE_HARNESS_MODE=enforce \
-  SESSION_CHAT_PANE_NAME=harness-sample-component-reviewer KNOWLEDGE_PANE_NAME=harness-sample-component-reviewer \
-  bash "$HERE/harness-doctor.sh" --config "$HARNESS_CFG_ABS" --json 2>&1)"
-HD_OK_RC=$?
-if [ "$HD_OK_RC" -eq 0 ] && printf '%s' "$HD_OK" | jq -e '
-  ([.checks[] | select(.id == "identity.live") | .status] == ["OK"]) and .status.policy.decision == "allow" and .status.identity.matches == true' >/dev/null 2>&1; then
-  pass "harness-doctor: a complete, agreeing identity is OK and the policy probe allows"
-else
-  fail "harness-doctor: a complete, agreeing identity is OK and the policy probe allows" "rc=$HD_OK_RC $HD_OK"
-fi
-V1_FIX_ABS="$(cd "$HERE/fixtures/valid" && pwd -P)/project-d.json"
-HD_INACTIVE_DRIFT="$(env -u SESSION_WORKSPACE_HARNESS_MODE -u SESSION_CHAT_PANE_NAME -u KNOWLEDGE_PANE_NAME \
-  SESSION_WORKSPACE_CONFIG="$V1_FIX_ABS" SESSION_WORKSPACE_PROJECT_ROOT="$HARNESS_FIX_ROOT" \
-  SESSION_WORKSPACE_PANE_NAME=project-d-executor SESSION_WORKSPACE_ROLE=orchestrator \
-  SESSION_WORKSPACE_PANE_CWD="$HARNESS_FIX_ROOT" \
-  bash "$HERE/harness-doctor.sh" --config "$V1_FIX_ABS" --json 2>&1)"
-HD_ID_RC=$?
-if [ "$HD_ID_RC" -eq 0 ] && printf '%s' "$HD_INACTIVE_DRIFT" | jq -e '
-  ([.checks[] | select(.id == "identity.live") | .status] == ["WARN"]) and .status.policy.active == false and .summary.errors == 0' >/dev/null 2>&1; then
-  pass "harness-doctor: mismatched identity on an INACTIVE (v1) config is WARN, not ERROR — the hook really no-ops there"
-else
-  fail "harness-doctor: mismatched identity on an INACTIVE (v1) config is WARN, not ERROR — the hook really no-ops there" "rc=$HD_ID_RC $HD_INACTIVE_DRIFT"
-fi
-HD_BAD_JSON="$(env -u SESSION_WORKSPACE_CONFIG -u SESSION_WORKSPACE_PROJECT_ROOT -u SESSION_WORKSPACE_PANE_NAME -u SESSION_WORKSPACE_ROLE -u SESSION_WORKSPACE_PANE_CWD -u SESSION_WORKSPACE_HARNESS_MODE -u SESSION_CHAT_PANE_NAME -u KNOWLEDGE_PANE_NAME bash "$HERE/harness-doctor.sh" --config "$HERE/fixtures/invalid/unknown-key.json" --json 2>&1)"
-HD_BAD_RC=$?
-if [ "$HD_BAD_RC" -ne 0 ] && printf '%s' "$HD_BAD_JSON" | jq -e '
-  ([.checks[] | select(.id == "config.validation") | .status] == ["ERROR"]) and .summary.errors == 1 and .status == null' >/dev/null 2>&1; then
-  pass "harness-doctor --json: an invalid config still yields one structured report (config.validation ERROR)"
-else
-  fail "harness-doctor --json: an invalid config still yields one structured report (config.validation ERROR)" "rc=$HD_BAD_RC $HD_BAD_JSON"
-fi
-HS_PARTIAL="$(env -u SESSION_CHAT_PANE_NAME -u KNOWLEDGE_PANE_NAME SESSION_WORKSPACE_CONFIG="$HARNESS_CFG_ABS" SESSION_WORKSPACE_HARNESS_MODE=enforce \
-  bash "$HERE/harness-status.sh" --config "$HARNESS_CFG_ABS" 2>&1)"
-if printf '%s' "$HS_PARTIAL" | grep -q "^identity: PARTIAL" && printf '%s' "$HS_PARTIAL" | grep -q "^policy: BLOCKING in this process \[identity.missing\]"; then
-  pass "harness-status: a partial identity is reported PARTIAL with the policy's blocking verdict"
-else
-  fail "harness-status: a partial identity is reported PARTIAL with the policy's blocking verdict" "$HS_PARTIAL"
-fi
-HOOKS_JSON="$HERE/../hooks/hooks.json"
-HOOK_COMMON_OK=0
-HOOK_PROVIDER_OK=0
-if jq -e '.hooks.PreToolUse[0].hooks[0].command | test("harness-hook\\.sh")' "$HOOKS_JSON" >/dev/null 2>&1 && \
-   jq -e '.hooks.PreToolUse[0].matcher | test("Bash")' "$HOOKS_JSON" >/dev/null 2>&1 && \
-   jq -e '[.hooks.SessionStart,.hooks.UserPromptSubmit,.hooks.Stop] | all(type == "array" and length > 0)' "$HOOKS_JSON" >/dev/null 2>&1; then
-  HOOK_COMMON_OK=1
-fi
-if [ -f "$HERE/../.codex-plugin/plugin.json" ]; then
-  # Codex: an anchored regex matcher (0.15.1) also sends spawn_agent and every
-  # mcp__* call to the policy, and nothing outside the list.
-  if jq -e '.hooks.PreToolUse[0].matcher as $m | (["Edit","Write","apply_patch","Bash","spawn_agent","mcp__lint__check"] | all(test($m))) and (["Read","view_image","xBash","Bash2","mcp_tool"] | all(test($m) | not))' "$HOOKS_JSON" >/dev/null 2>&1 && \
-     jq -e '.hooks.PreToolUse[0].hooks[0].command | test("--codex-hook-output")' "$HOOKS_JSON" >/dev/null 2>&1; then
-    HOOK_PROVIDER_OK=1
-  fi
-else
-  # Claude: Monitor runs a shell command and PowerShell a script the floor
-  # cannot parse, so both reach the policy; so do the delegating tools and
-  # EnterWorktree (0.15.1). A hook that cannot run blocks.
-  if jq -e '.hooks.PreToolUse[0].matcher | split("|") | index("Edit") and index("Write") and index("Bash") and index("Monitor") and index("PowerShell") and index("REPL") and index("Workflow") and index("EnterWorktree") and index("SubagentHandback")' "$HOOKS_JSON" >/dev/null 2>&1 && \
-     jq -e '.hooks.PreToolUse[0].hooks[0].onFailure == "block"' "$HOOKS_JSON" >/dev/null 2>&1 && \
-     jq -e '.hooks.PreToolUse[0].hooks[0].command | test("--codex-hook-output") | not' "$HOOKS_JSON" >/dev/null 2>&1; then
-    HOOK_PROVIDER_OK=1
-  fi
-fi
-if [ "$HOOK_COMMON_OK" -eq 1 ] && [ "$HOOK_PROVIDER_OK" -eq 1 ]; then
-  pass "hooks/hooks.json registers provider-correct PreToolUse/lifecycle/Stop hooks and renderers"
-else
-  fail "hooks/hooks.json registers provider-correct PreToolUse/lifecycle/Stop hooks and renderers" "$(cat "$HOOKS_JSON" 2>/dev/null)"
-fi
-HOOK_NOOP_OUT="$(printf '{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}' | env -u SESSION_WORKSPACE_CONFIG -u SESSION_WORKSPACE_HARNESS_MODE bash "$HERE/harness-hook.sh" 2>&1)"
-if [ $? -eq 0 ] && [ -z "$HOOK_NOOP_OUT" ]; then
-  pass "harness-hook.sh: no SESSION_WORKSPACE_CONFIG is a silent no-op (exit 0, no output)"
-else
-  fail "harness-hook.sh: no SESSION_WORKSPACE_CONFIG is a silent no-op (exit 0, no output)" "$HOOK_NOOP_OUT"
-fi
-HOOK_V1_OUT="$(printf '{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}' | env -u SESSION_WORKSPACE_HARNESS_MODE SESSION_WORKSPACE_CONFIG="$HERE/fixtures/valid/project-d.json" bash "$HERE/harness-hook.sh" 2>&1)"
-if [ $? -eq 0 ] && [ -z "$HOOK_V1_OUT" ]; then
-  pass "harness-hook.sh: a schema v1 config is a silent no-op"
-else
-  fail "harness-hook.sh: a schema v1 config is a silent no-op" "$HOOK_V1_OUT"
+  fail "Workspace hooks must not intercept tools" "unexpected manifest events"
 fi
 
 echo "== workspace.sh plan (dispatcher) agrees with workspace-plan.sh (standalone) =="
@@ -1727,7 +1414,7 @@ for expect in \
   "SESSION_WORKSPACE_PANE_NAME=harness-sample-component-executor" \
   "SESSION_WORKSPACE_ROLE=executor" \
   "SESSION_WORKSPACE_PANE_CWD=$HARNESS_ROOT" \
-  "SESSION_WORKSPACE_HARNESS_MODE=enforce"; do
+  "SESSION_WORKSPACE_HARNESS_MODE=''"; do
   if printf '%s' "$HARNESS_ENV" | grep -qF -- "$expect"; then
     pass "harness env: contains $expect"
   else
@@ -1735,33 +1422,10 @@ for expect in \
   fi
 done
 
-if printf '%s' "$HARNESS_ENV" | grep -qF -- 'export CLAUDE_CODE_DISABLE_FILE_MENTIONS=1;'; then
-  pass "harness env: an active harness turns off @file mentions"
+if printf '%s' "$HARNESS_ENV$ENV_OUT_D_EXEC$PLAN_HARNESS_JSON" | grep -qF CLAUDE_CODE_DISABLE_FILE_MENTIONS; then
+  fail "Workspace must leave file mentions to the provider" "unexpected override"
 else
-  fail "harness env: an active harness turns off @file mentions" "$HARNESS_ENV"
-fi
-if printf '%s' "$ENV_OUT_D_EXEC" | grep -qF 'CLAUDE_CODE_DISABLE_FILE_MENTIONS'; then
-  fail "harness env: an inactive harness leaves @file mentions alone" "$ENV_OUT_D_EXEC"
-else
-  pass "harness env: an inactive harness leaves @file mentions alone"
-fi
-if bash "$HERE/workspace-plan.sh" --config "$HARNESS_BASE" --json 2>/dev/null | jq -e '[.sessions[].panes[].env_names | index("CLAUDE_CODE_DISABLE_FILE_MENTIONS") != null] | all' >/dev/null && \
-   bash "$HERE/workspace-plan.sh" --config "$HERE/fixtures/valid/project-d.json" --json 2>/dev/null | jq -e '[.sessions[].panes[].env_names | index("CLAUDE_CODE_DISABLE_FILE_MENTIONS") == null] | all' >/dev/null; then
-  pass "plan: env_names lists CLAUDE_CODE_DISABLE_FILE_MENTIONS only under an active harness"
-else
-  fail "plan: env_names lists CLAUDE_CODE_DISABLE_FILE_MENTIONS only under an active harness" "$(bash "$HERE/workspace-plan.sh" --config "$HARNESS_BASE" --json 2>&1 | head -c 600)"
-fi
-FM_ROOT="$TMPROOT/file-mentions-root"
-mkdir -p "$FM_ROOT"
-cp -r "$HERE/fixtures/valid/component-a" "$HERE/fixtures/valid/component-b" "$FM_ROOT/" 2>/dev/null || true
-jq '(.env.groups // {}) as $g | .env.groups = ($g | with_entries(.value.values.CLAUDE_CODE_DISABLE_FILE_MENTIONS = "0"))' \
-  "$HARNESS_BASE" > "$FM_ROOT/harness-v2.json"
-FM_ENV="$(bash "$HERE/adapters.sh" env-exports --config "$FM_ROOT/harness-v2.json" --pane harness-sample-component-executor --tmux-pane '%77' 2>"$TMPROOT/env-fm.err")"
-if printf '%s' "$FM_ENV" | grep -qF -- 'export CLAUDE_CODE_DISABLE_FILE_MENTIONS=1;' && \
-   ! printf '%s' "$FM_ENV" | grep -qF -- 'CLAUDE_CODE_DISABLE_FILE_MENTIONS=0'; then
-  pass "harness env: env.groups cannot turn @file mentions back on under an active harness"
-else
-  fail "harness env: env.groups cannot turn @file mentions back on under an active harness" "$FM_ENV $(cat "$TMPROOT/env-fm.err")"
+  pass "legacy and current workspaces leave file mentions to the provider"
 fi
 
 HARNESS_SESSION_ENV="$(bash "$HERE/adapters.sh" session-env --config "$HARNESS_BASE" --pane harness-sample-component-executor | tr '\0' '\n')"
@@ -3429,9 +3093,8 @@ fi
 swrun "$HERE/workspace-stop.sh" --config "$SWT_CFG_AD" --confirmed --all >/dev/null 2>&1
 
 # --- 10i. harness identity reaches the pane PROCESS env, never the session env
-# The six SESSION_WORKSPACE_* variables are engine-always per-pane identity:
-# the policy hook keys every decision on them, so they must land in the
-# launched process's own environment (proved with an env-dumping stub, like
+# Check the pane identity and distinguish an intentionally empty compatibility
+# value from an unset variable. These must reach the pane (via a stub like
 # the secrets test above) and must never be mirrored session-wide (a
 # session-scoped identity would let a hand-made pane impersonate a role).
 SWT_PROJ_H="$SWT_ROOT/sample-harness"
@@ -3443,7 +3106,7 @@ rm -f "$SWT_ROOT"/hdump-*.txt
 cat > "$SWT_BIN/codex" <<EOF
 #!/usr/bin/env bash
 { for v in SESSION_WORKSPACE_CONFIG SESSION_WORKSPACE_PROJECT_ROOT SESSION_WORKSPACE_PANE_NAME SESSION_WORKSPACE_ROLE SESSION_WORKSPACE_PANE_CWD SESSION_WORKSPACE_HARNESS_MODE; do
-    printf '%s=%s\n' "\$v" "\${!v:-<unset>}"
+    printf '%s=%s\n' "\$v" "\${!v-<unset>}"
   done; } > "$SWT_ROOT/hdump-\${KNOWLEDGE_PANE_NAME:-unknown}.txt" 2>&1
 exec sleep 3600
 EOF
@@ -3454,12 +3117,13 @@ sleep 1
 SWT_HDUMP_EXEC="$SWT_ROOT/hdump-sample-harness-component-executor.txt"
 SWT_HDUMP_MASTER="$SWT_ROOT/hdump-sample-harness-master.txt"
 if [ "$SWT_H_STATUS" -eq 0 ] && [ -f "$SWT_HDUMP_EXEC" ] &&
+   printf '%s' "$SWT_H_OUT" | grep -qF 'strict-v1 retired' &&
    grep -qxF "SESSION_WORKSPACE_CONFIG=$SWT_PROJ_H_ABS/.agent-workspace/workspace.json" "$SWT_HDUMP_EXEC" &&
    grep -qxF "SESSION_WORKSPACE_PROJECT_ROOT=$SWT_PROJ_H_ABS" "$SWT_HDUMP_EXEC" &&
    grep -qxF "SESSION_WORKSPACE_PANE_NAME=sample-harness-component-executor" "$SWT_HDUMP_EXEC" &&
    grep -qxF "SESSION_WORKSPACE_ROLE=executor" "$SWT_HDUMP_EXEC" &&
    grep -qxF "SESSION_WORKSPACE_PANE_CWD=$SWT_PROJ_H_ABS/component-a" "$SWT_HDUMP_EXEC" &&
-   grep -qxF "SESSION_WORKSPACE_HARNESS_MODE=enforce" "$SWT_HDUMP_EXEC"; then
+   grep -qxF "SESSION_WORKSPACE_HARNESS_MODE=" "$SWT_HDUMP_EXEC"; then
   pass "harness identity: the executor pane's spawned PROCESS receives all six engine-owned variables with the planned values"
 else
   fail "harness identity: the executor pane's spawned PROCESS receives all six engine-owned variables with the planned values" \
@@ -3467,7 +3131,7 @@ else
 fi
 if [ -f "$SWT_HDUMP_MASTER" ] && grep -qxF "SESSION_WORKSPACE_ROLE=master" "$SWT_HDUMP_MASTER" &&
    grep -qxF "SESSION_WORKSPACE_PANE_CWD=$SWT_PROJ_H_ABS" "$SWT_HDUMP_MASTER" &&
-   grep -qxF "SESSION_WORKSPACE_HARNESS_MODE=enforce" "$SWT_HDUMP_MASTER"; then
+   grep -qxF "SESSION_WORKSPACE_HARNESS_MODE=" "$SWT_HDUMP_MASTER"; then
   pass "harness identity: the orchestrator pane receives its own distinct role/cwd identity"
 else
   fail "harness identity: the orchestrator pane receives its own distinct role/cwd identity" "$(cat "$SWT_HDUMP_MASTER" 2>/dev/null || echo missing)"
@@ -3477,16 +3141,6 @@ if printf '%s' "$SWT_H_SESS_ENV" | grep -q 'SESSION_WORKSPACE_'; then
   fail "harness identity: no SESSION_WORKSPACE_* variable is ever mirrored into the tmux session env" "$SWT_H_SESS_ENV"
 else
   pass "harness identity: no SESSION_WORKSPACE_* variable is ever mirrored into the tmux session env"
-fi
-# A live-status probe from INSIDE the launched pane's identity must MATCH.
-SWT_H_STATUS_JSON="$(env -u SESSION_CHAT_PANE_NAME -u KNOWLEDGE_PANE_NAME SESSION_WORKSPACE_CONFIG="$SWT_PROJ_H_ABS/.agent-workspace/workspace.json" SESSION_WORKSPACE_PROJECT_ROOT="$SWT_PROJ_H_ABS" \
-  SESSION_WORKSPACE_PANE_NAME=sample-harness-component-executor SESSION_WORKSPACE_ROLE=executor \
-  SESSION_WORKSPACE_PANE_CWD="$SWT_PROJ_H_ABS/component-a" SESSION_WORKSPACE_HARNESS_MODE=enforce \
-  bash "$HERE/harness-status.sh" --config "$SWT_CFG_H" --json 2>&1)"
-if printf '%s' "$SWT_H_STATUS_JSON" | jq -e '.identity.matches == true' >/dev/null 2>&1; then
-  pass "harness identity: the exact launched identity reports MATCH in harness-status"
-else
-  fail "harness identity: the exact launched identity reports MATCH in harness-status" "$SWT_H_STATUS_JSON"
 fi
 printf '#!/usr/bin/env bash\nexec sleep 3600\n' > "$SWT_BIN/codex"
 chmod +x "$SWT_BIN/codex"
@@ -5953,12 +5607,6 @@ else
   fail "schema v6 peer orchestrators: config, validation and plan regressions" "see unittest output"
 fi
 
-if python3 -B "$HERE/test-peers-policy.py"; then
-  pass "schema v6 peer orchestrators: strict-v1 ownership, routing and scheduler scope"
-else
-  fail "schema v6 peer orchestrators: strict-v1 ownership, routing and scheduler scope" "see unittest output"
-fi
-
 if python3 -B "$HERE/test-tmux-sandbox.py"; then
   pass "tmux isolation: a missing TMUX_TMPDIR never reaches the default server (sandbox teardown, PATH wrapper, engine guard)"
 else
@@ -5969,12 +5617,6 @@ if python3 -B "$HERE/test-peers-lifecycle.py"; then
   pass "schema v6 peer orchestrators: orchestrator copies, workers, show/hide and ownership on a private tmux server"
 else
   fail "schema v6 peer orchestrators: orchestrator copies, workers, show/hide and ownership on a private tmux server" "see unittest output"
-fi
-
-if bash "$HERE/test-hook-diagnostics.sh"; then
-  pass "hook diagnostics: registry completeness and strict-v1 DIAG protocol"
-else
-  fail "hook diagnostics: registry completeness and strict-v1 DIAG protocol" "see test-hook-diagnostics.sh output"
 fi
 
 echo "session-workspace tests: $PASS passed, $FAIL failed"

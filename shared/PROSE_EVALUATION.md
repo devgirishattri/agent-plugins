@@ -1,8 +1,8 @@
 # Compare plugin instruction wording
 
-Use this procedure to assess a wording change. It does not establish STE
-conformity. The existing portable runner is `scripts/plugin-evals.py`; do not
-introduce another execution service for this comparison.
+Start with offline checks. Use a separately authorized comparison only when
+the question concerns model behavior. This procedure does not certify STE
+conformity.
 
 ## Define the comparison
 
@@ -30,12 +30,12 @@ Use the portable cases under `plugins/*/evals/`. Keep expected answers and
 graders outside candidate-visible artifacts. A phrase match can help diagnose
 a response, but cannot establish that a command ran or a destination changed.
 Use completed execution events and destination postchecks for those claims.
-The root runner evaluates `case.json` and its postchecks; it does not execute
-the native `case.yaml` graders. List which checks actually run for each case.
-For example, unchanged destinations do not prove that a failed capture was
-attempted only once. Inspect the retained tool trace for that question, and
-label it unverified if the trace cannot establish the attempt count. Do not
-attribute a native-only assertion to a root-runner result.
+The root validator checks portable `case.json` definitions. Treat references in
+fixture notes to the retired runner as historical. The validator never runs follow-ups,
+postchecks or graders. Native cases pair case.yaml metadata with grader files in
+`graders/`. For example,
+an unchanged destination alone cannot establish how many times a capture was
+attempted. Report the attempt count as unknown without a sufficient trace.
 
 ## Check fixtures without spending
 
@@ -47,8 +47,8 @@ everything is not a useful negative test.
 
 Before comparing models, put the same frozen eval files into both disposable
 source trees. The baseline may predate a new fixture. Preserve its instructions
-while using the same runner and eval definitions as the proposed variant.
-Record hashes of the runner, complete plugin trees, eval files, and fixture
+while using the same evaluation method and case definitions for both variants.
+Record hashes of the complete plugin trees, evaluation files and fixture
 controls. Validate both trees again. Never switch the shared working checkout
 between variants while another pane is using it.
 
@@ -58,23 +58,20 @@ Obtain explicit authorization for the total model-spend ceiling. Allocate that
 ceiling across both variants, all cases, repeats, and any retry allowance before
 starting. Do not reuse an earlier task's budget implicitly.
 
-From each frozen tree, use the same command shape with distinct ignored output
-paths and the assigned per-command ceiling:
-
-```text
-python3 -B scripts/plugin-evals.py --plugin <name> --case <case-id> --run --provider claude --max-cases 1 --timeout <seconds> --max-cost-usd <allocated-ceiling> --output .tmp/prose-comparison/<variant>-<case>-<repeat>.json
-```
+For an authorized native Claude comparison, inspect the selected `case.yaml`
+and its graders. Check `claude plugin eval --help` for supported options.
+Use fresh homes and disposable stores. Grant only tools needed by the case
+and its controls. For example, a test of an unauthorized edit needs a control
+that can edit the fixture. Keep reports private with `--no-publish`.
 
 Alternate which variant runs first. Pin the available model/runtime version and
 report the actual recorded version. Stop if source hashes change, isolation
 fails, or the remaining allowance is insufficient. Keep failed, timed-out,
 and inconclusive runs. A rerun does not erase a failure.
 
-The current runner disables hooks in Claude probes and cannot enforce a native
-Codex dollar ceiling. These probes therefore measure Claude skill behavior,
-not hook injection or native Codex behavior. Do not bypass that limit to obtain
-an apparent two-provider comparison. Use deterministic provider checks and
-report the omitted behavioral coverage.
+Record which hooks actually fired and which checks examined artifacts.
+Keep results specific to the measured provider. Document any missing grades
+or untested follow-ups.
 
 ## Assess and report
 
@@ -92,6 +89,6 @@ Use an overall verdict of inconclusive when the sample is too small or the
 observed difference does not meet the predeclared decision rule. Do not choose
 the threshold after seeing the results.
 
-Without funded trials, report: fixtures and graders validated; comparative
-behavioral effectiveness unmeasured. Keep runtime verification and source
-review separate. Neither an eval score nor a prose review authorizes release.
+For offline checks, list each test run and leave model effectiveness unmeasured.
+Keep runtime verification and source review separate. Release approval remains
+a separate decision.

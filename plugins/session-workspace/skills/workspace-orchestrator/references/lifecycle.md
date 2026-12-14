@@ -36,12 +36,10 @@ reply is pending.
    In a project with advisory roles, `workspace stop --worker NAME` interrupts immediately.
    In a versioned project, stop an idle worker with `workspace stop --worker NAME --confirmed`.
    On `[busy]` leave it running until the reported condition changes.
-2. In a project with advisory roles, confirm the live orchestrator and advisory review
-   plan. For versioned projects verify harness status and identity. Run
-   harness doctor when identity or hook health is uncertain.
-3. Inspect the root read-only. When the orchestrator may read the target checkout,
-   use literal Git queries without changing into it. A v5 environment coordinator
-   obtains the target's Git evidence from its executor and has its reviewer verify it.
+2. Confirm the live orchestrator, worker identities and assignments against
+   the current plan and workspace status. Use workspace doctor if needed.
+3. Inspect the root and target checkout directly using read-only queries.
+   Ask workers for additional evidence when useful.
 4. Report current branch, dirty state, HEAD, existing local/remote-ref
    divergence, work-to-release and release-to-work counts, and active scheduler
    tasks.
@@ -53,7 +51,7 @@ before push or deploy.
 
 ## Plan review
 
-1. Run status and obtain the applicable target `AGENTS.md` files. A v5 environment coordinator obtains them through its executor and has its reviewer verify the supplied evidence.
+1. Run status and read the applicable target `AGENTS.md` files. Ask the reviewer to verify the plan against those instructions.
 2. File-dispatch a read-only `PLAN REVIEW` to the configured reviewer. Include
    the shared packet, complete plan, files, acceptance criteria, verification,
    risks, and exclusions.
@@ -98,9 +96,8 @@ Report exact changed paths and verification results.
 4. The executor records `REVIEW <subject> <checks>` in the task-review note. Agree on one
    exact subject, either the full commit ID or the SHA-256 of the complete change including
    any applicable untracked content. The configured reviewer verifies the same bytes and
-   chooses the checks that address the material risks. For strict reads use
-   `rg --no-config -n -e PATTERN PATH` or `sed -n '10,30p' FILE` in the assigned checkout.
-   Route prohibited checks to the executor. Obtain the whole packet through the scheduler
+   chooses the checks that address the material risks.
+   Obtain the whole packet through the scheduler
    when the hook supplies its digest. For an incomplete delivery, check the ledger first.
    When authorized, the owner can forward the unchanged packet once via file dispatch
    with `--reply-to <original-request-id>` from single-task status. Omit `--task`.
@@ -150,12 +147,9 @@ plan session that holds the pane.
    step follows right away.
 5. `[busy] ... left running` (exit 1) names why: a task still `assigned` to
    it, a task it reviews in `review`, unread messages, or a running turn.
-   Leave it and check again later. Never pass `--force`; that is the user's
-   override, and the harness denies it.
-6. Never stop or restart the session that holds your own pane, or `all`,
-   `--all`, or an environment that covers it. The harness denies it under
-   `orchestrator.self_stop`: it would end your own turn and leave the workers
-   you started without a coordinator.
+   Leave it and check again later. Reserve `--force` for a user-directed override.
+6. Avoid stopping the coordinator's own session mid-task. Hand off work before
+   a restart that would interrupt coordination.
 
 ## Commit
 
@@ -223,20 +217,15 @@ The fixed Git floor permits only these operations: fetch/status/read checks,
 commit on work, normal pushes of the configured work/release refs, the reviewed
 `--no-ff` work-to-release merge, and optional `--ff-only` alignment. Never force,
 delete a ref, rewrite history, use `checkout -B` on release, or bypass verification.
-The strict-v1 hook does not refuse these executor Git commands. Put the floor
-in every executor packet, and describe it as this workflow's contract, never
-as harness enforcement. The one exception is a lane: a schema-v5 environment
-that declares `branch`. There the hook holds the executor to that branch
-(`git.lane_ref`). Commit and push of the work branch still work; deploy to the
-release branch is refused. Merge lanes into the release branch in the main
-checkout instead (see the environments reference, Lane branches).
+Include the Git rules in the executor packet. Coordinate each lane's branch
+with its owner and integrate work into the release branch in the main checkout.
+The workflow relies on participants following these rules.
 
 ## Selftest and prompt preview
 
 Selftest checks the plan, workspace doctor, configured pane health and ledger
-readability. For versioned projects also check harness identity and harness
-doctor. For projects with advisory roles, verify advisory roles and the current worker
-assignments. Keep the check read-only.
+readability. Verify the roles and current worker assignments against status.
+Keep the check read-only.
 
 Prompt preview formats the selected workflow packet. The packet holds the target,
 required evidence, acceptance criteria, verification, reply contract, and
@@ -248,4 +237,4 @@ and no ledger write.
 Machine-verifiable: validated plan coordinates, pane identity/health, correlated
 review replies, scheduler state/history/authorship, TTL calculations, and Git
 preflight output. Conversational only: the user's dispatch, commit, push, and
-deploy confirmations. Never claim the harness enforces those confirmations.
+deploy confirmations. Record those confirmations separately.

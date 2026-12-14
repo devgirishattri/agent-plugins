@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/devgirishattri/agent-plugins/session-workspace/workspace.schema.json",
   "title": "session-workspace configuration",
-  "description": "Schema for .agent-workspace/workspace.json (documentation/contract reference). Structural shape mirrors validate-config.sh, which is authoritative. Schema version 1 remains workspace-only, version 2 adds the strict-v1 harness, version 3 adds optional typed guard packs, and version 4 adds the closed reviewed-git-v1 orchestration profile. No guard or orchestration field accepts arbitrary scripts, regexes, prompts, shell fragments, or permission-widening escape hatches. Version 5 adds explicit environment ownership and scoped coordinators. Version 6 adds peer orchestrators. For new projects supply a project ID. The orchestrator and main checkout default to the project root. Roles are advisory. Versioned inputs are supported for compatibility.",
+  "description": "Schema for .agent-workspace/workspace.json (documentation/contract reference). Structural shape mirrors validate-config.sh, which is authoritative. Schema version 1 remains workspace-only, version 2 adds role bindings, version 3 adds optional typed guard packs, and version 4 adds the closed reviewed-git-v1 orchestration profile. No guard or orchestration field accepts arbitrary scripts, regexes, prompts, shell fragments, or permission-widening escape hatches. Version 5 adds explicit environment ownership and scoped coordinators. Version 6 adds peer orchestrators. For new projects supply a project ID. The orchestrator and main checkout default to the project root. Roles are advisory. Versioned inputs are supported for compatibility.",
   "type": "object",
   "definitions": {
     "compactId": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
@@ -257,7 +257,6 @@
           "harness": {
             "required": [
               "enabled",
-              "profile",
               "roles",
               "gates"
             ]
@@ -545,11 +544,13 @@
           "type": "boolean"
         },
         "mode": {
-          "description": "Legacy input only. Remove this field. An enabled harness always enforces strict-v1.",
+          "description": "Deprecated and ignored. Workspace delegates tool permissions to the provider.",
           "deprecated": true,
           "enum": ["enforce", "audit"]
         },
         "profile": {
+          "description": "Legacy configuration only. No tool policy is installed.",
+          "deprecated": true,
           "const": "strict-v1"
         },
         "roles": {
@@ -600,6 +601,8 @@
           "additionalProperties": false,
           "properties": {
             "protected_files": {
+              "deprecated": true,
+              "description": "Legacy setting. No Workspace tool filter is installed.",
               "type": "object",
               "required": [
                 "profile"
@@ -624,6 +627,8 @@
               "additionalProperties": false,
               "properties": {
                 "deny_child_chdir": {
+                  "deprecated": true,
+                  "description": "Legacy setting. No Workspace tool filter is installed.",
                   "type": "boolean"
                 }
               }
@@ -782,6 +787,7 @@
                   "default",
                   "plan",
                   "acceptEdits",
+                  "auto",
                   "dontAsk"
                 ]
               }
@@ -1065,7 +1071,8 @@
                   "type": "boolean"
                 },
                 "read_paths": {
-                  "description": "Active strict-v1 reviewer or executor only (schema v2-6). Up to 16 existing, non-overlapping canonical files/directories for shell reads; relative to project root or explicit absolute. No symlinks, parent traversal, protected stores/secrets/provider homes or foreign environments. Pins launcher identity; changes require restart. Does not grant native-tool or write permissions.",
+                  "description": "Legacy setting. Ignored. The provider controls file access.",
+                  "deprecated": true,
                   "type": "array",
                   "maxItems": 16,
                   "uniqueItems": true,
@@ -1093,7 +1100,7 @@
                   "maximum": 1440
                 },
                 "launch": {
-                  "description": "Default \"always\". \"on_demand\": an active-harness executor or reviewer pane (schema v2-6) that a full start or reconcile leaves down. The orchestrator, or the user, starts it with workspace start SESSION --pane NAME, which waits for the agent's input line, and closes it with workspace stop SESSION --pane NAME --confirmed, which refuses while the worker has a task in progress, unread messages or a running turn. Not allowed in a split_tree session.",
+                  "description": "Default \"always\". \"on_demand\": a configured executor or reviewer pane (schema v2-6) that a full start or reconcile leaves down. The orchestrator, or the user, starts it with workspace start SESSION --pane NAME, which waits for the agent's input line, and closes it with workspace stop SESSION --pane NAME --confirmed, which refuses while the worker has a task in progress, unread messages or a running turn. Not allowed in a split_tree session.",
                   "type": "string",
                   "enum": [
                     "always",
@@ -1133,6 +1140,7 @@
                         "default",
                         "plan",
                         "acceptEdits",
+                        "auto",
                         "dontAsk"
                       ]
                     }

@@ -123,19 +123,14 @@ admitted (even with `--force`). `$session-scheduler:task-status --doctor` report
 closed-unadmitted counts, and missing prerequisites. A `done` status alone is
 closure, not acceptance.
 
-## Under the strict-v1 harness
+## Verification and pane identity
 
-Attach, assign, and reconcile are orchestrator operations; verify and review
-belong to the executor; done belongs to the bound reviewer; inspect is open to
-every role. The harness also checks that the acting pane is the task's bound
-actor. Immediately before each check runs, verify asks the selected harness
-policy whether this pane could run that exact command directly, and re-checks
-the pinned script. A denial, an unresolvable policy, or a stale identity stops
-the verification before that check runs, so no denied check is ever executed.
-Earlier checks in the same run may already have executed, and the run then
-yields no passing receipt. An interrupted run leaves its reservation in place
-until the owner reconciles it. Direct calls to `task-contract.sh` for a
-transition are not allowed. Use the normal task commands.
+Use the bound owner for assignment and reconciliation, the assignee for
+verification and review submission, and the bound reviewer for admission.
+Scheduler checks the acting pane, task generation and approved check definition.
+It rechecks pinned scripts before execution. If a pane still carries the retired
+Workspace mode, restart it before verification. An interrupted run may leave
+a reservation for the owner to reconcile. Check for earlier effects before retrying.
 
 ## Limits
 

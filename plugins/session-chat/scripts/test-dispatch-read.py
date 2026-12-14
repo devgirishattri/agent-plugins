@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Real file dispatch -> incoming hint -> strict-v1 decision -> complete read.
-
-Synthetic tmux cat sinks only: no models, consumer workspaces or user stores.
-Run from either provider's source tree; the sibling workspace plugin supplies
-the validated plan and policy. This is intentionally a cross-plugin contract.
-"""
+"""Verify full file dispatch and the read command after inline truncation."""
 import json
 import os
 from pathlib import Path
@@ -16,7 +11,6 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
-WORKSPACE = HERE.parent.parent / 'session-workspace' / 'scripts'
 # The sender and the receiving hook take their identity from the tmux pane that
 # owns their process, so both run as real descendants of the fixture panes.
 sys.path.insert(0, str(next(parent / 'scripts' for parent in HERE.parents
@@ -40,10 +34,6 @@ class DispatchRead(unittest.TestCase):
         self.messages.mkdir(mode=0o700)
         for name in ('component-a', '.agent-workspace', 'claude-home', 'codex-home'):
             (self.root / name).mkdir()
-        cfg = json.loads((WORKSPACE / 'fixtures/valid/harness-v2.json').read_text())
-        cfg['stores']['overrides'] = {'messages': str(self.messages)}
-        self.config = self.root / '.agent-workspace/workspace.json'
-        self.config.write_text(json.dumps(cfg))
         self.master = 'harness-sample-master'
         self.env.update(CLAUDE_HOME=str(self.root / 'claude-home'), CODEX_HOME=str(self.root / 'codex-home'),
                         SESSION_CHAT_TARGET_MESSAGES_DIR=str(self.messages),
@@ -103,29 +93,10 @@ class DispatchRead(unittest.TestCase):
         self.assertIn('truncated', inline)
         if limit == 6000:
             self.assertIn('run the cat command above', inline)
-        # A real validated plan, not a hand-constructed Context, authorizes the
-        # exact command emitted by the incoming hook for this receiving role.
-        env.update(SESSION_WORKSPACE_CONFIG=str(self.config), SESSION_WORKSPACE_PROJECT_ROOT=str(self.root),
-                   SESSION_WORKSPACE_PANE_NAME=name, SESSION_WORKSPACE_ROLE=role,
-                   SESSION_WORKSPACE_PANE_CWD=str(self.root / 'component-a'), SESSION_WORKSPACE_HARNESS_MODE='enforce')
-        payload = {'tool_name': 'Bash', 'tool_input': {'command': command}}
-        decision = subprocess.run(['python3', '-B', str(WORKSPACE / 'harness-policy.py'), '--decision-json'],
-                                  env=env, input=json.dumps(payload), capture_output=True, text=True, timeout=30)
-        self.assertEqual(decision.returncode, 0, decision.stderr)
-        parsed = json.loads(decision.stdout)
-        self.assertEqual((parsed['decision'], parsed['rule']), ('allow', 'coordination.message_read'), parsed)
         read = subprocess.run(['bash', '-c', command], cwd=self.root / 'component-a', env=env,
                               capture_output=True, timeout=10)
         self.assertEqual(read.returncode, 0, read.stderr)
         self.assertEqual(read.stdout, self.body)
-        # Negative control: the identical file is not readable as the other
-        # receiving role. Its filename identity cannot be borrowed.
-        other = 'reviewer' if role == 'executor' else 'executor'
-        env.update(SESSION_WORKSPACE_PANE_NAME='harness-sample-component-' + other, SESSION_WORKSPACE_ROLE=other)
-        denied = subprocess.run(['python3', '-B', str(WORKSPACE / 'harness-policy.py'), '--decision-json'],
-                                env=env, input=json.dumps(payload), capture_output=True, text=True, timeout=30)
-        parsed = json.loads(denied.stdout)
-        self.assertEqual((parsed['decision'], parsed['rule']), ('deny', 'coordination.message_read'), parsed)
 
     def test_executor_default_inline_limit(self):
         self.probe('executor', 6000)

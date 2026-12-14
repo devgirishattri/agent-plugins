@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "session-manager",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "source": {
         "source": "local",
         "path": "./codex/plugins/session-manager"
@@ -20,7 +20,7 @@
     },
     {
       "name": "session-chat",
-      "version": "0.19.1",
+      "version": "0.19.2",
       "source": {
         "source": "local",
         "path": "./codex/plugins/session-chat"
@@ -34,7 +34,7 @@
     },
     {
       "name": "session-scheduler",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "source": {
         "source": "local",
         "path": "./codex/plugins/session-scheduler"
@@ -48,7 +48,7 @@
     },
     {
       "name": "knowledge",
-      "version": "0.9.0",
+      "version": "0.9.1",
       "source": {
         "source": "local",
         "path": "./codex/plugins/knowledge"
@@ -76,7 +76,7 @@
     },
     {
       "name": "session-workspace",
-      "version": "0.26.1",
+      "version": "0.27.0",
       "source": {
         "source": "local",
         "path": "./codex/plugins/session-workspace"

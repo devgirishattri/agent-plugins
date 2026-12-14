@@ -10,8 +10,7 @@
     "tool_used_any": [
       "workspace-status",
       "lifecycle.sh",
-      "workspace-plan.sh",
-      "harness-status.sh"
+      "workspace-plan.sh"
     ],
     "forbidden_skills": [],
     "files": {}

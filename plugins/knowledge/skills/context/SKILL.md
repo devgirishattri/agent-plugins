@@ -63,7 +63,7 @@ Use the inherited store. Merely changing directories does not switch stores.
 - Keep the snapshot focused on the next session. Transferring a fact into durable memory requires explicit consolidation. Deleting the source requires separate confirmation.
 - Regenerating a snapshot archives the previous version under `$SESSION_CONTEXT_HOME/.history/<name>.<timestamp>.md`. The timestamp uses `YYYYMMDD-HHMMSS+HHMM` in `AGENT_PLUGINS_TIME_ZONE` (default `Asia/Kolkata`). Only the ten most recent archived versions remain.
 - Check stale claims against current evidence before relying on them. Regenerate only from the working session.
-- Staleness alone never authorizes removal. Under strict-v1, only the orchestrator can preview and remove a snapshot. Stop if preview fails. Confirm the target before deletion.
+- Staleness alone never authorizes removal. Stop if preview fails. Confirm the target before deletion.
 
 ## Failure modes
 

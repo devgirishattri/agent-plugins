@@ -55,11 +55,9 @@ jobs:
         run: |
           npm ci --ignore-scripts --prefix .github/tools/codex-current
           echo "$GITHUB_WORKSPACE/.github/tools/codex-current/node_modules/.bin" >> "$GITHUB_PATH"
-      - name: Check catalog visibility and optional package profile
-        run: |
-          python3 -B scripts/test-codex-install.py --catalog-modes
-          python3 -B scripts/test-codex-install.py --catalog-modes --lean
-      - name: Check Codex helper and reviewer contracts
+      - name: Check shipped Codex catalog visibility in both description modes
+        run: python3 -B scripts/test-codex-install.py --catalog-modes
+      - name: Check Codex helper and review evidence contracts
         run: python3 -B scripts/test-codex-autonomy.py
 
   plugin-manifests:
@@ -154,22 +152,6 @@ jobs:
             TMUX_TMPDIR="$RUNNER_TEMP/claude-session-workspace" \
             python3 scripts/ci-smoke.py bash plugins/session-workspace/scripts/test-session-workspace.sh
 
-  # Each provider runs the workspace and harness-policy suites in parallel.
-  smoke-claude-policy:
-    name: smoke-claude-policy
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          persist-credentials: false
-
-      - name: Install test dependencies
-        run: sudo apt-get update && sudo apt-get install -y jq tmux ripgrep ruby
-
-      - name: Run Claude harness-policy tests
-        run: python3 scripts/ci-smoke.py bash plugins/session-workspace/scripts/test-harness-policy.sh
-
   smoke-codex-workspace:
     name: smoke-codex-workspace
     runs-on: ubuntu-latest
@@ -188,21 +170,6 @@ jobs:
           env -u TMUX -u TMUX_PANE \
             TMUX_TMPDIR="$RUNNER_TEMP/codex-session-workspace" \
             python3 scripts/ci-smoke.py bash codex/plugins/session-workspace/scripts/test-session-workspace.sh
-
-  smoke-codex-policy:
-    name: smoke-codex-policy
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          persist-credentials: false
-
-      - name: Install test dependencies
-        run: sudo apt-get update && sudo apt-get install -y jq tmux ripgrep ruby
-
-      - name: Run Codex harness-policy tests
-        run: python3 scripts/ci-smoke.py bash codex/plugins/session-workspace/scripts/test-harness-policy.sh
 
   smoke-plugins:
     name: smoke-plugins
@@ -337,9 +304,7 @@ jobs:
       - plugin-manifests
       - smoke-claude-scheduler
       - smoke-claude-workspace
-      - smoke-claude-policy
       - smoke-codex-workspace
-      - smoke-codex-policy
       - smoke-plugins
       - knowledge-evals
       - commit-trailers

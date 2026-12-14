@@ -11,17 +11,6 @@
 # Mirrors plugins/session-chat/scripts/lib.sh:15.
 umask 077
 
-# Shared by every launch/adoption entry point. Unavailable read paths remain
-# visible in plans so stop/status and unrelated panes continue to work.
-sw_require_available_read_paths() {
-  local plan_json="$1" target="${2:-all}"
-  if printf '%s' "$plan_json" | jq -e --arg target "$target" 'any(.sessions[] | select($target == "all" or .id == $target) | .panes[] | select(.skip_unresolved | not); any(.read_paths[]?; .kind == "unavailable"))' >/dev/null; then
-    echo "ERROR: selected pane has unavailable read_paths; inspect workspace-plan before launching" >&2
-    return 1
-  fi
-  return 0
-}
-
 # sw_select_panes PLAN_JSON SESSION_ID NAME... — resolve `--pane NAME` values
 # for one session of a computed plan. A value names a pane exactly, or by the
 # part after "<project.id>-" (the "${PROJECT_ID}-" prefix most configs give
@@ -32,9 +21,7 @@ sw_require_available_read_paths() {
 # other agent pane stays whole-session topology. Prints one resolved pane
 # name per line, in argument order,
 # de-duplicated; when any value does not resolve it prints every reason on
-# stderr, prints nothing on stdout, and returns 1. harness-policy.py resolves
-# the same way (resolve_service_panes) so the argv it admits is exactly the
-# argv this engine accepts.
+# stderr, prints nothing on stdout, and returns 1.
 sw_select_panes() {
   local plan_json="$1" session_id="$2" want_json result
   shift 2

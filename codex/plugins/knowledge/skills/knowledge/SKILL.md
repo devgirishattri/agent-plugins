@@ -83,7 +83,7 @@ universal funnel or one universal rule:
   with no name is an unresolved fleet identity and also fails closed (exit
   6) — export `KNOWLEDGE_PANE_NAME` from your project's canonical pane-name
   variable if it differs.
-- **Context.** Reviewers may save coordination snapshots. Sending a notification requires separate authorization through Session Chat. Strict-v1 reserves both preview and removal for orchestrators. If the preview fails or policy refuses it, report the refusal and stop before deletion.
+- **Context.** Reviewers may save coordination snapshots. Sending a notification requires separate authorization through Session Chat. If the preview fails or policy refuses it, report the refusal and stop before deletion.
 - **Docs** — `docs-create` (and its explicitly-invoked TODO/ISSUES
   maintenance) is gated by the `docs-write.sh` reviewer-role preflight
   described below — **workflow-level** reviewer refusal (the skill

@@ -31,7 +31,7 @@
 # extra orchestrator sessions and the worker panes it started in the project
 # state file instances.json. The loader expands that file into concrete
 # sessions and panes (sw_apply_instances), so validation, plan, lifecycle and
-# the policy hook all read one expanded config. A raw config must not carry
+# health checks all read one expanded config. A raw config must not carry
 # those fields itself: they are engine state.
 set -uo pipefail
 
@@ -139,7 +139,7 @@ load_workspace_config_raw() {
   fi
 
   # The project format expands to one engine plan. Legacy files may never set
-  # the engine's advisory marker, even in combination with a strict harness.
+  # the engine's advisory marker, even alongside a versioned role map.
   local compact=0 here
   if printf '%s' "$raw" | jq -e 'type == "object" and (has("repos") or (.project | type) == "string")' >/dev/null; then
     here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -186,13 +186,16 @@ load_workspace_config_raw() {
         elif type == "array" then map(interp)
         else . end;
       interp
-      # Mode survives only in the launch identity for existing hook clients.
-      | if ((.harness | type) == "object" and .harness.enabled == true and (.harness | has("mode"))) then
-          if .harness.mode == "audit" then
-            ("Workspace: legacy harness.mode=audit now enforces strict-v1. Remove mode and restart old panes.\n" | stderr | empty),
-            del(.harness.mode)
-          elif .harness.mode == "enforce" then del(.harness.mode)
-          else error("unsupported legacy harness.mode") end
+      # Old profiles and modes describe a retired policy. Keep the role map,
+      # orchestration timing and optional non-blocking reminders intact.
+      | if (.harness | type) == "object" and .harness.enabled == true then
+          if (.harness | has("mode")) and (.harness.mode != "audit" and .harness.mode != "enforce") then
+            error("unsupported legacy harness.mode")
+          elif (.harness | has("profile")) and .harness.profile != "strict-v1" then
+            error("unsupported legacy harness.profile")
+          elif (.harness | has("profile") or has("mode")) then
+            del(.harness.mode, .harness.profile)
+          else . end
         else . end
     ')" || return 1
   fi

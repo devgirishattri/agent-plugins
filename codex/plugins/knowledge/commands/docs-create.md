@@ -26,7 +26,7 @@ argument-hint: "[topic or file to document]"
 6. If no topic is provided in `$ARGUMENTS`, ask the user what they want to document.
 7. After writing or updating docs, derive the unique parent directory of every
    changed documentation file. Run the validators once per parent directory;
-   replace `<PLUGIN_ROOT>` and `<DOCS_DIR>` with resolved literal paths before each invocation. Under strict-v1 the target directory must be inside the pane's working directory.
+   replace `<PLUGIN_ROOT>` and `<DOCS_DIR>` with resolved literal paths before each invocation.
 
    ```bash
    bash "<PLUGIN_ROOT>/scripts/check-todos.sh" "<DOCS_DIR>"

@@ -231,7 +231,7 @@ class Peers(Base):
         out = {}
         for s in plan['sessions']:
             for p in s['panes']:
-                out[p['name']] = (json.dumps(p['scope_identity'], sort_keys=True), p['role'], p['cwd'], json.dumps(p['read_paths']),
+                out[p['name']] = (json.dumps(p['scope_identity'], sort_keys=True), p['role'], p['cwd'],
                                   self.exports(p['name']))
         return out
 
@@ -546,7 +546,7 @@ class Differential(Base):
         # Turn every guard pack on, so the guard scripts have something to say.
         synthetic['schema_version'] = 5
         synthetic['harness']['guards'] = json.loads((FIXTURES / 'valid/harness-v3.json').read_text())['harness']['guards']
-        # A reviewer read grant, so reviewer-read-paths.py and the export run.
+        # A legacy reviewer read grant must not affect the new identity.
         (self.root / 'docs').mkdir(exist_ok=True)
         for s in synthetic['sessions']:
             for p in s['panes']:
@@ -558,7 +558,7 @@ class Differential(Base):
         return [('shared-root', shared), ('synthetic', synthetic)]
 
     def identity(self, plan, pane):
-        env = dict(self.env, SESSION_WORKSPACE_CONFIG=str(self.path), SESSION_WORKSPACE_HARNESS_MODE='enforce',
+        env = dict(self.env, SESSION_WORKSPACE_CONFIG=str(self.path), SESSION_WORKSPACE_HARNESS_MODE='',
                    SESSION_WORKSPACE_PANE_NAME=pane['name'], SESSION_CHAT_PANE_NAME=pane['name'], KNOWLEDGE_PANE_NAME=pane['name'],
                    SESSION_WORKSPACE_ROLE=pane['role'], SESSION_WORKSPACE_PROJECT_ROOT=str(self.root),
                    SESSION_WORKSPACE_PANE_CWD=pane['cwd'],
@@ -581,34 +581,13 @@ class Differential(Base):
             picked[role] = next(p for p in panes if p['role'] == roles[role])
         for pane in panes:
             out['exports ' + pane['name']] = self.exports(pane['name'])
-        hooks = {'allowed': {'tool_name': 'Bash', 'tool_input': {'command': 'git status'}},
-                 'denied': {'tool_name': 'Bash', 'tool_input': {'command': 'git push origin main'}},
-                 'denied-write': {'tool_name': 'Edit', 'tool_input': {'file_path': str(self.root / '.env'), 'old_string': 'a', 'new_string': 'b'}},
-                 'unknown-tool': {'tool_name': 'Frobnicate', 'tool_input': {}}}
-        decisions = set()
         for role, pane in picked.items():
-            # The hook's own gate when the launcher set no mode.
             env = self.identity(plan, pane)
-            del env['SESSION_WORKSPACE_HARNESS_MODE']
-            r = subprocess.run(['bash', str(HERE / 'harness-hook.sh')], input=json.dumps(hooks['denied']), env=env, capture_output=True, text=True, timeout=60)
-            out['hook %s no-mode' % role] = (r.returncode, r.stdout, r.stderr)
-            env = self.identity(plan, pane)
-            for label, payload in hooks.items():
-                r = subprocess.run(['bash', str(HERE / 'harness-hook.sh')], input=json.dumps(payload), env=env, capture_output=True, text=True, timeout=60)
-                out['hook %s %s' % (role, label)] = (r.returncode, r.stdout, r.stderr)
-                decisions.add(r.returncode)
             for event in ('session', 'prompt'):
                 r = subprocess.run(['bash', str(HERE / 'guard-lifecycle.sh'), '--event', event], env=env, capture_output=True, text=True, timeout=60)
                 out['lifecycle %s %s' % (role, event)] = (r.returncode, r.stdout, r.stderr)
             r = subprocess.run(['bash', str(HERE / 'guard-health.sh')], input='{}', env=env, capture_output=True, text=True, timeout=60)
             out['health ' + role] = (r.returncode, r.stdout, r.stderr)
-            r = subprocess.run(['bash', str(HERE / 'harness-status.sh'), '--config', str(self.path), '--json', '--probe'],
-                               env=env, capture_output=True, text=True, timeout=120)
-            status = json.loads(r.stdout) if r.stdout.strip().startswith('{') else r.stdout
-            if isinstance(status, dict):
-                status.pop('schema_version', None)
-            out['status ' + role] = (r.returncode, status, r.stderr)
-        out['_decisions'] = decisions
         return out
 
     def test_schema_6_without_peers_is_schema_5(self):
@@ -620,16 +599,11 @@ class Differential(Base):
                 self.write()
                 captures.append(self.capture())
             five, six = captures
-            # The captures are not vacuous: the config validates, the hook both
-            # allows and refuses, and the guards speak.
             self.assertEqual(five['validate'][0], 0, (label, five['validate']))
-            self.assertGreater(len(five['_decisions']), 1, label)
-            self.assertNotEqual(five['hook orchestrator no-mode'][0], 0, label)
             if label == 'synthetic':
                 self.assertTrue(all(v[1] for k, v in five.items() if k.startswith('lifecycle ')), label)
                 self.assertIn('uncommitted', five['health orchestrator'][1])
-                self.assertIn('SESSION_WORKSPACE_READ_PATHS_JSON=', five['exports web-reviewer'])
-                self.assertIn('docs', five['exports web-reviewer'].split('SESSION_WORKSPACE_READ_PATHS_JSON=')[1].split(';')[0])
+                self.assertIn("SESSION_WORKSPACE_READ_PATHS_JSON='';", five['exports web-reviewer'])
             self.assertEqual(sorted(five), sorted(six), label)
             for key in five:
                 self.assertEqual(five[key], six[key], '%s: %s' % (label, key))

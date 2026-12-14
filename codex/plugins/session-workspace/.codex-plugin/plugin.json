@@ -1,7 +1,7 @@
 {
   "name": "session-workspace",
-  "version": "0.26.1",
-  "description": "Manage tmux projects, autonomous workers, application services and Chrome DevTools. Versioned projects can use strict-v1 and reviewed Git workflows.",
+  "version": "0.27.0",
+  "description": "Manage tmux projects, autonomous workers, application services and Chrome DevTools. Use advisory roles and optional reviewed Git workflows.",
   "author": {
     "name": "Girish Attri",
     "email": "dev@girishattri.com"
@@ -21,7 +21,7 @@
   "interface": {
     "displayName": "Session Workspace",
     "shortDescription": "Manage tmux projects and on-demand executor and reviewer panes.",
-    "longDescription": "Define your orchestrator and repositories, start and stop workers, manage app servers and Chrome DevTools, or opt into strict-v1 with reviewed Git orchestration in a versioned project.",
+    "longDescription": "Define your orchestrator and repositories, start and stop workers, manage app servers and Chrome DevTools, or coordinate a reviewed Git workflow.",
     "developerName": "Girish Attri",
     "category": "Productivity",
     "capabilities": [
@@ -30,7 +30,7 @@
     ],
     "websiteURL": "https://github.com/devgirishattri/agent-plugins",
     "defaultPrompt": [
-      "Check session-workspace and harness health with doctor.",
+      "Check project configuration with Workspace Doctor.",
       "Compare two designs for a proposed interface before we implement it.",
       "Coordinate the reviewed Git lifecycle for a configured target."
     ],

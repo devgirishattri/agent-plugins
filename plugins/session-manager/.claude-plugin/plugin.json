@@ -1,6 +1,6 @@
 {
   "name": "session-manager",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "List local Claude Code sessions and delete sessions with explicit confirmation. Supports macOS, Linux and Windows (WSL).",
   "author": {
     "name": "Girish Attri"

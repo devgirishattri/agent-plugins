@@ -53,8 +53,6 @@ CONTRACT = {
     ("session-chat", "Stop", "detect-incoming-message.sh", ""): "continue-turn",
     ("session-workspace", "SessionStart", "guard-lifecycle.sh", "--event session"): "context",
     ("session-workspace", "UserPromptSubmit", "guard-lifecycle.sh", "--event prompt"): "context",
-    ("session-workspace", "PreToolUse", "harness-hook.sh", ""): "gate",
-    ("session-workspace", "PreSkillShellCommand", "harness-hook.sh", ""): "gate",
     ("session-workspace", "Stop", "guard-health.sh", ""): "notice",
 }
 
@@ -229,10 +227,9 @@ def chat_queued_message(box, provider, plugin_dir):
     return env, {}
 
 
-def workspace_env(box, provider, plugin_dir, mode="enforce", fixture_name="harness-v3.json"):
+def workspace_env(box, provider, plugin_dir, fixture_name="harness-v3.json"):
     """Launch identity of the declared orchestrator in the selected fixture."""
     fixture = json.loads((plugin_dir / "scripts" / "fixtures" / "valid" / fixture_name).read_text(encoding="utf-8"))
-    fixture["harness"]["mode"] = mode
     project = box.repo
     (project / ".agent-workspace").mkdir()
     (project / "component-a").mkdir()
@@ -250,7 +247,7 @@ def workspace_env(box, provider, plugin_dir, mode="enforce", fixture_name="harne
     env = {
         "SESSION_WORKSPACE_CONFIG": str(config), "SESSION_WORKSPACE_PROJECT_ROOT": str(project),
         "SESSION_WORKSPACE_PANE_NAME": name, "SESSION_WORKSPACE_ROLE": pane["role"],
-        "SESSION_WORKSPACE_PANE_CWD": str(project), "SESSION_WORKSPACE_HARNESS_MODE": "enforce",
+        "SESSION_WORKSPACE_PANE_CWD": str(project),
     }
     if "guards" in fixture["harness"]:
         env["SESSION_WORKSPACE_GUARDS_JSON"] = json.dumps(fixture["harness"]["guards"], sort_keys=True, separators=(",", ":"))
@@ -262,38 +259,6 @@ def workspace_env(box, provider, plugin_dir, mode="enforce", fixture_name="harne
 
 def workspace_active(box, provider, plugin_dir):
     return workspace_env(box, provider, plugin_dir), {}
-
-
-def skill_shell(box, provider, plugin_dir, *, command, tool="Bash", advisory=False):
-    env = workspace_env(box, provider, plugin_dir, fixture_name="harness-v2.json")
-    child = box.repo / "component-a"
-    name = "harness-sample-component-reviewer"
-    box.fake_tmux(name)
-    env.update(SESSION_WORKSPACE_ROLE="reviewer", SESSION_WORKSPACE_PANE_NAME=name,
-               SESSION_WORKSPACE_PANE_CWD=str(child))
-    if advisory:
-        pathlib.Path(env["SESSION_WORKSPACE_CONFIG"]).write_text('{"project":"sample"}', encoding="utf-8")
-        env.pop("SESSION_WORKSPACE_HARNESS_MODE")
-    return env, {"cwd": str(child), "tool_name": tool, "tool_input": {"command": command}}
-
-
-def workspace_protected_write(box, provider, plugin_dir, mode="enforce"):
-    env = workspace_env(box, provider, plugin_dir, mode)
-    tool = "Write" if provider == "claude" else "apply_patch"
-    tool_input = ({"file_path": str(box.repo / ".env"), "content": "TOKEN=x\n"} if provider == "claude"
-                  else {"command": f"*** Begin Patch\n*** Add File: {box.repo / '.env'}\n+TOKEN=x\n*** End Patch\n"})
-    return env, {"tool_name": tool, "tool_input": tool_input}
-
-
-def workspace_protected_write_audit(box, provider, plugin_dir):
-    return workspace_protected_write(box, provider, plugin_dir, mode="audit")
-
-
-def peer_patch(box, provider, plugin_dir, *, mode, state):
-    env = workspace_env(box, provider, plugin_dir, mode, "peers-v6.json")
-    target = (box.dir / "state/session-workspace/sample/instances.json") if state else (box.repo / "notes.txt")
-    patch = f"*** Begin Patch\n*** Add File: {target}\n+sample\n*** End Patch"
-    return env, {"tool_name": "apply_patch", "tool_input": {"input": patch}}
 
 
 # key -> [(name, setup, expected effect per provider; None = anything valid)]
@@ -322,24 +287,9 @@ SCENARIOS = {
     ("session-chat", "Stop", "detect-incoming-message.sh", ""): [
         ("queued message", chat_queued_message, {"claude": "continues_turn", "codex": "continues_turn"})],
     ("session-workspace", "SessionStart", "guard-lifecycle.sh", "--event session"): [
-        ("harness active", workspace_active, {"claude": "model_context", "codex": "model_context"})],
+        ("reminders enabled", workspace_active, {"claude": "model_context", "codex": "model_context"})],
     ("session-workspace", "UserPromptSubmit", "guard-lifecycle.sh", "--event prompt"): [
-        ("harness active", workspace_active, {"claude": "model_context", "codex": "model_context"})],
-    ("session-workspace", "PreSkillShellCommand", "harness-hook.sh", ""): [
-        ("reviewer read", partial(skill_shell, command="cat README.md"), {"claude": "silent"}),
-        ("reviewer write", partial(skill_shell, command="touch marker"), {"claude": ("blocks", "reviewer.command")}),
-        ("unsupported PowerShell", partial(skill_shell, command="Get-Date", tool="PowerShell"),
-         {"claude": ("blocks", "bash.parse")}),
-        ("advisory project", partial(skill_shell, command="touch marker", advisory=True), {"claude": "silent"})],
-    ("session-workspace", "PreToolUse", "harness-hook.sh", ""): [
-        ("enforce denies a protected file", workspace_protected_write, {"claude": "blocks", "codex": "blocks"}),
-        ("migrated audit config", workspace_protected_write_audit, {"claude": "blocks", "codex": "blocks"}),
-        ("peer state patch in enforce", partial(peer_patch, mode="enforce", state=True),
-         {"codex": ("blocks", "orchestrator.state_write")}),
-        ("peer state patch after migration", partial(peer_patch, mode="audit", state=True),
-         {"codex": ("blocks", "orchestrator.state_write")}),
-        ("peer root patch in enforce", partial(peer_patch, mode="enforce", state=False), {"codex": "silent"}),
-        ("peer root patch after migration", partial(peer_patch, mode="audit", state=False), {"codex": "silent"})],
+        ("reminders enabled", workspace_active, {"claude": "model_context", "codex": "model_context"})],
     ("session-workspace", "Stop", "guard-health.sh", ""): [
         ("dirty root, missing panes", workspace_active, {"claude": "user_message", "codex": "user_message"})],
 }
@@ -361,18 +311,6 @@ def check(hook, label, stdout, stderr, code, expect):
     intent = CONTRACT[hook["key"]]
     effect = hook_output_effect(hook["provider"], hook["event"], stdout, stderr, code)
     check_hook_intent(intent, hook["event"], effect)
-    if isinstance(expect, tuple):
-        expect, rule = expect
-        if expect == "blocks":
-            lines = stderr.splitlines()
-            if (len(lines) != 2 or not lines[0].startswith(f"BLOCKED by session-workspace strict-v1 [{rule}]")
-                    or not lines[1].startswith("DIAG ") or json.loads(lines[1][5:]).get("reason") != f"hook.{rule}"):
-                raise ValueError(f"expected BLOCKED and DIAG for {rule}, got {stderr[:200]!r}")
-        else:
-            notice = json.loads(stdout)
-            if (stderr or set(notice) != {"systemMessage"}
-                    or not notice["systemMessage"].startswith(f"AUDIT by session-workspace strict-v1 [{rule}]")):
-                raise ValueError(f"expected an audit systemMessage for {rule}, got {stdout[:200]!r}")
     if expect == "silent":
         if stdout.strip() or any(effect[k] for k in ("model_context", "user_message", "continues_turn", "blocks", "stops")):
             raise ValueError(f"expected no output the runtime acts on, got {stdout.strip()[:200]!r}")

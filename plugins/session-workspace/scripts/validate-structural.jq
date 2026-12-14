@@ -74,7 +74,7 @@ def secret_validation_errors:
        "secrets.env_file must be a string" else empty end)
   end;
 
-def perm_allowed: ["inherit", "default", "plan", "acceptEdits", "dontAsk"];
+def perm_allowed: ["inherit", "default", "plan", "acceptEdits", "auto", "dontAsk"];
 def ref_name_valid:
   type == "string"
   and test("\\A[A-Za-z0-9][A-Za-z0-9._/-]*\\z")
@@ -119,7 +119,7 @@ def harness_engine_vars: [
      chk(.harness; (if (.schema_version == 3 or (.schema_version == 4 or .schema_version == 5 or .schema_version == 6)) then ["enabled", "profile", "roles", "gates", "guards"] else ["enabled", "profile", "roles", "gates"] end); ["enabled"]; "harness")
    else empty end),
   (if (.schema_version == 2 or .schema_version == 3 or (.schema_version == 4 or .schema_version == 5 or .schema_version == 6)) and (.harness.enabled // false) == true then
-     chk(.harness; (if (.schema_version == 3 or (.schema_version == 4 or .schema_version == 5 or .schema_version == 6)) then ["enabled", "profile", "roles", "gates", "guards"] else ["enabled", "profile", "roles", "gates"] end); ["enabled", "profile", "roles", "gates"]; "harness"),
+     chk(.harness; (if (.schema_version == 3 or (.schema_version == 4 or .schema_version == 5 or .schema_version == 6)) then ["enabled", "profile", "roles", "gates", "guards"] else ["enabled", "profile", "roles", "gates"] end); ["enabled", "roles", "gates"]; "harness"),
      chk(.harness.roles // {}; ["orchestrator", "executor", "reviewer"]; ["orchestrator", "executor", "reviewer"]; "harness.roles"),
      chk(.harness.gates // {}; ["plan_review_ttl_minutes", "audit_ttl_minutes"]; ["plan_review_ttl_minutes", "audit_ttl_minutes"]; "harness.gates")
    else empty end),
@@ -232,9 +232,7 @@ def harness_engine_vars: [
     ))
   )),
 
-  # ---- schema-v2 opt-in harness contract. The executable policy owns a
-  #      non-configurable safety floor; config only selects the typed profile,
-  #      semantic role names and gate freshness windows. ----
+  # Versioned roles, topology and review windows are configuration metadata.
   (if (.schema_version == 2 or .schema_version == 3 or (.schema_version == 4 or .schema_version == 5 or .schema_version == 6)) and has("harness") then
      (if (.harness.enabled | type) != "boolean" then
         "harness.enabled must be a boolean"
@@ -245,9 +243,6 @@ def harness_engine_vars: [
    else empty end),
   (if (.schema_version == 2 or .schema_version == 3 or (.schema_version == 4 or .schema_version == 5 or .schema_version == 6)) and (.harness.enabled // false) == true then
      .harness as $h |
-     (if $h.profile != "strict-v1" then
-        "harness.profile must be strict-v1"
-      else empty end),
      (($h.roles // {}) as $hr |
        ([($hr.orchestrator // null), ($hr.executor // null), ($hr.reviewer // null)] | map(select(type == "string" and length > 0))) as $role_values |
        (if $role_values | length != 3 then
@@ -311,8 +306,7 @@ def harness_engine_vars: [
        else empty end)
    else empty end),
 
-  # ---- schema-v3 additive guard packs. These are closed, typed, and may
-  #      only add denials or warnings; they never accept scripts/regexes. ----
+  # ---- Schema-v3 notices. Retired guards remain valid legacy inputs. ----
   (if (.schema_version == 3 or (.schema_version == 4 or .schema_version == 5 or .schema_version == 6)) and (.harness.enabled // false) == true and (.harness | has("guards")) then
      (.harness.guards // {}) as $g |
      (if ($g | type) != "object" then
@@ -386,8 +380,8 @@ def harness_engine_vars: [
         (if $o.profile != "reviewed-git-v1" then
            "orchestration.profile must be reviewed-git-v1"
          else empty end),
-        (if .peers.advisory != true and ((.harness.enabled // false) != true or (.harness.profile // "") != "strict-v1") then
-           "enabled orchestration requires harness.enabled=true with profile strict-v1"
+        (if .peers.advisory != true and (.harness.enabled // false) != true then
+           "enabled orchestration requires a versioned role map with harness.enabled=true"
          else empty end),
         (if ((.stores.pin // []) | index("messages")) == null or ((.stores.pin // []) | index("scheduler")) == null then
            "enabled orchestration requires stores.pin to include messages and scheduler"

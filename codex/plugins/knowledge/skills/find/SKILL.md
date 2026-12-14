@@ -13,7 +13,7 @@ Run one literal Bash segment without environment assignments, chaining, piping, 
 bash "<PLUGIN_ROOT>/scripts/find-knowledge.sh" [--source all|docs|memory|context] [--store <path>] [--limit N] [--json] -- '<query>'
 ```
 
-Under strict-v1 run from the pane's Git checkout root. Use one quoted query.
+Use one quoted query.
 Select only stores authorized for this pane. If a store is unavailable,
 report the gap. Never invent a replacement path or change the environment.
 

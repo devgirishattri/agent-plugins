@@ -22,7 +22,7 @@ disable-model-invocation: true
 6. **Run an independent read-only accuracy review after every docs write or edit, including a single-file change.**
    - **Preferred:** delegate to the **doc-reviewer** subagent through the Agent tool (`subagent_type: knowledge:doc-reviewer`). It independently checks that every referenced path, symbol, and link exists. It re-runs the validators.
    - **Safe fallback:** if the Agent tool is unavailable, perform the review inline yourself. Re-read each doc you touched. Verify that every referenced path, symbol, table, endpoint, and cross-link exists in the codebase. Re-run the three validation scripts.
-   - Do not report the docs as done until this independent pass has run.
+   - Follow the skill’s limit of one fix round and one fresh recheck. Partial coverage or an inline fallback leaves the independent review blocked.
 7. Report the validation and review results to the user. Lead with the state: `complete` (the independent review passed) or `blocked` (the preflight or the review stopped the work). For a blocked state, give the reason and the exact next action.
 
 ## User Request
@@ -31,7 +31,7 @@ Topic/context: **$ARGUMENTS**
 
 ## Validation Scripts
 
-Run these after writing or updating docs, once per **unique parent directory** of the changed files. Resolve `<PLUGIN_ROOT>` from `${CLAUDE_PLUGIN_ROOT}` and `<DOCS_DIR>` from each changed file. Pass both paths literally. Under strict-v1 the directory must resolve inside the pane's working directory.
+Run these after writing or updating docs, once per **unique parent directory** of the changed files. Resolve `<PLUGIN_ROOT>` from `${CLAUDE_PLUGIN_ROOT}` and `<DOCS_DIR>` from each changed file. Pass both paths literally.
 
 - `bash "<PLUGIN_ROOT>/scripts/check-todos.sh" "<DOCS_DIR>"`
 - `bash "<PLUGIN_ROOT>/scripts/validate-links.sh" "<DOCS_DIR>"`

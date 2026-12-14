@@ -3,14 +3,16 @@
 ## Configuration model (enforced)
 
 A project opts in by creating `.agent-workspace/workspace.json`. Set
-`schema_version: 1`, `2` for the optional harness, `3` for shared guard packs,
+`schema_version: 1`, `2` for role mapping, `3` for shared guard packs,
 `4` for reviewed orchestration, `5` for independent environments, or `6` for peer orchestrators. The config describes:
 
 - `project` — id/display name/root
 - `runtimes` — named launch profiles (e.g. `claude`, `codex`), replacing any
   free-form custom-command entry
 - `roles` — per-role runtime, optional `agent.{model,effort,profile}`,
-  `--add-dir` grants, env group
+  coordination stores and an environment group. Claude inherits the provider
+  mode by default. Set `agent.permission_mode` to `auto` on the role or pane
+  to request Auto explicitly. Codex keeps its own approval configuration.
 - `stores` — which coordination stores (`messages`, `scheduler`, `contexts`)
   get exported/session-pinned, plus memory topology (`shared` vs `per-pane`)
 - `sessions[].panes[]` — declarative session/window/pane plan.
@@ -36,8 +38,8 @@ A project opts in by creating `.agent-workspace/workspace.json`. Set
   `workspace stop SESSION --pane NAME --confirmed`. An optional pane
   `idle_stop_minutes` stops an unused one, and `start --pane` names the PID
   holding a taken port instead of colliding. [Starting selected panes](../../workspace-start/SKILL.md)
-- Executor and reviewer panes marked `"launch": "on_demand"` (active strict-v1
-  harness, standard layout) stay down on a full start. The orchestrator starts
+- Executor and reviewer panes marked `"launch": "on_demand"` (enabled role
+  mapping, standard layout) stay down on a full start. The orchestrator starts
   one with `workspace start SESSION --pane NAME`. Every check must show the
   agent's input line for `SESSION_WORKSPACE_AGENT_READY_SETTLE_MS` milliseconds
   (default `1500`). Set it to `0` to accept the first input line.
@@ -54,16 +56,13 @@ A project opts in by creating `.agent-workspace/workspace.json`. Set
     the length of one configured minute, for tests. The watcher sets
     `SESSION_WORKSPACE_STOP_REASON` for the stop it records; do not set it.
 
-### Harness and orchestration settings
+### Roles and orchestration settings
 
-- `harness` (schema v2–v6) — opt-in strict-v1 role policy: `enabled`,
-  `profile`, the three semantic `roles`, and
-  `gates`, plus optional schema-v3–v6 `guards`.
-  - Absent or `enabled: false` is a true no-op for panes whose launcher mode
-    is empty.
-  - An enabled harness always enforces the policy. Legacy `mode: "audit"`
-    migrates to enforcement on load. Remove the old field to silence the
-    notice. Stale launcher identity blocks until restart.
+- `harness` (schemas 2–6) maps `roles` and review windows (`gates`) when
+  `enabled` is true. Optional `guards.lifecycle` and `guards.workspace_health`
+  in schemas 3–6 select reminders and health notices. The role map is advisory.
+  Remove legacy `profile`, `mode`, pane `read_paths`, `guards.protected_files`
+  and `guards.orchestrator.deny_child_chdir`. They no longer control tool access.
 - `orchestration` (schemas 4–6) — optional closed `reviewed-git-v1`
   targets. Each target identifies a child checkout, remote, branches, and merge strategy.
   It uses a configured worker pair or, with `peers`, the caller's workers on that checkout. It

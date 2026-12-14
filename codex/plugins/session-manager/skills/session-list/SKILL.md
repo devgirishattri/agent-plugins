@@ -8,7 +8,6 @@ description: "List recent or archived Codex conversations, including session IDs
 Default to this project and active conversations. Use the named project or `all` only when requested.
 For tmux targets use `$session-chat:panes`. For saved handoffs use `$knowledge:context-list`.
 
-In strict-v1 only the orchestrator can run the listing helper.
 Resolve `PLUGIN_ROOT` two directories above this installed skill. Use a single literal command.
 
 ```bash

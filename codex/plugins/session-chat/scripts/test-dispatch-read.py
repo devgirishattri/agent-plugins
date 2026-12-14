@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Real file dispatch -> incoming hint -> strict-v1 decision -> complete read.
-
-Synthetic tmux cat sinks only: no models, consumer workspaces or user stores.
-Run from either provider's source tree; the sibling workspace plugin supplies
-the validated plan and policy. This is intentionally a cross-plugin contract.
-"""
-import hashlib
+"""Verify full file dispatch and the read command after inline truncation."""
 import json
 import os
 from pathlib import Path
@@ -18,8 +12,7 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
-WORKSPACE = HERE.parent.parent / 'session-workspace' / 'scripts'
-sys.path.insert(0, str(WORKSPACE))
+sys.path.insert(0, str(HERE.parent.parent / 'session-workspace' / 'scripts'))
 from tmux_sandbox import Sandbox  # noqa: E402
 
 
@@ -87,10 +80,6 @@ class DispatchRead(unittest.TestCase):
         self.messages.mkdir(mode=0o700)
         for name in ('component-a', '.agent-workspace', 'claude-home', 'codex-home'):
             (self.root / name).mkdir()
-        cfg = json.loads((WORKSPACE / 'fixtures/valid/harness-v2.json').read_text())
-        cfg['stores']['overrides'] = {'messages': str(self.messages)}
-        self.config = self.root / '.agent-workspace/workspace.json'
-        self.config.write_text(json.dumps(cfg))
         self.master = 'harness-sample-master'
         self.env.update(CLAUDE_HOME=str(self.root / 'claude-home'), CODEX_HOME=str(self.root / 'codex-home'),
                         SESSION_CHAT_TARGET_MESSAGES_DIR=str(self.messages),
@@ -147,91 +136,10 @@ class DispatchRead(unittest.TestCase):
         self.assertIn('truncated', inline)
         if limit == 6000:
             self.assertIn('run the cat command above', inline)
-        # A real validated plan, not a hand-constructed Context, authorizes the
-        # exact command emitted by the incoming hook for this receiving role.
-        env.update(SESSION_WORKSPACE_CONFIG=str(self.config), SESSION_WORKSPACE_PROJECT_ROOT=str(self.root),
-                   SESSION_WORKSPACE_PANE_NAME=name, SESSION_WORKSPACE_ROLE=role,
-                   SESSION_WORKSPACE_PANE_CWD=str(self.root / 'component-a'), SESSION_WORKSPACE_HARNESS_MODE='enforce')
-        payload = {'tool_name': 'Bash', 'tool_input': {'command': command}}
-        decision = subprocess.run(['python3', '-B', str(WORKSPACE / 'harness-policy.py'), '--decision-json'],
-                                  env=env, input=json.dumps(payload), capture_output=True, text=True, timeout=30)
-        self.assertEqual(decision.returncode, 0, decision.stderr)
-        parsed = json.loads(decision.stdout)
-        self.assertEqual((parsed['decision'], parsed['rule']), ('allow', 'coordination.message_read'), parsed)
         read = subprocess.run(['bash', '-c', command], cwd=self.root / 'component-a', env=env,
                               capture_output=True, timeout=10)
         self.assertEqual(read.returncode, 0, read.stderr)
         self.assertEqual(read.stdout, self.body)
-        # Negative control: the identical file is not readable as the other
-        # receiving role. Its filename identity cannot be borrowed.
-        other = 'reviewer' if role == 'executor' else 'executor'
-        env.update(SESSION_WORKSPACE_PANE_NAME='harness-sample-component-' + other, SESSION_WORKSPACE_ROLE=other)
-        denied = subprocess.run(['python3', '-B', str(WORKSPACE / 'harness-policy.py'), '--decision-json'],
-                                env=env, input=json.dumps(payload), capture_output=True, text=True, timeout=30)
-        parsed = json.loads(denied.stdout)
-        self.assertEqual((parsed['decision'], parsed['rule']), ('deny', 'coordination.message_read'), parsed)
-
-    def test_review_uses_verified_scheduler_copy(self):
-        """A real cross-pane dispatch. A private copy is sufficient without peer reads."""
-        executor = 'harness-sample-component-executor'
-        reviewer = 'harness-sample-component-reviewer'
-        home = self.root / 'ledger'
-        for folder in ('prompts', 'tasks'):
-            (home / folder).mkdir(parents=True, mode=0o700)
-        self.env['SESSION_SCHEDULER_HOME'] = str(home)
-        packet = home / 'prompts/sample-review.md'
-        payload = f"Review requested — task sample: example\nSubmitted by: {executor}\nNote (e.g. commit SHA): target\n\n" + "x"*20000 + "\nEND-OF-REVIEW\n"
-        packet.write_text(payload)
-        packet.chmod(0o600)
-        def call(pane, args, stdin=""):
-            env = dict(self.env, TMUX_PANE=self.panes[pane])
-            return run_in_pane(self.tmux, self.panes[pane], ['bash', *args], env, self.root, input=stdin, timeout=35)
-        dispatch = call(executor, [str(HERE / 'dispatch-to-session.sh'), reviewer, str(packet)])
-        self.assertEqual(dispatch.returncode, 0, dispatch.stderr)
-        uid = re.search(r'^Message id: ([0-9a-f]{8,16})$', dispatch.stdout, re.M)[1]
-        path = next(self.messages.glob(f'*-{uid}-{executor}-to-{reviewer}.md'))
-        task = dict(id="sample", status="review", assigner=self.master, assignee=executor, reviewer=reviewer,
-                    history=[dict(event='review', actor=executor, note='target')],
-                    meta=dict(review_request_msg_id=uid, review_prompt_file=str(packet), review_dispatch_status='delivered'))
-        (home / 'tasks/sample.json').write_text(json.dumps(task))
-        prompt = f"[from:{executor} pane:{self.panes[executor]} msg:{path} id:{uid}] dispatch (20 KB) id:{uid}"
-        hook = call(reviewer, [str(HERE / 'detect-incoming-message.sh')],
-                    json.dumps(dict(hook_event_name="UserPromptSubmit", prompt=prompt)))
-        result = json.loads(hook.stdout)
-        text = result.get("systemMessage", result.get("hookSpecificOutput", {}).get("additionalContext", ""))
-        expected = hashlib.sha256(payload.encode()).hexdigest()
-        self.assertIn(f"task-status sample --review-delivery {path.name} {expected}", text[:1400])
-        self.assertNotIn("Full task read command:", text)
-        self.assertNotIn('xxxx', text)
-        status = [str(HERE.parents[1]/'session-scheduler/scripts/task-status.sh'), 'sample', '--review-delivery', path.name, expected]
-        view = call(reviewer, status)
-        self.assertEqual(view.returncode, 0, view.stderr)
-        self.assertEqual(view.stdout, f"Review request\t{uid}\n" + payload)
-        self.assertNotEqual(call(executor, status).returncode, 0)
-        forwarded = call(self.master, [str(HERE / 'dispatch-to-session.sh'), '--reply-to', uid, reviewer, str(packet)])
-        self.assertEqual(forwarded.returncode, 0, forwarded.stderr)
-        relay_id = re.search(r'^Message id: ([0-9a-f]{8,16})$', forwarded.stdout, re.M)[1]
-        self.assertNotEqual(relay_id, uid)
-        relay = next(self.messages.glob(f'*-{relay_id}-{self.master}-to-{reviewer}.md'))
-        incoming = f"[from:{self.master} pane:{self.panes[self.master]} msg:{relay} id:{relay_id}] dispatch"
-        again = call(reviewer, [str(HERE/'detect-incoming-message.sh')],
-                     json.dumps(dict(hook_event_name="UserPromptSubmit", prompt=incoming)))
-        self.assertEqual(relay.read_text(), f"[re:{uid}] " + payload)
-        wire_sha = hashlib.sha256(relay.read_bytes()).hexdigest()
-        self.assertIn(f"--review-delivery {relay.name} {wire_sha}", again.stdout)
-        self.assertNotIn("xxxx", again.stdout)
-        recovered = call(reviewer, status[:3] + [relay.name, wire_sha])
-        self.assertEqual(recovered.returncode, 0, recovered.stderr)
-        self.assertEqual(recovered.stdout, view.stdout)
-        task["meta"]["review_request_msg_id"] = relay_id
-        (home / 'tasks/sample.json').write_text(json.dumps(task))
-        self.assertNotEqual(call(reviewer, status[:3] + [relay.name, wire_sha]).returncode, 0)
-        task["meta"]["review_request_msg_id"] = uid
-        (home / 'tasks/sample.json').write_text(json.dumps(task))
-        relay.write_text("changed")
-        self.assertNotEqual(call(reviewer, status[:3] + [relay.name, wire_sha]).returncode, 0)
-        packet.write_text(payload + "changed")
-        self.assertNotEqual(call(reviewer, status).returncode, 0)
 
     def test_executor_default_inline_limit(self):
         self.probe('executor', 6000)

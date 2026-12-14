@@ -40,7 +40,7 @@ file per candidate (repeat `--staged` for several; never use `--batch-dir`):
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/memory-auto-capture.sh" [--store <path>] --staged <staged-file> [--staged <staged-file> ...]
 ```
 
-Stage with the Write tool outside the memory store. Under strict-v1, use a permitted scratch file within this pane's checkout. An arbitrary OS temporary path can fail the harness's literal-file containment check.
+Stage with the Write tool outside the memory store.
 After the wrapper returns, remove each staged file. Follow step 3 of "Capturing a candidate" below.
 
 The wrapper screens known secret patterns and duplicates. It caps candidate bytes
@@ -73,7 +73,7 @@ Pass `--store <path>` to every Bash call below only if the user supplied one in 
 
 1. Compose the staged candidate file yourself. Do not ask the user to hand-write YAML.
    - The file is a strict envelope: YAML frontmatter with source, sensitivity, proposed, and optional evidence, then a markdown body.
-   - Use the **Write** tool to create it at a scratch path, for example under the OS temp directory. Under the strict-v1 session-workspace harness, use a permitted scratch file inside this pane's checkout instead. An arbitrary OS temp path can fail the literal-file containment check of the harness.
+   - Use the **Write** tool to create it at a scratch path, for example under the OS temp directory.
    - Never construct the file with a Bash heredoc. This keeps the single literal Bash segment rule below intact.
    - The grammar is closed. The script accepts nothing outside this shape. It exits `2` on any violation:
    ```

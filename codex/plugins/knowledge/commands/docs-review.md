@@ -13,7 +13,7 @@ argument-hint: "[doc file or docs directory to review]"
 5. The independent worker checks every referenced file path, function, table,
    endpoint, env var, and cross-link against the real codebase. For a file
    target, derive its parent directory; for a directory target, use it directly.
-   Run the scripts once per unique target directory. Replace both placeholders with resolved literal paths inside the commands. Under strict-v1 the target must be inside the pane's working directory.
+   Run the scripts once per unique target directory. Replace both placeholders with resolved literal paths inside the commands.
 
    ```bash
    bash "<PLUGIN_ROOT>/scripts/check-todos.sh" "<DOCS_DIR>"

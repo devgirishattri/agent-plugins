@@ -7,7 +7,7 @@
 # Usage:
 #   own-draft-check.sh [--max-bytes N] <file>
 #       Prints exactly one line, OK<TAB><dev:inode><TAB><sha256><TAB><size>, and
-#       exits 0 only when <file> is this pane's own eligible strict-v1 draft
+#       exits 0 only when <file> is this pane's own eligible draft
 #       (regular, owner-owned, single-link, non-symlink, inside the own drafts
 #       directory, valid draft name). Otherwise prints a reason on stderr and
 #       exits non-zero with nothing on stdout. With --max-bytes N the size is

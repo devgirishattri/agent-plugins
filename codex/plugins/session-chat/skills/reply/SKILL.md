@@ -43,25 +43,10 @@ guard, retry the same reply id through the dispatch-file path below.
 
 For a multi-line, long, or quoting-sensitive reply:
 
-Under an active strict-v1 harness, a reviewer, executor, or confined coordinator
-must stage in `<validated-messages-grant>/drafts/<validated-pane-name>/`.
-Resolve the grant and identity from the validated workspace plan or launch context;
-use `$session-workspace:workspace-plan` if needed. Never derive or export store
-variables to grant access. Choose a fresh name such as
-`reply-<incoming-id>-<nonce>.md`: the stem starts with an ASCII letter or digit,
-contains only ASCII letters, digits, `.`, `_`, or `-`, and is at most 128
-characters; the suffix is `.md` or `.txt`. Use native `apply_patch` to create,
-revise, or delete only your own draft. Shell staging and shell cleanup are blocked.
-Writes to transport messages, other panes' drafts, queue/archive/ledger state, symlinks,
-hardlinks, moves, and patches mixing drafts with other files are forbidden.
-If the messages grant or native writer is unavailable, report the missing
-capability; do not truncate the reply or fall back to shell interpolation.
-Reply to the sender directly, including across roles and projects. If an
-ordinary dispatch is truncated, use the hook's literal `cat '<absolute-path>'`
-for the complete copy. Read only your own drafts and private deliveries sent
-by or addressed to this pane inside the validated messages grant.
-Outside this harness, create a temporary directory with `mktemp -d` in a separate
-shell call and use a native tool to write the file there.
+Use a fresh private temporary directory or your own messages store under
+`drafts/<pane-name>/`. Keep the full body intact and use a fresh filename.
+To read past a preview, use the full delivery path from the hook. For task
+decisions check the Scheduler copy. Leave transport and ledger files alone.
 
 1. Use `apply_patch` to add the chosen `<draft-path>` containing the verbatim
    reply. Never embed reply text in a heredoc, `echo`, `printf`, command

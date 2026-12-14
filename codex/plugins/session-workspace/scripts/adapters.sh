@@ -109,6 +109,52 @@ _settable() {
   [ -n "$v" ] && [ "$v" != "null" ] && [ "$v" != "inherit" ]
 }
 
+# A pane already has access below its cwd. Keep explicit grants across
+# symlinks, traversal, runtime cwd changes and protected Codex metadata.
+_store_in_workdir() {
+  local path="$1" cwd="${ADAPT_CWD:-}" arg
+  [ -n "$cwd" ] || return 1
+  for arg in "${ADAPT_STATIC_ARGS[@]:-}"; do
+    case "$arg" in --worktree|--worktree=*|-w|--cd|--cd=*|--cwd|--cwd=*|-C|-C?*) return 1 ;; esac
+  done
+  case "$path" in
+    "$cwd"|"$cwd"/*) ;;
+    *) return 1 ;;
+  esac
+  while [ "$path" != "$cwd" ]; do
+    [ ! -L "$path" ] || return 1
+    case "${path##*/}" in
+      ..) return 1 ;;
+      .agents|.codex|.git|.aws) [ "$ADAPT_RUNTIME" != codex ] || return 1 ;;
+    esac
+    path="${path%/*}"
+  done
+  return 0
+}
+
+# Storage paths grant file access only. Claude --add-dir also imports
+# project configuration and can ask for trust again for nested Git markers.
+# Never replace a caller-supplied --settings value or read a settings file.
+_append_store_grants() {
+  local path arg settings custom=0
+  local dirs=()
+  [ "$ADAPT_RUNTIME" != shell ] || return 0
+  for path in "${ADAPT_GRANT_DIRS[@]:-}"; do
+    [ -n "$path" ] || continue
+    _store_in_workdir "$path" || dirs+=("$path")
+  done
+  [ "${#dirs[@]}" -gt 0 ] || return 0
+  for arg in "${ADAPT_STATIC_ARGS[@]:-}"; do
+    case "$arg" in --settings|--settings=*) custom=1 ;; esac
+  done
+  if [ "$ADAPT_RUNTIME" = claude ] && [ "$custom" -eq 0 ]; then
+    settings="$(jq -cn --args '{permissions:{additionalDirectories:$ARGS.positional}}' "${dirs[@]}")" || return 1
+    ADAPT_ARGV+=("--settings" "$settings")
+  else
+    for path in "${dirs[@]}"; do ADAPT_ARGV+=("--add-dir" "$path"); done
+  fi
+}
+
 # build_agent_argv
 # Reads (must be set by the caller first):
 #   ADAPT_RUNTIME          claude | codex | shell
@@ -118,7 +164,8 @@ _settable() {
 #   ADAPT_EFFORT           agent.effort
 #   ADAPT_PROFILE          agent.profile (Claude: --agent NAME; Codex: -p NAME)
 #   ADAPT_PERMISSION_MODE  agent.permission_mode (Claude only)
-#   ADAPT_GRANT_DIRS       array — resolved --add-dir directories, in order
+#   ADAPT_CWD              canonical working directory of the launched pane
+#   ADAPT_GRANT_DIRS       array — resolved store directories, in order
 # Writes ADAPT_ARGV (array) on success; returns 0.
 # On a dangerous flag, prints an error to stderr, leaves ADAPT_ARGV unset,
 # and returns 1. Never launches, never evals — pure array construction.
@@ -175,14 +222,7 @@ build_agent_argv() {
       ;;
   esac
 
-  if [ "$ADAPT_RUNTIME" != "shell" ]; then
-    local d
-    for d in "${ADAPT_GRANT_DIRS[@]:-}"; do
-      [ -n "$d" ] && ADAPT_ARGV+=("--add-dir" "$d")
-    done
-  fi
-
-  return 0
+  _append_store_grants
 }
 
 # ============================================================================
@@ -319,7 +359,6 @@ _env_pin_mark() {
 #   ENV_PROJECT_ROOT        canonical project root from the plan
 #   ENV_ROLE_NAME           role bound to this pane
 #   ENV_PANE_CWD            resolved pane cwd from the plan
-#   ENV_HARNESS_MODE        enforce when active, empty when inactive
 #   ENV_GUARDS_JSON         canonical guards JSON when schema-v3+ configured,
 #                           empty otherwise
 #   ENV_STATE_HOME          the launcher's resolved state home under peers
@@ -384,7 +423,7 @@ _env_build_map() {
 
   # Engine-always identity vars win last, unconditionally. They are NEVER
   # marked pinnable: session-scoped identity could mis-identify one pane as
-  # another and turn the harness policy into an authorization bypass.
+  # another and route work to the wrong recipient.
   _env_set "TMUX_PANE" "${ENV_TMUX_PANE_ID:-}"
   _env_set "SESSION_CHAT_PANE_NAME" "$ENV_PANE_NAME"
   _env_set "KNOWLEDGE_PANE_NAME" "$ENV_PANE_NAME"
@@ -393,17 +432,9 @@ _env_build_map() {
   _env_set "SESSION_WORKSPACE_PANE_NAME" "$ENV_PANE_NAME"
   _env_set "SESSION_WORKSPACE_ROLE" "${ENV_ROLE_NAME:-}"
   _env_set "SESSION_WORKSPACE_PANE_CWD" "${ENV_PANE_CWD:-}"
-  _env_set "SESSION_WORKSPACE_HARNESS_MODE" "${ENV_HARNESS_MODE:-}"
-  # An active harness also turns off Claude Code's @file mentions: a mention
-  # inserts the file's contents while the prompt is built, with no tool call,
-  # so no PreToolUse hook sees it. With mentions off, Claude gets the path and
-  # must use its file tools. Set after env.groups so a configured value cannot
-  # turn mentions back on. Inert in Codex panes.
-  if [ -n "${ENV_HARNESS_MODE:-}" ]; then
-    _env_set "CLAUDE_CODE_DISABLE_FILE_MENTIONS" "1"
-  fi
-  # Empty explicitly clears inherited identity when this pane has no grants.
-  _env_set "SESSION_WORKSPACE_READ_PATHS_JSON" "${ENV_READ_PATHS_JSON:-}"
+  # Clear any obsolete identity inherited from an older pane or tmux server.
+  _env_set "SESSION_WORKSPACE_HARNESS_MODE" ""
+  _env_set "SESSION_WORKSPACE_READ_PATHS_JSON" ""
   if [ -n "${ENV_SCOPE_JSON:-}" ]; then
     _env_set "SESSION_WORKSPACE_SCOPE_JSON" "$ENV_SCOPE_JSON"
   fi
@@ -510,16 +541,9 @@ memory_shard_name() {
 }
 
 # ============================================================================
-# 4. Grants — resolved directories are handed to build_agent_argv via
-#    ADAPT_GRANT_DIRS; this section only documents the security rule Phase C
-#    must uphold: grants apply ONLY to engine-built agent argv (never to
-#    shell-role panes, see build_agent_argv's `[ "$ADAPT_RUNTIME" != "shell" ]`
-#    guard above), and a role that omits "memory" from roles.<r>.grants must
-#    never receive an --add-dir for the memory store — this falls out
-#    naturally because ADAPT_GRANT_DIRS is built exclusively from the pane's
-#    resolved plan.grants[] (see cmd_agent_argv below), which is itself
-#    exclusively driven by roles.<r>.grants (see compute-plan.jq). There is no
-#    separate/implicit memory grant path.
+# 4. Grants come only from plan.grants[]. A role without a memory grant
+#    never receives an extra directory for memory. Shell panes receive none.
+#    Store environment exports and role guidance are independent of argv.
 # ============================================================================
 
 # ============================================================================
@@ -622,10 +646,6 @@ _load_plan_and_pane() {
     echo "ERROR: adapters: no pane named \"$pane_name\" in the resolved plan" >&2
     return 1
   fi
-  if printf '%s' "$PANE_PLAN" | jq -e 'any(.read_paths[]?; .kind == "unavailable")' >/dev/null; then
-    echo "ERROR: adapters: pane $pane_name has unavailable read_paths; inspect workspace-plan" >&2
-    return 1
-  fi
   # shellcheck disable=SC2034  # SESSION_ID is part of this function's
   # documented global-output contract (see its header comment) for any
   # future Phase D consumer; secret-file no longer needs a --session
@@ -664,6 +684,7 @@ cmd_agent_argv() {
   ADAPT_PROFILE="$(printf '%s' "$PANE_PLAN" | jq -r '.agent.profile // ""')"
   ADAPT_PERMISSION_MODE="$(printf '%s' "$PANE_PLAN" | jq -r '.agent.permission_mode // ""')"
 
+  ADAPT_CWD="$(printf '%s' "$PANE_PLAN" | jq -r '.cwd // ""')" || return 1
   ADAPT_GRANT_DIRS=()
   while IFS= read -r d; do
     [ -n "$d" ] && ADAPT_GRANT_DIRS+=("$d")
@@ -737,7 +758,6 @@ _env_prepare_inputs() {
   # The pane's own scope identity, not the whole environments list: adding a
   # lane must not fail closed every pane that is already running.
   ENV_SCOPE_JSON="$(printf '%s' "$PANE_PLAN" | jq -cS 'if .scope_identity != null then .scope_identity else empty end')"
-  ENV_READ_PATHS_JSON="$(printf '%s' "$PANE_PLAN" | jq -cS 'if (.read_paths // [] | length) > 0 then .read_paths else empty end')"
   ENV_STATE_HOME=""
   if printf '%s' "$PLAN_JSON" | jq -e 'has("peers")' >/dev/null; then
     ENV_STATE_HOME="$(sw_state_home)"
@@ -748,12 +768,6 @@ _env_prepare_inputs() {
   ENV_PROJECT_ROOT="$root_abs"
   ENV_ROLE_NAME="$ROLE_NAME"
   ENV_PANE_CWD="$(printf '%s' "$PANE_PLAN" | jq -r '.cwd // ""')"
-  ENV_HARNESS_MODE="$(printf '%s' "$CONFIG_JSON" | jq -r '
-    if (.schema_version == 2 or .schema_version == 3 or (.schema_version == 4 or .schema_version == 5 or .schema_version == 6)) and (.harness.enabled // false)
-    then "enforce"
-    else ""
-    end
-  ')"
   ENV_GUARDS_JSON="$(printf '%s' "$CONFIG_JSON" | jq -cS '
     if (.schema_version == 3 or (.schema_version == 4 or .schema_version == 5 or .schema_version == 6)) and (.harness.enabled // false) and (.harness | has("guards"))
     then .harness.guards

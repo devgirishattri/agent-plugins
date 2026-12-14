@@ -157,9 +157,9 @@ class Contracts(ContractFixture):
         (self.repo/'source').write_text('unreviewed')
         with self.assertRaises(ValueError): self.store.inspect(committed=True)
 
-    def test_harness_missing_policy_fails_before_execution(self):
+    def test_retired_workspace_identity_requires_restart(self):
         self.assign();os.environ['SESSION_WORKSPACE_HARNESS_MODE']='enforce'
-        with self.assertRaises(ValueError): self.verify()
+        with self.assertRaisesRegex(ValueError, "restart"): self.verify()
         self.assertEqual(self.read()['contract']['phase'],'idle')
         del os.environ['SESSION_WORKSPACE_HARNESS_MODE'];self.assertEqual(self.verify()['state'],'passed')
 

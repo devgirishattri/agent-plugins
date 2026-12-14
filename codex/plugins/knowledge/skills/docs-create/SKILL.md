@@ -30,7 +30,7 @@ A structured process for creating and updating project documentation. Documents 
 7. **Check size and split if needed** — After writing, check if the doc should be split (see `references/SPLITTING_GUIDE.md`). Proactively suggest splitting to the user if the doc covers 3+ distinct subsystems at 80+ lines each.
 8. **Add diagrams** — Include Mermaid diagrams where relationships are hard to follow in prose. See `references/DIAGRAMS_GUIDE.md` for types and examples.
 9. **Cross-reference** — Link to related docs and update them if the new doc changes the picture.
-10. **Run an independent accuracy review** — After the edits and local validation scripts finish, delegate the changed document(s) to a fresh, read-only subagent using the `docs-review` worker procedure. Use isolated/no inherited conversation context when the delegation capability supports it; provide only the target, plugin root, and worker instructions, not the intended verdict or prior conclusions. Wait for its report and relay its ACCURATE / ISSUES FOUND verdict. The reviewer must not edit files. If and only if the runtime has no subagent/delegation capability, perform the same report-only procedure directly and disclose that the fallback was not independent.
+10. **Run an independent accuracy review** — After the edits and local validation scripts finish, delegate the changed document(s) to a fresh, read-only subagent using the `docs-review` worker procedure. Use isolated/no inherited conversation context when the delegation capability supports it; provide only the target, plugin root, and worker instructions, not the intended verdict or prior conclusions. Wait for its report and relay its ACCURATE / ISSUES FOUND / INCOMPLETE verdict. The reviewer must not edit files. If and only if the runtime has no subagent/delegation capability, perform the same report-only procedure directly and disclose that the fallback was not independent.
 
 ## Naming Convention
 
@@ -122,7 +122,7 @@ Group entries by file for scannability. For large docs (20+ references), include
 
 This skill bundles three scripts in the plugin's `scripts/` directory for verifying doc health. Resolve `PLUGIN_ROOT` from the absolute source path Codex supplied for this selected `SKILL.md`: go up two directories from `<plugin-root>/skills/docs-create/SKILL.md` to `<plugin-root>`. Use that absolute path regardless of the project working directory. Never embed a plugin cache version or assume the repository checkout is the current directory. Set `DOCS_DIR` to the actual parent directory of each changed doc (or each unique parent for multiple docs); do not hard-code `docs/` when the document lives at the project root or beside a module.
 
-Replace `<PLUGIN_ROOT>` and `<DOCS_DIR>` with resolved literal paths before each invocation. Strict-v1 admits a target directory inside the pane's working directory.
+Replace `<PLUGIN_ROOT>` and `<DOCS_DIR>` with resolved literal paths before each invocation.
 
 ### check-todos.sh
 
@@ -152,7 +152,10 @@ Arguments: `[docs-directory]` and `[days-threshold]` (default: 30 days).
 
 Run the link validator after every doc creation/update. Run the freshness checker periodically or when the user asks to audit documentation health.
 
-After the scripts pass, complete step 10 with a fresh subagent. Give the reviewer only the target path, the resolved absolute `PLUGIN_ROOT`, and the independent worker procedure from `skills/docs-review/SKILL.md`; explicitly tell it not to delegate again. Apply no fixes during that review pass. If it reports issues, present them to the user or make fixes in a separate editing pass and then request another fresh review.
+After the scripts pass, complete step 10 with a fresh subagent. Give the reviewer only the target path, the resolved absolute `PLUGIN_ROOT`, and the independent worker procedure from `skills/docs-review/SKILL.md`; explicitly tell it not to delegate again. Apply no fixes during that review pass.
+
+Allow at most one fix round. After a complete review finds issues, the writer may make authorized corrections, rerun validation and request one fresh independent review of the corrected docs. Distill changes outside the approved patch need a new reviewed batch. Stop after the recheck. Report `blocked` with remaining issues, unchecked files and the next action if validation fails, independence is unavailable, coverage is incomplete or issues remain.
+Report `complete` only after validation and a full independent review pass.
 
 ## Additional Resources
 

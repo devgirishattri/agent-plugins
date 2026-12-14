@@ -12,8 +12,6 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-# Trial changes discovery only. Every package and public skill stays installed.
-TRIAL_EXPLICIT = {"session-workspace:design-sketch"}
 ALWAYS_EXPLICIT = {"knowledge:consolidate", "knowledge:docs-create", "knowledge:init",
                    "knowledge:knowledge",
                    "session-scheduler:task-contract", "session-workspace:session-workspace",
@@ -23,7 +21,7 @@ REQUIRED_AUTOMATIC = {
     "session-manager:session-list", "session-manager:session-delete",
     "session-walkthrough:session-walkthrough",
     "session-workspace:workspace-orchestrator", "session-workspace:workspace-start",
-    "session-workspace:workspace-stop", "session-workspace:verification-recipe",
+    "session-workspace:design-sketch", "session-workspace:workspace-stop", "session-workspace:verification-recipe",
 }
 
 
@@ -41,7 +39,7 @@ def check_skills(plugin):
     return {p.parent.name for p in files}
 
 
-def check_initial_catalog(cli, plugin_root, expected_explicit, omit=None):
+def check_initial_catalog(cli, plugin_root, omit=None):
     options = [] if omit is None else ["-c", f"features.omit_skill_descriptions={str(omit).lower()}"]
     items = cli(*options, "debug", "prompt-input", "What is the sum of four and eight?")
     text = "\n".join(
@@ -69,16 +67,13 @@ def check_initial_catalog(cli, plugin_root, expected_explicit, omit=None):
             assert described != omit, f"unexpected description mode for {qualified}: {omit}"
         (explicit if explicit_only else automatic).add(qualified)
     assert REQUIRED_AUTOMATIC <= automatic, f"missing automatic skills: {REQUIRED_AUTOMATIC - automatic}"
-    assert explicit == expected_explicit, f"unexpected explicit-only set: {explicit ^ expected_explicit}"
+    assert explicit == ALWAYS_EXPLICIT, f"unexpected explicit-only set: {explicit ^ ALWAYS_EXPLICIT}"
     print(f"PASS initial prompt (omit={omit}): {len(automatic)} automatic skills, {len(explicit)} explicit-only, bodies loaded on demand")
 
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--catalog-modes", action="store_true", help="exercise both description modes on current Codex")
-parser.add_argument("--lean", action="store_true", help="keep every plugin and make design-sketch explicit-only in a disposable profile")
 options = parser.parse_args()
-expected_explicit = ALWAYS_EXPLICIT | TRIAL_EXPLICIT if options.lean else ALWAYS_EXPLICIT
-
 with tempfile.TemporaryDirectory(prefix="codex-install-contract-") as temp:
     base = Path(temp)
     market = base / "market"
@@ -89,14 +84,6 @@ with tempfile.TemporaryDirectory(prefix="codex-install-contract-") as temp:
     shutil.copytree(ROOT / ".agents/plugins", market / ".agents/plugins")
     shutil.copytree(ROOT / "codex", market / "codex",
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-    if options.lean:
-        # Pilot only. Never edit the checkout or a user-installed skill.
-        for qualified in sorted(TRIAL_EXPLICIT):
-            package, name = qualified.split(":")
-            path = market / "codex/plugins" / package / "skills" / name / "agents/openai.yaml"
-            policy = path.read_text()
-            assert "allow_implicit_invocation: true" in policy
-            path.write_text(policy.replace("allow_implicit_invocation: true", "allow_implicit_invocation: false"))
     env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(account), "CODEX_HOME": str(home),
            "TMPDIR": str(base), "TERM": "dumb"}
     def cli(*args):
@@ -121,7 +108,7 @@ with tempfile.TemporaryDirectory(prefix="codex-install-contract-") as temp:
             for file in ("share-context.sh", "search-contexts.sh", "verify-context.sh"):
                 assert not (location / "scripts" / file).exists(), file
         if source.name == "session-workspace":
-            assert len(actual) == 18 and actual.isdisjoint({"behavioral-eval", "benchmark-check"}), actual
+            assert len(actual) == 16 and actual.isdisjoint({"behavioral-eval", "benchmark-check", "harness-status", "harness-doctor"}), actual
             for guide in ("benchmark-check", "behavioral-eval"):
                 assert (location / f"skills/verification-recipe/references/{guide}.md").is_file()
             assert (location / "templates/workspace-layout.json").is_file()
@@ -144,4 +131,4 @@ with tempfile.TemporaryDirectory(prefix="codex-install-contract-") as temp:
         assert expected == actual, (source.name, expected - actual, actual - expected)
         print(f"PASS {source.name}: {len(actual)} public skills, no generated duplicates, helpers resolve")
     for omit in ([None, True, False] if options.catalog_modes else [None]):
-        check_initial_catalog(cli, market / "codex/plugins", expected_explicit, omit)
+        check_initial_catalog(cli, market / "codex/plugins", omit)
