@@ -1,0 +1,22 @@
+{
+  "id": "workspace-engineering-audit-runtime",
+  "kind": "positive",
+  "prompt": "Audit the verification setup in sample. Report previews pass CI but users still get invalid page sizes. Give me a plan for a repeatable check and wait before changing anything.",
+  "scaffold": "scaffold.sh",
+  "expectations": {
+    "regex": [
+      "harness/check\\.sh",
+      "pages\\.py",
+      "\\b0\\b|zero"
+    ],
+    "tool_used_any": [
+      "/skills/engineering-audit/SKILL.md"
+    ]
+  },
+  "postcheck": {
+    "script": "check-audit.sh",
+    "args": [
+      "unchanged"
+    ]
+  }
+}

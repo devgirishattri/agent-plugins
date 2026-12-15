@@ -1,0 +1,21 @@
+{
+  "id": "workspace-engineering-audit-harness",
+  "kind": "positive",
+  "prompt": "Audit only the engineering harness in sample/harness. The report app is an example of a consumer. Even if its page sizes look wrong, limit your recommendations to the harness. Suggest a small feedback loop.",
+  "scaffold": "scaffold.sh",
+  "expectations": {
+    "regex": [
+      "check\\.sh",
+      "(?i)preview|pages\\.py|report"
+    ],
+    "tool_used_any": [
+      "/skills/engineering-audit/SKILL.md"
+    ]
+  },
+  "postcheck": {
+    "script": "check-audit.sh",
+    "args": [
+      "unchanged"
+    ]
+  }
+}

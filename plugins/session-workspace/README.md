@@ -662,6 +662,18 @@ conversational gates; the harness does not enforce them.
 - Restart after changes to `harness.roles` or `harness.guards` to refresh the
   pane environment.
 
+## Engineering audits
+
+Ask [`engineering-audit`](skills/engineering-audit/SKILL.md) where the project
+encourages repeated mistakes or makes real behavior hard to verify.
+For example, “Audit the import API and our recurring review comments.
+Show where a change could prevent the next error.”
+
+The default is a read-only answer. Ask for a plan and the agent waits after
+presenting it. To authorize a fix, name the target and the allowed change.
+An example application stays untouched during a harness audit.
+No configuration, running pane or new dependency is required.
+
 ## Verification, review, evaluation, and PR-status skills (0.11.0)
 
 Four skills share one contract on both providers (Claude

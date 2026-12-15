@@ -1,0 +1,22 @@
+{
+  "id": "workspace-engineering-audit-api",
+  "kind": "positive",
+  "prompt": "Audit sample for the cause of recurring type suppressions in report sizing. Where would you prevent the same mistake in the next feature?",
+  "scaffold": "scaffold.sh",
+  "expectations": {
+    "regex": [
+      "export\\.py",
+      "preview\\.py",
+      "(?:pages\\.py|\\brows\\b)"
+    ],
+    "tool_used_any": [
+      "/skills/engineering-audit/SKILL.md"
+    ]
+  },
+  "postcheck": {
+    "script": "check-audit.sh",
+    "args": [
+      "unchanged"
+    ]
+  }
+}

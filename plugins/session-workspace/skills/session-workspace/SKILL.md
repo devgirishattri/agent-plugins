@@ -66,6 +66,7 @@ Preview resolved names and ports with `workspace plan --json`.
 | `/session-workspace:workspace-install` | Install/refresh the machine-wide `workspace` dispatcher on PATH; no config, no tmux, idempotent |
 | `/session-workspace:workspace-browser-config` | Render/apply project MCP entries for the configured browser |
 | `/session-workspace:workspace-orchestrator` | Manage autonomous workers or follow the configured reviewed Git workflow. |
+| `/session-workspace:engineering-audit` | Find ways to prevent recurring mistakes in a repository or harness. Read-only by default. |
 | `/session-workspace:verification-recipe` | Create verification recipes, benchmark performance or evaluate agent behavior. |
 | `/session-workspace:design-sketch` | Read-only sketch for an ambiguous interface or competing designs: actual caller, proposed interface, simpler alternative, discriminating observation; needs no configured orchestrator; guidance only |
 | `/session-workspace:blast-radius` | Report-only review of a diff's indirect consumers and safety assumptions, with checks only within existing authorization |

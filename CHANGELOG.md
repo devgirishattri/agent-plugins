@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-15 — Workspace 0.28.0
+
+- Claude and Codex add [engineering audits](USAGE.md#engineering-audits).
+  Ask where an API, a check or a simpler guide could prevent a recurring
+  mistake. The skill defaults to read-only findings. It can propose a plan
+  and wait, or carry out an explicitly authorized improvement.
+- No workspace configuration, hook, permission or store changes are required.
+  Existing projects can keep their current workflows.
+
 ## 2026-12-15 — Cross-provider review and custom coordination paths
 
 - Workspace 0.27.5 recommends a Codex reviewer for a Claude orchestrator

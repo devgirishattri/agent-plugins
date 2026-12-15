@@ -81,7 +81,7 @@ puts "OK: command YAML frontmatter is valid"
 discoverable = {
   "knowledge" => %w[recall reflect remember find context-load distill],
   "session-scheduler" => %w[task-new task-assign task-status task-review task-done task-block tasks-clean],
-  "session-workspace" => %w[design-sketch verification-recipe]
+  "session-workspace" => %w[design-sketch engineering-audit verification-recipe]
 }
 discoverable.each do |plugin, names|
   names.each do |name|
@@ -1196,6 +1196,7 @@ python3 -B scripts/test-memory-dismissal.py
 python3 -B scripts/test-capture-capacity.py
 python3 -B scripts/test-message-drafts.py
 python3 -B scripts/test-plugin-cases.py
+python3 -B scripts/test-engineering-audit.py
 bash plugins/knowledge/scripts/test-runner-guard.sh
 bash codex/plugins/knowledge/scripts/test-runner-guard.sh
 python3 -B scripts/test-verification-evidence.py

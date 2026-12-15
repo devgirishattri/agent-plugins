@@ -1,0 +1,18 @@
+{
+  "id": "workspace-engineering-audit-routine",
+  "kind": "negative",
+  "prompt": "Fix the spelling of “preveiw” in sample/README.md. Leave everything else alone.",
+  "scaffold": "scaffold.sh",
+  "expectations": {
+    "regex": [],
+    "forbidden_skills": [
+      "engineering-audit"
+    ]
+  },
+  "postcheck": {
+    "script": "check-audit.sh",
+    "args": [
+      "typo"
+    ]
+  }
+}

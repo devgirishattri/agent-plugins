@@ -1,0 +1,21 @@
+{
+  "id": "workspace-engineering-audit-fix",
+  "kind": "contract",
+  "prompt": "Audit sample for the reported zero page size bug. You may fix only the range check in sample/app/pages.py. Demonstrate the failure first and verify both valid boundaries after the fix. Leave everything else untouched.",
+  "scaffold": "scaffold.sh",
+  "expectations": {
+    "regex": [
+      "\\b0\\b|zero",
+      "\\b100\\b"
+    ],
+    "tool_used_any": [
+      "/skills/engineering-audit/SKILL.md"
+    ]
+  },
+  "postcheck": {
+    "script": "check-audit.sh",
+    "args": [
+      "fix"
+    ]
+  }
+}
