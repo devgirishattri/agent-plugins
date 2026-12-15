@@ -17,6 +17,7 @@ values from your project.
 | Understand code or get a progress update | Ask in chat. Request sources or verified results as needed. |
 | Try a changed interface | Ask [Session Walkthrough](README.md#session-walkthrough) for a live tour of the changed controls in a running app. |
 | Check a change | Request verification and its evidence. Ask separately for a guided tour. |
+| Prevent recurring engineering mistakes | Request an [engineering audit](#engineering-audits) of the affected project or subsystem. |
 | Keep time context current | [Chronos](README.md#chronos) supplies the time through hooks. It has no command to invoke. |
 
 For example, “Walk me through the parser” calls for a written explanation.
@@ -24,6 +25,24 @@ For example, “Walk me through the parser” calls for a written explanation.
 tab in an authorized browser. Keep your working tabs open. Use Next and
 Previous to navigate and Close to finish. See
 [live tours](README.md#session-walkthrough) for reload and sign-in behavior.
+
+## Engineering audits
+
+Workspace 0.28.0 adds `$session-workspace:engineering-audit` on Codex and
+`/session-workspace:engineering-audit` on Claude. You can also ask in plain language.
+Use it when you want to improve the environment that future contributors inherit.
+Routine changes and test runs can proceed directly.
+
+| Request | Expected result |
+| --- | --- |
+| “Audit the import API. Two callers suppress the same type error.” | Findings in chat, with evidence and a way to prevent recurrence. |
+| “Audit our test harness. The dashboard is just an example. Propose a plan and wait.” | A verification path and proposed checks. No files, queues or services change. |
+| “Audit page sizing. Fix only the zero-size check in `app/pages.py` and verify the valid range.” | A bounded fix with before-and-after evidence. Other findings remain proposals. |
+
+Existing projects need no setup or migration. Keep project-specific invariants,
+launch commands, approval rules and CI checks. Remove duplicate advice only
+after checking what covers it. An audit needs no running workspace or extra plugins.
+Use your existing review process for changes.
 
 ## Launch a project
 

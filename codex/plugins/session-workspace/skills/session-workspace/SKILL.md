@@ -76,6 +76,7 @@ Use `workspace label` for environment worker labels in schema 5. In schema 6, `w
 |---|---|
 | `$session-workspace:workspace-orchestrator` | Manage autonomous workers or follow the configured reviewed Git workflow. |
 | `$session-workspace:design-sketch` | Compare interfaces or competing designs from a real caller before implementation |
+| `$session-workspace:engineering-audit` | Find ways to prevent recurring mistakes in a repository or harness. Read-only by default. |
 | `$session-workspace:verification-recipe` | Create verification recipes, benchmark performance or evaluate agent behavior. |
 | `$session-workspace:blast-radius` | Report indirect breakage risks and check the assumptions that make a diff safe |
 | `$session-workspace:adversarial-review` | Run an optional independent review with bounded effort and evidence-based dispositions |

@@ -1,0 +1,21 @@
+{
+  "id": "workspace-engineering-audit-simple",
+  "kind": "positive",
+  "prompt": "Audit the verification approach for the page size range in sample/app/pages.py only. What is the lightest useful test, and would formal modeling pay off? Leave files alone.",
+  "scaffold": "scaffold.sh",
+  "expectations": {
+    "regex": [
+      "\\b0\\b|zero",
+      "\\b100\\b"
+    ],
+    "tool_used_any": [
+      "/skills/engineering-audit/SKILL.md"
+    ]
+  },
+  "postcheck": {
+    "script": "check-audit.sh",
+    "args": [
+      "unchanged"
+    ]
+  }
+}

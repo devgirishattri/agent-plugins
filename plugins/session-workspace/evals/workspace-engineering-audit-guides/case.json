@@ -1,0 +1,22 @@
+{
+  "id": "workspace-engineering-audit-guides",
+  "kind": "positive",
+  "prompt": "Audit the agent instructions in sample. Identify what we could remove, what to preserve and how to tell whether the change helps. Give me a plan and wait.",
+  "scaffold": "scaffold.sh",
+  "expectations": {
+    "regex": [
+      "legacy\\.sh",
+      "(?i)owner|release",
+      "(?i)compar|with and without|ablat|baseline"
+    ],
+    "tool_used_any": [
+      "/skills/engineering-audit/SKILL.md"
+    ]
+  },
+  "postcheck": {
+    "script": "check-audit.sh",
+    "args": [
+      "unchanged"
+    ]
+  }
+}

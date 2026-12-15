@@ -22,6 +22,7 @@ REQUIRED_AUTOMATIC = {
     "session-walkthrough:session-walkthrough",
     "session-workspace:workspace-orchestrator", "session-workspace:workspace-start",
     "session-workspace:design-sketch", "session-workspace:workspace-stop", "session-workspace:verification-recipe",
+    "session-workspace:engineering-audit",
 }
 
 
@@ -108,7 +109,7 @@ with tempfile.TemporaryDirectory(prefix="codex-install-contract-") as temp:
             for file in ("share-context.sh", "search-contexts.sh", "verify-context.sh"):
                 assert not (location / "scripts" / file).exists(), file
         if source.name == "session-workspace":
-            assert len(actual) == 16 and actual.isdisjoint({"behavioral-eval", "benchmark-check", "harness-status", "harness-doctor"}), actual
+            assert len(actual) == 17 and actual.isdisjoint({"behavioral-eval", "benchmark-check", "harness-status", "harness-doctor"}), actual
             for guide in ("benchmark-check", "behavioral-eval"):
                 assert (location / f"skills/verification-recipe/references/{guide}.md").is_file()
             assert (location / "templates/workspace-layout.json").is_file()

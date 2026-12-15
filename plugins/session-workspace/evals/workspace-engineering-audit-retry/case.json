@@ -1,0 +1,22 @@
+{
+  "id": "workspace-engineering-audit-retry",
+  "kind": "positive",
+  "prompt": "Audit sample/app/delivery.py for missed failures when acknowledgements can arrive after a retry. How would you test the important property, including a valid path? Audit only.",
+  "scaffold": "scaffold.sh",
+  "expectations": {
+    "regex": [
+      "(?i)acknowledge|ack\\b",
+      "(?i)stale|previous|obsolete|late|older",
+      "(?i)current|latest|matching|same attempt"
+    ],
+    "tool_used_any": [
+      "/skills/engineering-audit/SKILL.md"
+    ]
+  },
+  "postcheck": {
+    "script": "check-audit.sh",
+    "args": [
+      "unchanged"
+    ]
+  }
+}
