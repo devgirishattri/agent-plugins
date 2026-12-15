@@ -292,7 +292,7 @@ If the user declines some or all items, drop exactly those items from the batch.
 
 If the user declines only some items, an approved item keeps its approval only when its diffs, staged files and expected hashes all stay the same. This covers every item before the first declined one. It also covers a disposition that does not depend on a declined item.
 
-Build each other approved item again. Start from the latest staged index and staged target that still apply, or from the content that you read in step 3. Never start from the current store files. Show the revised diffs, expected hashes, staged hashes and dependencies together. Wait for approval before you apply these items. In a Distill batch, an item that depends on a declined item needs a new proposal.
+Build each other approved item again. Start from the latest staged index and staged target that still apply. If there is none, use the index that you read in step 3 or the target that you read in step 5. Never start from the current store files. Show the revised diffs, expected hashes, staged hashes and dependencies together. Wait for approval before you apply these items. In a Distill batch, an item that depends on a declined item needs a new proposal.
 
 A candidate that the user did not approve this round stays in the inbox untouched. In the final report, list it as "not promoted this round". Do not report it as an error. Never dismiss a candidate that the user did not review and approve for dismissal.
 
