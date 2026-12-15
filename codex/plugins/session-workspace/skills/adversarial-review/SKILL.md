@@ -29,15 +29,11 @@ authorize commit, push, merge, or deployment.
 ## Attack the change
 
 For each claim the change makes (correctness, safety, compatibility, cleanup),
-look for a concrete counterexample. Check these cases:
-
-- hostile or malformed input
-- concurrent actors
-- partial failure and retry
-- stale or mixed versions
-- other providers
-- persisted data
-- privilege or path boundaries
+look for a concrete counterexample. Choose the cases most likely to expose a
+consequential failure in this change. Examples are hostile or malformed input,
+concurrent actors, partial failure and retry, stale or mixed versions, other
+providers, persisted data, and privilege or path boundaries. Name any relevant
+case that you did not check.
 
 Prefer the cheapest check that can discriminate. Read the code path, run an
 existing test, or add a focused isolated check within existing authorization.

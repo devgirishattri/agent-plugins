@@ -5,154 +5,106 @@ description: "Create or update a project document when explicitly selected."
 
 # Creating Documentation
 
-Distill may compose this workflow after the user approves its exact document
-patches in a combined batch. No additional skill invocation is needed. Preserve
-the role preflight, validation and independent review below; include discovered
-tracker changes in the batch before applying them.
+Distill can use this workflow once the user approves the exact document patches
+in a combined batch. Include any tracker edits in that approval. No additional
+skill invocation is needed. Keep the preflight, validation and independent review.
 
-A structured process for creating and updating project documentation.
+## Reviewer-role preflight (MANDATORY)
 
-## Process
+Run this check first. It covers all writes, including trackers.
+Resolve `PLUGIN_ROOT` two directories above this installed `SKILL.md` using the
+absolute source path Codex supplied. Never infer it from the working directory
+or hardcode a cache version.
 
-0. **Reviewer-role preflight — MANDATORY, run FIRST, before any other step.** Resolve `PLUGIN_ROOT` from the absolute source path Codex supplied for this selected `SKILL.md` (go up two directories from `<plugin-root>/skills/docs-create/SKILL.md`). In a separate read-only step, resolve the repository root with `git rev-parse --show-toplevel`; if this is not a Git repository, resolve the current working directory instead. Substitute both absolute paths literally below. Invoke the preflight as one literal Bash segment (no `export`/`env`/assignment prefix, command substitution, chaining, piping, or redirection):
-   ```bash
-   bash "<PLUGIN_ROOT>/scripts/docs-write.sh" --repo "<REPO_ROOT>"
-   ```
-   Exit `0` means proceed. Any non-zero exit — including `6` with stderr `reviewer role: docs writes refused`, or an unresolved fleet identity asking to set `KNOWLEDGE_PANE_NAME` — means **stop immediately**: do not create/edit/delete any file (including `TODO.md`/`ISSUES.md`), and relay the script's stderr line as the reason. This applies to every write this skill performs, including the TODO/ISSUES maintenance in step 6.
-1. **Check for project guidelines** — Look for existing documentation guidelines in the project (e.g., `docs/DOCUMENTATION_GUIDELINES.md`, `CONTRIBUTING.md`). If the project has its own doc standards, follow those and use this skill only to fill gaps.
-2. **Gather information** — Read all relevant source files, check for existing docs, and map how components connect. Build a mental inventory of file paths, functions, tables, endpoints, env vars, and external services involved. Do not start writing until the full picture is understood — docs written from partial understanding mislead readers.
-   Docs should be current-facing: keep historical material only when it explains
-   an active decision, constraint, migration, or provenance readers still need.
-3. **Choose document type** — Identify which sections apply (see `references/DOCUMENT_TYPES.md`). Most docs blend categories — pick the sections that serve the reader, not force a single type.
-4. **Write using the template** — Fill in the template structure below. If updating an existing doc, read it first, change only affected sections, and update the Date in metadata.
-5. **Add Key References** — For docs referencing 5+ files/functions/tables, add a summary table at the end (see format below). Short docs that only touch 2-3 files can skip this.
-6. **Log TODOs and issues** — If incomplete features, bugs, or planned work are discovered during research, add them to `docs/TODO.md` or `docs/ISSUES.md` (create these files if they don't exist). Never embed TODOs or issues in the documentation itself. See `references/TODO_TRACKING.md` for format.
-7. **Check size and split if needed** — After writing, check if the doc should be split (see `references/SPLITTING_GUIDE.md`). Proactively suggest splitting to the user if the doc covers 3+ distinct subsystems at 80+ lines each.
-8. **Add diagrams** — Include Mermaid diagrams where relationships are hard to follow in prose. See `references/DIAGRAMS_GUIDE.md` for types and examples.
-9. **Cross-reference** — Link to related docs and update them if the new doc changes the picture.
-10. **Run an independent accuracy review** — After the edits and local validation scripts finish, delegate the changed document(s) to a fresh, read-only subagent using the `docs-review` worker procedure. Use isolated/no inherited conversation context when the delegation capability supports it; provide only the target, plugin root, and worker instructions, not the intended verdict or prior conclusions. Wait for its report and relay its ACCURATE / ISSUES FOUND / INCOMPLETE verdict. The reviewer must not edit files. If and only if the runtime has no subagent/delegation capability, perform the same report-only procedure directly and disclose that the fallback was not independent.
+Resolve the repository root separately with `git rev-parse --show-toplevel`.
+Outside Git, use the current directory. Substitute both absolute paths literally.
+Run one literal Bash segment. Do not use an `export`, `env` or assignment
+prefix, command substitution, chaining, piping or redirection.
 
-## Naming Convention
-
-New project-specific documentation filenames should use semantic `snake_case.md`
-names (e.g., `auth_overview.md`, `api_reference.md`,
-`database_schema.md`) unless the project defines another convention. Keep
-dates and datetimes in document metadata, not in filenames. Preserve
-conventional community filenames such as `README.md`, `CONTRIBUTING.md`,
-`SECURITY.md`, `CHANGELOG.md`, and existing repository conventions.
-
-- Good: `auth_overview.md`, `api_reference.md`, `deployment_guide.md`
-- Bad: `AUTH_OVERVIEW.md`, `auth-overview.md`, `deployment-2026-07-23.md`
-
-Tracker files keep their conventional uppercase names: `TODO.md`, `ISSUES.md`.
-
-## Where to Save
-
-Place docs where readers will find them:
-- `docs/` directory if the project has one (most common)
-- Alongside the code they describe (e.g., `src/auth/AUTH.md`) for module-specific docs
-- Project root for high-level architecture docs
-- If unsure, ask the user
-
-## Document Template
-
-The metadata header (Date/Status/Related) is recommended for discoverability but not mandatory — match the style of existing docs in the project.
-
-```
-# [Document Title]
-
-**Date**: YYYY-MM-DD
-**Status**: Draft | Active | Deprecated
-**Related**: [related documentation, if any]
-
-## Overview
-
-[1-3 sentences: What this document covers and why it exists]
-
-## [Body Sections]
-
-[Pick sections from Document Types based on what the reader needs]
-
-## Key References
-
-[Include for docs with 5+ referenced files/functions/tables]
-
-## Related Documents
-
-[Links to related docs with brief description of relationship]
+```bash
+bash "<PLUGIN_ROOT>/scripts/docs-write.sh" --repo "<REPO_ROOT>"
 ```
 
-## Reference Notation
+Proceed only on exit `0`. On any other exit, stop immediately and relay stderr.
+Do not create, edit or delete any file. This includes exit `6` with
+`reviewer role: docs writes refused` and unresolved identity errors that
+ask for `KNOWLEDGE_PANE_NAME`.
 
-Use reference names instead of line numbers. Line numbers shift with every edit; function names and file paths are stable and greppable.
+## Write for the reader
 
-| Element | Format |
-|---------|--------|
-| Functions | `functionName()` |
-| Files | `path/from/root` |
-| Tables | `table_name` |
-| Columns | `table.column` or `column` in context |
-| Endpoints | `METHOD /path` |
-| Env vars | `VAR_NAME` |
+Follow the project's documentation conventions. Check the relevant source
+and existing docs before writing. Choose a structure that helps readers act.
+For example, an API reference might group endpoints by resource, while a
+migration guide might explain how to recognize a failed upgrade.
+See [document types](references/DOCUMENT_TYPES.md) for more examples.
 
-**When to use code examples:**
-- **Interfaces** — JSON request/response examples for APIs, SQL schema definitions, config formats
-- **Recurring patterns** — Error handling, auth middleware, data access, testing setup (see `references/CODE_PATTERNS.md`)
-- **Conventions** — How the codebase structures things that new developers need to follow
+Describe current behavior. Keep history that explains a decision, constraint,
+migration or source the reader still needs. Read an existing document in full
+before editing. Change only affected sections, update its metadata date and
+correct stale references. Link related docs and update them when affected.
 
-Keep examples focused and short (5-15 lines). Show the pattern, not the full implementation. Prefer references for describing *what* exists; use code examples for showing *how* to do things.
+Use stable paths and names such as `src/auth.ts`, `verifyToken()`,
+`users.id`, `GET /users` or `AUTH_MODE` instead of line numbers. A table can
+help readers find important definitions across files. Use a short
+[code example](references/CODE_PATTERNS.md) to show how an interface works
+or a [Mermaid diagram](references/DIAGRAMS_GUIDE.md) to clarify a relationship.
+If separate documents would serve readers better, [suggest a split](references/SPLITTING_GUIDE.md)
+and let the user decide.
 
-## Key References Table Format
+Record planned work, incomplete features and bugs in `docs/TODO.md` or
+`docs/ISSUES.md` using the [tracker format](references/TODO_TRACKING.md).
+Create the files when needed. Keep these entries out of the document itself.
 
-Group entries by file for scannability. For large docs (20+ references), include only primary functions — skip internal helpers unless called from outside the module.
+## Names and locations
 
-| Type | Name | Location |
-|------|------|----------|
+Use descriptive `snake_case.md` names such as `auth_overview.md` unless the
+project specifies another convention. Preserve standard names such as
+`README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, `TODO.md` and
+`ISSUES.md`. Keep dates out of filenames. A metadata header with the date,
+status and related links can help readers find current material.
 
-## Updating Existing Documents
+Use the project's docs directory, the relevant module or the repository root
+as appropriate. Ask the user if the destination is unclear.
 
-1. Read the entire existing document first
-2. Identify what changed — new functions, removed tables, modified flows
-3. Update only affected sections — do not rewrite unchanged content
-4. Update the Date in metadata
-5. Verify Key References — add new ones, remove stale ones
-6. Check Related Documents — update cross-references if scope changed
+## Validate the changed documents
 
-## Validation Tools
-
-This skill bundles three scripts in the plugin's `scripts/` directory for verifying doc health. Resolve `PLUGIN_ROOT` from the absolute source path Codex supplied for this selected `SKILL.md`: go up two directories from `<plugin-root>/skills/docs-create/SKILL.md` to `<plugin-root>`. Use that absolute path regardless of the project working directory. Never embed a plugin cache version or assume the repository checkout is the current directory. Set `DOCS_DIR` to the actual parent directory of each changed doc (or each unique parent for multiple docs); do not hard-code `docs/` when the document lives at the project root or beside a module.
-
-Replace `<PLUGIN_ROOT>` and `<DOCS_DIR>` with resolved literal paths before each invocation.
-
-### check-todos.sh
-
-Scans doc files for embedded TODO/FIXME/HACK markers that should be in the dedicated tracker files instead. Run this after every doc creation or update.
+Set `DOCS_DIR` to the actual parent directory of each changed document.
+Substitute the absolute `PLUGIN_ROOT` and `DOCS_DIR` paths literally.
+After every creation or update, run the marker and link checks once per
+distinct parent. They flag embedded TODO, FIXME and HACK markers and broken
+Markdown references.
 
 ```bash
 bash "<PLUGIN_ROOT>/scripts/check-todos.sh" "<DOCS_DIR>"
-```
-
-### validate-links.sh
-
-Checks that Markdown `.md` cross-references (inline links and `**Related**:` header refs) point to existing files. Catches stale links after renames or deletions.
-
-```bash
 bash "<PLUGIN_ROOT>/scripts/validate-links.sh" "<DOCS_DIR>"
 ```
 
-### check-freshness.sh
-
-Compares doc modification dates against the code files they reference using git history. Flags docs not updated since their referenced code changed.
+For periodic checks and requested documentation audits, also check freshness.
+The script compares Git dates for docs and referenced code. Its arguments
+are the directory and an optional age threshold in days, which defaults to 30.
 
 ```bash
 bash "<PLUGIN_ROOT>/scripts/check-freshness.sh" "<DOCS_DIR>" 30
 ```
 
-Arguments: `[docs-directory]` and `[days-threshold]` (default: 30 days).
+## Run an independent accuracy review
 
-Run the link validator after every doc creation/update. Run the freshness checker periodically or when the user asks to audit documentation health.
+After validation passes, delegate the changed docs to a fresh read-only
+subagent. Isolate it from the conversation when supported. Supply only
+the target paths, the absolute `PLUGIN_ROOT` and the
+[docs-review procedure](../docs-review/SKILL.md). Tell it not to delegate again or
+edit any file. Withhold prior conclusions and the expected verdict.
+Wait for the report and relay `ACCURATE`, `ISSUES FOUND` or `INCOMPLETE`.
 
-After the scripts pass, complete step 10 with a fresh subagent. Give the reviewer only the target path, the resolved absolute `PLUGIN_ROOT`, and the independent worker procedure from `skills/docs-review/SKILL.md`; explicitly tell it not to delegate again. Apply no fixes during that review pass.
+Perform the same report-only review directly only if the runtime has no
+delegation capability. Disclose that this review was not independent.
 
-Allow at most one fix round. After a complete review finds issues, the writer may make authorized corrections, rerun validation and request one fresh independent review of the corrected docs. Distill changes outside the approved patch need a new reviewed batch. Stop after the recheck. Report `blocked` with remaining issues, unchecked files and the next action if validation fails, independence is unavailable, coverage is incomplete or issues remain.
+Allow at most one fix round. After a complete review finds issues, the writer
+may make authorized corrections, rerun validation and request one fresh
+independent review. Distill changes outside the approved patch need a new
+reviewed batch. Stop after the recheck.
+
 Report `complete` only after validation and a full independent review pass.
+If validation fails, independence is unavailable, coverage is incomplete or
+issues remain, report `blocked` with remaining issues, unchecked files and
+the next action.
