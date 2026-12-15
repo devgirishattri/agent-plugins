@@ -50,9 +50,6 @@ def lock_dir(directory):
 
 
 class LockTests(unittest.TestCase):
-    def test_provider_trees_share_the_lock_code(self):
-        self.assertEqual(LIBS["claude"].read_bytes(), LIBS["codex"].read_bytes())
-
     def test_contention(self):
         for mkdir in ("system", "uutils"):
             for provider in LIBS:

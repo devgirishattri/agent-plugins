@@ -1,0 +1,127 @@
+# Exact paths relative to both plugin roots. Each pair must exist and differ.
+# Keep the reason with each group. Remove an entry when the two copies agree.
+
+# The providers deliver hook events and resolve the plugin root differently.
+chronos/hooks/hooks.json
+chronos/scripts/inject-current-time.sh
+chronos/scripts/test-chronos.sh
+knowledge/hooks/hooks.json
+session-chat/hooks/hooks.json
+session-workspace/hooks/hooks.json
+
+# Claude commands and Codex command references use different invocation syntax.
+knowledge/commands/consolidate.md
+knowledge/commands/context-load.md
+knowledge/commands/context-remove.md
+knowledge/commands/docs-create.md
+knowledge/commands/docs-review.md
+knowledge/commands/init.md
+knowledge/commands/lint.md
+knowledge/commands/search.md
+session-chat/commands/check-replies.md
+session-chat/commands/dispatch.md
+session-chat/commands/message-search.md
+session-chat/commands/messages-clean.md
+session-chat/commands/messages-list.md
+session-chat/commands/pane-health.md
+session-chat/commands/panes.md
+session-chat/commands/reply.md
+session-chat/commands/send.md
+session-chat/commands/whoami.md
+session-scheduler/commands/task-assign.md
+session-scheduler/commands/task-new.md
+session-scheduler/commands/task-status.md
+session-scheduler/commands/tasks-clean.md
+session-workspace/commands/workspace-browser-config.md
+session-workspace/commands/workspace-doctor.md
+session-workspace/commands/workspace-install.md
+session-workspace/commands/workspace-plan.md
+session-workspace/commands/workspace-reconcile.md
+session-workspace/commands/workspace-status.md
+
+# The skills use provider-specific tools, prompts, layouts and cross-references.
+knowledge/skills/consolidate/SKILL.md
+knowledge/skills/consolidate/references/transfer.md
+knowledge/skills/context-generate/SKILL.md
+knowledge/skills/distill/SKILL.md
+knowledge/skills/docs-create/SKILL.md
+knowledge/skills/doctor/SKILL.md
+knowledge/skills/find/SKILL.md
+knowledge/skills/graph/SKILL.md
+knowledge/skills/knowledge/SKILL.md
+knowledge/skills/knowledge/references/commands.md
+knowledge/skills/knowledge/references/compatibility.md
+knowledge/skills/knowledge/references/handoffs.md
+knowledge/skills/knowledge/references/hooks.md
+knowledge/skills/recall/SKILL.md
+knowledge/skills/reflect/SKILL.md
+knowledge/skills/remember/SKILL.md
+session-scheduler/skills/task-contract/SKILL.md
+session-workspace/skills/adversarial-review/SKILL.md
+session-workspace/skills/blast-radius/SKILL.md
+session-workspace/skills/design-sketch/SKILL.md
+session-workspace/skills/session-workspace/SKILL.md
+session-workspace/skills/verification-recipe/SKILL.md
+session-workspace/skills/verification-recipe/references/bounded-state-check.md
+session-workspace/skills/workspace-browser-config/SKILL.md
+session-workspace/skills/workspace-orchestrator/references/lifecycle.md
+session-workspace/skills/workspace-orchestrator/references/reviewed-git.md
+session-workspace/skills/workspace-start/references/versioned-start.md
+
+# The walkthrough has a separate comparison after plugin root substitution.
+session-walkthrough/skills/session-walkthrough/SKILL.md
+
+# Knowledge uses different context commands, hook messages and fixture paths.
+knowledge/scripts/detect-snapshots.sh
+knowledge/scripts/diff-context.sh
+knowledge/scripts/fixtures/README.md
+knowledge/scripts/lib.sh
+knowledge/scripts/list-contexts.sh
+knowledge/scripts/load-context.sh
+
+# Knowledge tests exercise local commands, hook behavior and paths to the other provider.
+knowledge/scripts/test-auto.sh
+knowledge/scripts/test-capture.sh
+knowledge/scripts/test-consolidate.sh
+knowledge/scripts/test-context.sh
+knowledge/scripts/test-docs-create.sh
+knowledge/scripts/test-promotion.sh
+
+# Chat uses provider-specific pane discovery, transport helpers and test harnesses.
+session-chat/scripts/auto-name-pane.sh
+session-chat/scripts/check-replies.sh
+session-chat/scripts/detect-incoming-message.sh
+session-chat/scripts/get-my-name.sh
+session-chat/scripts/lib.sh
+session-chat/scripts/list-panes.sh
+session-chat/scripts/pane-health.sh
+session-chat/scripts/test-dispatch-read.py
+session-chat/scripts/test-session-chat.sh
+
+# The two senders currently handle an explicit empty reply ID differently.
+session-chat/scripts/dispatch-to-session.sh
+session-chat/scripts/send-message.sh
+
+# Session Manager handles different session formats and native deletion interfaces.
+session-manager/scripts/delete-all-sessions.sh
+session-manager/scripts/delete-session.sh
+session-manager/scripts/find-or-skip.sh
+session-manager/scripts/list-sessions.sh
+session-manager/scripts/search-sessions.sh
+session-manager/scripts/test-session-manager.sh
+
+# Only the Claude wrapper currently comments on the actor check.
+session-scheduler/scripts/task-contract.sh
+
+# Scheduler scripts use provider-specific dispatch, diagnostics, storage helpers and tests.
+session-scheduler/scripts/lib.sh
+session-scheduler/scripts/scheduler-doctor.sh
+session-scheduler/scripts/task-assign.sh
+session-scheduler/scripts/task-block.sh
+session-scheduler/scripts/task-board.sh
+session-scheduler/scripts/task-done.sh
+session-scheduler/scripts/task-new.sh
+session-scheduler/scripts/task-review.sh
+session-scheduler/scripts/task-status.sh
+session-scheduler/scripts/tasks-clean.sh
+session-scheduler/scripts/test-session-scheduler.sh
