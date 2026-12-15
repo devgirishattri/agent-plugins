@@ -7,7 +7,6 @@ when_to_use: "Use when a change adds an interface, command, schema or boundary w
 # Design sketch
 
 Produce a short, read-only sketch that helps choose an interface or a design.
-This skill is advice. It does not implement, dispatch, approve, or plan.
 
 This skill does not produce or preview a plan. Route these requests elsewhere:
 

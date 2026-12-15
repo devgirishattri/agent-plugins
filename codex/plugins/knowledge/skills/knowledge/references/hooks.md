@@ -44,16 +44,8 @@ evidence. Verify material claims from current project sources.
   semantic inference). The helper is `scripts/recall-graph.py`; it reads at
   most two seed bodies, never follows symlinks, and never touches the
   network. `all` restores the earlier unfiltered expansion (inbound and
-  outbound neighbours, stale ones demoted rather than dropped) and exists as
-  the baseline for the evaluation corpus. Measured on the shipped corpora
-  (`scripts/fixtures/`): on the tuning set, selective removes every noise
-  expansion the unfiltered mode added to a positive case and keeps the one
-  relevant expansion (one negative case still gains a neighbour, because
-  its link sentence contains a prompt word verbatim); on the 14-case
-  held-out set it removes every expansion, including the one relevant one,
-  whose link sentence overlaps the prompt only as `ship`/`Shipping`, which
-  the exact-or-six-letter-prefix rule cannot match — so on that held-out
-  set it scores the same as graph-off. The prompt terms that can justify a link are the same
+  outbound neighbours, stale ones demoted rather than dropped). Measured results are in
+  `scripts/fixtures/README.md`. The prompt terms that can justify a link are the same
   `KNOWLEDGE_AUTO_RECALL_TERMS` used for the direct queries.
 
   Direct rows end in `(matched: term(field,field);term2(field))` — the
@@ -96,5 +88,4 @@ for guarded inbox capture; cleanup still needs explicit user direction.
 
 Direct prompt hits report scored terms and their matching fields, such as
 `(matched: redis(name,tags);tls(body))`, in queried-term order. Related hits include the seed and, in selective mode, matching link-text evidence.
-Explanations count toward the existing byte budget; direct matching thresholds
-and ordering are unchanged.
+Explanations count toward the existing byte budget.

@@ -48,7 +48,7 @@ before checking a named handoff with `doctor --verify`.
 | `/knowledge:doctor --verify <name> --repository-id <id> [--repo <path>] [--json]` | Read-only verification of a v2 handoff's `file`/`commit` evidence and `scope.paths` against the bound repository (existence and type, commit presence and `HEAD` ancestry) using fixed read-only Git queries; `test`/`reference` evidence and symlinks stay unverified. `--repository-id` must match the saved `scope.repository`. Exit 1 when anything is missing, mismatched, or left unverified. See the [handoff evidence contract](../knowledge/references/handoffs.md). |
 | `/knowledge:context-remove <name>` | Preview a snapshot and its history. Delete only after confirmation. |
 
-Snapshot and handoff names are canonical knowledge item names: lowercase `snake_case` slugs that match `^[a-z0-9]+(_[a-z0-9]+)*$`. When you derive a default from a session or directory name, normalize it to that form. Do not put dates or datetimes in the name.
+When you derive a default from a session or directory name, normalize it to the canonical `snake_case` form. Do not put dates or datetimes in the name.
 
 ## History
 

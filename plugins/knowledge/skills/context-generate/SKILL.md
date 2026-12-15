@@ -14,7 +14,7 @@ Include only the current state, relevant decisions and what remains.
 0. **Parse the handoff flags (optional).** `$ARGUMENTS` can include `--handoff` and `--expires <UTC-ISO>` after the snapshot name, in either order. Examples: `foo --handoff`, `foo --handoff --expires 2026-08-15T00:00:00Z`, `foo --expires ... --handoff`. Remove these flags from `$ARGUMENTS` before you derive the snapshot name in step 1. They are flags for the save step (step 4). They are not part of the name.
    - `--handoff` saves a **structured handoff** for unfinished work. A routine summary can use a plain snapshot.
    - `--expires <UTC-ISO>` sets an explicit expiry (`YYYY-MM-DDTHH:MM:SSZ`). It has meaning only together with `--handoff`. Without it, the expiry is `created + 14 days`. `expires` means "stale, eligible for confirmed cleanup". Nothing deletes a handoff silently.
-   - Without `--handoff`, this command writes a plain snapshot. If the snapshot name is **already** a handoff, the command **refuses** and does not change the handoff or drop its metadata. `save-context.sh` exits 2 with the single stderr line `handoff exists: re-run with --handoff`. When this happens, tell the user and re-run with `--handoff`.
+   - Without `--handoff`, this command writes a plain snapshot. If the snapshot name is **already** a handoff, the command **refuses** and does not change the handoff or drop its metadata. `save-context.sh` exits 2 with the single stderr line `handoff exists: re-run with --handoff`.
    - Regenerating an existing handoff with `--handoff` is a normal **update**. It keeps the original `created` date and advances `updated` to now. It keeps the existing `expires` unless you give `--expires` this time, which replaces it.
    - Regenerating an existing **plain** snapshot with `--handoff` **upgrades** it. Its `created` becomes now, because a plain snapshot carries no prior metadata to preserve.
 
@@ -76,7 +76,7 @@ Include only the current state, relevant decisions and what remains.
    - `ext:<ID>` cites an external ticket. `<ID>` must match `[A-Z][A-Z0-9]+-[0-9]+`. The ticket is always reported unverifiable and is never fetched.
    - `local:<tracker-path>:<prefix>` cites a repo tracker file (`TODO.md` or `ISSUES.md` at the repo root or under `docs/`). Everything after the *second* colon is the verbatim, non-empty, single-line prefix to look for in that file. Do not add a third colon. Do not split the value differently.
    - This fence is **the only** frontmatter a caller can stage in the Markdown. Scope and items come from the separate JSON file. `save-context.sh` computes the version and timestamps itself and rejects any other staged key.
-   - Omit the fence when there is nothing to cite. The fence is never required. When you update a handoff, retain citations that are still relevant.
+   - Omit the fence when there is nothing to cite. When you update a handoff, retain citations that are still relevant.
 
 4. **Save the snapshot.** Write the summary to a temp file, then run the helper. `SESSION_CONTEXT_HOME` must already be present in this session's environment, inherited when the agent process started. The pane or session launcher sets it. Never export or derive it here. Run exactly one Bash segment. Use no `export` beforehand, no `env` or variable-assignment prefix, and no other command chained, piped, redirected, or substituted around it:
    ```

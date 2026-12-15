@@ -1,6 +1,6 @@
 # Code Patterns Documentation
 
-This guide explains how to document recurring code patterns, conventions, and architectural decisions. Pattern docs capture *how things should be done*. This knowledge lives in the heads of senior developers, and it is lost when they leave.
+This guide explains how to document recurring code patterns, conventions, and architectural decisions. Pattern docs capture *how things should be done*.
 
 ## When to Create Pattern Docs
 
@@ -164,10 +164,7 @@ Point to actual implementations so developers can see the pattern in full contex
 
 ## Architecture Decision Records (ADR)
 
-ADRs capture *why* a decision was made. They prevent:
-- Re-litigating settled decisions
-- New developers undoing intentional choices
-- Knowledge loss when team members leave
+ADRs capture *why* a decision was made.
 
 ### ADR Structure
 

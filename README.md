@@ -15,23 +15,21 @@ Every plugin below ships for both providers at the same version number.
 | Plugin | Version | Purpose |
 |--------|---------|---------|
 | `session-manager` | 2.0.1 | List local sessions and delete sessions with explicit confirmation. |
-| `session-chat` | 0.19.4 | Name tmux panes, send messages, and dispatch tasks between sessions |
-| `session-scheduler` | 0.8.3 | Track and assign tasks, retain decision notes, and route work to reviewers |
-| `knowledge` | 0.9.2 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.27.2 | Tmux projects with autonomous workers, managed applications, Chrome DevTools and optional reviewed Git |
+| `session-chat` | 0.19.5 | Name tmux panes, send messages, and dispatch tasks between sessions |
+| `session-scheduler` | 0.8.4 | Track and assign tasks, retain decision notes, and route work to reviewers |
+| `knowledge` | 0.9.3 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
+| `session-workspace` | 0.27.3 | Tmux projects with autonomous workers, managed applications, Chrome DevTools and optional reviewed Git |
 | `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.4.0 | Guide users through changed controls with a live, clickable tour in a running app |
 
-This table is the fifth place a plugin version is written down, after the two
-plugin manifests and the two marketplace files. `scripts/validate-release.sh`
-holds all five in agreement and fails the release when they drift, so bump the
-version here along with the other four.
+This table is the fifth version site, after the two plugin manifests and the two
+marketplace files. Bump all five together; `scripts/validate-release.sh` fails
+the release when they differ.
 
 ## Requirements
 
 Supported platforms are macOS and Linux; `session-manager` also runs on Windows
-under WSL. The scripts run on the bash 3.2 that macOS ships, which is verified
-rather than assumed: the `session-scheduler` Claude suite passes 120/120 under 3.2.57.
+under WSL. The scripts run on the bash 3.2 that macOS ships.
 
 | Dependency | Needed by | Hard or optional |
 |------------|-----------|------------------|
@@ -54,8 +52,8 @@ rather than assumed: the `session-scheduler` Claude suite passes 120/120 under 3
 | `codex` CLI | `session-manager` on Codex | Required for native deletion. Single-session deletion exits 127 if the CLI is unavailable. Bulk deletion can return 1 when planning or deletion fails. |
 | GNU or BSD `date` plus a zoneinfo tree | `chronos` | Hard. It validates `AGENT_PLUGINS_TIME_ZONE` against the system zoneinfo. |
 
-Release validation uses Ruby. The source-checkout scheduler pilot also requires ripgrep. On Claude, `session-manager` and `chronos` need nothing beyond
-bash and the system `date`.
+Release validation uses Ruby. On Claude, `session-manager` and `chronos` need
+nothing beyond bash and the system `date`.
 
 ## Installation
 
@@ -128,8 +126,8 @@ claude plugin update <plugin-name>@girishattri-plugins
 Repeat the second command for each installed plugin you want to update, then
 run `/reload-plugins` in open Claude Code sessions to load the updated hooks,
 commands, skills and MCP/LSP servers. If the new commands remain unavailable,
-restart the session. Monitors require a full restart. This is the documented
-[Claude reload behavior](https://code.claude.com/docs/en/plugins-reference);
+restart the session. Monitors require a full restart. See
+[Claude reload behavior](https://code.claude.com/docs/en/plugins-reference) and
 verify the installed version after updating.
 
 Reloading plugins does not change launch-inherited environment variables such
@@ -144,10 +142,9 @@ claude plugin marketplace add /path/to/agent-plugins
 
 ## Setup
 
-Installing a plugin is not always enough to make it work. This section covers
-what each one needs after installation. Full variable reference is in
+What each plugin needs after installation. Variable references are in
 [Session Chat Configuration](#session-chat-configuration) and
-[Other Plugin Configuration](#other-plugin-configuration) below.
+[Other Plugin Configuration](#other-plugin-configuration).
 
 ### Shared environment
 
@@ -162,11 +159,9 @@ export SESSION_CONTEXT_HOME="$HOME/.agent-context"     # knowledge context snaps
 export SESSION_SCHEDULER_HOME="$HOME/.agent-tasks"     # session-scheduler task ledger
 ```
 
-The paths are yours to choose; only the variable names are fixed. Set them in
-the shell that launches Claude Code or Codex, or in your shell profile. Scripts
-that need them fail closed with an explicit error when they are unset rather
-than guessing a path, so a missing export surfaces as a clear failure instead of
-silent misbehavior.
+Choose any paths. Set the variables in the shell that launches Claude Code or
+Codex, or in your shell profile. Scripts that need them fail closed with an
+explicit error when they are unset; they do not guess a path.
 
 In a workspace config, include `scheduler`, `contexts` or `messages` in
 `stores.pin`. Set `pin_to_session: true` on each pane group that needs the
@@ -225,13 +220,6 @@ The default `SESSION_MANAGER_BACKEND=auto` allows filesystem fallback for
 listing and single-session lookup. Use `filesystem` to skip the native lookup
 or `native` to fail when native lookup is unavailable.
 
-Test metadata with a disposable daemon using
-`python3 -B scripts/test-session-metadata-live.py`. CI pins Codex CLI 0.169.0,
-uses synthetic histories, makes no model calls, and stops its disposable daemon.
-`python3 -B scripts/test-session-deletion-live.py` verifies preview and native
-deletion without a daemon in an isolated home, including preservation of another
-project's history. The temporary-connection deletion path is verified on 0.169.0.
-
 ### session-walkthrough
 
 Ask for a live tour of the changed controls in a running app. For example,
@@ -261,9 +249,8 @@ and [nine-step example](plugins/session-walkthrough/examples/live-tour/README.md
 
 ### chronos
 
-No setup. Its hooks inject the current time once the plugin is enabled. Set
-`AGENT_PLUGINS_TIME_ZONE` to a valid IANA zone to change from the `Asia/Kolkata`
-default.
+No setup. Its hooks inject the current time once the plugin is enabled. See
+[Chronos configuration](#chronos-1) for the time zone and refresh interval.
 
 ### knowledge
 
@@ -276,16 +263,16 @@ actual outcomes. It does not ask you to invoke each writer separately.
 occurrences show the same mistake, it can propose a guard and a regression
 check for the owning plugin.
 
-Knowledge 0.9.0 retires `knowledge:explain` and `knowledge:catch-up` on
-both providers. Ask “How does this work?” or “What changed and what did
-you verify?” directly in chat. For uncertain evidence, see the optional
+`knowledge:explain` and `knowledge:catch-up` are retired (0.9.0) on both
+providers. Ask “How does this work?” or “What changed and what did you
+verify?” in chat. For uncertain evidence, see the optional
 [Codex briefing guide](codex/plugins/knowledge/skills/knowledge/references/briefing.md)
 or [Claude briefing guide](plugins/knowledge/skills/knowledge/references/briefing.md).
 Use [Session Walkthrough](#session-walkthrough) for an interactive UI tour.
 `search --explain` still explains search results.
 
-Knowledge 0.8.0 retired five standalone skills on both providers. Existing
-snapshots, history and memory stay in place.
+0.8.0 retired these standalone skills on both providers. Existing snapshots,
+history and memory stay in place.
 
 | Retired skill | What to use now |
 | --- | --- |
@@ -308,11 +295,11 @@ at 10 mutations / 30,000 UTF-8 bytes of proposed diffs/payloads; larger work is
 reviewed in separate batches. Approval is of exact content, not skill selection
 or a tool-permission prompt. Document pre-write checks are not atomic CAS.
 
-`remember` can now capture a verified lesson or preference implicitly into
-the inbox, with evidence and writer-assigned session/pane provenance.
-`recall` can perform bounded targeted lookups when a new topic emerges.
-Implicit selection is best effort, not a guarantee on every task. Durable
-memory changes still require review.
+`remember` can capture a verified lesson or preference implicitly into the
+inbox, with evidence and writer-assigned session/pane provenance. `recall` can
+run bounded targeted lookups when a new topic emerges. Neither needs a hook or
+repeated commands, but implicit selection is best effort. Durable memory changes
+still require review.
 
 The memory store is per repository and must be created once, from inside the
 repository:
@@ -329,37 +316,34 @@ a store exists, the search, recall, and remember surfaces have nothing to read.
 Documentation and context commands work without a memory store. Configure
 `SESSION_CONTEXT_HOME` for work on individual snapshots.
 
-Prompt-hook recall remains **off** on a fresh plugin install:
-`KNOWLEDGE_AUTO_RECALL=1` enables session-start and prompt injection;
-`session` or `prompt` selects one. `KNOWLEDGE_AUTO_RECALL_GRAPH=1`
-additionally enables selective outgoing-link expansion. Workspace enables recall by default. Its
-environment groups can override that setting. Standalone installs and
-Workspace both leave Stop reminders off by default. Set
-`KNOWLEDGE_CONSOLIDATE_NUDGE=1` in the launch environment or the pane's
-environment group to request a reminder at each eligible Stop.
+Prompt-hook recall is **off** on a fresh plugin install. Workspace enables it
+by default, and its environment groups can override that. See
+[recall settings](#knowledge-docs-and-memory). Standalone installs and
+Workspace both leave Stop reminders off; set `KNOWLEDGE_CONSOLIDATE_NUDGE=1` in
+the launch environment or the pane's environment group to request a reminder at
+each eligible Stop.
 
-A standalone Session Chat file notice triggers no memory search. Once
-the receiving agent reads the task, it can look up relevant decisions.
-Inline chat messages use the body for matching. If the full startup index
-exceeds the byte budget, Knowledge shows a link count and lookup hint
-when space permits. The complete index stays in the store.
+A standalone Session Chat file notice triggers no memory search. Once the
+receiving agent reads the task, it can look up relevant decisions. Inline chat
+messages use the body for matching. If the full startup index exceeds the byte
+budget, Knowledge shows a link count and lookup hint when space permits. The
+complete index stays in the store.
 
-Implicit `remember` and `recall` skill selection is available without a
-hook or repeated user commands. Automatic capture uses
-`memory-auto-capture.sh`, requires evidence, and stays inbox-only. The
-retired `KNOWLEDGE_AUTO_CAPTURE` variable governs nothing. Claude's optional
-prompt Stop-hook snippet at `plugins/knowledge/assets/capture-stop-hook.md`
-is an additional capture trigger; Codex skips prompt/agent handlers. Neither
-provider should run a full Distill pass on every Stop.
+Automatic capture uses `memory-auto-capture.sh`, requires evidence, and stays
+inbox-only. The retired `KNOWLEDGE_AUTO_CAPTURE` variable governs nothing.
+Claude's optional prompt Stop-hook snippet at
+`plugins/knowledge/assets/capture-stop-hook.md` is an additional capture trigger;
+Codex skips prompt/agent handlers. Neither provider should run a full Distill
+pass on every Stop.
 
-Capture format compatibility: 0.5 reads older inbox candidates unchanged; new
-captures add writer-assigned origin fields and may include evidence. Older
-versions reject those fields. Before downgrading, review/consume pending new-format
-candidates on 0.5 or retain a private backup and keep the 0.5 writer available;
-do not edit candidate envelopes to fake compatibility (their IDs bind content).
-Retained new-format dismissals also require 0.5 to inspect/restore. No inbox or
-archive is deleted by a downgrade. Updating/restarting installed plugins is
-required for runtime activation; changed hooks still require trust review.
+Capture format compatibility: 0.5 reads older inbox candidates unchanged. New
+captures add writer-assigned origin fields and may include evidence; older
+versions reject those fields. Before downgrading, review/consume
+pending new-format candidates on 0.5, or retain a private backup and keep the
+0.5 writer available. Do not edit candidate envelopes to fake compatibility
+(their IDs bind content). Retained new-format dismissals also require 0.5 to
+inspect/restore. A downgrade deletes no inbox or archive. Update and restart
+installed plugins to activate them; changed hooks still require trust review.
 
 `plugins/knowledge/assets/recall-snippet.md` holds a short instruction block you
 can paste into `CLAUDE.md` or `AGENTS.md` so agents query the store before
@@ -379,8 +363,8 @@ title, but only when the pane has no name yet. Set or change one explicitly with
 /whoami <name>
 ```
 
-From session-chat 0.19.1 and session-workspace 0.20.1, any uniquely named
-agent can send, reply or dispatch to another agent on the same tmux
+With session-chat 0.19.1 and session-workspace 0.20.1 or later, any uniquely
+named agent can send, reply or dispatch to another agent on the same tmux
 server across providers, roles and projects. No relay or mode setting is
 required. Hooks surface incoming messages directly. Each recipient keeps
 its own task, approval and file permissions. All panes that need to
@@ -409,8 +393,8 @@ establish task completion. Live hook JSON needs Python or jq to decode its
 Scheduler 0.8.0 and Workspace 0.25.0 support the same reviewed workflow on
 both providers. Upgrade the participating panes together. Use `task-new` for
 new work, `task-assign` to resume an existing task and `task-status` to inspect
-it. The former overview lives in the [Codex](codex/plugins/session-scheduler/skills/task-assign/references/workflow.md)
-and [Claude](plugins/session-scheduler/references/workflow.md) references.
+it. See the workflow reference for [Codex](codex/plugins/session-scheduler/skills/task-assign/references/workflow.md)
+or [Claude](plugins/session-scheduler/references/workflow.md).
 Use `task-status --board` for the dashboard. The board and doctor scripts
 remain available for existing automation. Select `task-contract` explicitly
 to opt into pinned verification before assignment.
@@ -443,7 +427,7 @@ for notifications and verdict drafts. That version verifies senders and draft
 owners and supports durable delivery to busy panes. Confirm the panes can
 exchange messages before assigning tasks.
 
-Scheduler 0.7.5 accepts a complete reviewer verdict through
+Scheduler 0.7.5 or later accepts a complete reviewer verdict through
 `task-done <id> --note-file <own draft>` or `task-block` with the same operands.
 Contracted tasks also require `--generation <N>`. Install current plugins together on
 both providers. If the scheduler cannot verify the required chat version or
@@ -468,7 +452,7 @@ Run `task-status --doctor` to check jq, tmux, the session-chat installation,
 its version and ledger-home drift. For an unconfirmed delivery, check the
 receiver hook, pane health and mailbox path.
 
-Scheduler 0.7.0 adds opt-in `task-contract` verification. Attach existing tracked
+`task-contract` verification (0.7.0 or later) is opt-in. Attach existing tracked
 checks to a new task with a distinct reviewer, show the check list, and verify
 with its exact spec digest. Assignments carry generations and bounded attempts;
 completion requires source-bound executed evidence and independent reviewer
@@ -503,11 +487,11 @@ notification and bookkeeping observations. The scheduler ships its reason
 registry in `diagnostics/registry.json`.
 These lines are unauthenticated: echoed input can resemble a diagnostic, and
 missing output does not prove success. Inspect task status before retrying an
-uncertain transition. Contract-engine and other helper diagnostics remain deferred.
+uncertain transition. The contract engine and other helpers do not report them yet.
 
 ### session-workspace
 
-Workspace 0.27.2 uses [one project layout](plugins/session-workspace/README.md#quick-start).
+Workspace 0.27.3 uses [one project layout](plugins/session-workspace/README.md#quick-start).
 Start with `{"project":"x"}` in `.agent-workspace/workspace.json`. Choose a
 unique ID. The orchestrator and checkout `main` default to `.`. Set `orchestrator`
 and `repos` to choose other directories. No mode selection is needed.
@@ -517,8 +501,8 @@ for the orchestrator, executors and reviewers. Each worker can override its
 runtime, model and effort at launch. Reviewer read-only behavior is guidance. Add [managed apps and Chrome DevTools](plugins/session-workspace/README.md#managed-services-and-chrome-devtools)
 and [optional reviewed Git](plugins/session-workspace/README.md#optional-reviewed-git)
 without selecting a permission mode. See the
-[upgrade notes for existing projects](plugins/session-workspace/README.md#migrating-a-project).
-Restart old panes. See the [layout template](plugins/session-workspace/templates/workspace-layout.json)
+[upgrade notes for existing projects](plugins/session-workspace/README.md#migrating-a-project)
+and restart old panes. See the [layout template](plugins/session-workspace/templates/workspace-layout.json)
 and use `workspace plan --json` to check the resolved paths. Prepare the
 [coordination directories](#coordination-directories) before the first launch.
 Choosing a worker model does not change which account pays for that provider.
@@ -528,44 +512,35 @@ selected mode, including Auto, decide file access and command approvals.
 Reviewers can inspect relevant files across repositories without `read_paths`.
 Workspace no longer blocks writes or shell commands by role. Keep native
 sandboxing, protected branches and the project's own authorization rules.
-Workspace 0.27.2 removes the minimum Claude Code version from the plugin
-manifest. Older Claude Code versions are untested.
+Since 0.27.2 the plugin manifest sets no minimum Claude Code version; older
+Claude Code versions are untested.
 
 For permission setup and proposed verifier execution, read the provider's
 session-workspace skill and its
 [owner-reviewed verifier guidance](plugins/session-workspace/skills/session-workspace/references/verifier-capability.md).
 These documents add no execution grants or sandbox exceptions.
 
-Version 0.11.0 adds `verification-recipe` and `blast-radius` skills. The first
-creates or maintains a project-local recipe with real behavior checks, isolated
-fixtures, retained evidence, and explicit coverage limits. The second reviews
-indirect consumers and tests the assumptions that make a change safe. Both use
-existing role and authorization boundaries; neither creates an approval ledger
-or changes the workspace schema. `adversarial-review` adds bounded independent
-critique with explicit finding dispositions. In 0.25.0 the former
-`benchmark-check` and `behavioral-eval` entry points move into `verification-recipe`.
-Use it to check comparable timings and correctness or to grade completed
-runs and artifacts. `pr-status` performs one structured, read-only GitHub
-check for CI, review, thread and merge blockers; unknown data never becomes ready.
+Workflow skills use existing role and authorization boundaries; none creates an
+approval ledger or changes the workspace schema.
 
-Ask “Which interface fits these callers?” to select `design-sketch`. It
-compares a proposed design with a simpler alternative and identifies the
-observation that could settle the choice. It works without workspace setup
-and can contribute to a configured plan review. For races, retries and
-late results, `verification-recipe` includes guidance on bounded state
-checks. In this checkout, `python3 -B scripts/test-scheduler-state-model.py`
-explores two assignment generations. It replays both a delayed verification
-request and a completed check that tries to publish after reassignment.
+- `verification-recipe` creates or maintains a project-local recipe with real
+  behavior checks, isolated fixtures, retained evidence and explicit coverage
+  limits. It also checks comparable timings and correctness, grades completed
+  runs and artifacts (formerly `benchmark-check` and `behavioral-eval`), and
+  includes bounded state checks for races, retries and late results.
+- `blast-radius` reviews indirect consumers and tests the assumptions that make
+  a change safe.
+- `adversarial-review` adds bounded independent critique with explicit finding
+  dispositions.
+- `pr-status` runs one structured, read-only GitHub check for CI, review, thread
+  and merge blockers. Unknown data never becomes ready.
+- `design-sketch` compares a proposed design with a simpler alternative and
+  identifies the observation that could settle the choice. Ask “Which interface
+  fits these callers?” to select it. It works without workspace setup and can
+  contribute to a configured plan review.
 
 These workflows and the related knowledge and scheduler additions adapt ideas
 from Lauren Tan’s [pstack skill collection](https://github.com/cursor/plugins/tree/0b46ec399d55f2829e88822998f53b84944837d3/pstack).
-
-In this source checkout, run the isolated scheduler pilot with
-`python3 -B scripts/verify-scheduler-workflow.py run --provider codex --output .tmp/verification/codex-run-1`
-(or `--provider claude` with a new output path). Use `check --output <same-path>`
-to compare a recorded pass with current source and artifact hashes. Evidence
-survives fixture cleanup. This root helper is not installed with the plugin;
-its local consistency checks do not authenticate execution or authorize release.
 
 Needs tmux and `jq`. Setup is once per machine, then once per project.
 
@@ -576,20 +551,26 @@ Per machine, put the dispatcher on `PATH`:
 ```
 
 That copies the plugin's `templates/workspace-dispatcher.sh` to
-`~/.local/bin/workspace` (override with `--target`). It is idempotent and is
-also how you refresh the copy after a plugin update, which matters because the
-dispatcher lives outside the versioned plugin cache and can otherwise go stale.
+`~/.local/bin/workspace` (override with `--target`). It is idempotent. Run it
+again after a plugin update: the dispatcher lives outside the versioned plugin
+cache and can otherwise go stale.
 
 Create `.agent-workspace/workspace.json` in the repository root. It describes
 sessions, panes, model grants, coordination stores and secrets. The installed
 `workspace` command discovers this config from the current project. To support
 callers that invoke `./workspace.sh`, use the optional `templates/workspace.sh`
-shim. Keep project-specific behavior in the JSON config.
+shim. Keep project-specific behavior in the JSON config. See the
+[workspace configuration](plugins/session-workspace/README.md) for the schema.
+
+Lifecycle verbs are Claude commands (`/workspace-start`, `/workspace-stop`,
+`/workspace-restart`, `/workspace-reconcile`, `/workspace-status`,
+`/workspace-plan`, `/workspace-doctor`, `/workspace-install`) and matching Codex
+skills.
 
 ### Secret visibility by role
 
-Session-workspace 0.8.0 supports per-key recipients in every supported
-`schema_version`. The global role list remains an access ceiling:
+Per-key recipients work in every supported `schema_version` (session-workspace
+0.8.0 or later). The global role list remains an access ceiling:
 
 | Setting | Meaning |
 |---|---|
@@ -632,9 +613,10 @@ configs retain the legacy scan of all listed keys. File diagnostics do not
 resolve caller-environment overrides. The explicit authorized `secret-value`
 lookup returns a value on stdout and must not be used for reporting.
 
-Delivery still uses private single-use 0600 files and never mirrors secrets
-into the tmux session environment. This controls workspace delivery, not
-same-user file access or credentials inherited through other mechanisms.
+Delivery uses private single-use 0600 files passed to panes by path. Secrets are
+never passed through `send-keys` or tmux metadata, and never mirrored into the
+tmux session environment. This controls workspace delivery, not same-user file
+access or credentials inherited through other mechanisms.
 
 **Migration and rollback:** existing unique-key string-only configs need no
 change. Upgrade both providers before adopting objects. Convert restricted
@@ -662,8 +644,8 @@ chmod 700 "$STORES_BASE"/{messages,scheduler,contexts}
 
 #### Message store access
 
-With session-workspace 0.20.1 and session-chat 0.19.1, executors and reviewers
-can read complete file dispatches using one literal command such as
+With session-workspace 0.20.1 and session-chat 0.19.1 or later, executors and
+reviewers can read complete file dispatches using one literal command such as
 `cat '<absolute-message-path>'`. The incoming hook prints that command before
 the inline body, so the complete task remains available when either the
 `SESSION_CHAT_DISPATCH_INLINE_MAX` limit or the total hook-context limit is hit.
@@ -707,9 +689,10 @@ read-only:
 adopting unmanaged panes require explicit confirmation. With the default stop
 scope, `workspace stop --confirmed` selects every configured session. Supply a
 session ID to select one. `--all` or `behavior.stop_scope: all` widens the stop
-to every session marked for this project. `/workspace-restart` passes confirmation
-to its own stop phase. With `behavior.stop_scope: all`, a targeted restart can stop other project-marked sessions and start only the named one.
-See the [workspace configuration](plugins/session-workspace/README.md).
+to every session marked for this project. `/workspace-restart` is destructive:
+it confirms its own stop phase and has no separate `--confirmed` flag. With
+`behavior.stop_scope: all`, a targeted restart can stop other project-marked
+sessions and start only the named one.
 
 The default project layout and schemas 4–6 support `workspace-orchestrator` and its fixed
 `reviewed-git-v1` lifecycle. The orchestrator assigns work, the executor implements
@@ -730,9 +713,9 @@ and health notices. These hooks do not approve or deny operations.
 `UserPromptSubmit` plus a throttled `PostToolBatch` refresh, while Codex registers
 only `UserPromptSubmit`, so `CHRONOS_INTERVAL_MIN` has no effect there.
 
-Registering a hook is not the same as turning a feature on. `knowledge`'s
-automatic recall and Stop nudge are opt-in. Its SessionStart snapshot detector
-remains automatic, but is silent when the project has no saved snapshots.
+A registered hook does not turn a feature on. `knowledge`'s automatic recall and
+Stop nudge are opt-in. Its SessionStart snapshot detector is automatic, but is
+silent when the project has no saved snapshots.
 
 Codex prompts for trust before running a plugin's hooks, and installing or
 enabling a plugin does not grant that trust on its own. Restart the session
@@ -793,11 +776,10 @@ provider-specific differences are called out explicitly.
 ### Knowledge (context snapshots)
 
 `knowledge:find` searches the current repository’s README/docs, resolved memory
-store, and inherited context store together. Results stay grouped by source with
-authority and lifetime labels; memory retains its native ranking and any degraded
-query notice. The read-only command supports source selection, per-source limits,
-and JSON output, reports partial/unavailable sources, and caps output at 64 KiB.
-See the command contracts for [Claude](plugins/knowledge/skills/find/SKILL.md) and
+store, and inherited context store. It is read-only, groups results by source
+with authority and lifetime labels, keeps memory's native ranking and any
+degraded-query notice, supports source selection, per-source limits and JSON
+output, reports partial/unavailable sources, and caps output at 64 KiB. See the command contracts for [Claude](plugins/knowledge/skills/find/SKILL.md) and
 [Codex](codex/plugins/knowledge/skills/find/SKILL.md).
 
 Structured v2 handoffs record repository scope, stable work-item IDs, reported
@@ -812,8 +794,8 @@ recorded test results and external references remain unverified. See the handoff
 [Claude](plugins/knowledge/skills/knowledge/references/handoffs.md) and
 [Codex](codex/plugins/knowledge/skills/knowledge/references/handoffs.md).
 
-These variables keep the `SESSION_CONTEXT_*` names they had under the retired
-`session-context` plugin, but they are now read by `knowledge`.
+`knowledge` reads these variables; the `SESSION_CONTEXT_*` names come from the
+retired `session-context` plugin.
 
 | Variable | Claude | Codex | Default | Purpose |
 |----------|--------|-------|---------|---------|
@@ -831,6 +813,7 @@ does not switch stores.
 | `SESSION_SCHEDULER_HOME` | Yes | Yes | Required (inherited) | Shared task ledger root. Must already be present in the environment a pane/agent inherits at startup; scheduler commands and skills never export or derive it, and scripts fail closed when it is unset. |
 | `SESSION_CONTEXT_HOME` | Yes | Yes | Required for explicit context (inherited) | Resolves an explicit `--context NAME` snapshot. `--context auto` uses scheduler-owned handoffs and does not require this variable. |
 | `SESSION_SCHEDULER_STALE_MINUTES` | Yes | Yes | `30` | Age after which assigned or review tasks are marked `STALE`. |
+| `SESSION_SCHEDULER_LOCK_TIMEOUT_SECS` | Yes | Yes | `10` | Seconds to wait for the per-task lock, a whole number of 0 or more. On timeout, the write that was waiting for the lock is not made. `task-done` can save the new status first and then time out on a later write, so check `task-status` before you retry. An invalid value falls back to `10` on Claude; Codex fails with `ERROR: invalid lock timeout`. |
 | `SESSION_SCHEDULER_NOTE_MAX_BYTES` | Yes | Yes | `65536` | Maximum bytes for an own-draft verdict passed with `--note-file`; size is checked before hashing, then raw UTF-8 and NUL validation runs. |
 | `SESSION_SCHEDULER_FORCE` | Yes | Yes | `0` | Set to `1` to permit otherwise illegal legacy status transitions. Prefer `--force`. Contracted tasks refuse both overrides. |
 | `SESSION_CHAT_ROOT_OVERRIDE` | Yes | Yes | Unset | Development/integration override for locating the scheduler's `session-chat` dependency. |
@@ -841,24 +824,23 @@ Scheduler storage, context
 attachment, stale detection, and force behavior are shared; dependency-locator
 and version-check overrides are not fully aligned.
 
-Environment ownership for the two scheduler homes is split by role:
-launcher/parent-shell configuration establishes `SESSION_SCHEDULER_HOME` and
-`SESSION_CONTEXT_HOME` before an agent process starts; an already-running agent
-invokes each scheduler helper as a single literal Bash segment using those
-inherited values. Direct human script use may set the variables in the parent
-shell first, but generated agent instructions (skills, commands, assignment and
-review packets) never combine environment setup with helper execution. Packets
-repeat the absolute homes only as provenance and relaunch guidance.
+The launcher or parent shell sets `SESSION_SCHEDULER_HOME` and
+`SESSION_CONTEXT_HOME` before an agent process starts. A running agent invokes
+each scheduler helper as a single literal Bash segment with the inherited values.
+Direct human script use may set the variables in the parent shell first, but
+generated agent instructions (skills, commands, assignment and review packets)
+never combine environment setup with helper execution. Packets repeat the
+absolute homes only as provenance and relaunch guidance.
 
-The four transport-bearing helpers (`task-assign`, `task-review`, `task-done`,
-`task-block`) perform nested session-chat/tmux transport for legacy tasks.
-Contracted assignment and review also use transport. Contracted done and block use it to notify an eligible assigner when called with `--note-file`. Inline notes update the ledger only. A
+`task-assign`, `task-review`, `task-done` and `task-block` perform nested
+session-chat/tmux transport for legacy tasks. Contracted assignment and review
+also use transport; contracted done and block use it only with `--note-file`. A
 sandboxed runtime (e.g. Codex) should grant scoped escalation/approval for the
-exact installed helper on its first invocation; the helpers never self-escalate,
+exact installed helper on its first invocation. The helpers never self-escalate,
 and agents must not bypass a transport denial with wrappers or command
 composition. A notification that fails after a completed `done`/`blocked`
-transition is reported as an explicit partial success: the transition is never
-rerun and `--force` is never a notification repair.
+transition is reported as an explicit partial success: never rerun the
+transition, and `--force` is never a notification repair.
 
 ### Session manager and provider homes
 
@@ -889,15 +871,8 @@ rerun and `--force` is never a notification repair.
 
 All behavior lives in the plugin engine. An adopting project contributes only a
 versioned `.agent-workspace/workspace.json`. An optional `workspace.sh` shim
-resolves the two locator variables and starts the engine. Lifecycle verbs are exposed as Claude commands (`/workspace-start`,
-`/workspace-stop`, `/workspace-restart`, `/workspace-reconcile`,
-`/workspace-status`, `/workspace-plan`, `/workspace-doctor`,
-`/workspace-install`) and as matching Codex skills. `plan` and `doctor` mutate
-nothing. `stop` and adoption require explicit confirmation; `restart` is the
-destructive exception that confirms its internal stop phase itself and exposes
-no separate `--confirmed` flag. Secrets declared in the config are handed to
-panes as a private `0600` temp file passed by path, never through `send-keys` or
-tmux metadata. See `plugins/session-workspace/README.md` for the config schema.
+resolves the two locator variables and starts the engine. See
+[secret delivery](#secret-visibility-by-role).
 
 ### Chronos
 
@@ -921,23 +896,21 @@ and then `~/.cache/chronos`.
 
 ### Knowledge (docs and memory)
 
-The `knowledge` plugin's docs workflows (absorbed from the retired
-`creating-docs`) expose no user-customizable docs-specific environment
-variables. They do consume the shared `KNOWLEDGE_PANE_NAME` writer identity:
-session-workspace owns it for panes it launches, while standalone callers may
-set it explicitly. Plugin-root values and validator target directories are
-runtime or command inputs rather than persistent configuration.
+The docs workflows have no docs-specific environment variables. They use the
+shared `KNOWLEDGE_PANE_NAME` writer identity: session-workspace owns it for panes
+it launches, and standalone callers may set it. Plugin-root values and validator
+target directories are runtime or command inputs.
 Memory-store surfaces honor `KNOWLEDGE_MEMORY_HOME` (explicit store target) and
 `KNOWLEDGE_INBOX_RETENTION_DAYS` (capture-inbox retention, default 30).
 
-Standard shell/runtime inputs such as `HOME`, `TMPDIR`, `TMUX`, `TMUX_PANE`,
-`PLUGIN_ROOT`, and `CLAUDE_PLUGIN_ROOT` are not plugin-specific customization
-variables. Test-only fault-injection variables and shell-local implementation
-variables are intentionally omitted.
+`HOME`, `TMPDIR`, `TMUX`, `TMUX_PANE`, `PLUGIN_ROOT` and `CLAUDE_PLUGIN_ROOT`
+are standard shell/runtime inputs, not plugin settings. Test-only
+`KNOWLEDGE_TEST_*` fault-injection variables and shell-local variables are
+omitted here.
 
-Knowledge automatic recall is opt-in and independent of Claude/Codex native
-memory. `KNOWLEDGE_AUTO_RECALL` selects session and/or prompt injection;
-prompt seeds need a strong lexical field score or two distinct prompt terms.
+Automatic recall is opt-in and independent of Claude/Codex native memory.
+`KNOWLEDGE_AUTO_RECALL=1` enables session-start and prompt injection; `session`
+or `prompt` selects one. Prompt seeds need a strong lexical field score or two distinct prompt terms.
 `KNOWLEDGE_AUTO_RECALL_GRAPH` is a separate strict gate (only `1`, `yes`,
 `on`, or `true`). With `KNOWLEDGE_AUTO_RECALL_GRAPH_MODE=selective` (the default),
 it adds at most two active outgoing depth-one neighbours from the top two direct
@@ -946,12 +919,11 @@ seeds, only when a queried prompt term matches the text surrounding the link
 related rows identify the seed and matching link text. `KNOWLEDGE_AUTO_RECALL_GRAPH_MODE=all` restores the prior inbound/outbound
 expansion and stale-node demotion. Both modes retain result and byte caps.
 Invalid graph gates, invalid modes, and helper failures suppress expansion.
-This conservative filter reduces noise; it can miss useful weak-overlap links
-such as “ship” versus “shipping”. See the [evaluation contract](plugins/knowledge/scripts/fixtures/README.md)
+The filter can miss useful weak-overlap links such as “ship” versus “shipping”. See the [evaluation contract](plugins/knowledge/scripts/fixtures/README.md)
 for the frozen original and independent corpora and their limitations.
 
-These tunables bound hook recall and implicit/optional-hook capture. The
-defaults are chosen to keep injected context small, so raise them deliberately.
+The tunables below bound hook recall and implicit/optional-hook capture. The
+defaults keep injected context small, so raise them deliberately.
 
 Capture limits accept one to six decimal digits (0–999999), including leading
 zeros; invalid or oversized values fall back to defaults rather than disabling
@@ -975,10 +947,6 @@ does not establish that a candidate was captured.
 | `KNOWLEDGE_AUTO_CAPTURE_MAX_BYTES` | Yes | Yes | `4096` | Hard per-candidate raw-byte cap. |
 | `KNOWLEDGE_CONSOLIDATE_NUDGE` | Yes | Yes | Unset (off) | Off unless set to a non-empty value other than `0`, `no`, `off`, or `false`. When on, shows the user a reminder (a Stop `systemMessage`) to review pending candidates with `/knowledge:consolidate` or `$knowledge:consolidate`. The turn ends normally. Reviewed dismissals are retained separately and do not trigger reminders. Silent on any error. |
 | `KNOWLEDGE_PANE_NAME` | Yes | Yes | Auto-detected | First entry in the writer's pane-identity resolution chain, used for role detection and write provenance. Set it where tmux pane lookup is unavailable; writers fail closed with `unresolved pane identity` rather than guessing. |
-
-`memory-write.sh` also reads several `KNOWLEDGE_TEST_*` fault-injection
-variables. Those are test harness knobs, not user configuration, and are
-deliberately left out of the table above.
 
 ## Repository Layout
 
@@ -1022,8 +990,8 @@ scripts/
                                 # tests for both providers, and shellcheck
 ```
 
-`docs/` is gitignored. It holds machine-local design notes and plans, and is
-not part of the published marketplace.
+`docs/` is gitignored. It holds machine-local design notes and plans and is
+never published with the marketplace.
 
 ## Provider Discovery
 
@@ -1034,9 +1002,7 @@ Claude and Codex use different marketplace roots and plugin manifests.
 | Claude | `.claude-plugin/marketplace.json` | `plugins/<name>/.claude-plugin/plugin.json` |
 | Codex | `.agents/plugins/marketplace.json` | `codex/plugins/<name>/.codex-plugin/plugin.json` |
 
-Codex does not read Claude plugin configuration as Codex plugins. When this repo is added as a Codex marketplace, Codex reads `.agents/plugins/marketplace.json`, then follows each entry's `source.path` to a Codex plugin directory. The current Codex marketplace points only to `./codex/plugins/<name>`.
-
-Claude likewise reads the Claude marketplace and Claude manifests. It should not consume `.agents/plugins/marketplace.json` or `.codex-plugin/plugin.json`.
+Codex reads `.agents/plugins/marketplace.json` and follows each entry's `source.path`, which points only to `./codex/plugins/<name>`. It does not read Claude plugin configuration. Claude reads only the Claude marketplace and manifests; it should not consume `.agents/plugins/marketplace.json` or `.codex-plugin/plugin.json`.
 
 ## Development Notes
 
@@ -1062,7 +1028,6 @@ update its exact Codex dependency and lockfile together. Tool-pin updates need
 review of the upstream release, asset digests and controlled-test results.
 These checks do not themselves enable repository merge protection.
 
-
 - Keep provider-specific manifests separate.
 - Keep Claude command behavior aligned with the corresponding Codex skills and
   any optional command references.
@@ -1082,7 +1047,7 @@ These checks do not themselves enable repository merge protection.
   check.
 - Codex skills resolve scripts relative to the selected installed `SKILL.md` source. They must not rely on `CODEX_PLUGIN_ROOT`, which is not guaranteed in model-launched shell commands.
 - Interactive/destructive workflows use Codex `request_user_input` when that capability is available and fall back to a direct blocking question with default-cancel semantics. Claude keeps the matching `AskUserQuestion` flow.
-- Shared ideas can be documented in `docs/`, but runtime files should remain provider-local. `docs/` is gitignored, so those notes stay machine-local and are never published with the marketplace.
+- Shared ideas can be documented in `docs/`, but runtime files should remain provider-local.
 - Generated logs such as `firebase-debug.log` are ignored and should not be committed.
 - Run `bash scripts/validate-release.sh` before publishing plugin updates, and
   `bash scripts/test-provider-parity.sh` when changing scheduler or context
@@ -1114,6 +1079,21 @@ These checks do not themselves enable repository merge protection.
 - `claude plugin validate <path>` checks a single plugin or marketplace manifest
   against the Claude schema, which is a faster inner-loop check than a full
   release validation.
+- `python3 -B scripts/test-session-metadata-live.py` tests session metadata with
+  a disposable daemon. CI pins Codex CLI 0.169.0, uses synthetic histories,
+  makes no model calls and stops its daemon.
+  `python3 -B scripts/test-session-deletion-live.py` verifies preview and native
+  deletion without a daemon in an isolated home, including preservation of
+  another project's history. The temporary-connection deletion path is verified
+  on 0.169.0.
+- In this source checkout, run the isolated scheduler pilot (needs ripgrep) with
+  `python3 -B scripts/verify-scheduler-workflow.py run --provider codex --output .tmp/verification/codex-run-1`
+  (or `--provider claude` with a new output path). Use `check --output <same-path>`
+  to compare a recorded pass with current source and artifact hashes. Evidence
+  survives fixture cleanup. The plugin does not install this root helper; its
+  local consistency checks do not authenticate execution or authorize release.
+- `python3 -B scripts/test-scheduler-state-model.py` explores two assignment
+  generations, including late and stale results.
 - `python3 -B scripts/test-codex-install.py` installs all seven plugins into a
   disposable Codex home and checks skill names, duplicate wrappers, and helper
   references. It makes no model calls.
@@ -1146,68 +1126,36 @@ These checks do not themselves enable repository merge protection.
 
 ### Peer orchestrators (schema 6)
 
-Enable role mapping and set `peers.session` to the declared root orchestrator session.
-From a user terminal, `workspace start development-2 --no-attach` creates a copy of
-`development`. Inside either orchestrator, `workspace start --checkout web --role executor`
-starts its worker in a separate tmux window. From a user terminal the same worker
-command also requires `--owner PANE`. Use `workspace show NAME` to bring it beside
-its owner and `workspace hide NAME` to move it back. Both keep the running process.
-
-Read `workspace plan --running --json` for worker names, owners, and checkouts.
-Use `workspace status --json` for live visibility. A held worker name or checkout
-reports its holder and exits 3. A reached orchestrator or worker limit exits 1.
-Finish queued work before reusing a name under another owner.
-
-A schema 6 config without `peers` retains schema 5 behavior. For migration and rollback, stop the
-current sessions under their current config before changing it.
-[Example config](codex/plugins/session-workspace/templates/workspace-peers.json) · [Configuration and migration](codex/plugins/session-workspace/skills/session-workspace/references/environments.md#peer-orchestrators-schema-6)
+Several orchestrators can share checkouts; each owns the workers it starts.
+Enable role mapping and set `peers.session` to the declared root orchestrator
+session. Read `workspace plan --running --json` for worker names, owners and
+checkouts. A schema 6 config without `peers` retains schema 5 behavior. For
+migration and rollback, stop the current sessions under their current config
+before changing it. See the
+[example config](codex/plugins/session-workspace/templates/workspace-peers.json) and
+[commands, exit codes, migration and rollback](plugins/session-workspace/skills/session-workspace/references/environments.md#peer-orchestrators-schema-6).
 
 ### Independent workspace environments (schema v5)
 
-Session-workspace supports independently named development/services groups for
-multiple child repositories, optional local orchestrators under a root coordinator,
-environment grouping and multiple browser profiles. See the
-[environment contract](codex/plugins/session-workspace/skills/session-workspace/references/environments.md)
-and [complete sample](codex/plugins/session-workspace/templates/workspace-multi-environment.json).
-Use `workspace start --environment web`, `workspace status --environment vue3`,
-or `workspace restart --environment vue3 --services`. Upgrade both providers
-before opting into v5. From workspace 0.15.0, declare a unique `branch` for every environment
-on a linked worktree. A primary checkout also needs one when another configured
-environment shares its Git directory. Set it to the local worktree branch and use the same value for an
-orchestration target’s `work_branch` in that environment.
+Schema v5 supports independently named development/services groups for multiple
+child repositories, optional local orchestrators under a root coordinator and
+multiple browser profiles. Upgrade both providers before opting in. Use
+`workspace start --environment web`, `workspace status --environment vue3` or
+`workspace restart --environment vue3 --services`. See the
+[environment contract](plugins/session-workspace/skills/session-workspace/references/environments.md)
+(linked-worktree `branch` rules, pane runtimes, browser profiles, v4 merge and
+rollback) and the [complete sample](codex/plugins/session-workspace/templates/workspace-multi-environment.json).
 
 #### Root-scoped environment orchestrators
 
-The [shared-root fixture](codex/plugins/session-workspace/scripts/fixtures/valid/shared-root-orchestrators-v5.json)
-and [template](codex/plugins/session-workspace/templates/workspace-shared-root.json)
+The [shared-root fixture](codex/plugins/session-workspace/scripts/fixtures/valid/shared-root-orchestrators-v5.json),
+[template](codex/plugins/session-workspace/templates/workspace-shared-root.json) and its
+[operating notes](codex/plugins/session-workspace/templates/workspace-shared-root.md)
 put two masters at `.` with separate workers in `component-a` and `component-b`.
-An unbound root master is optional; without one, every worker environment must
-name its own master. All agents can chat directly.
-Coordinate shared work with the other owners. Each provider handles tool permissions.
-
-`sessions[].panes[].runtime` (v5) is a declared `runtimes` key or `shell`. It takes
-precedence over `roles.<role>.runtime`. Omission inherits the role. Mapped agent
-panes require an agent runtime. Browser-selected panes use `shell`. Service
-panes with commands stay in their environment checkout. Command-less shells
-and browser panes can use any project-contained working directory.
-
-`browsers[]` uses `chrome/<project.id>/sessions/session-<sid>` instead of the singular
-`browser` profile at `chrome/<project.id>`. Doctor reports INFO and a manual copy
-command when the legacy directory exists and the session profile does not. Stop
-Chrome before copying; exclude `sessions/` because the destination is inside the
-legacy directory. No profile migration runs automatically.
-
-For migration from two v4 configs, merge sessions, preserve pane names, choose one
-`stores.base`, and restart all sessions. Stop the retired second project with its
-old config first to release port allocations owned by its old project id. Keep the
-old configs; rollback requires stopping merged sessions before restoring them.
-
-The shared-root template has no unbound root orchestrator. Agree on who
-manages installation, browser configuration and shared-store cleanup.
-All named panes can message each other directly.
+There is no unbound root orchestrator, so agree on who manages installation,
+browser configuration and shared-store cleanup.
 
 Session-workspace 0.12.0 removes the optional Jev integration. Before upgrading,
 remove top-level `integrations`, each environment's `jev` field, and `integrations`
 from `stores.pin` in schema-v5 configurations. Validation rejects these removed
-fields with a migration diagnostic. Environment grouping and `--environment`
-remain supported.
+fields with a migration diagnostic.

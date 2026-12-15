@@ -55,7 +55,7 @@ message any named agent. Roles guide collaboration. The provider handles file
 and command permissions across checkouts.
 
 The launcher pins `SESSION_WORKSPACE_SCOPE_JSON`. Never repair/export identity
-manually. Since 0.13.2 it holds only the pane's own scope: its environment, the
+manually. It holds only the pane's own scope: its environment, the
 root orchestrator's name and its own environment entry (for the unbound root,
 the environments without a local orchestrator). Adding, changing or removing
 another environment leaves running panes working; changing a pane's own
@@ -100,7 +100,7 @@ actual diff in approval packets. Any role can inspect the target directly.
 Reviewers verify the executor's evidence independently.
 Context snapshots should use environment-prefixed names and
 structured repository bindings; verify handoffs before resuming in a repository.
-Memory retains existing shared/per-pane topology. No new memory system, scheduler state machine or chat transport is introduced.
+Memory retains existing shared/per-pane topology.
 
 ## Services and browsers
 
@@ -421,14 +421,9 @@ Consumers read fields. They never parse pane names.
 
 ### Limits of the model
 
-- The provider handles tool permissions for every pane.
 - Several orchestrators share the project root. Write coordination for shared
   root files is a user rule.
 - Generated workers inherit the runtime and settings of their role.
-- `workspace label` is refused. Give the label at `start --checkout`.
-- Run records, session-chat queues, scheduler assignments and per-pane memory are
-  kept by pane name. That is why a name with unread messages or unfinished tasks
-  from another owner is `[held]`.
 - `workspace doctor` has read-only `peers.state` and `peers.tmux` checks.
 
 ### Migration and rollback

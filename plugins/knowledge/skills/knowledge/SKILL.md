@@ -63,8 +63,6 @@ This table only routes. Argument shapes and per-command detail are in `reference
 
 Context snapshot and handoff names are canonical knowledge item names. They are lowercase `snake_case` slugs that match `^[a-z0-9]+(_[a-z0-9]+)*$`. Pane names are transport labels and can still use hyphens. Legacy hyphenated or uppercase context filenames fail closed until someone migrates them explicitly.
 
-Ranking in one line: field weights are slug 8 > name 6 > tags 5 > description 4 > type 3 > headings 2 > backlinks 2 > body 1. Inactive entries are halved. A multi-atom query with zero full hits degrades to the best atom subset and says so (`degraded:`). Writers: put load-bearing words in `tags` or `name`.
-
 ## Write boundaries and role rules
 
 Three write boundaries exist. Each has its own stated role rule. There is no universal funnel and no universal rule.
@@ -79,8 +77,6 @@ Three write boundaries exist. Each has its own stated role rule. There is no uni
 
 `doctor`, `search`, `recall`, `graph`, and `lint` are read-only. They run anywhere, including reviewer panes.
 
-`reflect` also writes nothing.
-
 ## When to open this reference
 
 Answer ordinary progress and code questions directly from available evidence.
@@ -93,7 +89,6 @@ covers uncertain design rationale and progress reported by others.
 The agent can select `recall` and inbox-only `remember` implicitly during work.
 - `remember` uses the guarded capture wrapper with `evidence:` and writer-assigned session provenance. It never promotes or purges implicitly.
 - `distill` composes existing writers after one explicit approval of the concrete batch.
-- Select `reflect` for repeated corrections.
 - These surfaces depend on skill selection and are best-effort. They are not guaranteed lifecycle hooks.
 
 ## Hook settings

@@ -58,12 +58,7 @@ Rules:
 - Only `--note-file` creates a verdict event. On an ordinary task an eligible inline transition can replace `meta.last_ack`. Contracted inline completion or blocking records the transition in the ledger. A contracted note-file completion or block also records the verdict notification outside the admission digest.
 - These claims are narrow: the helper does not promise exactly-once delivery or that the assigner sees the message. A crash before the draft check or before the ledger write leaves no event and keeps the draft. A crash before the artifact is referenced can leave one unreferenced artifact file; `$session-scheduler:tasks-clean` removes it after the task is removed or when it ages as an orphan.
 
-## Draft checks and partial success
-
-A draft must pass the installed chat read check for this pane, size, UTF-8 and NUL checks.
-The default `SESSION_SCHEDULER_NOTE_MAX_BYTES` is 65536. If the read check is missing, update chat.
-The helper consumes only an unchanged own draft after the event commits.
-`SESSION_CHAT_KEEP_DRAFTS=1` preserves it. A retained draft does not undo the verdict.
+## Partial success
 
 An ordinary inline verdict saves the transition before notifying. Inspect `meta.last_ack` for
 `dispatched`, `inline-fallback` or `failed`. A failed delivery leaves the transition committed.

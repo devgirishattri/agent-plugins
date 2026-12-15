@@ -80,13 +80,13 @@ This is a restricted, valid YAML format. It does not require a general YAML pars
 
 `handoff-data.py` supplies the shared structural validation and rendering.
 
-`doctor.sh` accepts both handoff versions. It reports malformed v2 data as a WARN. It labels recorded item evidence as not verified. Its existing timestamp, expiry, and ticket checks still run. It does not compare IDs against history. It does not assess evidence truth. The next section describes the freshness and consistency cues.
+`doctor.sh` accepts both handoff versions. It reports malformed v2 data as a WARN. It labels recorded item evidence as not verified. Its existing timestamp, expiry, and ticket checks still run. It does not compare IDs against history. It does not assess evidence truth.
 
 ## Freshness and consistency
 
 `doctor` assesses every valid v2 handoff with `handoff-data.py validate --assess --now <UTC> --stale-days <N>`. N is `SESSION_CONTEXT_STALE_DAYS` (default 7). This is the same knob as the file-age tier. A value outside 0–999999 is reported as a `WARN`, and both tiers fall back to 7.
 
-The assessment is a pure function of the file and the supplied clock. It is deterministic and testable. It reads nothing else. It makes no truth claim.
+The assessment is a pure function of the file and the supplied clock. It reads nothing else. It makes no truth claim.
 
 | Level | Finding | Rule |
 |---|---|---|
@@ -125,7 +125,7 @@ Deliberately absent:
 
 ## Verifying recorded evidence
 
-`$knowledge:doctor --verify <name> --repository-id <snake_case> [--repo <path>] [--json]` runs `doctor.sh` with `context-verify.py` (it imports the shared parser). It performs local checks of the structured evidence. It is deliberately narrow, local, and read-only. It runs fixed Git queries (object type, `HEAD`, ancestry, shallow state). It never runs a recorded command. It never fetches.
+`$knowledge:doctor --verify <name> --repository-id <snake_case> [--repo <path>] [--json]` runs `doctor.sh` with `context-verify.py`. It performs local checks of the structured evidence. It is deliberately narrow, local, and read-only. It runs fixed Git queries (object type, `HEAD`, ancestry, shallow state). It never runs a recorded command. It never fetches.
 
 - The caller binds the repository explicitly. The command compares `--repository-id` to the saved `scope.repository`. A mismatch is an input error (exit 2). The command never derives the ID from a directory name or remote URL. The command resolves `--repo` (default: the current git toplevel) to its toplevel, and the report names that toplevel.
 - `scope.paths` and `file` evidence: the path exists under the toplevel and is a regular file. A directory is acceptable for scope paths. The command reports a symlink on the path as `unverified` and never follows it. It never reads contents.

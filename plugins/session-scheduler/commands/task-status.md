@@ -36,9 +36,9 @@ Otherwise render the tab-separated rows above as a markdown table:
 
 | ID | Status | Stage | Assigner | Assignee | Name | Updated | Flags |
 
-- Flags: `OVERDUE` = past `eta_at`. `STALE` = assigned or review with no update for `SESSION_SCHEDULER_STALE_MINUTES` (default 30) minutes. `-` = none.
+- Flags: `OVERDUE` = past `eta_at` and not `done` or `blocked`. `STALE` = assigned or review with no update for `SESSION_SCHEDULER_STALE_MINUTES` (default 30) minutes. `-` = none.
 - Default filter shows active tasks (`created`, `assigned`, `review`).
-- `--pending` = `created` only (not yet assigned). `--mine` = tasks where the current pane is the assigner, the assignee, **or** the reviewer. The Codex side behaves the same.
+- `--pending` = `created` only (not yet assigned). `--mine` = tasks where the current pane is the assigner, the assignee, **or** the reviewer.
 - `--workflow ID` shows every task grouped under that workflow id (set via `/task-new --workflow` or `/task-assign --workflow`).
 - Append the count line at the bottom.
 - Suggest `/task-status <id>` for full detail and `/task-status --board` for the stage-grouped dashboard.

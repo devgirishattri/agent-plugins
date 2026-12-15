@@ -21,7 +21,7 @@ For legacy tasks, `--force` or `SESSION_SCHEDULER_FORCE=1` overrides this gate a
 These overrides preserve independent review on reviewed executions and never bypass verification contracts.
 
 - For ordinary tasks, first assignment stamps `started_at`; `task-done` records `duration_seconds`.
-- `--eta MINUTES` on assign stores `eta_at`; overdue tasks are flagged `OVERDUE`. Tasks in `assigned`/`review` with no update for `SESSION_SCHEDULER_STALE_MINUTES` (default 30) are flagged `STALE`.
+- `--eta MINUTES` on assign stores `eta_at`; overdue tasks that are not `done` or `blocked` are flagged `OVERDUE`. Tasks in `assigned`/`review` with no update for `SESSION_SCHEDULER_STALE_MINUTES` (default 30) are flagged `STALE`.
 - Stages use one or more ASCII letters, digits, underscores or hyphens (`[A-Za-z0-9_-]+`). `task-status --by-stage` groups all tasks except `done`. `task-status --board` renders the stage dashboard.
 - `--depends-on` gates assignment. An ordinary prerequisite normally needs status `done`. A contracted prerequisite always needs valid admission, including when the dependent task uses `--force`.
 - `--context NAME` attaches an existing canonical knowledge context snapshot (lowercase snake_case matching `^[a-z0-9]+(_[a-z0-9]+)*$`). `--context auto` writes `$SESSION_SCHEDULER_HOME/handoffs/<task-id>/<nonce>.md` from the approved prompt and ledger state, with no live-session summarization. Its nonce is 32 lowercase hex characters from OS randomness. Each file is never overwritten; an existing path is refused. Directories use 0700 and files use 0600, with symlink and ownership checks. The packet carries the absolute path for direct reading, not knowledge context-load commands.
@@ -67,7 +67,7 @@ Reassignment without `--context` clears all four attachment keys: `meta.context`
 
 ## Scope
 
-Intentionally includes task ids, assignment, explicit reviewer routes, workflow groups, status, review gates, stages, ETAs, dependencies, task-scoped context, done/block reports, cleanup, and diagnostics. It defers a full role registry, fanout, timeout reassignment, priority queues, and daemon behavior.
+The scheduler defers a full role registry, fanout, timeout reassignment, priority queues, and daemon behavior.
 
 ## Requirements
 

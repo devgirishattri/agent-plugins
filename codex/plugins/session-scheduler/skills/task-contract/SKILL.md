@@ -125,8 +125,6 @@ closure, not acceptance.
 
 ## Verification and pane identity
 
-Use the bound owner for assignment and reconciliation, the assignee for
-verification and review submission, and the bound reviewer for admission.
 Scheduler checks the acting pane, task generation and approved check definition.
 It rechecks pinned scripts before execution. If a pane still carries the retired
 Workspace mode, restart it before verification. An interrupted run may leave

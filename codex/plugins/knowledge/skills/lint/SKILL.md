@@ -21,7 +21,8 @@ bash "<PLUGIN_ROOT>/scripts/memory-lint.sh" [--store "<path>"]
 ```
 
 Pass `--store "<path>"` only when the user supplied one; otherwise omit it and
-let the helper resolve the store. Exit `0` means no ERROR-level finding,
+let the helper resolve the store through explicit target,
+`KNOWLEDGE_MEMORY_HOME`, then canonical `.agents/memory/` discovery. Exit `0` means no ERROR-level finding,
 although ADVISORY/WARN rows may exist; `2` is usage; `3` is resolution; `4` is
 integrity or schema ERROR. Relay non-zero stderr verbatim.
 

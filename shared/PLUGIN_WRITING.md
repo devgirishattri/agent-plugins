@@ -5,7 +5,7 @@
 
 Use this guide when creating or changing procedural prose. It adapts selected
 ASD-STE100 principles to this repository. It does not require the complete STE
-dictionary or establish conformity with the standard.
+dictionary.
 
 ## Write clear procedures
 
@@ -102,7 +102,6 @@ the table above; it does not change any script's enums or output schema.
 
 | Term | Use when |
 |---|---|
-| Capture | A candidate is written to the inbox; it is not yet authoritative memory. |
 | Promote | The relevant writer installs reviewed knowledge at its destination. Source retirement is a separate operation when required by that workflow. |
 | Dismiss | A candidate is archived with its content retained. Do not describe dismissal as deletion. |
 | Delete or purge | The specified workflow removes data. Keep its explicit authorization requirement. |
@@ -118,7 +117,7 @@ the table above; it does not change any script's enums or output schema.
 Run `python3 -B scripts/lint-plugin-prose.py --changed-from <commit>` to inspect
 tracked Markdown changed since a known commit. Explicit file arguments also
 include new files. With no arguments, it checks tracked skill, command, agent,
-reference and asset Markdown plus this guide and README.
+reference and asset Markdown plus this guide, the comparison procedure and README.
 
 The checker flags sentence-length targets and a small list of avoidable word
 choices. It is a heuristic, not an STE validator. It skips frontmatter, fenced

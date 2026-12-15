@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 ## Instructions
 
-`init.sh` is a two-call PLAN/APPLY protocol. No state carries between the calls. The target resolution is deterministic, so both calls derive the same path. Follow these steps in order. Stop immediately if any step fails.
+`init.sh` is a two-call PLAN/APPLY protocol. No state carries between the calls. Follow these steps in order. Stop immediately if any step fails.
 
 1. **Plan.** Run exactly one literal Bash segment. Use no `export`, `env`, or assignment prefix. Do not chain, pipe, or redirect. Pass `--store <path>` only if the user supplied one in `$ARGUMENTS`:
    ```

@@ -80,7 +80,7 @@ Dry-run adoption mutates nothing.
 
 On a fully successful run, attach is controlled by `behavior.attach`:
 `if_terminal` attaches only from an interactive terminal; `never` never
-attaches. `--no-attach` forces attach off. The command prints one
+attaches. The command prints one
 `attach: ...` line for the decision.
 
 With `--pane`, a dev-server pane (`port` plus `command`) whose port is already

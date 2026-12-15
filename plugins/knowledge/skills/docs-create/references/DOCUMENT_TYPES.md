@@ -66,7 +66,7 @@ Use this type to document recurring patterns and conventions that developers nee
 
 ## Architecture Decision Record (ADR)
 
-Use this type to capture *why* people made decisions, not just what exists. ADRs prevent re-litigation of settled decisions. They give new team members context.
+Use this type to capture *why* people made decisions, not just what exists.
 
 | Section | Purpose |
 |---------|---------|

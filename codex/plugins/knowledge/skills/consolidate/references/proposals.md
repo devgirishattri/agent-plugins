@@ -91,8 +91,7 @@ then decide.
   `updated:`, and adjust `tags`/`description` as needed.
 - Propose **CREATE** only when no existing file is a plausible match.
 
-This judgment call is the core value of this skill. No script can make it. A
-`memory-search.sh` hit alone is never proof of duplication *or* proof of
+A `memory-search.sh` hit alone is never proof of duplication *or* proof of
 non-duplication. **Read the candidate file's actual body** before you decide
 either way. Never decide from the search row alone.
 

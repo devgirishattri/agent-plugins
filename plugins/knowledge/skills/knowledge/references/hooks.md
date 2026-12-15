@@ -45,11 +45,9 @@ The row prints that evidence as `related via [[seed]]; link matched: <term>`. `t
 
 The helper is `scripts/recall-graph.py`. It reads at most two seed bodies. It never follows symlinks. It never touches the network.
 
-`all` restores the earlier unfiltered expansion. It follows inbound and outbound neighbours and demotes stale ones instead of dropping them. It exists as the baseline for the evaluation corpus.
+`all` restores the earlier unfiltered expansion. It follows inbound and outbound neighbours and demotes stale ones instead of dropping them.
 
-Measured results on the shipped corpora (`scripts/fixtures/`):
-- On the tuning set, `selective` removes every noise expansion that the unfiltered mode added to a positive case. It keeps the one relevant expansion. One negative case still gains a neighbour, because its link sentence contains a prompt word verbatim.
-- On the 14-case held-out set, `selective` removes every expansion, including the one relevant expansion. The link sentence of that expansion overlaps the prompt only as `ship` and `Shipping`. The exact-or-six-letter-prefix rule cannot match these words. On that held-out set, `selective` therefore scores the same as graph-off.
+Measured results are in `scripts/fixtures/README.md`.
 
 The prompt terms that can justify a link are the same `KNOWLEDGE_AUTO_RECALL_TERMS` that the direct queries use.
 
@@ -94,7 +92,7 @@ Tunables (environment):
 
 There is no `KNOWLEDGE_AUTO_CAPTURE` env gate and no default command hook.
 
-On **Codex**, plugin hooks are command-only and cannot return `ok:false`. Autonomous Stop-capture is therefore not offered there. Use the manual capture bridge below.
+On **Codex**, plugin hooks are `command` or `mcp_tool` only and cannot return `ok:false`. Autonomous Stop-capture is therefore not offered there. Use the manual capture bridge below.
 
 ## Capture bridge
 

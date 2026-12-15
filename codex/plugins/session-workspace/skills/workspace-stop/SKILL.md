@@ -46,7 +46,7 @@ Real flags:
   orchestrator pane gets `orchestrator.peer_lifecycle`.
 - `--force` overrides the busy check for an on-demand worker. In versioned
   peer projects only the user can pass it. An orchestrator cannot use it
-  even when asked. In the default layout, `--worker` already stops a busy worker.
+  even when asked.
 
 By default, a versioned worker stays running if busy. A worker with a task
 still `assigned` to it, a task it reviews in `review`, unread session-chat

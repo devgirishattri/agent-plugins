@@ -52,8 +52,8 @@ a guard and identifies where to record the learning without writing it.
 
 `search` and `recall` rank by field weight. The weights are slug 8, name 6, tags 5, description 4, type 3, headings 2, backlink slugs 2, and body 1. The scorer sums the weights per matching field. It halves the score of `stale`, `superseded`, and `archived` entries. It orders results by score descending, then slug ascending.
 
-These weights are published for writers as well as readers. To make an entry surface reliably, put its load-bearing words in `tags` or `name`, not only in prose.
+To make an entry surface reliably, put its load-bearing words in `tags` or `name`, not only in prose.
 
-The third block line of `recall` is a query-anchored snippet of the body. The snippet is windowed around the place where the query first anchors. It falls back to the first paragraph when no atom anchors in the body at all. It is not always the first paragraph.
+The third block line of `recall` is a query-anchored snippet of the body. The snippet is windowed around the place where the query first anchors. It falls back to the first paragraph when no atom anchors in the body at all.
 
 A `search` or `recall` query of 2 or more atoms can get zero full-query hits. The query then degrades automatically to the best-matching atom subset. Without this, the result would look the same as "nothing is stored". The command always reports the change explicitly, with a `degraded:` stderr or envelope line or a JSON `degraded` object. It never swaps in the subset silently.

@@ -54,6 +54,9 @@ pane relaunch with the correct environment instead of deriving another ledger.
 
 Present tab-separated output as id, status, workflow, stage, assignee, reviewer, assigner, updated time, flags, and name. `--by-stage` groups every status except `done`, including `blocked`. `--by-workflow` groups the full lifecycle of tasks carrying a workflow id, including completed steps, and omits ungrouped tasks. `--workflow ID` filters one workflow. The single-task view also reports the recorded shared scheduler home and dependency states.
 
+Default output is active tasks; `--all` includes done and blocked tasks.
+Flags: `OVERDUE` = past `eta_at` and not `done` or `blocked`; `STALE` = assigned or review with no update for `SESSION_SCHEDULER_STALE_MINUTES` (default 30) minutes; `-` = none.
+
 `--pending` selects only status `created`; `--active` selects `created`, `assigned`, and `review`. `--mine` matches the current pane as assigner, assignee, or reviewer. Value-taking flags require a value.
 
 Contract flags report CONTRACT:<state>. A bare done status does not establish admission.

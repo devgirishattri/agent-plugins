@@ -26,8 +26,10 @@ Interface:
 
 The dispatcher lives on PATH and locates the installed plugin.
 Install it outside any versioned plugin cache. A stale dispatcher copy can fail silently.
-This command installs or refreshes that copy.
-If the target is identical, it reports `already current` and writes nothing.
+This command copies `templates/workspace-dispatcher.sh` from this plugin to the target,
+to install or refresh that copy.
+If the target is identical and executable, it reports `already current` and writes nothing.
+An identical target without its executable bit is made executable in place, with no backup.
 Run this command again after a plugin update to refresh the dispatcher, or include it in your own upgrade procedure.
 
 It requires no config and does not touch tmux.
