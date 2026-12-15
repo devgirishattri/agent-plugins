@@ -99,6 +99,12 @@ jobs:
       - name: Run release validation
         run: bash scripts/validate-release.sh
 
+      - name: Check Codex scheduler contracts and cleanup with a trailing slash
+        run: |
+          bash codex/plugins/session-scheduler/scripts/test-scheduler-contract.sh
+          export TMPDIR="${RUNNER_TEMP%/}/"
+          bash codex/plugins/session-scheduler/scripts/test-tasks-clean.sh
+
       - name: Test scheduler, context, session-chat, and session-workspace lock interleavings
         run: |
           python3 -B scripts/test-scheduler-locks.py
@@ -214,6 +220,59 @@ jobs:
             TMUX_TMPDIR="$RUNNER_TEMP/claude-context" \
             python3 scripts/ci-smoke.py bash plugins/knowledge/scripts/test-context.sh
 
+  knowledge-writes:
+    name: knowledge-writes
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+      - name: Install test dependencies
+        run: sudo apt-get update && sudo apt-get install -y jq tmux ripgrep ruby
+      - name: Check Claude memory writes and automatic capture
+        run: |
+          python3 -B scripts/ci-smoke.py bash plugins/knowledge/scripts/test-knowledge.sh --suite memory-kernel
+          python3 -B scripts/ci-smoke.py bash plugins/knowledge/scripts/test-knowledge.sh --suite capture
+          python3 -B scripts/ci-smoke.py bash plugins/knowledge/scripts/test-knowledge.sh --suite consolidate
+          python3 -B scripts/ci-smoke.py bash plugins/knowledge/scripts/test-knowledge.sh --suite auto
+          bash plugins/knowledge/scripts/test-knowledge.sh --suite network-egress
+      - name: Check Codex memory writes and automatic capture
+        run: |
+          python3 -B scripts/ci-smoke.py bash codex/plugins/knowledge/scripts/test-knowledge.sh --suite memory-kernel
+          python3 -B scripts/ci-smoke.py bash codex/plugins/knowledge/scripts/test-knowledge.sh --suite capture
+          python3 -B scripts/ci-smoke.py bash codex/plugins/knowledge/scripts/test-knowledge.sh --suite consolidate
+          python3 -B scripts/ci-smoke.py bash codex/plugins/knowledge/scripts/test-knowledge.sh --suite auto
+          bash codex/plugins/knowledge/scripts/test-knowledge.sh --suite network-egress
+
+  macos-regressions:
+    name: macos-regressions
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+      - name: Install missing test dependencies
+        run: |
+          command -v jq || brew install jq
+          command -v rg || brew install ripgrep
+          command -v tmux || brew install tmux
+      - name: Exercise system Bash, temporary paths and process cleanup
+        shell: /bin/bash --noprofile --norc -eo pipefail {0}
+        run: |
+          # Keep child scripts on the system Bash even if Homebrew installed Bash.
+          export PATH="/bin:$PATH" TMPDIR="${RUNNER_TEMP%/}/"
+          [[ "$BASH_VERSION" == 3.2.* ]]
+          TMUX_TMPDIR="$(mktemp -d /tmp/ci-tmux.XXXXXX)"
+          export TMUX_TMPDIR
+          bash plugins/knowledge/scripts/test-runner-guard.sh
+          bash codex/plugins/knowledge/scripts/test-runner-guard.sh
+          bash codex/plugins/session-scheduler/scripts/test-tasks-clean.sh
+          python3 -B scripts/test-hook-output-contracts.py
+          python3 -B scripts/test-task-contract.py
+          bash scripts/test-provider-parity.sh
+
   knowledge-evals:
     name: knowledge-evals
     runs-on: ubuntu-latest
@@ -225,6 +284,9 @@ jobs:
 
       - name: Install test dependencies
         run: sudo apt-get update && sudo apt-get install -y jq tmux ripgrep ruby
+
+      - name: Check Knowledge grader controls offline
+        run: python3 -B plugins/knowledge/evals/test-graders.py
 
       - name: Validate unified knowledge search
         run: |
@@ -306,6 +368,8 @@ jobs:
       - smoke-claude-workspace
       - smoke-codex-workspace
       - smoke-plugins
+      - knowledge-writes
+      - macos-regressions
       - knowledge-evals
       - commit-trailers
     # Run after a failed shard too, so this check reports failure instead of

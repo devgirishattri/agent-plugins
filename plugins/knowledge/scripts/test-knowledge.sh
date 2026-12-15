@@ -129,7 +129,7 @@ module_script_for() {
 
 # Runs one module suite under the system bash, prints one summary row, and
 # on failure prints the suite's full captured output indented for triage.
-# Returns the suite's own exit code (0 pass, non-zero fail).
+# A successful exit also requires one summary with passing checks and no failures.
 run_module() {
   local name="$1" script path out rc t0 t1 dur summary sp sf extra_args
   script="$(module_script_for "$name")"
@@ -162,14 +162,19 @@ run_module() {
 ERROR: $script reported 'command not found' for a call in the suite file; its pass/fail summary is not trustworthy"
     if [ "$rc" -eq 0 ]; then rc=1; fi
   fi
-  summary="$(printf '%s\n' "$out" | grep -oE '[0-9]+ passed, [0-9]+ failed' | tail -n 1)"
-  if [ -z "$summary" ]; then
-    summary="(no pass/fail summary line found)"
+  # Keep every matching line. A second summary cannot hide a failed first one.
+  summary="$(printf '%s\n' "$out" | sed -nE 's/^(=== )?([[:alpha:] -]+: )?([0-9]+ passed, [0-9]+ failed)( ===)?$/\3/p')"
+  local counts='^(0|[1-9][0-9]*) passed, (0|[1-9][0-9]*) failed$'
+  if [[ "$summary" =~ $counts ]]; then
+    sp=${BASH_REMATCH[1]}
+    sf=${BASH_REMATCH[2]}
+    SUM_ASSERT_PASS=$((SUM_ASSERT_PASS + sp))
+    SUM_ASSERT_FAIL=$((SUM_ASSERT_FAIL + sf))
+    if [ "$sp" -eq 0 ] || [ "$sf" -ne 0 ]; then rc=1; fi
+  else
+    summary="(expected exactly one pass/fail summary)"
+    rc=1
   fi
-  sp="$(printf '%s\n' "$summary" | grep -oE '^[0-9]+' || true)"
-  sf="$(printf '%s\n' "$summary" | grep -oE '[0-9]+ failed' | grep -oE '^[0-9]+' || true)"
-  if [ -n "$sp" ]; then SUM_ASSERT_PASS=$((SUM_ASSERT_PASS + sp)); fi
-  if [ -n "$sf" ]; then SUM_ASSERT_FAIL=$((SUM_ASSERT_FAIL + sf)); fi
   if [ "$rc" -eq 0 ]; then
     printf '  PASS  %-16s %-24s (%ss)\n' "$name" "$summary" "$dur"
   else

@@ -1056,8 +1056,10 @@ These checks do not themselves enable repository merge protection.
   pull requests.
 - CI splits those suites across parallel shard jobs (`release-checks`,
   `codex-catalog`, `plugin-manifests`, `smoke-claude-scheduler`, `smoke-claude-workspace`,
-  `smoke-codex-workspace`, `smoke-plugins`, `knowledge-evals`). Both
-  Workspace lifecycle suites use isolated tmux servers.
+  `smoke-codex-workspace`, `smoke-plugins`, `knowledge-writes`, `knowledge-evals`,
+  `macos-regressions`, `commit-trailers`). Both Workspace lifecycle suites use
+  isolated tmux servers. The macOS job checks system Bash 3.2, temporary
+  paths, process cleanup, hooks and provider parity.
   `plugin-manifests` runs `claude plugin validate --strict` on every Claude
   plugin and on the marketplace, with Claude Code pinned in
   `.github/tools/claude` (2.1.346) and run from its platform package with
@@ -1065,6 +1067,13 @@ These checks do not themselves enable repository merge protection.
   only when every shard succeeds, and `validate-release.sh` fails if a shard is
   missing from that gate. A new push to a pull request cancels the pull
   request's older run. Runs on `main` are never cancelled.
+- Run `ruby scripts/test-ci-suites.rb` to check CI coverage of test files.
+  The release validator also runs this check. It follows literal test commands
+  in workflow steps and shell suites, including the module selected by
+  `test-knowledge.sh --suite`. When adding a new launcher, extend the check
+  and test that removing the call makes the file appear in its report.
+  The Knowledge runner requires one summary with at least one passing
+  assertion and zero failures from each module that exits successfully.
 - Commit messages must omit `Co-Authored-By` and `Claude-Session`. The `commit-trailers`
   job checks the full message of every commit added by a pull request or pushed to `main`.
   Either key at the start of a line, including an indented line, fails `validate-release`.

@@ -27,6 +27,16 @@ run_case guard_control_clean_suite_passes zero '#!/usr/bin/env bash
 echo "  PASS  something"
 echo "=== 1 passed, 0 failed ==="
 exit 0'
+# Module output must report work even when the script exits successfully.
+run_case guard_control_codex_summary zero 'echo "knowledge context-surface tests: 12 passed, 0 failed"'
+run_case guard_control_named_summary zero 'echo "=== capture tests: 2 passed, 0 failed ==="'
+run_case guard_missing_summary nonzero 'echo "  PASS  started"'
+run_case guard_zero_checks nonzero 'echo "=== 0 passed, 0 failed ==="'
+run_case guard_failed_checks nonzero 'echo "=== 2 passed, 1 failed ==="'
+run_case guard_contradictory_summaries nonzero 'echo "=== 1 passed, 1 failed ==="
+echo "=== 2 passed, 0 failed ==="'
+run_case guard_failed_exit nonzero 'echo "=== 1 passed, 0 failed ==="
+exit 1'
 # Negative: an undefined helper (command not found in the suite file) with a
 # fake green summary and exit 0 must fail.
 run_case guard_missing_helper_fake_green_fails nonzero '#!/usr/bin/env bash
