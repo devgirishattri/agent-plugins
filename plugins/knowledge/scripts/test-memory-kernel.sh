@@ -1079,11 +1079,12 @@ mkdir -p "$store/.journal"
 echo restored > "$store/.journal/before-target"
 cp "$store/MEMORY.md" "$store/.journal/before-index"
 bt=$(sha_of "$store/.journal/before-target")
-plant_meta "$store" "rb_item.md" HASH "HASH $bt" "HASH $bi" "HASH $ZERO_SHA" "HASH $ZERO_SHA" - - ".staged.1.$GOOD_HEX32"
+echo installed > "$store/rb_item.md"
+plant_meta "$store" "rb_item.md" HASH "HASH $bt" "HASH $bi" "HASH $(sha_of "$store/rb_item.md")" "HASH $ZERO_SHA" - - ".staged.1.$GOOD_HEX32"
 trigger_recovery_noop "$store" > /dev/null 2>&1
 rc=$?
 assert_rc "sec_journal_rb_control_exit0" 0 "$rc"
-assert_file_present "sec_journal_rb_control_target_restored" "$store/rb_item.md"
+assert_eq "sec_journal_rb_control_target_restored" "$bt" "$(sha_of "$store/rb_item.md")"
 assert_clean_store "sec_journal_rb_control_clean" "$store"
 
 # --- F1c: candidate_id traversal + symlinked journal ----------------------
@@ -1222,9 +1223,10 @@ assert_contains "recover_control_undone" "$out" "status: undone"
 assert_clean_store "recover_control_clean" "$store"
 assert_eq "recover_unlock_hint_absent_after_recovery" "no lock present: $store" "$(bash "$WRITER" unlock --store "$store" --confirm "$store" 2>&1)"
 
-# The undo does not touch the inbox, so its report must look at the candidate.
+# The write stopped before it changed a live file, so every candidate state is
+# safe to undo. The report must still look at the candidate.
 for state in pending changed missing; do
-  recover_fixture "undo_$state" 6
+  recover_fixture "undo_$state" 5
   case "$state" in
     changed) echo "edited after the crash" >> "$store/.inbox/${key}.md" ;;
     missing) mv "$store/.inbox/${key}.md" "$TMP/recover_moved_$state.md" ;;
@@ -1233,6 +1235,181 @@ for state in pending changed missing; do
   assert_contains "recover_undo_${state}_reported" "$out" "candidate: $key $state"
   assert_file_absent "recover_undo_${state}_memory_absent" "$store/recover_item.md"
 done
+
+# recover_refuses <label> <expected message> -- recovery returns 4 twice, names
+# the reason and changes nothing in the store. The lock does not stay behind.
+recover_refuses() {
+  local label="$1" message="$2" before attempt
+  before=$(tree_hash "$store")
+  for attempt in recover index; do
+    if [ "$attempt" = recover ]; then out=$(recover_call); else out=$(trigger_recovery_noop "$store" 2>&1); fi
+    assert_rc "recover_${label}_${attempt}_exit4" 4 "$?"
+    assert_contains "recover_${label}_${attempt}_reason" "$out" "$message"
+    assert_eq "recover_${label}_${attempt}_store_unchanged" "$before" "$(tree_hash "$store")"
+  done
+}
+
+# An edit made after the crash is kept, wherever the write stopped.
+for case in target:6 index:6 target:8 index:8 index:9; do
+  step=${case#*:}; leg=${case%:*}; label="edited_${leg}_$step"
+  recover_fixture "$label" "$step"
+  file="$store/MEMORY.md"; [ "$leg" = index ] || file="$store/recover_item.md"
+  echo "edited after the crash" >> "$file"
+  recover_refuses "$label" "$file is neither the version before"
+done
+# The message names the way out: move the journal, and keep the files.
+kept=$(sha_of "$store/MEMORY.md"); mv "$store/.journal" "$TMP/recover_moved_journal"
+out=$(recover_call); assert_rc "recover_after_moving_journal_exit0" 0 "$?"
+assert_eq "recover_after_moving_journal_output" "status: no-op (no interrupted write)" "$out"
+assert_eq "recover_after_moving_journal_edit_kept" "$kept" "$(sha_of "$store/MEMORY.md")"
+assert_file_present "recover_after_moving_journal_memory_kept" "$store/recover_item.md"
+assert_clean_store "recover_after_moving_journal_clean" "$store"
+# A live path that is not a regular file is not a known version either.
+recover_fixture live_link 6
+mv "$store/recover_item.md" "$TMP/recover_linked.md"; ln -s "$TMP/recover_linked.md" "$store/recover_item.md"
+recover_refuses live_link "recover_item.md is neither the version before"
+
+# Without the approved candidate, the new memory can be the only copy of its text.
+recover_fixture candidate_missing 6
+mv "$store/.inbox/${key}.md" "$TMP/recover_candidate_missing.md"
+recover_refuses candidate_missing "the approved inbox item $key is gone or changed"
+mv "$TMP/recover_candidate_missing.md" "$store/.inbox/${key}.md"
+out=$(recover_call); assert_rc "recover_candidate_returned_exit0" 0 "$?"
+assert_contains "recover_candidate_returned_undone" "$out" "candidate: $key pending"
+recover_fixture candidate_edited 6
+echo "edited after the crash" >> "$store/.inbox/${key}.md"
+recover_refuses candidate_edited "the approved inbox item $key is gone or changed"
+# The candidate is already consumed and the index is back at its old version.
+recover_fixture index_restored 9
+cp "$store/.journal/before-index" "$store/MEMORY.md"
+recover_refuses index_restored "the approved inbox item $key is gone or changed"
+recover_fixture index_untouched 9
+out=$(recover_call); assert_rc "recover_consumed_candidate_control_exit0" 0 "$?"
+assert_contains "recover_consumed_candidate_control_completed" "$out" "candidate: $key consumed"
+
+# update_fixture <label> -- an update that stops after the memory file changed.
+update_fixture() {
+  store=$(bootstrap_store "$TMP/recover_$1")
+  write_canonical "$store/recover_item.md" project "Recover Item" "old text"; chmod 600 "$store/recover_item.md"
+  write_canonical "$TMP/recover_target.md" project "Recover Item" "new text"
+  printf -- '- [Recover Item](recover_item.md) -- new text\n' > "$TMP/recover_index.md"
+  old_target=$(sha_of "$store/recover_item.md"); old_index=$(sha_of "$store/MEMORY.md")
+  KNOWLEDGE_TEST_DIE_AT_STEP=6 bash "$WRITER" apply --store "$store" --target recover_item.md \
+    --staged-target "$TMP/recover_target.md" --staged-index "$TMP/recover_index.md" \
+    --expect-target "$old_target" --expect-index "$old_index" > /dev/null 2>&1
+  bash "$WRITER" unlock --store "$store" --confirm "$store" > /dev/null 2>&1
+}
+# A damaged or missing backup stops recovery before either live file changes.
+for leg in before-target before-index; do
+  for damage in changed missing; do
+    update_fixture "backup_${leg}_$damage"
+    if [ "$damage" = changed ]; then echo damaged > "$store/.journal/$leg"; else rm "$store/.journal/$leg"; fi
+    recover_refuses "backup_${leg}_$damage" ".journal/$leg cannot be copied or does not match"
+  done
+done
+update_fixture backup_control
+out=$(recover_call); assert_rc "recover_backup_control_exit0" 0 "$?"
+assert_eq "recover_backup_control_old_target" "$old_target" "$(sha_of "$store/recover_item.md")"
+assert_eq "recover_backup_control_old_index" "$old_index" "$(sha_of "$store/MEMORY.md")"
+
+# A removal that fails must not be reported as success. The stand-ins fail for
+# one path only, so the result does not depend on the user running the suite.
+mkdir -p "$TMP/recover_bin"
+for tool in rm mv; do
+  real=$(command -v "$tool")
+  cat > "$TMP/recover_bin/$tool" <<EOF
+#!/usr/bin/env bash
+for arg in "\$@"; do case "\$arg" in *\${RECOVER_TEST_FAIL_$tool:-/no-such-path}*) exit 1 ;; esac; done
+exec $real "\$@"
+EOF
+  chmod +x "$TMP/recover_bin/$tool"
+done
+# removal_fails <label> <step> <tool> <path part> <message> <settled outcome>
+removal_fails() {
+  local label="removal_$1" step="$2" tool="$3" part="$4" message="$5" outcome="$6"
+  recover_fixture "$label" "$step"
+  out=$(PATH="$TMP/recover_bin:$PATH" env "RECOVER_TEST_FAIL_$tool=$part" bash "$WRITER" recover --store "$store" 2>&1)
+  assert_rc "recover_${label}_exit4" 4 "$?"
+  assert_contains "recover_${label}_reason" "$out" "$message"
+  if [[ "$out" == *"status: "* ]]; then fail "recover_${label}_no_status" "$out"; else pass "recover_${label}_no_status"; fi
+  assert_file_absent "recover_${label}_lock_released" "$store/.lock"
+  out=$(PATH="$TMP/recover_bin:$PATH" bash "$WRITER" recover --store "$store" 2>&1)
+  assert_rc "recover_${label}_retry_exit0" 0 "$?"
+  assert_contains "recover_${label}_retry_outcome" "$out" "status: $outcome"
+  assert_clean_store "recover_${label}_retry_clean" "$store"
+}
+removal_fails candidate 8 rm "/.inbox/" "its inbox item cannot be removed" completed
+removal_fails memory 6 rm "/recover_item.md" "cannot remove target leg" undone
+removal_fails staged 8 rm "/.staged." "cannot remove" completed
+removal_fails journal 8 mv "/.journal" "the write was completed, but its journal cannot be removed" completed
+# Here the journal is already retired. Only its leftover directory remains.
+removal_fails leftover 8 rm "/.journal.tmp." "the write was completed, and only that leftover directory remains" no-op
+# A dead directory from an older write fails to go after recovery has finished.
+recover_fixture removal_older 8
+mkdir "$store/.journal.tmp.1.$GOOD_HEX32"
+out=$(PATH="$TMP/recover_bin:$PATH" RECOVER_TEST_FAIL_rm="/.journal.tmp.1." bash "$WRITER" recover --store "$store" 2>&1)
+assert_rc "recover_removal_older_exit4" 4 "$?"
+assert_contains "recover_removal_older_reason" "$out" "the write was completed, and only that leftover directory remains"
+if [[ "$out" == *"status: "* ]]; then fail "recover_removal_older_no_status" "$out"; else pass "recover_removal_older_no_status"; fi
+# An entry with a foreign name is refused before recovery changes anything.
+recover_fixture foreign_entry 8
+mkdir "$store/.staged.foreign"
+recover_refuses foreign_entry "refusing to sweep an entry outside the generation grammar"
+rmdir "$store/.staged.foreign"
+out=$(recover_call); assert_rc "recover_foreign_entry_control_exit0" 0 "$?"
+assert_contains "recover_foreign_entry_control_completed" "$out" "status: completed"
+
+# write_removal_fails <label> <path part> <message> <outcome of the next recover>
+# The write installs both files, then its own last step fails.
+write_removal_fails() {
+  local label="write_removal_$1" part="$2" message="$3" outcome="$4"
+  store=$(bootstrap_store "$TMP/$label")
+  write_canonical "$TMP/recover_target.md" project "Recover Item" "fixture"
+  printf -- '- [Recover Item](recover_item.md) -- fixture\n' > "$TMP/recover_index.md"
+  out=$(PATH="$TMP/recover_bin:$PATH" RECOVER_TEST_FAIL_rm="$part" bash "$WRITER" apply --store "$store" \
+    --target recover_item.md --staged-target "$TMP/recover_target.md" --staged-index "$TMP/recover_index.md" \
+    --expect-target absent --expect-index "$(sha_of "$store/MEMORY.md")" 2>&1)
+  assert_rc "${label}_exit4" 4 "$?"
+  assert_contains "${label}_reason" "$out" "$message"
+  assert_eq "${label}_memory_installed" "$(sha_of "$TMP/recover_target.md")" "$(sha_of "$store/recover_item.md")"
+  assert_eq "${label}_index_installed" "$(sha_of "$TMP/recover_index.md")" "$(sha_of "$store/MEMORY.md")"
+  assert_file_absent "${label}_lock_released" "$store/.lock"
+  out=$(PATH="$TMP/recover_bin:$PATH" bash "$WRITER" recover --store "$store" 2>&1)
+  assert_rc "${label}_recover_exit0" 0 "$?"
+  assert_contains "${label}_recover_outcome" "$out" "status: $outcome"
+  assert_clean_store "${label}_clean" "$store"
+}
+write_removal_fails staged "/.staged." "cannot remove" completed
+write_removal_fails journal "/.journal.tmp." "the write was completed, and only that leftover directory remains" no-op
+
+# Paste-ready commands survive a space in the store path and in the plugin path.
+mkdir -p "$TMP/recover plugin"; cp "$HERE"/*.sh "$TMP/recover plugin/"
+saved_writer="$WRITER"; WRITER="$TMP/recover plugin/memory-write.sh"
+recover_fixture "with space" 6
+hint_argv() { # <text> <lead>: the command after <lead>, split by a real shell
+  local command="${1#*"$2"}"
+  command="${command%%$'\n'*}"; command="${command%%)*}"; command="${command%% (*}"
+  eval "set -- $command"; printf '<%s>' "$@"
+}
+want=$(printf '<%s>' bash "$WRITER" recover --store "$store")
+assert_eq "recover_hint_unlock_argv" "$want" "$(hint_argv "$unlock_out" "(run: ")"
+out=$(bash "$WRITER" dismiss --store "$store" --candidate "$key" --expect-candidate "$ec" 2>&1)
+assert_eq "recover_hint_refusal_argv" "$want" "$(hint_argv "$out" "(run: ")"
+out=$(bash "$TMP/recover plugin/doctor.sh" --store "$store" 2>&1)
+assert_eq "recover_hint_doctor_argv" "$want" "$(hint_argv "$out" "was interrupted; run: ")"
+out=$(recover_call); assert_rc "recover_with_space_exit0" 0 "$?"
+recover_fixture "changed with space" 8
+echo "edited after the crash" >> "$store/.inbox/${key}.md"
+want=$(printf '<%s>' bash "$WRITER" recover --store "$store")
+assert_eq "recover_hint_changed_candidate_argv" "$want" "$(hint_argv "$(recover_call)" "then run: ")"
+bash -c "source '$WRITER'; _km_lock_acquire '$store' || exit 9; sleep 3" &
+holder_pid=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do if [ -e "$store/.lock" ]; then break; fi; sleep 0.1; done
+out=$(KNOWLEDGE_TEST_LOCK_RETRY_MAX=2 KNOWLEDGE_TEST_LOCK_RETRY_DELAY=0.05 bash "$WRITER" recover --store "$store" 2>&1)
+want=$(printf '<%s>' bash "$WRITER" unlock --store "$store" --confirm "$store")
+assert_eq "recover_hint_lock_argv" "$want" "$(hint_argv "$out" "run: ")"
+wait "$holder_pid" 2>/dev/null || true
+WRITER="$saved_writer"
 
 # Both files are in place and the candidate changed: every recovery refuses and
 # keeps it. Moving it out of the inbox finishes the write and loses nothing.

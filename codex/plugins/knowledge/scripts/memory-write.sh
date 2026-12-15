@@ -23,7 +23,8 @@
 #   memory-write.sh recover   --store <path>
 #
 # `recover` finishes or undoes an interrupted apply, index or retire. It stages
-# nothing. The next apply, index or retire runs the same recovery first.
+# nothing. The next apply, index or retire runs the same recovery first. When
+# recovery cannot tell which version to keep, it changes nothing and returns 4.
 #
 # Exit codes (shared map): 0 ok / 2 usage / 3 store-resolution / 4 store-
 # integrity / 5 store locked-or-recovery-busy / 6 role refusal / 7 capture
@@ -81,6 +82,12 @@ _km_maybe_die_recovery() {
   if [ -n "${KNOWLEDGE_TEST_DIE_AT_RECOVERY_POINT:-}" ] && [ "${KNOWLEDGE_TEST_DIE_AT_RECOVERY_POINT}" = "$point" ]; then
     exit 137
   fi
+}
+
+# _km_command <argument>... -- this writer's command line, quoted for a shell.
+_km_command() {
+  printf 'bash %q' "$KM_SELF"
+  printf ' %q' "$@"
 }
 
 _km_in_list() {
@@ -182,7 +189,7 @@ _km_lock_acquire() {
       [ -f "$lock" ] && holder=$(cat "$lock" 2>/dev/null)
       echo "store locked: $lock" >&2
       printf '%s\n' "$holder" >&2
-      echo "run: bash $KM_SELF unlock --store $store --confirm $store" >&2
+      echo "run: $(_km_command unlock --store "$store" --confirm "$store")" >&2
       local lc
       lc=$(km_link_count "$claim" 2>/dev/null || echo "")
       [ "$lc" = "1" ] && rm -f "$claim" 2>/dev/null
@@ -240,15 +247,26 @@ _km_is_valid_target_name() {
   esac
 }
 
-# _km_sweep_generation_dirs <dir> <prefix>
+# _km_remove_tree <path> -- remove it, and fail when anything is left.
+_km_remove_tree() {
+  rm -rf "${1:?}" 2>/dev/null
+  if km_path_exists "$1"; then
+    km_error "cannot remove (check its permissions, then run the command again): $1"
+    return 4
+  fi
+  return 0
+}
+
+# _km_sweep_generation_dirs <dir> <prefix> [check]
 # Remove abandoned generations "<dir>/<prefix>.<pid>.<hex32>". Enumerates
 # with a quoted glob (never `find | while read`: a name containing a newline
 # would split into extra records, and the second record — resolved against
 # the caller's cwd — would become an rm -rf argument outside the store). Any
 # entry that matches the glob but not the exact grammar is a foreign object
 # planted in the store: fail closed (exit 4) and leave it for inspection.
+# With `check`, test the names and remove nothing.
 _km_sweep_generation_dirs() {
-  local dir="$1" prefix="$2" f name
+  local dir="$1" prefix="$2" mode="${3:-remove}" f name
   for f in "$dir"/"$prefix".*; do
     if [ ! -e "$f" ] && [ ! -L "$f" ]; then
       continue
@@ -258,15 +276,15 @@ _km_sweep_generation_dirs() {
       km_error "refusing to sweep an entry outside the generation grammar (inspect/remove manually): $dir/$name"
       return 4
     fi
-    rm -rf "$f"
+    [ "$mode" = check ] || _km_remove_tree "$f" || return 4
   done
   return 0
 }
 
 _km_sweep_dead_generations() {
-  local store="$1"
-  _km_sweep_generation_dirs "$store" ".journal.tmp" || return 4
-  _km_sweep_generation_dirs "$store" ".staged" || return 4
+  local store="$1" mode="${2:-remove}"
+  _km_sweep_generation_dirs "$store" ".journal.tmp" "$mode" || return 4
+  _km_sweep_generation_dirs "$store" ".staged" "$mode" || return 4
   return 0
 }
 
@@ -409,7 +427,7 @@ _km_consume_candidate() {
   [ "$candidate_id" != "-" ] || return 0
   _km_check_candidate_inbox "$store" || return 4
   cfile="$store/.inbox/${candidate_id}.md"
-  if [ ! -e "$cfile" ]; then
+  if ! km_path_exists "$cfile"; then
     return 0
   fi
   if [ -L "$cfile" ] || [ ! -f "$cfile" ]; then
@@ -418,25 +436,84 @@ _km_consume_candidate() {
   fi
   raw=$(km_sha256_file "$cfile")
   if [ "$raw" != "$expect_raw_sha" ]; then
-    km_error "candidate changed since approval; retaining for inspection: $cfile (the write is installed; keep this file by moving it out of the inbox, then run: bash $KM_SELF recover --store $store)"
+    km_error "candidate changed since approval; retaining for inspection: $cfile (the write is installed; keep this file by moving it out of the inbox, then run: $(_km_command recover --store "$store"))"
     return 4
   fi
-  rm -f "$cfile"
+  rm -f "$cfile" 2>/dev/null
+  if km_path_exists "$cfile"; then
+    km_error "the write is installed, but its inbox item cannot be removed: $cfile (check the inbox permissions, then run: $(_km_command recover --store "$store"))"
+    return 4
+  fi
   return 0
 }
 
 # ---------------------------------------------------------------------------
-# Recovery: roll forward if both legs already match AAFTER, else roll back to
-# BEFORE. Crash-idempotent; never consumes the before-* backups. On success
-# after a journal, KM_RECOVERY_* describes it.
+# Recovery: roll forward when both files hold the new version, else roll back
+# to the old one. Every check runs before the first change to a live file. When
+# a check fails, recovery returns 4 and leaves the files and the journal alone.
+# Crash-idempotent: the before-* backups stay until the journal goes. On
+# success after a journal, KM_RECOVERY_* describes it.
 # ---------------------------------------------------------------------------
+
+# _km_live_version <path> -- in the journal's own terms, or UNREADABLE.
+_km_live_version() {
+  local sha
+  if ! km_path_exists "$1"; then
+    echo ABSENT
+  elif sha=$(km_sha256_file "$1" 2>/dev/null) && _km_is_sha256 "$sha"; then
+    echo "HASH $sha"
+  else
+    echo UNREADABLE
+  fi
+}
+
+# _km_recovery_stop <store> <reason>
+_km_recovery_stop() {
+  km_error "recovery stopped and changed no memory file: $2 (to keep the files as they are, check that the memory and MEMORY.md agree, then move $1/.journal out of the store)"
+  return 4
+}
+
+# _km_prepare_restore <journal-dir> <leg> <sha256>
+# Copy one backup and check the copy. Print its path.
+_km_prepare_restore() {
+  local jd="$1" leg="$2" sha="$3" nonce tmp
+  nonce=$(km_random_hex32) || return 1
+  tmp="$jd/restore.tmp.$$.$nonce"
+  if cp "$jd/$leg" "$tmp" 2>/dev/null && chmod 600 "$tmp" 2>/dev/null &&
+     [ "$(_km_live_version "$tmp")" = "HASH $sha" ]; then
+    printf '%s\n' "$tmp"
+    return 0
+  fi
+  rm -f "$tmp" 2>/dev/null
+  return 1
+}
+
+# _km_finish_journal <store> <staged-dir> <outcome>
+# One rename retires the journal, so a removal that stops halfway cannot leave
+# a journal that recovery then refuses. The sweep clears what is left of it.
+_km_finish_journal() {
+  local store="$1" staged_dir="$2" outcome="$3" nonce retired
+  _km_remove_tree "${store:?}/${staged_dir:?}" || return 4
+  nonce=$(km_random_hex32) || { km_error "cannot generate generation nonce"; return 4; }
+  retired="$store/.journal.tmp.$$.$nonce"
+  if ! mv "$store/.journal" "$retired" 2>/dev/null; then
+    km_error "the write was $outcome, but its journal cannot be removed: $store/.journal (check its permissions, then run: $(_km_command recover --store "$store"))"
+    return 4
+  fi
+  if ! _km_remove_tree "$retired"; then
+    km_error "the write was $outcome, and only that leftover directory remains"
+    return 4
+  fi
+  return 0
+}
+
 _km_run_recovery() {
   local store="$1" jd meta target marker
   local before_target before_index after_target after_index
   local candidate_id candidate_raw_sha staged_dir
   jd="$store/.journal"
   meta="$jd/meta"
-  if [ ! -e "$jd" ] && [ ! -L "$jd" ]; then
+  if ! km_path_exists "$jd"; then
     return 0
   fi
 
@@ -457,8 +534,12 @@ _km_run_recovery() {
   candidate_raw_sha=$(_km_meta_get "$meta" candidate_raw_sha) || return 4
   staged_dir=$(_km_meta_get "$meta" staged_dir) || return 4
 
-  local target_path=""
-  [ "$target" != "NONE" ] && target_path="$store/$target"
+  local target_path="" target_now="NONE" index_now
+  if [ "$target" != "NONE" ]; then
+    target_path="$store/$target"
+    target_now=$(_km_live_version "$target_path")
+  fi
+  index_now=$(_km_live_version "$store/MEMORY.md")
   KM_RECOVERY_TARGET="$target"; KM_RECOVERY_CANDIDATE="$candidate_id"
   KM_RECOVERY_CANDIDATE_SHA="$candidate_raw_sha"
   case "$marker" in
@@ -467,80 +548,70 @@ _km_run_recovery() {
     NONE) KM_RECOVERY_OPERATION=index; KM_RECOVERY_TARGET=MEMORY.md ;;
   esac
 
-  local committed=1
-  case "$after_index" in
-    "HASH "*)
-      [ "$(km_sha256_file "$store/MEMORY.md" 2>/dev/null)" = "${after_index#HASH }" ] || committed=0
-      ;;
-    *) committed=0 ;;
-  esac
-  if [ "$committed" -eq 1 ]; then
-    case "$marker" in
-      HASH)
-        [ "$(km_sha256_file "$target_path" 2>/dev/null)" = "${after_target#HASH }" ] || committed=0
-        ;;
-      ABSENT)
-        [ ! -e "$target_path" ] || committed=0
-        ;;
-      NONE) : ;;
-    esac
-  fi
-
-  if [ "$committed" -eq 1 ]; then
+  if [ "$target_now" = "$after_target" ] && [ "$index_now" = "$after_index" ]; then
     _km_maybe_die_recovery "forward:pre-candidate"
-    if [ "$candidate_id" != "-" ]; then
-      _km_consume_candidate "$store" "$candidate_id" "$candidate_raw_sha" || return 4
-    fi
+    _km_consume_candidate "$store" "$candidate_id" "$candidate_raw_sha" || return 4
     _km_maybe_die_recovery "forward:pre-cleanup"
-    rm -rf "${store:?}/${staged_dir:?}" 2>/dev/null || true
-    rm -rf "$jd"
+    _km_finish_journal "$store" "$staged_dir" completed || return 4
     KM_RECOVERY_STATUS=completed
     return 0
   fi
 
-  _km_maybe_die_recovery "rollback:pre-target"
-  case "$before_target" in
-    "HASH "*)
-      local tmp_r
-      tmp_r="$jd/restore.tmp.$$.$(km_random_hex32)"
-      cp "$jd/before-target" "$tmp_r" && chmod 600 "$tmp_r" 2>/dev/null
-      mv -f "$tmp_r" "$target_path" || { km_error "cannot restore target leg"; return 4; }
-      ;;
-    ABSENT)
-      rm -f "$target_path" 2>/dev/null || true
-      ;;
-    NONE) : ;;
-  esac
+  # A version that this write did not produce is somebody's edit. Keep it.
+  if [ "$target_now" != "$before_target" ] && [ "$target_now" != "$after_target" ]; then
+    _km_recovery_stop "$store" "$target_path is neither the version before the interrupted write nor the version after it"
+    return 4
+  fi
+  if [ "$index_now" != "$before_index" ] && [ "$index_now" != "$after_index" ]; then
+    _km_recovery_stop "$store" "$store/MEMORY.md is neither the version before the interrupted write nor the version after it"
+    return 4
+  fi
+  # The write consumes its candidate last. Without the approved candidate, the
+  # new version can be the only copy of that text, so do not remove it.
+  if [ "$candidate_id" != "-" ] &&
+     { [ "$target_now" != "$before_target" ] || [ "$index_now" != "$before_index" ]; }; then
+    _km_check_candidate_inbox "$store" || return 4
+    if [ "$(_km_live_version "$store/.inbox/$candidate_id.md")" != "HASH $candidate_raw_sha" ]; then
+      _km_recovery_stop "$store" "the approved inbox item $candidate_id is gone or changed, so undoing the write could remove the only copy of its text"
+      return 4
+    fi
+  fi
 
-  _km_maybe_die_recovery "rollback:pre-index"
-  local tmp_i
-  tmp_i="$jd/restore.tmp.$$.$(km_random_hex32)"
-  cp "$jd/before-index" "$tmp_i" && chmod 600 "$tmp_i" 2>/dev/null
-  mv -f "$tmp_i" "$store/MEMORY.md" || { km_error "cannot restore index leg"; return 4; }
-
-  _km_maybe_die_recovery "rollback:pre-verify"
-  case "$before_target" in
-    "HASH "*)
-      [ "$(km_sha256_file "$target_path" 2>/dev/null)" = "${before_target#HASH }" ] || {
-        km_error "rollback verification failed for target leg"
-        return 4
-      }
-      ;;
-    ABSENT)
-      [ ! -e "$target_path" ] || {
-        km_error "rollback verification failed (target should be absent)"
-        return 4
-      }
-      ;;
-  esac
-  [ "$(km_sha256_file "$store/MEMORY.md" 2>/dev/null)" = "${before_index#HASH }" ] || {
-    km_error "rollback verification failed for index leg"
+  local restore_target="" restore_index
+  if [ "${before_target%% *}" = "HASH" ]; then
+    restore_target=$(_km_prepare_restore "$jd" before-target "${before_target#HASH }") || {
+      _km_recovery_stop "$store" "$jd/before-target cannot be copied or does not match its recorded hash"
+      return 4
+    }
+  fi
+  restore_index=$(_km_prepare_restore "$jd" before-index "${before_index#HASH }") || {
+    [ -z "$restore_target" ] || rm -f "$restore_target" 2>/dev/null
+    _km_recovery_stop "$store" "$jd/before-index cannot be copied or does not match its recorded hash"
     return 4
   }
 
+  _km_maybe_die_recovery "rollback:pre-target"
+  if [ -n "$restore_target" ]; then
+    mv -f "$restore_target" "$target_path" || { km_error "cannot restore target leg"; return 4; }
+  elif [ "$before_target" = "ABSENT" ]; then
+    rm -f "$target_path" || { km_error "cannot remove target leg"; return 4; }
+  fi
+
+  _km_maybe_die_recovery "rollback:pre-index"
+  mv -f "$restore_index" "$store/MEMORY.md" || { km_error "cannot restore index leg"; return 4; }
+
+  _km_maybe_die_recovery "rollback:pre-verify"
+  if [ -n "$target_path" ] && [ "$(_km_live_version "$target_path")" != "$before_target" ]; then
+    km_error "rollback verification failed for target leg"
+    return 4
+  fi
+  if [ "$(_km_live_version "$store/MEMORY.md")" != "$before_index" ]; then
+    km_error "rollback verification failed for index leg"
+    return 4
+  fi
+
   _km_maybe_die_recovery "rollback:pre-cleanup"
-  rm -rf "${store:?}/${staged_dir:?}" 2>/dev/null || true
-  rm -rf "$jd"
+  _km_finish_journal "$store" "$staged_dir" undone || return 4
   KM_RECOVERY_STATUS=undone
   return 0
 }
@@ -553,10 +624,11 @@ _km_transaction_body() {
   local store="$1" target="$2" marker="$3" staged_target="$4" staged_index="$5"
   local expect_target="$6" expect_index="$7" candidate_id="$8" expect_candidate="$9"
 
+  # Refuse a foreign entry before recovery changes anything. Remove the dead
+  # generations after it, so that a refusal keeps the interrupted write's files.
+  _km_sweep_dead_generations "$store" check || return 4
+  _km_run_recovery "$store" || return 4
   _km_sweep_dead_generations "$store" || return 4
-  if [ -e "$store/.journal" ] || [ -L "$store/.journal" ]; then
-    _km_run_recovery "$store" || return 4
-  fi
   _km_maybe_die "2"
 
   # (3) SEAL
@@ -613,6 +685,10 @@ _km_transaction_body() {
     target_path="$store/$target"
     if [ -f "$target_path" ] && [ ! -L "$target_path" ]; then
       before_target_state="HASH $(km_sha256_file "$target_path")"
+    elif km_path_exists "$target_path"; then
+      km_error "target is not a regular file: $target_path"
+      rm -rf "${store:?}/${staged_dir:?}"
+      return 4
     else
       before_target_state="ABSENT"
     fi
@@ -727,9 +803,8 @@ _km_transaction_body() {
   fi
   _km_maybe_die "9"
 
-  # (10) delete journal + exact staged generation
-  rm -rf "$store/.journal"
-  rm -rf "${store:?}/${staged_dir:?}"
+  # (10) delete the exact staged generation, then the journal
+  _km_finish_journal "$store" "$staged_dir" completed || return 4
   _km_maybe_die "10"
 
   return 0
@@ -1293,7 +1368,7 @@ _km_review_file() {
 _km_refuse_pending_journal() {
   local store="$1" operation="$2"
   if km_path_exists "$store/.journal"; then
-    km_error "pending memory journal: recover the interrupted transaction before $operation (run: bash $KM_SELF recover --store $store)"
+    km_error "pending memory journal: recover the interrupted transaction before $operation (run: $(_km_command recover --store "$store"))"
     return 4
   fi
 }
@@ -2158,7 +2233,7 @@ _km_report_orphaned_claims() {
 _km_report_pending_journal() {
   local store="$1"
   if km_path_exists "$store/.journal"; then
-    echo "pending memory journal: an interrupted write needs recovery (run: bash $KM_SELF recover --store $store)"
+    echo "pending memory journal: an interrupted write needs recovery (run: $(_km_command recover --store "$store"))"
   fi
 }
 
@@ -2246,26 +2321,34 @@ cmd_unlock() {
 # ---------------------------------------------------------------------------
 # recover
 # ---------------------------------------------------------------------------
-# The sweep and the recovery that a transaction runs first, without a new write.
+# The recovery and the sweep that a transaction runs first, without a new write.
 _km_recover_body() {
   local store="$1" state file
-  _km_sweep_dead_generations "$store" || return 4
+  _km_sweep_dead_generations "$store" check || return 4
   if ! km_path_exists "$store/.journal"; then
+    _km_sweep_dead_generations "$store" || return 4
     echo "status: no-op (no interrupted write)"
     return 0
   fi
   _km_run_recovery "$store" || return 4
+  if ! _km_sweep_dead_generations "$store"; then
+    km_error "the write was $KM_RECOVERY_STATUS, and only that leftover directory remains"
+    return 4
+  fi
   echo "status: $KM_RECOVERY_STATUS"
   echo "operation: $KM_RECOVERY_OPERATION"
   echo "target: $KM_RECOVERY_TARGET"
   if [ "$KM_RECOVERY_CANDIDATE" != "-" ]; then
-    # Only a completed write checks the candidate. An undo leaves the inbox
-    # alone, so look before calling the approved candidate pending.
+    # An undo leaves the inbox alone. When the write had changed nothing yet,
+    # recovery has not looked at the candidate, so look before reporting it.
     file="$store/.inbox/$KM_RECOVERY_CANDIDATE.md"
     if [ "$KM_RECOVERY_STATUS" = completed ]; then state=consumed
-    elif ! km_path_exists "$file"; then state=missing
-    elif [ ! -L "$file" ] && [ "$(km_sha256_file "$file" 2>/dev/null)" = "$KM_RECOVERY_CANDIDATE_SHA" ]; then state=pending
-    else state=changed
+    else
+      case "$(_km_live_version "$file")" in
+        ABSENT) state=missing ;;
+        "HASH $KM_RECOVERY_CANDIDATE_SHA") state=pending ;;
+        *) state=changed ;;
+      esac
     fi
     echo "candidate: $KM_RECOVERY_CANDIDATE $state"
   fi
