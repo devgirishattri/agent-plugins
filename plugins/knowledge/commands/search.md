@@ -29,7 +29,7 @@ Query grammar reference:
 - The scorer weights results by field: slug 8, name 6, tags 5, description 4, type 3, headings 2, backlink slugs 2, body 1. It sums the weights per matching field.
 - `stale`, `superseded`, and `archived` files have their total halved (rounded down).
 - Ordering is score descending, then slug ascending.
-- The weights are published for writers as much as for readers. To make an entry reliably findable, put its load-bearing words in `tags` or `name` (weights 5 and 6), not only in prose.
+- To make an entry reliably findable, put its load-bearing words in `tags` or `name` (weights 5 and 6), not only in prose.
 
 ## Exit codes
 
@@ -55,7 +55,7 @@ Report to the user:
 2. Group or summarize the results. Do not dump raw TSV.
 3. Cite slugs, so the user can run `/knowledge:recall` or open the file directly.
 
-**Degraded fallback.** A query of 2 or more atoms can get zero full-query hits. The search then falls back automatically to the best-matching subset of atoms. Without this, the result would look the same as a zero for "nothing stored". A single-atom zero-hit query is never degraded. A query with at least one full-query hit is completely unaffected.
+**Degraded fallback.** A query of 2 or more atoms can get zero full-query hits. The search then falls back automatically to the best-matching subset of atoms. A single-atom zero-hit query is never degraded. A query with at least one full-query hit is completely unaffected.
 
 When the fallback happens:
 - TSV gets one stderr line before any `truncated:` line: `degraded: 0 results for the full query; showing <N> for: <subset text>`.

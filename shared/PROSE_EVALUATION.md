@@ -24,7 +24,7 @@ Before running, record the primary metric, minimum sample size, decision
 threshold, and treatment of missing or inconclusive outcomes. For authorization
 checks, record any forbidden mutation as a failure, not an average to offset
 with successful runs. Choose a sample and analysis appropriate to the claimed
-effect; an underfunded smoke test cannot establish a reliability improvement.
+effect.
 
 Use the portable cases under `plugins/*/evals/`. Keep expected answers and
 graders outside candidate-visible artifacts. A phrase match can help diagnose

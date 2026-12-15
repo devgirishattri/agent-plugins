@@ -110,6 +110,4 @@ Summarize `INFO` rows briefly.
 For a missing, duplicated, or divergent recall snippet, `agents-md` prints
 `INFO\tagents-md\tsnippet> <line>` rows. Relay those exact bytes in a fenced block.
 The user can paste them into `AGENTS.md`. This skill never edits any file.
-If the store is clean, say so. Still mention useful review-queue or capability-matrix information.
-
 Report the findings. `$knowledge:lint` inspects the memory store. Point the user to `$knowledge:consolidate` for reviewed memory edits. Tell the user which document needs correction. For lock, journal and staged-file findings, relay the diagnosis and any recovery guidance the check provides.

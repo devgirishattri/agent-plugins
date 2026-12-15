@@ -21,7 +21,7 @@ AND to refresh it.
 
 It is **idempotent**. An identical target reports `already current` and writes
 nothing. An external upgrade flow can therefore call it unconditionally after
-every plugin update. The copy can never drift from the installed release.
+every plugin update.
 
 It takes no config and touches no tmux. It works on a fresh machine with no
 `.agent-workspace/` anywhere. It treats an existing target as follows:

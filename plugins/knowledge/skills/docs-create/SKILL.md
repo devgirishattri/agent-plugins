@@ -8,9 +8,6 @@ user-invocable: true
 
 This skill is a structured process for creating and updating project documentation.
 
-- Describe what exists with **reference-based notation** (function names, table names, file paths). References stay accurate as code evolves. Line numbers and copied code go stale immediately.
-- Show how to do things with **focused code examples**. Use them for recurring patterns, conventions, and interfaces that developers need to copy and adapt.
-
 Distill can compose this workflow after the user approves its exact document patches in a combined batch. No additional skill invocation is needed. Keep the role preflight, the validation, and the independent review below. Include discovered tracker changes in the batch before you apply them.
 
 ## Process
@@ -35,7 +32,7 @@ Distill can compose this workflow after the user approves its exact document pat
 7. **Check size and split if needed.** After writing, check whether to split the doc (see `references/SPLITTING_GUIDE.md`). If the doc covers 3 or more distinct subsystems at 80 or more lines each, suggest splitting to the user.
 8. **Add diagrams.** Include Mermaid diagrams where prose cannot show a relationship clearly. See `references/DIAGRAMS_GUIDE.md` for types and examples.
 9. **Cross-reference.** Link to related docs. Update them if the new doc changes the picture.
-10. **Independent review.** After every docs write or edit, including a single-file change, run a fresh, read-only accuracy review. Complete it before you report the work done. The writer cannot see its own stale references.
+10. **Independent review.** After every docs write or edit, including a single-file change, run a fresh, read-only accuracy review. Complete it before you report the work done.
     - **Preferred:** delegate to the **doc-reviewer** subagent through the Agent tool (`subagent_type: knowledge:doc-reviewer`). Give it the changed targets and the resolved absolute plugin root from `${CLAUDE_PLUGIN_ROOT}`. It verifies the references against source and repeats the validators once per unique parent directory.
     - **Fallback (only when the Agent tool is unavailable):** perform the review inline yourself. Re-read each doc you changed. Verify every reference against the codebase. Re-run the validators.
     - **Repeat after fixes.** Allow at most one fix round. After a complete review finds issues, the writer may make authorized corrections, rerun validation and request one fresh independent review of the corrected docs. Distill changes outside the approved patch need a new reviewed batch. Stop after the recheck. Report `blocked` with remaining issues, unchecked files and the next action if validation fails, independence is unavailable, coverage is incomplete or issues remain.
@@ -156,15 +153,3 @@ bash "<PLUGIN_ROOT>/scripts/check-freshness.sh" "<DOCS_DIR>" 30
 Arguments: `[docs-directory]` and `[days-threshold]` (default: 30 days).
 
 Run the link validator after every doc creation or update. Run the freshness checker periodically, or when the user asks to audit documentation health.
-
-## Additional Resources
-
-### Reference Files
-
-For detailed guidance on specific topics, consult:
-
-- **`references/DOCUMENT_TYPES.md`** — Document type sections (API Reference, System/Architecture, Module/Feature, Integration, Plan/Design, Code Patterns, ADR) and optional sections
-- **`references/CODE_PATTERNS.md`** — How to document recurring code patterns, conventions, and architectural decisions
-- **`references/DIAGRAMS_GUIDE.md`** — Mermaid diagram types, when to include them, and examples
-- **`references/TODO_TRACKING.md`** — TODO.md and ISSUES.md format, when to create entries, and resolution workflow
-- **`references/SPLITTING_GUIDE.md`** — When to split docs, when long is fine, and how to split by concept

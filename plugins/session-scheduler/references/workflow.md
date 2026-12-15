@@ -62,14 +62,14 @@ Legal status transitions for ordinary tasks:
 ## Stages, ETAs, and dependencies
 
 - **Stages** are optional labels matching `[A-Za-z0-9_-]+` (`--stage` on `/task-new` or `/task-assign`). Suggested pipeline: `plan`, `dispatch`, `execute`, `audit`, `push`. View grouped output with `/task-status --by-stage` or `/task-status --board`.
-- **ETAs**: `/task-assign --eta MINUTES` stores `eta_at`; tasks past it are flagged `OVERDUE`. Tasks in `assigned`/`review` with no update for `SESSION_SCHEDULER_STALE_MINUTES` (default 30) are flagged `STALE`.
+- **ETAs**: `/task-assign --eta MINUTES` stores `eta_at`; tasks past it that are not `done` or `blocked` are flagged `OVERDUE`. Tasks in `assigned`/`review` with no update for `SESSION_SCHEDULER_STALE_MINUTES` (default 30) are flagged `STALE`.
 - **Dependencies.** `/task-new --depends-on id1,id2` records prerequisite IDs. Ordinary dependencies must be `done` unless `--force` overrides their status. A contracted prerequisite always requires valid admission.
 - **Context attach (explicit)**: `/task-assign --context NAME` resolves the knowledge context snapshot at `$SESSION_CONTEXT_HOME/NAME.md`. It records `meta.context` + `meta.context_home`. It tells the executor to `/knowledge:context-load NAME` before starting. Snapshot names follow the knowledge context store's contract — canonical `snake_case` (`^[a-z0-9]+(_[a-z0-9]+)*$`); a non-canonical `NAME` is rejected before any side effect.
 - **Auto handoff**: `/task-assign --context auto` writes a **scheduler-owned** handoff at `handoffs/<task-id>/<nonce>.md` under the shared scheduler home. The handoff derives from the approved prompt and ledger state, and its mode is 0600. The nonce is 32 lowercase hex digits from OS randomness — never the task id or a timestamp. The file is never overwritten: each assignment adds a new file. The current file is recorded as `meta.handoff_file` (with `meta.handoff_home`). The packet carries the absolute path under `## Handoff` ("read it first"). The knowledge context store is never written, and `SESSION_CONTEXT_HOME` is not needed. `/tasks-clean` sweeps handoffs with the task. A reassignment with no `--context` clears all four attachment keys.
 
 ## Concurrency
 
-Every ledger write is atomic (tmp + mv). Every read-modify-write (status transitions, history, metadata, acks, durations) runs under the per-task lock `locks/<id>.lock/`. The holder acquires the lock by exclusively creating `pid` in that directory. Both providers use that same ownership test. `SESSION_SCHEDULER_LOCK_TIMEOUT_SECS` sets the wait (default 10). `SESSION_SCHEDULER_NOTE_MAX_BYTES` (default 65536) is the size limit for a `--note-file` verdict. A lock whose holder pid is dead is reclaimed. Both providers use the identical lock path, so Claude and Codex panes sharing one ledger exclude each other. The lock is never held across session-chat transport.
+Every ledger write is atomic (tmp + mv). Every read-modify-write (status transitions, history, metadata, acks, durations) runs under the per-task lock `locks/<id>.lock/`. The holder acquires the lock by exclusively creating `pid` in that directory. `SESSION_SCHEDULER_LOCK_TIMEOUT_SECS` sets the wait (default 10). `SESSION_SCHEDULER_NOTE_MAX_BYTES` (default 65536) is the size limit for a `--note-file` verdict. A lock whose holder pid is dead is reclaimed. Both providers use the identical lock path, so Claude and Codex panes sharing one ledger exclude each other. The lock is never held across session-chat transport.
 
 Known limitation: two simultaneous *reassignments of the same task* still race on the prompt file. Coordinate those serially.
 
@@ -90,7 +90,7 @@ Known limitation: two simultaneous *reassignments of the same task* still race o
 
 ## Hard prerequisites
 
-1. Install **session-chat ≥ 0.17.24** in every participating pane. An eligible receiver hook processes a busy pane's durable inbox as output space allows. From this version, session-chat takes the sender of each message and the owner of each `--note-file` draft from the calling tmux pane.
+1. Install **session-chat ≥ 0.17.24** in every participating pane. An eligible receiver hook processes a busy pane's durable inbox as output space allows.
 2. Enable the receiver hooks and check that each participant uses the intended mailbox.
 3. **All participating panes have unique registered names** (via `/whoami <name>` or SessionStart auto-naming). Pane names are the addressing scheme.
 
@@ -111,14 +111,14 @@ Known limitation: two simultaneous *reassignments of the same task* still race o
 
 | Command | Purpose |
 |---|---|
-| `/task-new <name> [--meta k=v] [--stage NAME] [--workflow ID] [--reviewer PANE] [--depends-on id1,id2]` | Create a ledger entry. Returns the new task id, `task-<epoch>-<8 hex>` (hex from `/dev/urandom` only; creation fails closed without it, and a colliding id is refused rather than replaced). Older bare 8-hex ids stay valid. Creation takes the per-task lock, writes a private staging file `tasks/<id>.json.tmp.<6 random chars>`, refuses an existing path for that generated ID (task titles can repeat), then renames the staging file into place, so a `tasks/<id>.json` is never empty or partial. This is no-replace among scheduler writers, not a defence against another same-user process that ignores the lock. A crash can leave a staging file behind. Nothing reads or sweeps it; remove it by hand only after confirming no process holds `locks/<id>.lock`. |
+| `/task-new <name> [--meta k=v] [--stage NAME] [--workflow ID] [--reviewer PANE] [--depends-on id1,id2]` | Create a ledger entry. Returns the new task id, `task-<epoch>-<8 hex>` (hex from `/dev/urandom` only; creation fails closed without it, and a colliding id is refused rather than replaced). Older bare 8-hex ids stay valid. Creation takes the per-task lock, writes a private staging file `tasks/<id>.json.tmp.<6 random chars>`, refuses an existing path for that generated ID, then renames the staging file into place, so a `tasks/<id>.json` is never empty or partial. This is no-replace among scheduler writers, not a defence against another same-user process that ignores the lock. A crash can leave a staging file behind. Nothing reads or sweeps it; remove it by hand only after confirming no process holds `locks/<id>.lock`. |
 | `/task-assign <pane> <id> [--eta MIN] [--stage NAME] [--context NAME] [--reviewer PANE] [--workflow ID] [--force] <prompt>` | Dispatch the task to an executor and update the ledger. |
 | `/task-status [<id>\|--all\|--pending\|--mine\|--by-stage\|--by-workflow\|--workflow ID]` | Read-only view. Default = active (created+assigned+review); `--pending` = created only; `--mine` = assigner, assignee, or reviewer is me. Shows OVERDUE/STALE flags and any verdict events. |
 | `/task-review <id> [--force] <note>` | Executor calls this when ready for audit (note = e.g. commit SHA); an ordinary task can acknowledge the assigner. An ordinary dispatch-only retry uses the stored note when present, otherwise the required retry note. |
 | `/task-done <id> [--force] [note]` / `<id> --note-file <own draft>` | Executor or reviewer calls this; an ordinary inline completion records duration and can acknowledge the assigner. With `--note-file`, the reviewer's complete verdict is one verdict event (see the verdict section). |
 | `/task-block <id> [--force] <reason>` / `<id> --note-file <own draft>` | Executor or reviewer calls this when blocked/rejecting; reason or note file required. |
 | `/task-status --board` | Stage-grouped dashboard: id, name, status, assignee, age, flags, unmet deps + totals. |
-| `/tasks-clean [--older-than DAYS] [--status S] [--apply]` | Dry-run by default; a confirmed apply is bound to the previewed list and files. Removes owned prompt/packet/handoff files too; keeps referenced prerequisites; sweeps aged orphans. |
+| `/tasks-clean [--older-than DAYS] [--status S] [--apply]` | Dry-run by default; a confirmed apply is bound to the previewed list and files. |
 | `/session-scheduler:task-contract` | Opt-in verification contracts: pinned checks, generation-bound receipts, reviewer admission. Contracted tasks reject `--force` and route through the engine. |
 | `/task-status --doctor` | Diagnose dirs (tasks/prompts/handoffs/locks), session-chat install, context home (reported, never created), legacy knowledge-store residue, jq/tmux, date math. |
 
@@ -158,8 +158,6 @@ Known limitation: two simultaneous *reassignments of the same task* still race o
 ```
 
 `started_at`, `eta_at`, `duration_seconds`, `stage`, `reviewer`, and `depends_on` are optional — older task files without them still work.
-
-Atomic writes (tmp + mv) plus the per-task lock — concurrent actors updating the same task won't lose an update; different tasks never contend.
 
 ## Verification contracts (opt-in)
 
@@ -211,8 +209,6 @@ Rules:
 
 ## Decision notes
 
-A decision note lets a reviewer or a later session reconstruct why a consequential choice was made from the task record alone.
-
 **When.** Write one only when the work or the recovery included a consequential choice. A consequential choice is one that a reasonable reviewer could have made differently and that changes what is reviewed, retried or accepted. Examples:
 
 - Reconciling before a retry.
@@ -256,14 +252,12 @@ Decision: reconcile generation 2 before reassigning. Reason: review delivery was
 
 ## Conventions
 
-- The ledger records status. Ordinary eligible transitions also notify the assigner. Contract review dispatches to the independent reviewer. The orchestrator reads the ledger via `/task-status`.
 - **Assigner is recorded at `/task-new` time**, derived from the current pane's `@name`. If you create tasks from an unnamed pane, assigner = `?` and the ack will be skipped.
 - **Reassign isn't automatic**. If an executor goes silent, run `/task-status <id>` to inspect. Then run `/task-assign <new-pane> <id> <prompt>`. The script regenerates the prompt file and history records the reassignment.
-- **Decision notes**: for a consequential choice, put the decision, reason, evidence and observed result in the existing note. See "Decision notes" above.
 
 ## Failure modes
 
-- For an ordinary task, a hard assignment dispatch failure rolls back the prompt. A queued or unsubmitted assignment keeps its durable copy and records `assigned`. On status 4, press Enter once in the named pane. Contracted assignments reserve an attempt and generation before dispatch. If assignment or review delivery is uncertain, inspect the task and use the contract owner's reconciliation procedure before any new assignment.
+- For an ordinary task, a queued or unsubmitted assignment keeps its durable copy and records `assigned`. On status 4, press Enter once in the named pane.
 - On an ordinary task, the first eligible inline transition attempts an assigner acknowledgement. If file preparation or file dispatch fails, it can send the acknowledgement's first line, including the actor's note, inline. A successful or queued file dispatch, including status 4, records `dispatched`. A successful inline send records `inline-fallback`. An unsubmitted inline fallback can record `failed`. The record's `file` is null when no file was written. A contracted review dispatches to the reviewer only.
 
   A `failed` ack is a **partial success**: the transition already happened. Never rerun the helper. Never use --force to repair the notification. Follow the transport contract above.

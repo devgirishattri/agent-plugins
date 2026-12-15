@@ -99,7 +99,7 @@ A trailing `# <source>: more matches may exist or rows were omitted` line report
 Lead with the result: the hit count per source and each source state (`ok`, `partial`, or `unavailable`). Use only those state words.
 
 1. Present the hits grouped by source, in the order shown.
-2. Name the authority and lifetime of each group. The user can then weigh a durable, human-curated doc differently from an ephemeral session snapshot.
+2. Name the authority and lifetime of each group.
 3. For each source that is unavailable or partial, state the reason.
 4. State when rows were omitted.
 5. Cite the ref for each hit, so the user can open the file.

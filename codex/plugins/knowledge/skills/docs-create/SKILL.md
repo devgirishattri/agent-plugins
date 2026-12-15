@@ -10,7 +10,7 @@ patches in a combined batch. No additional skill invocation is needed. Preserve
 the role preflight, validation and independent review below; include discovered
 tracker changes in the batch before applying them.
 
-A structured process for creating and updating project documentation. Documents use **reference-based notation** (function names, table names, file paths) for describing what exists, because references stay accurate as code evolves while line numbers and copied code rot immediately. Use **focused code examples** for showing how to do things — recurring patterns, conventions, and interfaces that developers need to copy and adapt.
+A structured process for creating and updating project documentation.
 
 ## Process
 
@@ -156,15 +156,3 @@ After the scripts pass, complete step 10 with a fresh subagent. Give the reviewe
 
 Allow at most one fix round. After a complete review finds issues, the writer may make authorized corrections, rerun validation and request one fresh independent review of the corrected docs. Distill changes outside the approved patch need a new reviewed batch. Stop after the recheck. Report `blocked` with remaining issues, unchecked files and the next action if validation fails, independence is unavailable, coverage is incomplete or issues remain.
 Report `complete` only after validation and a full independent review pass.
-
-## Additional Resources
-
-### Reference Files
-
-For detailed guidance on specific topics, consult:
-
-- **`references/DOCUMENT_TYPES.md`** — Document type sections (API Reference, System/Architecture, Module/Feature, Integration, Plan/Design, Code Patterns, ADR) and optional sections
-- **`references/CODE_PATTERNS.md`** — How to document recurring code patterns, conventions, and architectural decisions
-- **`references/DIAGRAMS_GUIDE.md`** — Mermaid diagram types, when to include them, and examples
-- **`references/TODO_TRACKING.md`** — TODO.md and ISSUES.md format, when to create entries, and resolution workflow
-- **`references/SPLITTING_GUIDE.md`** — When to split docs, when long is fine, and how to split by concept

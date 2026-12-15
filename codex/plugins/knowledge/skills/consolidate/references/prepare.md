@@ -16,9 +16,7 @@ Never combine computation with the helper invocation.
 Never construct a staged file with a Bash heredoc. Use the **file-editing tool** to
 create every staged-target / staged-index file at a scratch location outside
 the store. For example, create a directory once with a separate `mktemp -d`
-call, under the OS temp directory. This keeps every helper invocation a single
-literal segment. It also keeps the store itself untouched by anything but the
-writer. Record the literal path of the directory. Put every staged
+call, under the OS temp directory. Record the literal path of the directory. Put every staged
 file of this run inside that directory. Step 9 removes it. If `distill`
 composes this workflow, use Distill's scratch directory. Do not create another.
 

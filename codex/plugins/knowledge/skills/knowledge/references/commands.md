@@ -75,12 +75,11 @@ bootstraps a new store:**
 `search`/`recall` rank by field weight — slug 8, name 6, tags 5, description
 4, type 3, headings 2, backlink slugs 2, body 1, summed per matching field;
 `stale`/`superseded`/`archived` entries are halved; ordering is score desc
-then slug asc. These weights are published for writers, not just readers:
-put an entry's load-bearing words in `tags`/`name` rather than only in prose
-if you want it to surface reliably. `recall`'s third block line is a
+then slug asc. Put an entry's load-bearing words in `tags`/`name`, not only
+in prose, if you want it to surface reliably. `recall`'s third block line is a
 query-anchored snippet of the body (windowed around wherever the query first
 anchors, falling back to the first paragraph when no atom anchors in the
-body at all), not always the first paragraph. A `search`/`recall` query of
+body at all). A `search`/`recall` query of
 2+ atoms that gets zero full-query hits automatically degrades to the
 best-matching atom subset instead of returning an envelope indistinguishable
 from "nothing is stored" — reported explicitly via a `degraded:` stderr/

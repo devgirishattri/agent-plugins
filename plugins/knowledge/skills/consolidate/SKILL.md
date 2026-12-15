@@ -12,7 +12,7 @@ snapshot or memory the user explicitly wants to preserve or supersede,
 or for a separate request to retire that source after transfer. Keep the
 source by default. For an ordinary inbox review, skip that reference.
 
-`consolidate` is the memory module's core value. It turns an inbox of low-friction
+`consolidate` turns an inbox of low-friction
 captures, plus whatever came up this session, into reviewed, deterministic
 plain-markdown diffs against the memory store. It applies them **only** through
 `memory-write.sh apply`, after the user has approved every single diff.
@@ -49,8 +49,7 @@ candidates. Details: `../knowledge/references/compatibility.md`.
 Make every call into a plugin helper script below **exactly one literal Bash segment**. The segment has three parts: the literal word `bash`, the plugin-relative script path (`"${CLAUDE_PLUGIN_ROOT}/scripts/<name>.sh"`), and flags. Add nothing else. No
 `export`/`env`/inline-assignment prefix. No `&&`, `;`, `|`, `>`, `<`, backticks,
 or `$(...)` inside that segment. Never combine two scripts on one line. Never
-wrap a call as `bash -c "..."`. That is not a recognized helper invocation. It
-defeats the single-literal-segment rule.
+wrap a call as `bash -c "..."`. That is not a recognized helper invocation.
 
 Compute anything that you need first as its own **separate** prior step. This
 includes a resolved store path, a sha256 hash, the repo root, and the current
@@ -63,9 +62,7 @@ single-segment call yourself.
 Never construct a staged file with a Bash heredoc. Use the **Write** tool to
 create every staged-target / staged-index file at a scratch location outside
 the store. For example, create a directory once with a separate `mktemp -d`
-call, under the OS temp directory. This keeps every helper invocation a single
-literal segment. It also keeps the store itself untouched by anything but the
-writer. Record the literal path of the directory. Put every staged
+call, under the OS temp directory. Record the literal path of the directory. Put every staged
 file of this run inside that directory. Step 9 removes it. If `distill`
 composes this workflow, use Distill's scratch directory. Do not create another.
 
@@ -220,8 +217,7 @@ then decide.
   `updated:`, and adjust `tags`/`description` as needed.
 - Propose **CREATE** only when no existing file is a plausible match.
 
-This judgment call is the core value of this skill. No script can make it. A
-`memory-search.sh` hit alone is never proof of duplication *or* proof of
+A `memory-search.sh` hit alone is never proof of duplication *or* proof of
 non-duplication. **Read the candidate file's actual body** before you decide
 either way. Never decide from the search row alone.
 
@@ -254,7 +250,7 @@ For **every** item, before presenting anything, work out:
 - **Sequencing rule for any proposed move, relocation, or supersession.** Use this rule when a diff would make an existing file obsolete (for example, when two items merge into one).
   - Propose the CREATE or UPDATE of the destination. Include a `supersedes: <old-slug>` field where applicable. Stop there.
   - Keep the old source. Source retirement needs a separate request after verification. Follow the [transfer reference](references/transfer.md).
-  - Write the destination before you touch any source. This avoids a transient "original vanished" state.
+  - Write the destination before you touch any source.
 
 ## 7. Present for approval — apply nothing yet
 

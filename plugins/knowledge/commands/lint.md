@@ -34,7 +34,6 @@ Report to the user:
 1. Lead with the result: clean, or the count of findings per level.
 2. Group the findings by file. List any `ERROR` rows first.
 3. Summarize `ADVISORY` migration suggestions concisely. Do not repeat every line verbatim.
-4. If the store is clean, say so plainly.
 
 Do not edit any file based on these findings. This command is report-only. `/knowledge:consolidate` is the write path for issues that it surfaces in the memory store.
 

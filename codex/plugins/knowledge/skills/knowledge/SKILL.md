@@ -27,7 +27,7 @@ autonomous surface here only ever holds *pointers* to them (a `type:
 reference` memory, a handoff's `tickets:` list), never a mirror; the
 exceptions are user-directed `docs-create` TODO/ISSUES maintenance and
 `distill`'s approved, configured tracker operations. Trackers remain their own
-system of record; knowledge stores retain pointers, not mirrored ticket state.
+system of record.
 
 ## Forward-looking retention principle
 

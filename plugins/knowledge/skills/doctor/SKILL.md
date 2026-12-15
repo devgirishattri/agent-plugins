@@ -91,8 +91,6 @@ Report the findings in this order:
 
 When `agents-md` reports a missing, duplicated, or divergent recall snippet, it also prints the exact bytes to paste. These are a run of `INFO\tagents-md\tsnippet> <line>` rows. Relay those rows verbatim as a fenced block. The user pastes them into `AGENTS.md` themselves. This command never edits `AGENTS.md`, or anything else.
 
-If the store is clean, say so plainly. Still mention any `INFO`-level review-queue or capability-matrix items that deserve the user's attention.
-
 ### Context-handoff findings
 
 Version 1 handoffs remain supported. For version 2, doctor validates scope and items structurally with `handoff-data.py`. Malformed data produces a WARN. Valid work items are reported with evidence counts labelled `recorded, not verified`. The freshness and consistency assessment follows (`validate --assess`, one call per handoff, with the current UTC time and `SESSION_CONTEXT_STALE_DAYS`). A `SESSION_CONTEXT_STALE_DAYS` value outside 0-999999 produces one `WARN context` finding. Then both the file-age check and the evidence-age check fall back to 7 days.

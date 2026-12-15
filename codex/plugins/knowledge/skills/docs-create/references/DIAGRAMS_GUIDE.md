@@ -1,6 +1,6 @@
 # Diagrams Guide
 
-Use Mermaid diagrams to show relationships that prose cannot make clear. Mermaid renders in GitHub, VS Code, and most markdown viewers. No external tools are needed.
+Use Mermaid diagrams to show relationships that prose cannot make clear.
 
 ## When to Include Diagrams
 

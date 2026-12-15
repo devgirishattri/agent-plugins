@@ -22,8 +22,8 @@ values from your project.
 For example, “Walk me through the parser” calls for a written explanation.
 “Give me a clickable tour of the new filter in the running app” uses a new
 tab in an authorized browser. Keep your working tabs open. Use Next and
-Previous to navigate and Close to finish. After a reload, ask to resume the
-same tour. If a sign-in or system prompt appears, the agent stops.
+Previous to navigate and Close to finish. See
+[live tours](README.md#session-walkthrough) for reload and sign-in behavior.
 
 ## Launch a project
 

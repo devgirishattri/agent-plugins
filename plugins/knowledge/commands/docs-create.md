@@ -31,7 +31,7 @@ Topic/context: **$ARGUMENTS**
 
 ## Validation Scripts
 
-Run these after writing or updating docs, once per **unique parent directory** of the changed files. Resolve `<PLUGIN_ROOT>` from `${CLAUDE_PLUGIN_ROOT}` and `<DOCS_DIR>` from each changed file. Pass both paths literally.
+Resolve `<PLUGIN_ROOT>` from `${CLAUDE_PLUGIN_ROOT}` and `<DOCS_DIR>` from each changed file. Pass both paths literally.
 
 - `bash "<PLUGIN_ROOT>/scripts/check-todos.sh" "<DOCS_DIR>"`
 - `bash "<PLUGIN_ROOT>/scripts/validate-links.sh" "<DOCS_DIR>"`

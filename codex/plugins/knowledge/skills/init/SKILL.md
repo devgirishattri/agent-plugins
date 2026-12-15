@@ -22,14 +22,14 @@ calls. Follow these steps in order and stop on any failure.
 
    Pass `--store "<path>"` only when the user supplied one. A minimal
    `.gitignore` diff follows the pinned first line `target: <path>`. If output
-   says the target is already covered, skip to step 3. Exit `3` is a resolution
+   says `(already covered by .gitignore — re-run with --apply)`, skip to step 3. Exit `3` is a resolution
    failure; relay stderr verbatim and stop.
 
 2. Using the file-editing tool, not Bash, apply exactly the proposed
    `+<path>/` line to the `.gitignore` named by the diff, and show the applied
    diff. Do not modify any other line.
 
-3. APPLY with the same optional `--store` value as PLAN:
+3. APPLY, as one literal Bash segment, with the same optional `--store` value as PLAN:
 
    ```bash
    bash "<PLUGIN_ROOT>/scripts/init.sh" [--store "<path>"] --apply

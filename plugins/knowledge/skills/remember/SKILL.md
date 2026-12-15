@@ -74,7 +74,7 @@ Pass `--store <path>` to every Bash call below only if the user supplied one in 
 1. Compose the staged candidate file yourself. Do not ask the user to hand-write YAML.
    - The file is a strict envelope: YAML frontmatter with source, sensitivity, proposed, and optional evidence, then a markdown body.
    - Use the **Write** tool to create it at a scratch path, for example under the OS temp directory.
-   - Never construct the file with a Bash heredoc. This keeps the single literal Bash segment rule below intact.
+   - Never construct the file with a Bash heredoc.
    - The grammar is closed. The script accepts nothing outside this shape. It exits `2` on any violation:
    ```
    ---
