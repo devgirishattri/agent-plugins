@@ -244,6 +244,8 @@ jobs:
           python3 -B scripts/ci-smoke.py bash codex/plugins/knowledge/scripts/test-knowledge.sh --suite consolidate
           python3 -B scripts/ci-smoke.py bash codex/plugins/knowledge/scripts/test-knowledge.sh --suite auto
           bash codex/plugins/knowledge/scripts/test-knowledge.sh --suite network-egress
+      - name: Replay interrupted memory writes on both providers
+        run: python3 -B scripts/test-memory-recovery-model.py
 
   macos-regressions:
     name: macos-regressions

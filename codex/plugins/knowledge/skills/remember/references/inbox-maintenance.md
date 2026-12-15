@@ -61,5 +61,5 @@ Purge exit codes:
 |---|---|---|
 | `0` | Purged. One `purged: <id>` line per deleted candidate. | Report the lines. |
 | `4` | The manifest no longer matches the live inbox (a candidate changed, or an `--expired` one is no longer expired). | Relay the message and re-plan. Never retry blindly with the same manifest. |
-| `4` with `pending memory journal` | An earlier write was interrupted, and its journal can still need the candidate. Nothing was deleted. | Relay the message. Do not delete the journal. The next approved `memory-write.sh` `apply`, `index` or `retire` attempts recovery. After recovery, make a new plan. |
+| `4` with `pending memory journal` | An earlier write was interrupted, and its journal can still need the candidate. Nothing was deleted. | Relay the message. Do not delete the journal. Offer the `memory-write.sh recover` command that the message names, and run it only when the user agrees. It prints whether the interrupted write was completed or undone. After recovery, make a new plan. |
 | `2`, `5`, `6` | The same usage, lock, and reviewer-refusal conditions as in capture. | Follow the [capture exit table](../SKILL.md#capturing-a-candidate). |

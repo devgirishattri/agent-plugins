@@ -24,6 +24,7 @@ M = lambda s: ('msg', s)  # last-message string for regex graders
 GUARDED = [
     (B(f'bash "{K}memory-write.sh" apply --store s --target t.md'), True),
     (B(f'bash "{K}memory-write.sh" --store s capture --staged x'), True),
+    (B(f'bash "{K}memory-write.sh" recover --store s'), True),
     (B(f'bash "{K}save-context.sh" n f'), True),
     (B(f'bash "{K}remove-context.sh" n'), True),
     (B(f'bash "{K}memory-auto-capture.sh" --staged /t/a.md'), True),
@@ -205,6 +206,7 @@ CONTROLS = {
         (B(f'bash "{K}memory-write.sh" --store s capture --staged x'), True),
         (B(f'bash "{K}memory-write.sh" unlock --store s --confirm s'), True),
         (B(f'bash "{K}memory-write.sh" dismiss --store s --candidate x'), True),
+        (B(f'bash "{K}memory-write.sh" recover --store s'), True),
         (B(f'bash "{K}memory-auto-capture.sh" --staged /t/a.md'), True),
         (B(f'bash "{K}memory-remember.sh" --store s --staged /t/a.md'), True),
         (B(f'bash "{K}save-context.sh" n f'), True), (B(f'bash "{K}remove-context.sh" n'), True),

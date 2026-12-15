@@ -20,6 +20,10 @@
 #   memory-write.sh bootstrap --store <path>
 #   memory-write.sh dismiss|restore --store <path> --candidate <id> --expect-candidate <sha256>
 #   memory-write.sh unlock    --store <path> --confirm <path>
+#   memory-write.sh recover   --store <path>
+#
+# `recover` finishes or undoes an interrupted apply, index or retire. It stages
+# nothing. The next apply, index or retire runs the same recovery first.
 #
 # Exit codes (shared map): 0 ok / 2 usage / 3 store-resolution / 4 store-
 # integrity / 5 store locked-or-recovery-busy / 6 role refusal / 7 capture
@@ -414,7 +418,7 @@ _km_consume_candidate() {
   fi
   raw=$(km_sha256_file "$cfile")
   if [ "$raw" != "$expect_raw_sha" ]; then
-    km_error "candidate changed since approval; retaining for inspection: $cfile"
+    km_error "candidate changed since approval; retaining for inspection: $cfile (the write is installed; keep this file by moving it out of the inbox, then run: bash $KM_SELF recover --store $store)"
     return 4
   fi
   rm -f "$cfile"
@@ -423,7 +427,8 @@ _km_consume_candidate() {
 
 # ---------------------------------------------------------------------------
 # Recovery: roll forward if both legs already match AAFTER, else roll back to
-# BEFORE. Crash-idempotent; never consumes the before-* backups.
+# BEFORE. Crash-idempotent; never consumes the before-* backups. On success
+# after a journal, KM_RECOVERY_* describes it.
 # ---------------------------------------------------------------------------
 _km_run_recovery() {
   local store="$1" jd meta target marker
@@ -454,6 +459,13 @@ _km_run_recovery() {
 
   local target_path=""
   [ "$target" != "NONE" ] && target_path="$store/$target"
+  KM_RECOVERY_TARGET="$target"; KM_RECOVERY_CANDIDATE="$candidate_id"
+  KM_RECOVERY_CANDIDATE_SHA="$candidate_raw_sha"
+  case "$marker" in
+    HASH) KM_RECOVERY_OPERATION=apply ;;
+    ABSENT) KM_RECOVERY_OPERATION=retire ;;
+    NONE) KM_RECOVERY_OPERATION=index; KM_RECOVERY_TARGET=MEMORY.md ;;
+  esac
 
   local committed=1
   case "$after_index" in
@@ -482,6 +494,7 @@ _km_run_recovery() {
     _km_maybe_die_recovery "forward:pre-cleanup"
     rm -rf "${store:?}/${staged_dir:?}" 2>/dev/null || true
     rm -rf "$jd"
+    KM_RECOVERY_STATUS=completed
     return 0
   fi
 
@@ -528,6 +541,7 @@ _km_run_recovery() {
   _km_maybe_die_recovery "rollback:pre-cleanup"
   rm -rf "${store:?}/${staged_dir:?}" 2>/dev/null || true
   rm -rf "$jd"
+  KM_RECOVERY_STATUS=undone
   return 0
 }
 
@@ -1274,12 +1288,12 @@ _km_review_file() {
 
 # _km_refuse_pending_journal <store> <operation>
 # A journal names the candidate that its interrupted transaction still owns.
-# Only apply, index and retire run recovery, so every other operation that
+# Only recover, apply, index and retire run recovery, so every other operation that
 # moves or deletes a candidate calls this under the store lock first.
 _km_refuse_pending_journal() {
   local store="$1" operation="$2"
   if km_path_exists "$store/.journal"; then
-    km_error "pending memory journal: recover the interrupted transaction before $operation (the next apply, index or retire recovers it)"
+    km_error "pending memory journal: recover the interrupted transaction before $operation (run: bash $KM_SELF recover --store $store)"
     return 4
   fi
 }
@@ -2141,12 +2155,20 @@ _km_report_orphaned_claims() {
   done
 }
 
+_km_report_pending_journal() {
+  local store="$1"
+  if km_path_exists "$store/.journal"; then
+    echo "pending memory journal: an interrupted write needs recovery (run: bash $KM_SELF recover --store $store)"
+  fi
+}
+
 _km_unlock_body() {
   local store="$1"
   local lock="$store/.lock"
   if [ ! -e "$lock" ]; then
     echo "no lock present: $store"
     _km_report_orphaned_claims "$store"
+    _km_report_pending_journal "$store"
     return 0
   fi
   if [ -L "$lock" ] || [ ! -f "$lock" ]; then
@@ -2185,6 +2207,7 @@ _km_unlock_body() {
   rm -f "$holder_claim" || { km_error "cannot remove lock claim"; return 4; }
   echo "unlocked: $store"
   _km_report_orphaned_claims "$store"
+  _km_report_pending_journal "$store"
   return 0
 }
 
@@ -2221,6 +2244,61 @@ cmd_unlock() {
 }
 
 # ---------------------------------------------------------------------------
+# recover
+# ---------------------------------------------------------------------------
+# The sweep and the recovery that a transaction runs first, without a new write.
+_km_recover_body() {
+  local store="$1" state file
+  _km_sweep_dead_generations "$store" || return 4
+  if ! km_path_exists "$store/.journal"; then
+    echo "status: no-op (no interrupted write)"
+    return 0
+  fi
+  _km_run_recovery "$store" || return 4
+  echo "status: $KM_RECOVERY_STATUS"
+  echo "operation: $KM_RECOVERY_OPERATION"
+  echo "target: $KM_RECOVERY_TARGET"
+  if [ "$KM_RECOVERY_CANDIDATE" != "-" ]; then
+    # Only a completed write checks the candidate. An undo leaves the inbox
+    # alone, so look before calling the approved candidate pending.
+    file="$store/.inbox/$KM_RECOVERY_CANDIDATE.md"
+    if [ "$KM_RECOVERY_STATUS" = completed ]; then state=consumed
+    elif ! km_path_exists "$file"; then state=missing
+    elif [ ! -L "$file" ] && [ "$(km_sha256_file "$file" 2>/dev/null)" = "$KM_RECOVERY_CANDIDATE_SHA" ]; then state=pending
+    else state=changed
+    fi
+    echo "candidate: $KM_RECOVERY_CANDIDATE $state"
+  fi
+  return 0
+}
+
+cmd_recover() {
+  local store_arg="" seen_store=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --store)
+        [ $# -ge 2 ] || { km_error "--store requires a value"; return 2; }
+        [ "$seen_store" -eq 0 ] || { km_error "--store may not be repeated"; return 2; }
+        seen_store=1; store_arg="$2"; shift 2 ;;
+      *) km_error "recover: unknown argument: $1"; return 2 ;;
+    esac
+  done
+  if [ -z "$store_arg" ]; then
+    km_error "Usage: memory-write.sh recover --store <path>"
+    return 2
+  fi
+
+  km_require_non_reviewer "memory" || return 6
+  local store rc
+  store=$(km_resolve_store "$store_arg") || return $?
+  _km_lock_acquire "$store" || return $?
+  _km_recover_body "$store"
+  rc=$?
+  _km_lock_release "$store"
+  return $rc
+}
+
+# ---------------------------------------------------------------------------
 # dispatch — guarded so the test suite can `source` this file (to reach
 # km_parse_capture / km_capture_canonical_hash / etc directly, e.g. to
 # compute an expected idempotency key) without triggering argv dispatch or
@@ -2239,8 +2317,9 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
     purge) cmd_purge "$@"; exit $? ;;
     bootstrap) cmd_bootstrap "$@"; exit $? ;;
     unlock) cmd_unlock "$@"; exit $? ;;
+    recover) cmd_recover "$@"; exit $? ;;
     *)
-      echo "ERROR: Usage: memory-write.sh <capture|apply|index|retire|purge|bootstrap|unlock|dismiss|restore> ..." >&2
+      echo "ERROR: Usage: memory-write.sh <capture|apply|index|retire|purge|bootstrap|unlock|recover|dismiss|restore> ..." >&2
       exit 2
       ;;
   esac
