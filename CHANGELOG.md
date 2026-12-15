@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-15 — Claude replies need a message ID
+
+- Claude Chat 0.19.7 rejects `--reply-to` with an empty message ID in
+  `send-message.sh` and `dispatch-to-session.sh`. Before, the reply went out
+  as an ordinary message, so the sender's `/check-replies` did not link it to
+  the original. Codex already rejected it. Its version advances to match.
+
 ## 2026-12-15 — Recover an interrupted memory write directly
 
 - Knowledge 0.9.6 adds `memory-write.sh recover --store <path>` on both

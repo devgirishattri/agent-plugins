@@ -33,6 +33,10 @@ while [ $# -gt 0 ]; do
     --reply-to)
       shift
       REPLY_TO="${1:-}"
+      if [ -z "$REPLY_TO" ]; then
+        echo "ERROR: --reply-to requires a message id." >&2
+        exit 1
+      fi
       ;;
     --task)
       shift

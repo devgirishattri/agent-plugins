@@ -98,7 +98,7 @@ session-chat/scripts/pane-health.sh
 session-chat/scripts/test-dispatch-read.py
 session-chat/scripts/test-session-chat.sh
 
-# The two senders currently handle an explicit empty reply ID differently.
+# The two senders differ in comments, usage text, and where they check their options.
 session-chat/scripts/dispatch-to-session.sh
 session-chat/scripts/send-message.sh
 
