@@ -413,10 +413,15 @@ _km_journal_validate_shape() {
 
 # A missing inbox is allowed here: recovery may follow an already-completed
 # consumption. Existing parents must be real directories; never create one.
+# In a directory that cannot be searched, every candidate looks absent.
 _km_check_candidate_inbox() {
   local inbox="$1/.inbox"
   if [ -L "$inbox" ] || { [ -e "$inbox" ] && [ ! -d "$inbox" ]; }; then
     km_error "candidate inbox is not a real directory (inspect/remove manually): $inbox"
+    return 4
+  fi
+  if [ -d "$inbox" ] && [ ! -x "$inbox" ]; then
+    km_error "cannot search candidate inbox (check its permissions, then run the command again): $inbox"
     return 4
   fi
   return 0
@@ -548,6 +553,9 @@ _km_run_recovery() {
     NONE) KM_RECOVERY_OPERATION=index; KM_RECOVERY_TARGET=MEMORY.md ;;
   esac
 
+  if [ "$candidate_id" != "-" ]; then
+    _km_check_candidate_inbox "$store" || return 4
+  fi
   if [ "$target_now" = "$after_target" ] && [ "$index_now" = "$after_index" ]; then
     _km_maybe_die_recovery "forward:pre-candidate"
     _km_consume_candidate "$store" "$candidate_id" "$candidate_raw_sha" || return 4
@@ -570,7 +578,6 @@ _km_run_recovery() {
   # new version can be the only copy of that text, so do not remove it.
   if [ "$candidate_id" != "-" ] &&
      { [ "$target_now" != "$before_target" ] || [ "$index_now" != "$before_index" ]; }; then
-    _km_check_candidate_inbox "$store" || return 4
     if [ "$(_km_live_version "$store/.inbox/$candidate_id.md")" != "HASH $candidate_raw_sha" ]; then
       _km_recovery_stop "$store" "the approved inbox item $candidate_id is gone or changed, so undoing the write could remove the only copy of its text"
       return 4

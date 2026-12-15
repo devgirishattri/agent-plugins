@@ -1287,6 +1287,29 @@ recover_fixture index_untouched 9
 out=$(recover_call); assert_rc "recover_consumed_candidate_control_exit0" 0 "$?"
 assert_contains "recover_consumed_candidate_control_completed" "$out" "candidate: $key consumed"
 
+# An inbox that cannot be searched says nothing about the candidate, so recovery
+# must not call it consumed or missing.
+for step in 5 8; do
+  recover_fixture "inbox_closed_$step" "$step"
+  chmod 400 "$store/.inbox"
+  if [ -x "$store/.inbox" ]; then
+    echo "  SKIP  recover_inbox_closed_$step -- this user can search every directory"
+    chmod 700 "$store/.inbox"
+    continue
+  fi
+  recover_refuses "inbox_closed_$step" "cannot search candidate inbox"
+  chmod 700 "$store/.inbox"
+  assert_eq "recover_inbox_closed_${step}_candidate_kept" "$ec" "$(sha_of "$store/.inbox/${key}.md")"
+  out=$(recover_call); assert_rc "recover_inbox_reopened_${step}_exit0" 0 "$?"
+  state=pending; [ "$step" = 5 ] || state=consumed
+  assert_contains "recover_inbox_reopened_${step}_reported" "$out" "candidate: $key $state"
+done
+# The inbox can be gone altogether once the candidate is consumed.
+recover_fixture inbox_gone 9
+mv "$store/.inbox" "$TMP/recover_inbox_gone_moved"
+out=$(recover_call); assert_rc "recover_inbox_gone_control_exit0" 0 "$?"
+assert_contains "recover_inbox_gone_control_consumed" "$out" "candidate: $key consumed"
+
 # update_fixture <label> -- an update that stops after the memory file changed.
 update_fixture() {
   store=$(bootstrap_store "$TMP/recover_$1")
