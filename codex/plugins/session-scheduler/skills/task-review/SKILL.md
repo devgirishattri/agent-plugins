@@ -43,16 +43,11 @@ a pane relaunch with the correct environment instead of deriving another ledger.
 ## Transport contract
 
 `task-review` can update the ledger and then perform nested session-chat/tmux
-transport to the reviewer and, for an ordinary task, an eligible assigner. In Codex, request scoped
-escalation/approval for the exact installed helper on the first attempt whenever
-it may dispatch or notify. Invoke that helper as one literal Bash segment with
-raw token zero still `bash`; never work around the sandbox with `bash -c`, a
-wrapper, `env`, an assignment prefix, an export, a pipeline, chaining,
-redirection, substitution, or broad provider-home access.
+transport to the reviewer and, for an ordinary task, an eligible assigner.
+Use existing grants. Request scoped access only if the provider requires it for this exact helper.
+Invoke the installed helper as one literal Bash segment. Never bypass the sandbox.
 
-Escalation grants transport access only. The recorded role and recipient, exact
-arguments, confirmation requirements, and lifecycle rules remain authoritative;
-never use --force to repair transport. On an ordinary task a dispatch-only retry is legal only while
+Preserve the recorded role, recipient and authorization. Never use --force to repair transport. On an ordinary task a dispatch-only retry is legal only while
 the task is already in `review`, has no successful reviewer-dispatch timestamp,
 and the prior dispatch is known to have failed. If dispatch succeeded but
 recording its timestamp failed, delivery is ambiguous even though the helper
@@ -62,7 +57,7 @@ review packet.
 
 The ordinary transition requires `assigned`. A contracted review requires the assignee, the current generation and its passing verification. Ambiguous contracted delivery requires inspection and owner reconciliation.
 The packet and transport records depend on the task type.
-An ordinary review routes to a distinct configured reviewer. It includes the note, shared ledger home and the original assignment when the stored prompt passes the read checks. A queued ordinary reviewer dispatch, including status 4, records `queued`. For status 4, press Enter once in the named pane. The contracted packet contains the task and generation, note, ledger path and review instructions. Its successful dispatch, including status 4, records `contract.review_delivery=delivered`. A reported contract delivery failure marks the task blocked and the phase uncertain. Inspect it and reconcile through the owner.
+An ordinary review routes to a distinct configured reviewer. It includes the note, shared ledger home and the original assignment when the stored prompt passes the read checks. A queued ordinary reviewer dispatch, including status 4, records `queued`. For status 4, involve the user only if staged input still blocks delivery. Never submit a provider choice. The contracted packet contains the task and generation, note, ledger path and review instructions. Its successful dispatch, including status 4, records `contract.review_delivery=delivered`. A reported contract delivery failure marks the task blocked and the phase uncertain. Inspect it and reconcile through the owner.
 
 On an ordinary task an eligible assigner can receive a separate lifecycle acknowledgement.
 `meta.last_ack` records the outcome independently of reviewer-dispatch metadata.

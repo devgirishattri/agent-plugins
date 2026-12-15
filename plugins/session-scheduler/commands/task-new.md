@@ -1,7 +1,7 @@
 ---
 description: "Create a scheduler task and optionally assign it to a named executor in one request."
 argument-hint: <name> [--meta key=value ...] [--stage NAME] [--workflow ID] [--reviewer PANE] [--depends-on id1,id2] [--assign PANE [--eta MIN] [--context NAME|auto] (--prompt TEXT | --prompt-file PATH)]
-allowed-tools: Bash(bash:*), Write
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/task-new.sh" *)
 ---
 
 ## Instructions
@@ -16,7 +16,7 @@ session-chat draft in the sending pane's own drafts directory. Pass its absolute
 path as the final `--prompt-file PATH` (UTF-8, up to 65,536 bytes). The draft
 stays in place. Never build a shell command from its contents.
 
-With `--assign`, request any required scoped transport permission on the first attempt.
+Use existing grants. Request scoped access only if the provider requires it for this exact helper.
 Use one literal Bash segment. Report the ID and delivery result. If creation
 succeeded but delivery is uncertain, check that ID and the recipient before
 retrying. Never recreate the task, duplicate a queued dispatch or use --force to repair delivery.
@@ -35,7 +35,7 @@ Run the helper as exactly one Bash segment. Use no `export` beforehand and no `e
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/task-new.sh" $ARGUMENTS
 ```
 
-If the script reports that `SESSION_SCHEDULER_HOME` is not set, stop. Ask the user to relaunch this pane/session with the correct environment. Do not derive another ledger.
+If the script reports that `SESSION_SCHEDULER_HOME` is not set, stop. Resume in a correctly launched pane. Do not derive another ledger.
 
 Options:
 - `--meta key=value` — free-form metadata (repeatable).

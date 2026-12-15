@@ -147,9 +147,14 @@ if [ -n "$REVIEWER" ] && [ "$REVIEWER" != "$ACTOR" ]; then
     if [ -n "$CONTEXT_NAME" ]; then
       CONTEXT_NAME_ARG=$(printf '%q' "$CONTEXT_NAME")
     fi
+    KIND=$(review_packet_kind "$FILE" "$ACTOR")
     umask 077
     {
-      printf 'Review task ID: %s\n' "$ID"
+      if [ "$KIND" = feedback ]; then
+        printf 'Ordinary feedback for task %s (no independent approval)\n' "$ID"
+      else
+        printf 'Review task ID: %s\n' "$ID"
+      fi
       printf 'Task name: %s\n' "$TASK_NAME"
       printf 'Reviewer: %s\n' "$REVIEWER"
       if [ -n "$CONTEXT_NAME" ]; then
@@ -158,7 +163,9 @@ if [ -n "$REVIEWER" ] && [ "$REVIEWER" != "$ACTOR" ]; then
       printf 'Review request: %s\n' "$REVIEW_REQUEST_NOTE"
       printf '\nAudit the completed work independently.\n'
       packet_contract_block "$SCHEDULER_HOME_RECORDED"
-      printf '%s\n' 'For reviewed Git, verify the same bytes. Start approval with APPROVE <subject> <current-request-id> followed by evidence. Get the current request from task-status.'
+      if [ "$KIND" = git ]; then
+        printf '%s\n' 'Verify the reviewed Git change independently. Approve only with APPROVE <subject> <current-request-id> <evidence> using the request from task-status.'
+      fi
       printf '\nApprove with either provider form:\n'
       printf 'Codex:  $session-scheduler:task-done %s <audit note>\n' "$ID"
       printf 'Claude: /session-scheduler:task-done %s <audit note>\n' "$ID"

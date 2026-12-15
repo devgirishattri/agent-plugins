@@ -1,7 +1,7 @@
 ---
 description: Delete old tasks and every artifact they own (prompt, packets, handoffs) past a threshold in days — any status by default, narrow with --status; keeps prerequisites still referenced by surviving tasks; also sweeps aged orphans (dry-run by default; --apply to actually delete)
 argument-hint: "[--older-than DAYS] [--status STATUS] [--apply]"
-allowed-tools: Bash(bash:*)
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/tasks-clean.sh" *)
 ---
 
 ## Instructions

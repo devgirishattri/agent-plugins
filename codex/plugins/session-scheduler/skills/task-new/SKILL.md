@@ -15,7 +15,7 @@ session-chat draft in the sending pane's own drafts directory. Pass its absolute
 path as the final `--prompt-file PATH` (UTF-8, up to 65,536 bytes). The draft
 stays in place. Never build a shell command from its contents.
 
-With `--assign`, request any required scoped transport permission on the first attempt.
+Use existing grants. Request scoped access only if the provider requires it for this exact helper.
 Use one literal Bash segment. Report the ID and delivery result. If creation
 succeeded but delivery is uncertain, check that ID and the recipient before
 retrying. Never recreate the task, duplicate a queued dispatch or use --force to repair delivery.

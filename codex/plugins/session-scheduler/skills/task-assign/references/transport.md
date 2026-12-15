@@ -2,17 +2,20 @@
 
 ## Transport contract
 
-Ordinary `task-assign` dispatches before updating its ledger. Contracted assignments reserve an attempt and generation before dispatch. If assignment or review delivery is uncertain, inspect the task and use the contract owner's reconciliation procedure before any new assignment.
-`task-review`, `task-done` and `task-block` can notify after a transition is durable. In Codex,
-request scoped escalation/approval for the exact installed helper on the first attempt
-whenever it may dispatch or notify. Keep raw token zero as `bash` and
-invoke the helper as one literal Bash segment; never use `bash -c`, wrappers,
-`env`, assignment prefixes, exports, pipelines, chaining, redirection,
-substitution, or broad provider-home access to bypass the sandbox.
+Use the inherited file grants. They do not grant tmux or process access.
+Keep Codex's configured approval reviewer. Auto-review can handle eligible
+requests. Avoid global rules tied to versioned cache paths. If a sandbox
+denies access, check for prior effects before requesting the exact operation.
 
-Escalation is transport access, not authority: recorded roles and recipients,
-arguments, confirmations, and lifecycle rules remain in force. Lifecycle
-acknowledgements distinguish file and inline delivery. On an ordinary task, the first eligible inline transition attempts an assigner acknowledgement. If file preparation or file dispatch fails, it can send the acknowledgement's first line, including the actor's note, inline. A successful or queued file dispatch, including status 4, records `dispatched`. A successful inline send records `inline-fallback`. An unsubmitted inline fallback can record `failed`. The record's `file` is null when no file was written. For file-dispatch status 4, press Enter once in the named pane. Ordinary reviewer dispatch and note-file verdict notifications record `queued` in their own fields. A
+
+Ordinary `task-assign` dispatches before updating its ledger. Contracted assignments reserve an attempt and generation before dispatch. If assignment or review delivery is uncertain, inspect the task and use the contract owner's reconciliation procedure before any new assignment.
+`task-review`, `task-done` and `task-block` can notify after a transition is durable.
+Use existing grants. Request scoped access only if the provider requires it for this exact helper.
+Use one literal Bash segment. Never bypass provider restrictions with a
+wrapper, command composition, environment changes or broad directory access.
+Preserve actors, recipients and authorization.
+
+Lifecycle acknowledgements distinguish file and inline delivery. On an ordinary task, the first eligible inline transition attempts an assigner acknowledgement. If file preparation or file dispatch fails, it can send the acknowledgement's first line, including the actor's note, inline. A successful or queued file dispatch, including status 4, records `dispatched`. A successful inline send records `inline-fallback`. An unsubmitted inline fallback can record `failed`. The record's `file` is null when no file was written. For status 4, involve the user only if staged input still blocks delivery. Never submit a provider choice. Ordinary reviewer dispatch and note-file verdict notifications record `queued` in their own fields. A
 failed post-transition acknowledgement is partial success: inspect
 `task-status`, never rerun the completed transition, and never use --force to
 repair transport. Send a separate exact session-chat message only when

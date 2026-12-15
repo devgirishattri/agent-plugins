@@ -1,7 +1,7 @@
 ---
 description: "Start a workspace or launch additional executor and reviewer panes on demand."
 argument-hint: "[TARGET|all] [--config PATH] [--no-agents] [--no-services] [--no-attach] [--adopt --confirmed] | SESSION --pane NAME [--pane NAME...] | SESSION-N | --checkout ID --role executor|reviewer [--label L] [--show] [--owner PANE] [--runtime codex|claude] [--model MODEL] [--effort LEVEL] | --environment ID [--services|--development]"
-allowed-tools: Bash(bash:*)
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.sh" start *)
 ---
 
 Read `${CLAUDE_PLUGIN_ROOT}/skills/workspace-start/SKILL.md` and follow it.

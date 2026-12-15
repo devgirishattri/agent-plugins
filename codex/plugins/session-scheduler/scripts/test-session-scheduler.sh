@@ -298,8 +298,8 @@ grep -F 'relaunch' "$ASSIGN_MESSAGE_FILE" >/dev/null \
   && ok || fail "assignment packet missing relaunch guidance"
 grep -F 'Transport contract:' "$ASSIGN_MESSAGE_FILE" >/dev/null \
   && ok || fail "assignment packet missing nested-transport contract"
-grep -F 'on the first attempt' "$ASSIGN_MESSAGE_FILE" >/dev/null \
-  && ok || fail "assignment packet missing first-attempt escalation guidance"
+grep -F 'Use existing grants' "$ASSIGN_MESSAGE_FILE" >/dev/null \
+  && ok || fail "assignment packet missing existing grant guidance"
 if grep -E '^[[:space:]]*export SESSION_(SCHEDULER|CONTEXT)_HOME' "$ASSIGN_MESSAGE_FILE" >/dev/null; then
   fail "assignment packet contains an executable export line"
 fi
@@ -621,8 +621,8 @@ grep -F 'relaunch' "$TEST_HOME/routed-review-instructions.txt" >/dev/null \
   && ok || fail "review packet missing relaunch guidance"
 grep -F 'Transport contract:' "$TEST_HOME/routed-review-instructions.txt" >/dev/null \
   && ok || fail "review packet missing nested-transport contract"
-grep -F 'on the first attempt' "$TEST_HOME/routed-review-instructions.txt" >/dev/null \
-  && ok || fail "review packet missing first-attempt escalation guidance"
+grep -F 'Use existing grants' "$TEST_HOME/routed-review-instructions.txt" >/dev/null \
+  && ok || fail "review packet missing existing grant guidance"
 if grep -E '^[[:space:]]*export SESSION_(SCHEDULER|CONTEXT)_HOME' "$TEST_HOME/routed-review-instructions.txt" >/dev/null; then
   fail "review packet contains an executable export line"
 fi
@@ -1060,17 +1060,16 @@ for doc in "$PLUGIN_DOC_ROOT"/commands/*.md "$PLUGIN_DOC_ROOT"/skills/*/SKILL.md
   fi
 done
 
-# Static: the state-changing/dispatching task docs must tell Codex to request
-# scoped access on the first invocation while preserving the literal helper
-# shape. Transport failure is never repaired with --force.
+# Task docs use the current grants and preserve the literal helper shape.
+# Transport failure is never repaired with --force.
 for task_doc in task-new task-assign task-review task-done task-block; do
   for doc in \
     "$PLUGIN_DOC_ROOT/commands/$task_doc.md" \
     "$PLUGIN_DOC_ROOT/skills/$task_doc/SKILL.md"; do
     # Command wrappers are optional; canonical skills remain required.
     [ "$doc" != "$PLUGIN_DOC_ROOT/commands/$task_doc.md" ] || [ -f "$doc" ] || continue
-    grep -F 'on the first attempt' "$doc" >/dev/null \
-      && ok || fail "transport doc missing first-attempt escalation guidance: $doc"
+    grep -F 'Use existing grants' "$doc" >/dev/null \
+      && ok || fail "transport doc missing existing grant guidance: $doc"
     grep -F 'one literal Bash segment' "$doc" >/dev/null \
       && ok || fail "transport doc missing literal Bash segment contract: $doc"
     grep -F 'use --force to repair' "$doc" >/dev/null \
@@ -1095,7 +1094,7 @@ for doc in \
 done
 grep -F 'Transport contract' "$PLUGIN_DOC_ROOT/skills/task-assign/references/workflow.md" >/dev/null \
   && ok || fail "assignment reference missing transport contract"
-grep -F 'on the first attempt' "$PLUGIN_DOC_ROOT/skills/task-assign/references/workflow.md" >/dev/null \
-  && ok || fail "assignment reference missing first-attempt escalation guidance"
+grep -F 'Use existing grants' "$PLUGIN_DOC_ROOT/skills/task-assign/references/workflow.md" >/dev/null \
+  && ok || fail "assignment reference missing existing grant guidance"
 
 echo "session-scheduler smoke tests: $ASSERTIONS passed, 0 failed"

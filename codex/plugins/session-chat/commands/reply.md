@@ -5,7 +5,10 @@ argument-hint: <pane-name> <message-id> <message>
 
 ## Instructions
 
-Use the transport directly for a known target. Skip routine health checks.
+Use existing grants for authorized coordination. Invoke the installed helper
+as one literal Bash segment. Request scoped access only if the provider
+requires it for that helper. Check prior delivery before retrying.
+Skip routine health checks for a known target.
 
 Accept optional `--task <task-id>` before the positional arguments. Pass it
 through to the helper; do not infer an ID. Task IDs use letters, digits, `_`

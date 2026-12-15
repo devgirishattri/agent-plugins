@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-15 — Workspace 0.29.0, Chat 0.20.0 and Scheduler 0.9.0
+
+- Compact orchestrators use standing project authorization through dispatch,
+  commit and normal work-branch push. Reviewed targets keep independent
+  change review. Plan review is discretionary unless required. Verify CI on
+  the delivered revision. Versioned checkpoints and deployment controls remain.
+- Chat routes review deliveries through Scheduler on both providers.
+  Two-pane feedback remains available for ordinary tasks. Assignment and
+  review packets use existing grants first. Claude command
+  grants name the installed helpers. Provider trust and sandbox decisions
+  still apply. Codex task status also shows inline findings and delivery
+  state after a missed notification. No global approval rules or configuration fields are added.
+- Upgrade participating panes together and reload or restart to pick up
+  commands, skills and hooks. No store or config migration is needed.
+  To roll back, restore the previous three versions together and reload.
+
 ## 2026-12-15 — Workspace 0.28.0
 
 - Claude and Codex add [engineering audits](USAGE.md#engineering-audits).

@@ -64,6 +64,27 @@ with tempfile.TemporaryDirectory() as tmp:
     config.write_text(json.dumps(old))
     run("workspace-plan.sh", "--json", ok=False)
 
+    # A compact plan and a versioned peer project can both say schema 6.
+    # The general harness role map also reports advisory on versioned plans.
+    (root / "component-b").mkdir()
+    fixed = json.loads(fixture.with_name("orchestration-v4.json").read_text())
+    peers = json.loads(fixture.with_name("peers-v6.json").read_text())
+    peers["orchestration"] = fixed["orchestration"]
+    compact = {"project": "sample", "repos": {"web": "component-a"},
+               "reviewed_git": {"targets": {"web": {"remote": "origin",
+                   "work_branch": "main", "release_branch": "production"}}}}
+    for layout in (fixed, peers, compact):
+        config.write_text(json.dumps(layout))
+        plan = json.loads(run("workspace-plan.sh", "--json"))
+        assert plan["orchestration"]["active"]
+        assert bool(plan.get("peers", {}).get("advisory")) == (layout is compact)
+        assert bool(plan["orchestration"].get("advisory")) == (layout is compact)
+        if layout is not compact:
+            assert plan["harness"]["advisory"]
+        if layout is not fixed:
+            assert plan["schema_version"] == 6
+        assert json.loads(config.read_text()) == layout
+
     # Model a compact session with both worker roles, without starting tmux.
     registry = root / ".local/state/session-workspace/demo/instances.json"
     registry.parent.mkdir(parents=True)
@@ -127,7 +148,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # Exercise the shipped layouts, including the versioned fleet's reviewed
     # Git map and the paired browsers. Never start an agent or service.
-    for directory in ("control", "apps/web", "services/api", "component-b", "control-web", "control-vue3"):
+    for directory in ("control", "apps/web", "services/api", "control-web", "control-vue3"):
         (root / directory).mkdir(parents=True)
     templates = ("layout", "managed", "multi-environment", "peers", "shared-root")
     for name in templates:
@@ -145,6 +166,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert plan["harness"]["advisory"] and plan["harness"]["roles"] == mapping["roles"], name
         if name == "multi-environment":
             assert plan["orchestration"]["active"]
+            assert not plan["orchestration"].get("advisory")
         if name == "shared-root":
             assert len(plan["browsers"]) == 2
 print("PASS: both Workspace packages defer permissions to the provider and preserve store boundaries")

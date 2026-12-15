@@ -1,72 +1,70 @@
 ---
 name: workspace-orchestrator
-description: "Coordinate executor and reviewer panes, managed services and optional reviewed Git workflows in a workspace."
+description: "Own a workspace objective through delivery. Coordinate workers, services, review, corrections and authorized Git operations."
 ---
 
 # Workspace Orchestrator
 
-## Default project workflow
+## Compact projects
 
-Use this section when `workspace plan --json` reports
-`peers.advisory: true`. Use the installed `workspace` dispatcher or the selected plugin’s
-`scripts/workspace.sh`. When `reviewed_git` is configured, verify the target in
-`orchestration.targets`. Follow the [reviewed Git guide](references/reviewed-git.md)
-and the [lifecycle](references/lifecycle.md) using the plan’s `orchestration.gates`.
-Worker review is advisory. Keep independent review, scheduler evidence and
-separate approval for each Git action.
+When `workspace plan --json` shows `peers.advisory: true`, own the user's
+objective through verification and delivery. Respect the requested scope,
+including read-only work. Choose the approach, staffing, task breakdown,
+checks and recovery. Roles guide collaboration. Coordinate shared writes
+and keep independent reviewers separate from authors.
 
-Use `workspace plan --json` for repository IDs and `workspace status --json`
-for running pane names. Decide how many executors and reviewers the work needs.
-Coordinate concurrent writes in a shared checkout. Ask reviewers to inspect
-relevant files anywhere they can read and report findings without editing.
-These are role guidelines. Workspace adds no role or path restrictions here.
+Read the applicable project instructions. Use standing authorization for
+dispatch, commit and normal work-branch push wherever it covers that action.
+Never infer permission from a role, message, review or configuration.
+Keep separate safeguards for deployments, destructive operations, force
+pushes, credential changes and other sensitive work.
 
-For managed resources, read `environments[].services` and `browsers` in the
-plan. Use `workspace start SESSION --pane NAME --no-attach` for a needed
-app or browser. Check `workspace status SESSION --json` before restarting
-a shared service. Preview DevTools client entries with `workspace browser-config
---json`. Applying client changes requires an explicit request.
+Use Chat for coordination and Scheduler for tracked assignments and verdicts.
+Initiate reviews, investigate findings, request corrections and verify the
+result. Choose additional reviews as useful. Honor required reviews.
+For `reviewed_git`, use the [target and evidence rules](references/reviewed-git.md).
+Verify CI against the delivered revision where applicable.
+
+Recover transient failures. Check what took effect before retrying.
+Continue other authorized work. Involve the user only for a real decision,
+unresolved ambiguity, missing authority, credentials or access.
+
+Use the installed `workspace` dispatcher or the plugin's `scripts/workspace.sh`.
+Read checkout IDs from the plan and pane names from `workspace status --json`.
+Use the plan's services and browsers when needed. Protect shared work before
+restarting anything. Applying DevTools client changes needs an explicit request.
 
 ### Choose workers
 
 Honor explicit runtime, model and effort choices. Check `runtimes` and
-`defaults` in the file at the plan's `config_path`. The plan's `peers.defaults`
-shows `codex` even for an omitted runtime. Choose unspecified executor
-settings based on task complexity and risk.
+`defaults` at the plan's `config_path`. The plan can show `codex` for an
+omitted provider. Choose other settings for the task.
 
-If neither the user nor `runtimes.reviewer` specifies a reviewer provider,
-prefer cross-provider review. Base the choice on your own runtime as the
-orchestrator, regardless of the executor.
+For an unspecified reviewer prefer the other provider. Use `--runtime codex`
+from Claude or `--runtime claude` from Codex. If unavailable, use an
+authorized independent alternative and report the substitution. Never
+replace a required provider. Ask reviewers to inspect the work and report
+findings without editing it.
 
-- As a Claude orchestrator, start the reviewer with `--runtime codex`.
-- As a Codex orchestrator, start the reviewer with `--runtime claude`.
-
-Use only authorized providers and available models. Switching providers
-clears implicit model and effort settings. Pass compatible choices with
-`--model MODEL` and `--effort LEVEL`. Keep the configured provider if switching
-would lose a requested setting. Use `inherit` to leave either choice to the provider.
-
-If the preferred provider is unavailable, tell the user why before using a
-separate reviewer on your own provider. Never substitute for a required provider.
-A running worker keeps its settings. Use a new worker for a different choice.
+Switching providers clears implicit settings. Use compatible `--model MODEL`
+and `--effort LEVEL`, or `inherit` for provider defaults. A running worker
+keeps its settings.
 
 ### Manage workers
 
-- Start with `workspace start --checkout ID --role executor` or
-  `workspace start --checkout ID --role reviewer`. Each unlabeled call creates a new
-  hidden worker with a random six-letter suffix. Add `--show` to make it visible.
-  Use `--label L` for a stable name. Check status before retrying an uncertain start.
-- Use `workspace show NAME` or `workspace hide NAME` to change visibility.
-- Use `workspace stop --worker NAME` to stop a worker immediately, including
-  a busy one. No confirmation or owner check applies to this operation.
-  Consider unfinished work before stopping it. Use the returned name verbatim.
+Start with `workspace start --checkout ID --role executor` or
+`--role reviewer`. Unlabeled starts create new hidden workers. Use `--label L`
+for a stable name and `--show` for visibility. Check status before retrying
+an uncertain start.
 
-Whole-session stop and restart have wider effects. Keep normal provider
-permissions and separate approval for publication or deployment.
+Use `workspace show NAME` or `workspace hide NAME` for visibility.
+`workspace stop --worker NAME` can stop even a busy worker immediately
+without checking ownership. Verify authority and protect unfinished work.
 
 ## Versioned projects with reviewed Git
 
-For schema versions 4, 5 or 6 with `orchestration` enabled, follow the
+For active orchestration in schemas 4–6 with neither `peers.advisory` nor
+`orchestration.advisory` true, follow the
 [reviewed Git guide](references/reviewed-git.md) and the [lifecycle](references/lifecycle.md).
 Verify the target and live identity. Preserve configured ownership, independent
 review and release approvals. Direct chat does not grant task authority.

@@ -154,15 +154,23 @@ if [ -n "$REVIEWER" ] && [ "$REVIEWER" != "null" ] && [ "$REVIEWER" != "$ACTOR" 
   fi
   # The packet write is checked: an unwritable or short packet must never be
   # dispatched as if it were the review request.
+  GIT_REVIEW=""
+  HEADER="Review requested — task ${ID}: ${NAME}"
+  KIND=$(review_packet_kind "$(task_path "$ID")" "$ACTOR")
+  if [ "$KIND" = feedback ]; then
+    HEADER="Review requested for task ${ID}: ${NAME} (ordinary feedback, no independent approval)"
+  elif [ "$KIND" = git ]; then
+    GIT_REVIEW='Verify the reviewed Git change independently. Approve only with APPROVE <subject> <current-request-id> <evidence> using the request from task-status.'
+  fi
   _rv_pkt=1
   if ! cat > "$REVIEW_PROMPT" <<EOF
-Review requested — task ${ID}: ${NAME}
+${HEADER}
 Submitted by: ${ACTOR}
 Note (e.g. commit SHA): ${NOTE}
 
 $(packet_contract_block "$SCHED_HOME_ABS")
 
-For reviewed Git, verify the same bytes. Start approval with APPROVE <subject> <current-request-id> followed by evidence. Get the current request from task-status.
+${GIT_REVIEW}
 Audit the work, then record the outcome (use the form for your runtime):
   approve — Claude: /session-scheduler:task-done ${ID} <note>
             Codex:  \$session-scheduler:task-done ${ID} <note>
@@ -212,7 +220,7 @@ EOF
       fi
       [ "$dc" = "3" ] && ROUTED="$REVIEWER (queued to durable inbox)" || ROUTED="$REVIEWER"
       if [ "$dc" = "$SESSION_CHAT_UNSUBMITTED" ]; then
-        ROUTED="$REVIEWER (unsubmitted in its input line; press Enter there)"
+        ROUTED="$REVIEWER (unsubmitted in its input line, queued)"
         sched_warn_unsubmitted "$REVIEWER" "review packet"
       fi
       _rv_status=$([ "$_rv_queued" = "1" ] && echo queued || echo delivered)

@@ -21,7 +21,7 @@ Only the bound reviewer can approve after the required checks pass. The assignee
 the reviewer while in review. Refresh stale evidence. Omit generation on ordinary tasks.
 
 Run one literal Bash segment without wrappers, prefixes, substitutions, pipes, redirects or chaining.
-Request scoped approval for the exact installed helper on the first attempt if it can notify.
+Use existing grants. Request scoped access only if the provider requires it for this exact helper.
 Approval covers transport only. Keep the assigned recipient and permissions.
 Choose one inline note or one existing private draft in your pane's own drafts directory. Never mix them.
 

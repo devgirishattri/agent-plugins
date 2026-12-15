@@ -120,8 +120,16 @@ assert_provider_neutral_packet() {
     || fail "$label packet missing relaunch guidance"
   grep -F "Transport contract:" "$packet" >/dev/null \
     || fail "$label packet missing nested-transport contract"
-  grep -F "on the first attempt" "$packet" >/dev/null \
-    || fail "$label packet missing first-attempt escalation guidance"
+  if grep -Fi "on the first attempt" "$packet" >/dev/null; then
+    fail "$label packet requests preemptive escalation"
+  fi
+  # These fixtures are ordinary tasks. The compact workflow suite checks the
+  # corresponding approval instructions on a reviewed Git task.
+  if grep -F 'APPROVE <subject>' "$packet" >/dev/null; then
+    fail "$label ordinary packet asks for a reviewed Git verdict"
+  fi
+  grep -F "Use existing grants" "$packet" >/dev/null \
+    || fail "$label packet missing existing grant guidance"
   grep -F "never rerun task-done or task-block" "$packet" >/dev/null \
     || fail "$label packet missing partial-success non-retry guidance"
   if grep -E '^[[:space:]]*export SESSION_(SCHEDULER|CONTEXT)_HOME' "$packet" >/dev/null; then

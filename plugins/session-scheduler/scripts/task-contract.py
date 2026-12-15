@@ -306,7 +306,7 @@ class Store:
             # durable copy is queued. That is a delivery; a resend would duplicate it.
             ok=process.returncode in (0,4)
             if process.returncode==4:
-                print(f"WARN: the packet to '{target}' is staged in that pane's input line but was not submitted (session-chat status 4); its durable copy stays queued. Press Enter in pane '{target}'. Do not resend.",file=sys.stderr)
+                print(f"WARN: the packet to '{target}' is staged in that pane's input line but was not submitted (session-chat status 4); its durable copy stays queued. Do not resend. If still blocked, tell the user \"Press Enter in pane '{target}' only if the staged message matches.\"",file=sys.stderr)
             self.message_id=ids[0] if ok and len(ids)==1 else None
             return ok
         except subprocess.TimeoutExpired: return False

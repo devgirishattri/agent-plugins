@@ -5,7 +5,10 @@ argument-hint: <pane-name> <message>
 
 ## Instructions
 
-Use the transport directly for a known target. Skip routine health checks.
+Use existing grants for authorized coordination. Invoke the installed helper
+as one literal Bash segment. Request scoped access only if the provider
+requires it for that helper. Check prior delivery before retrying.
+Skip routine health checks for a known target.
 
 Accept optional `--task <task-id>` before the positional arguments. Pass it
 through to the helper; do not infer an ID. Task IDs use letters, digits, `_`
@@ -32,4 +35,4 @@ is transport-generated rather than manually typed.
 8. For single-line or length limits, suggest `$session-chat:dispatch <pane-name> <task prompt>`.
 9. For duplicate names, suggest `$session-chat:whoami <name>` in one pane.
 10. If a live timeout is followed by `Queued ...`, report durable queued success and do not retry. Raise `SESSION_CHAT_VERIFY_TIMEOUT_MS` only when immediate live delivery matters. Retry only a hard failure that did not queue, after fixing its cause.
-11. If the output is `Unsubmitted to ...` (exit `4`), report it as **not** delivered: the line sits unsubmitted in the recipient's input and its durable copy stays queued. Do not resend. Ask the user to verify the staged text and press Enter once if it matches. Use `$session-chat:pane-health <target>` only if delivery remains uncertain.
+11. If the output is `Unsubmitted to ...` (exit `4`), report it as **not** delivered: the line sits unsubmitted in the recipient's input and its durable copy stays queued. Do not resend. If still blocked on staged input, ask the user to verify the text and press Enter once if it matches. Use `$session-chat:pane-health <target>` only if delivery remains uncertain.

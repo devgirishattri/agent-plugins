@@ -1,12 +1,12 @@
 ---
 description: Show or set this session's tmux pane name for messaging
 argument-hint: "[name]"
-allowed-tools: Bash(bash:*)
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/get-my-name.sh" *)
 ---
 
 ## Current Name
 
-!`bash ${CLAUDE_PLUGIN_ROOT}/scripts/get-my-name.sh`
+!`bash "${CLAUDE_PLUGIN_ROOT}/scripts/get-my-name.sh"`
 
 ## Instructions
 

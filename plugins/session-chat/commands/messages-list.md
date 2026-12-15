@@ -1,12 +1,12 @@
 ---
 description: List dispatch files and their metadata
 argument-hint: "[--from NAME] [--to NAME]"
-allowed-tools: Bash(bash:*)
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/messages-list.sh" *)
 ---
 
 ## Messages
 
-!`bash ${CLAUDE_PLUGIN_ROOT}/scripts/messages-list.sh $ARGUMENTS`
+!`bash "${CLAUDE_PLUGIN_ROOT}/scripts/messages-list.sh" $ARGUMENTS`
 
 ## Instructions
 

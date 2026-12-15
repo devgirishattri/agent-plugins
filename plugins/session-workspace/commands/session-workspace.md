@@ -1,7 +1,6 @@
 ---
 disable-model-invocation: true
 description: "See the default project layout, lifecycle commands and optional versioned harness."
-allowed-tools: Bash(bash:*)
 ---
 
 Use the `session-workspace:session-workspace` guide for the command list and

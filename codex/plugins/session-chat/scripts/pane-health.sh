@@ -138,5 +138,5 @@ $PANE_ROWS
 EOF_ROWS
 
 echo "—"
-echo "${OK} healthy, ${PROBLEMS} needing attention. DEAD = pane process exited; DUPLICATE = rename one via \$session-chat:whoami; UNSUBMITTED = unsubmitted input: a session-chat message is staged in that pane's input line and its agent never submitted it (press Enter in that pane; its durable copy stays queued); ready>0 backlog = messages waiting for that pane's next turn; STALE lock = clear with: rm -rf <lock-path>."
+echo "${OK} healthy, ${PROBLEMS} needing attention. DEAD = pane process exited; DUPLICATE = rename one via \$session-chat:whoami; UNSUBMITTED = unsubmitted input: a session-chat message is staged in that pane's input line and its agent never submitted it (its durable copy stays queued. Only if blocked, ask the user to check and submit the staged message); ready>0 backlog = messages waiting for that pane's next turn; STALE lock = clear with: rm -rf <lock-path>."
 exit 0

@@ -1,7 +1,7 @@
 ---
 description: Dry-run plan for session-workspace session/pane lifecycle (mutates nothing)
 argument-hint: "[TARGET|all] [--config PATH] [--json] [--running] | --environment ID [--services|--development] [--json]"
-allowed-tools: Bash(bash:*)
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.sh" plan *)
 ---
 
 ## Result

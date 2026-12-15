@@ -30,8 +30,9 @@ At stage `execute` with a designated reviewer, only the assigned executor can
 submit and only the independent reviewer can approve. Force cannot skip this.
 For a reviewed Git workflow, set `--meta approval_mode=git` at creation and
 use `REVIEW <subject> <checks>` and `APPROVE <subject> <request-id> <evidence>`.
-The owner must verify the exact change, freshness and results before requesting
-authorization. Record a separate correction with the same workflow and
+The owner checks freshness and actual results against the exact change.
+Apply existing project authorization. A verdict cannot grant permission.
+Reassign blocked work or link a separate correction with the same workflow and
 `--meta fix_of=<original-id>`. Links never close the original task.
 
 ## Lifecycle
@@ -53,11 +54,11 @@ Only `--context NAME` needs an inherited `SESSION_CONTEXT_HOME`. Names match `^[
 
 ## Transport contract
 
-Request scoped approval for the exact installed helper on the first attempt whenever it can dispatch or notify. Run it as one literal Bash segment. Keep the recorded actor, route, confirmations and generation. Ordinary assignment dispatches before the ledger update. Contracted assignment reserves the attempt and generation first.
+Use existing grants. Request scoped access only if the provider requires it for this exact helper. Run it as one literal Bash segment. Keep the recorded actor, route, confirmations and generation. Ordinary assignment dispatches before the ledger update. Contracted assignment reserves the attempt and generation first.
 
 | Observation | Next action |
 | --- | --- |
-| Successful or durably queued dispatch | One packet is already in transport. Do not send it again. For file dispatch exit 4, press Enter once in the named pane. |
+| Successful or durably queued dispatch | One packet is already in transport. Do not send it again. For status 4, involve the user only if staged input still blocks delivery. Never submit a provider choice. |
 | Uncertain assignment or review delivery | Inspect `$session-scheduler:task-status <id>` and recipient or outbox evidence. Use the contract owner's reconciliation procedure for a contracted attempt. |
 | Ordinary task in `review`, missing dispatch timestamp | Retry reviewer dispatch only if independent evidence proves the earlier packet never arrived. A missing timestamp alone cannot establish failure. |
 | Notification failed after a durable review, done or block | Inspect the ledger. Never rerun the completed transition or use `--force` to repair transport. A separate notification needs authorization. |

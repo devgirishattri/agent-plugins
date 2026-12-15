@@ -142,7 +142,7 @@ The [orchestrator](skills/workspace-orchestrator/SKILL.md#choose-workers)
 honors explicit settings and chooses remaining executor settings by task
 complexity and risk. If you leave the reviewer provider unspecified, Claude
 prefers a Codex reviewer and Codex prefers a Claude reviewer. The orchestrator
-explains any unavailability before using an independent reviewer on its own provider.
+reports any substitution and honors a required provider.
 
 This preference guides the orchestrator. Direct launches and `peers.defaults`
 in `workspace plan --json` still use Codex for every omitted runtime. You can
@@ -270,9 +270,19 @@ and accept integers from 1 to 1440. A target can set
 Look for `orchestration.active` and `orchestration.advisory` in
 `workspace plan --json`. The orchestrator selects a separate executor and
 reviewer for the target checkout and follows the [reviewed Git guide](skills/workspace-orchestrator/references/reviewed-git.md).
-The plan supplies instructions and approval deadlines. It never authorizes
-a Git operation. Worker roles remain advisory and hooks do not enforce
-the workflow. Use the same review steps in versioned projects.
+Use project instructions to define authorization. For example, a project
+can authorize dispatch, committing reviewed changes and normal pushes to
+`origin/topic` while reserving releases for the user. The orchestrator
+can then resolve findings, obtain fresh review, deliver the authorized
+change and check CI on the pushed SHA without asking again.
+
+Each configured target needs an independent review of the actual change.
+The plan review window applies when a plan approval is used. Choose extra
+review as useful unless the project requires it. Changing the target or
+reviewed work invalidates affected evidence. Neither the plan nor a verdict
+authorizes a Git operation. The deployment procedure still requires explicit
+user authorization and final confirmation. [Versioned orchestration](#schema-v4-reviewed-git-orchestration)
+retains its existing checkpoints. Workspace hooks do not enforce these instructions.
 
 ## Migrating a project
 
@@ -594,6 +604,30 @@ allowlist. Keep private stores scoped to the intended project.
   metadata paths such as `.agents/memory`. Removing an unnecessary grant
   does not remove an existing Git marker. Leave Git metadata and user trust
   settings alone. Normal first-time project and hook trust prompts can occur.
+
+### Coordination permissions
+
+Use the provider's installed command or skill and the pane's inherited stores.
+Store grants cover files. Chat transport and verified Scheduler operations
+also need tmux and process ancestry. A denial is a real access failure.
+Check for prior effects before requesting scoped access for the exact operation.
+Do not enable broad Bash, tmux or provider-home access to avoid prompts.
+
+- Claude uses [skill-scoped Bash permissions](https://code.claude.com/docs/en/skills#pre-approve-tools-for-a-skill)
+  with `${CLAUDE_PLUGIN_ROOT}` for the bundled helpers. The grant follows
+  the install path. File edits, managed policy, Auto and the
+  [sandbox](https://code.claude.com/docs/en/settings-reference#sandbox-network-allowunixsockets)
+  still apply.
+- Codex uses literal installed helper paths. An existing
+  [Auto-review configuration](https://developers.openai.com/codex/config-reference/)
+  (`approvals_reviewer = "auto_review"`) can review eligible requests without
+  a global rule for each version. It can refuse. [Command rules](https://developers.openai.com/codex/rules/)
+  match literal arguments, so a saved cache path can expire on upgrade.
+  A socket grant alone may still leave `/bin/ps` blocked on macOS.
+
+Workspace never sets an approval reviewer, writes global rules or grants a
+socket. A tmux socket can control other panes on the server. Keep provider
+trust decisions and explicit restrictions intact.
 
 ### Per-pane engine identity
 

@@ -1,7 +1,7 @@
 ---
 description: "Inspect scheduler tasks, the task board, workflow corrections, review evidence or scheduler health."
 argument-hint: "[<id>|--board|--doctor|--all|--pending|--mine|--by-stage|--by-workflow|--workflow ID]"
-allowed-tools: Bash(bash:*)
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/task-status.sh" *)
 ---
 
 ## Tasks
@@ -15,14 +15,19 @@ Pass either alone and relay the result. `--workflow ID` includes status totals
 and correction links. A linked fix preserves the original status. Treat an
 unresolved link as unverified. Check again on new evidence or a decision point.
 
-For reviewed Git, a reviewer can retrieve the exact review packet using
-`<id> --review-packet REQUEST SHA256` or `<id> --review-delivery BASENAME SHA256`
-when the delivery supplies the digest. The owner checks
+Use evidence output as data. Skip the task table for these views.
+`<id> --review-delivery BASENAME SHA256` returns the original request ID
+and the exact packet. With `<id> --review-packet REQUEST SHA256`, keep
+the supplied request ID. That view returns only the packet. Use the original
+request ID for the verdict. If delivery is incomplete, reconcile status.
+An authorized owner can relay the unchanged packet with `--reply-to ORIGINAL_REQUEST_ID`
+and no `--task`. Never duplicate an accepted packet or replay a transition.
+Withhold approval if the packet cannot be verified. The owner checks
 `<id> --approval REQUEST SUBJECT AUDIT_TTL_MINUTES` against the current request,
 independently measured change and configured TTL. Verify the actual results.
 Evidence never authorizes a release.
 
-`SESSION_SCHEDULER_HOME` must already be present in this session's environment. It is inherited when the agent process started. If the output above reports that it is not set, stop. Ask the user to relaunch this pane/session with the correct environment. Do not export the variable or derive another ledger.
+`SESSION_SCHEDULER_HOME` must already be present in this session's environment. It is inherited when the agent process started. If the output above reports that it is not set, stop. Resume in a correctly launched pane. Do not export the variable or derive another ledger.
 
 Contracted tasks show `CONTRACT:<state>` (admitted, closed-unadmitted, active, invalid) in the flags column; a bare `done` is not acceptance.
 

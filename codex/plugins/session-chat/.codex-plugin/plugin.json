@@ -1,6 +1,6 @@
 {
   "name": "session-chat",
-  "version": "0.19.7",
+  "version": "0.20.0",
   "description": "Private, durable messaging and trusted task dispatch between Codex sessions via tmux.",
   "author": {
     "name": "Girish Attri",

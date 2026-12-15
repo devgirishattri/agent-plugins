@@ -1,7 +1,7 @@
 ---
 description: "Stop a named executor or reviewer, selected panes, or managed workspace sessions."
 argument-hint: "[TARGET|all] [--config PATH] [--no-save] --confirmed [--all] | SESSION --pane NAME [--pane NAME...] --confirmed [--force] | --worker NAME [--confirmed] [--force] | --environment ID [--services|--development] --confirmed"
-allowed-tools: Bash(bash:*)
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.sh" stop *)
 ---
 
 Read `${CLAUDE_PLUGIN_ROOT}/skills/workspace-stop/SKILL.md` and follow it.
