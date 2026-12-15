@@ -1661,6 +1661,26 @@ else
   fail "reply_transport_rejects_bad_id" "send(rc=$inv_send_rc)=$inv_send disp(rc=$inv_disp_rc)=$inv_disp"
 fi
 
+# An empty id must stop the reply. Without the check it went out as an ordinary
+# message that nothing links to the original. With no --reply-to at all, both
+# senders get as far as the tmux check.
+PF34=$(mktemp); printf 'body\n' > "$PF34"
+empty_bad=""
+for sender in send-message dispatch-to-session; do
+  body="hi"; [ "$sender" = send-message ] || body="$PF34"
+  for form in empty missing; do
+    args=(--reply-to "" alpha "$body"); [ "$form" = empty ] || args=(--reply-to)
+    out=$(env -u TMUX -u TMUX_PANE bash "$HERE/$sender.sh" "${args[@]}" 2>&1); rc=$?
+    if [ "$rc" -ne 1 ] || [ "$out" != "ERROR: --reply-to requires a message id." ]; then
+      empty_bad="$empty_bad [$sender $form rc=$rc $out]"
+    fi
+  done
+  out=$(env -u TMUX -u TMUX_PANE bash "$HERE/$sender.sh" alpha "$body" 2>&1); rc=$?
+  if [ "$rc" -eq 0 ] || [[ "$out" != *tmux* ]]; then empty_bad="$empty_bad [$sender control rc=$rc $out]"; fi
+done
+rm -f "$PF34"
+if [ -z "$empty_bad" ]; then pass "reply_transport_rejects_empty_id"; else fail "reply_transport_rejects_empty_id" "$empty_bad"; fi
+
 # --- Test 35: dispatch body scan — main path + bounded prefix ---
 df=$(
   source "$HERE/lib.sh"
