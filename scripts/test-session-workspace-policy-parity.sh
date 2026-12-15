@@ -63,8 +63,67 @@ with tempfile.TemporaryDirectory() as tmp:
     old["stores"]["base"] = "../outside"
     config.write_text(json.dumps(old))
     run("workspace-plan.sh", "--json", ok=False)
-    config.write_text(json.dumps({"project": "demo"}))
-    assert not json.loads(run("workspace-plan.sh", "--json"))["harness"]["active"]
+
+    # Model a compact session with both worker roles, without starting tmux.
+    registry = root / ".local/state/session-workspace/demo/instances.json"
+    registry.parent.mkdir(parents=True)
+    registry.write_text(json.dumps({"version": 1, "workers": [
+        {"role": role, "checkout": "main", "owner": "demo-orchestrator", "label": "", "visible": False}
+        for role in ("executor", "reviewer")
+    ]}))
+    pins = {"messages": "SESSION_CHAT_TARGET_MESSAGES_DIR", "scheduler": "SESSION_SCHEDULER_HOME",
+            "contexts": "SESSION_CONTEXT_HOME"}
+
+    def check_stores(layout, messages, scheduler, contexts):
+        config.write_text(json.dumps({"project": "demo", **layout}))
+        plan = json.loads(run("workspace-plan.sh", "--json"))
+        assert plan["peers"]["advisory"] and not plan["harness"]["active"]
+        assert plan["peers"]["scheduler_store"] == str(root / scheduler)
+        paths = dict(messages=messages, scheduler=scheduler, contexts=contexts, memory=".agents/memory")
+        grants = {key: str(root / path) for key, path in paths.items()}
+        panes = plan["sessions"][0]["panes"]
+        assert {p["role"] for p in panes} == {"orchestrator", "executor", "reviewer"}
+        for pane in panes:
+            assert {g["store"]: g["path"] for g in pane["grants"]} == grants
+            pairs = iter(run("adapters.sh", "session-env", "--pane", pane["name"]).split("\0")[:-1])
+            assert dict(zip(pairs, pairs)) == {name: grants[key] for key, name in pins.items()}
+
+    check_stores({}, ".tmp/messages", ".tmp/scheduler", ".tmp/contexts")
+    check_stores({"stores": {"base": ".state", "overrides": {"messages": ".private/chat"}}},
+                 ".private/chat", ".state/scheduler", ".state/contexts")
+    check_stores({"stores": {"overrides": {"scheduler": "work queue", "contexts": "snapshots"}}},
+                 ".tmp/messages", "work queue", "snapshots")
+    check_stores({"stores": {"base": str(root / ".local/state-data")}},
+                 ".local/state-data/messages", ".local/state-data/scheduler", ".local/state-data/contexts")
+    assert not (root / ".state").exists()
+
+    (root / "local/messages").mkdir(parents=True)
+    check_stores({"stores": {"base": "local"}}, "local/messages", "local/scheduler", "local/contexts")
+    (root / "alias").symlink_to(root / "local/messages", target_is_directory=True)
+    (root / "linked").mkdir()
+    (root / "linked/messages").symlink_to(root.parent, target_is_directory=True)
+    for bad in (None, [], {"pin": []}, {"base": ""}, {"base": "../outside"}, {"base": "linked"},
+                {"overrides": []}, {"overrides": {"other": "inbox"}}, {"overrides": {"messages": 42}},
+                {"overrides": {"contexts": "two\nlines"}}, {"overrides": {"messages": "linked/messages"}},
+                {"overrides": {"contexts": "alias"}}, {"base": "alias"}, {"base": "workspace.json/subdir"},
+                {"overrides": {"scheduler": "workspace.json"}}, {"overrides": {"messages": "."}},
+                {"overrides": {"contexts": ".tmp"}}, {"overrides": {"scheduler": ".tmp/messages"}},
+                {"overrides": {"scheduler": ".agents/memory/subdir"}},
+                {"overrides": {"scheduler": str(root.parent / "outside")}}):
+        config.write_text(json.dumps({"project": "demo", "stores": bad}))
+        run("workspace-plan.sh", "--json", ok=False)
+    config.write_text(json.dumps({"project": "demo", "repos": {"main": "component-a"},
+                                  "stores": {"overrides": {"messages": "component-a"}}}))
+    run("workspace-plan.sh", "--json", ok=False)
+
+    # A differently spelled directory can be the same checkout or store.
+    # On a case-sensitive filesystem the two distinct names remain usable.
+    for path in ("COMPONENT-A", "local/MESSAGES"):
+        alias = root / path
+        same = alias.exists() and alias.samefile(root / path.lower())
+        config.write_text(json.dumps({"project": "demo", "repos": {"main": "component-a"},
+                                      "stores": {"base": "local", "overrides": {"contexts": path}}}))
+        run("workspace-plan.sh", "--json", ok=not same)
 
     # Exercise the shipped layouts, including the versioned fleet's reviewed
     # Git map and the paired browsers. Never start an agent or service.

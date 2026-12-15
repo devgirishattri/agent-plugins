@@ -6,6 +6,12 @@
   "type": "object",
   "definitions": {
     "compactId": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+    "compactStorePath": {
+      "type": "string",
+      "description": "A project directory without symlinks. Relative paths start at the project root.",
+      "pattern": "\\S",
+      "not": {"pattern": "[\\u0000-\\u001f]|(^|/)\\.\\.(/|$)"}
+    },
     "compactSession": {
       "allOf": [
         {"$ref": "#/definitions/compactId"},
@@ -45,6 +51,19 @@
         "minProperties": 1,
         "propertyNames": {"pattern": "^[a-z0-9][a-z0-9-]*$"},
         "additionalProperties": {"type": "string", "minLength": 1}
+      },
+      "stores": {
+        "type": "object",
+        "description": "All agent roles use the same three separate store directories. Each override replaces a whole path and resolves from the project root.",
+        "additionalProperties": false,
+        "properties": {
+          "base": {"allOf": [{"$ref": "#/definitions/compactStorePath"}], "default": ".tmp"},
+          "overrides": {
+            "type": "object",
+            "propertyNames": {"enum": ["messages", "scheduler", "contexts"]},
+            "additionalProperties": {"$ref": "#/definitions/compactStorePath"}
+          }
+        }
       },
       "reviewed_git": {
         "type": "object",

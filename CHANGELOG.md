@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-15 — Cross-provider review and custom coordination paths
+
+- Workspace 0.27.5 recommends a Codex reviewer for a Claude orchestrator
+  and a Claude reviewer for a Codex orchestrator when the reviewer provider
+  is unspecified. Explicit settings take precedence. The orchestrator reports
+  unavailability before using a reviewer on its own provider.
+- Compact projects now accept `stores.base` and `stores.overrides` for Chat,
+  Scheduler and Context. Existing projects keep their default paths and
+  automatic grants. [Changing paths](plugins/session-workspace/README.md#coordination-stores)
+  requires restarting the affected panes. Workspace does not move data.
+
 ## 2026-12-15 — Guides state the goal and leave the method to the agent
 
 - Workspace 0.27.4, Knowledge 0.9.7 and Scheduler 0.8.6 replace fixed steps,
