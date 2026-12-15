@@ -6,68 +6,44 @@ when_to_use: "Use when a change adds an interface, command, schema or boundary w
 
 # Design sketch
 
-Produce a short, read-only sketch that helps choose an interface or a design.
+Help the owner choose an interface or a design before anyone plans or builds it.
+Skip the sketch when the change is already decided or has one obvious design.
+Say so in one line and continue with the work. An unresolved interface choice
+can still need a short sketch, even when it is easy to reverse.
 
-This skill does not produce or preview a plan. Route these requests elsewhere:
+## What the sketch settles
 
-- To preview what the tmux workspace lifecycle would start, use `workspace-plan`.
-- To dispatch a plan for review, use `workspace-orchestrator`.
-- To analyze indirect breakage in an existing diff, use `blast-radius`.
+- **Outcome:** the user's problem, the constraints, and the safety and
+  authorization rules that must hold.
+- **Actual caller:** the real call site, command or user action. Cite it as
+  `path:line` where one exists. Say so when there is none. An interface with no
+  caller is speculative.
+- **Proposed interface:** the smallest shape that serves that caller. Cover
+  inputs, outputs, errors, the owner and writer of each piece of state, and
+  compatibility with stored data, the other provider and other consumers.
+- **Simpler alternative:** reuse, removal or doing nothing, and what it costs.
+- **Deciding observation:** the cheapest check whose result would change the
+  choice, and which result favors which option.
 
-## Contract
+Recommend one option. List what stays open for the owner or the user. Separate
+evidence from assumption. Choose the form and depth that fit the decision.
+About one screen is usually enough.
 
-- Work in any session. Require no `.agent-workspace/workspace.json`, no
-  configured orchestrator, reviewer, or executor pane, and no helper script.
-- Write no file, config, task, or message. Implement nothing. Dispatch nothing.
-  Approve nothing.
-- The sketch is advice. The owner of the affected tree, plugin, or component
-  decides and implements.
-- In a multi-pane workspace, route each owner's part to that owner. Do not
-  present another owner's internals as settled.
+## Boundaries
 
-## Keep simple work simple
+- Work in any session. The sketch needs no workspace config, configured pane or
+  helper script.
+- Write no file, config, task or message. Implement, dispatch and approve
+  nothing. Run the deciding observation only when it is read-only and within
+  existing authority. Otherwise name it as the next step.
+- The sketch is advice. The owner of the affected tree, plugin or component
+  decides and implements. Route each owner's part to that owner. Do not present
+  another owner's internals as settled.
+- A plan sent for `PLAN REVIEW` can include the sketch. See
+  [the lifecycle reference](../workspace-orchestrator/references/lifecycle.md).
+  It adds no approval step and does not replace the configured reviewer's
+  explicit approval.
 
-Skip the sketch when the change has one obvious design, adds no interface or
-boundary, or is already decided. Say so in one line and continue with the work.
-
-Easy reversal alone is not a reason to skip. A reversible interface choice that
-is still unresolved can get a short sketch. A sketch fits on about one screen.
-
-## Steps
-
-1. **Intent.** State the user outcome in your own words. Add the observed
-   problem, the constraints, and the safety and authorization invariants that
-   must hold. Separate evidence from assumption.
-2. **Actual caller.** Name the real call site, command, or user action that will
-   use the interface. Cite it as `path:line` where one exists. If no real caller
-   exists, say so. An interface with no caller is speculative.
-3. **Proposed interface.** Give the smallest signature, command, schema, or file
-   shape. State inputs, outputs, and errors. State who owns and writes each piece
-   of state. State compatibility with existing persisted data, the other
-   provider, and other consumers.
-4. **Simpler alternative.** Name the cheapest option. Consider reuse of what
-   exists, removal, and doing nothing. State what each costs.
-5. **Discriminating observation.** Name the cheapest observation whose result
-   would change the decision. State which result favors which option. Run it only
-   when it is read-only and within existing authority. Otherwise name it as the
-   next step.
-6. **Recommendation.** Recommend one option. List what stays open for the owner
-   or the user.
-
-## Output template
-
-```text
-Intent: <outcome; problem; constraints; invariants; evidence vs assumption>
-Actual caller: <path:line or "none found">
-Proposed interface: <shape; I/O/errors; state owner; compatibility>
-Simpler alternative: <option; cost>
-Discriminating observation: <check; result A favors X, result B favors Y>
-Recommendation: <choice>; open: <owner or user decisions>
-```
-
-## Use in plan review
-
-A plan sent for `PLAN REVIEW` can include the sketch. This is optional. See
-[the lifecycle reference](../workspace-orchestrator/references/lifecycle.md).
-The sketch adds no approval step and no evidence file. It does not replace the
-configured reviewer's explicit approval.
+Use `workspace-plan` to preview what the tmux workspace lifecycle would start.
+Use `workspace-orchestrator` to dispatch a plan for review. Use `blast-radius`
+to analyze indirect breakage in an existing diff.

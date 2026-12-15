@@ -1,5 +1,5 @@
 ---
-description: Create or update project documentation using structured templates, reference-based notation, and validation tools
+description: Create or update project documentation with reference-based notation, validation tools and an independent review
 argument-hint: "[topic or file to document]"
 allowed-tools: Read, Write, Edit, Glob, Grep, Bash(bash:*), Agent
 disable-model-invocation: true
@@ -16,7 +16,7 @@ disable-model-invocation: true
    - Exit `0`: proceed to step 2.
    - Any non-zero exit (for example `6` — `reviewer role: docs writes refused`, or an unresolved fleet identity): **stop immediately.** Do not read the skill. Do not write or edit any file. Relay the script's stderr line to the user verbatim as the reason that no docs were written.
 2. Read the skill instructions at `${CLAUDE_PLUGIN_ROOT}/skills/docs-create/SKILL.md` with the Read tool.
-3. Follow the structured process to create or update documentation.
+3. Follow it to create or update the documentation.
 4. If the request below has no topic, ask the user what to document.
 5. After you write docs, run the validation scripts with Bash. Target the **parent directory of each doc you actually created or edited**. A doc can live at the project root, under `docs/`, or next to a module (for example `src/api/README.md`). Collect the unique parent directories of your changed docs. Run each validator **once per unique parent**. Use `docs/` only when the docs you touched actually live there. The scripts accept any directory argument (default `.`).
 6. **Run an independent read-only accuracy review after every docs write or edit, including a single-file change.**

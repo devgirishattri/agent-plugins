@@ -48,7 +48,7 @@
     {
       "name": "knowledge",
       "description": "Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and read-only health and evidence checks.",
-      "version": "0.9.6",
+      "version": "0.9.7",
       "author": {
         "name": "Girish Attri"
       },
@@ -86,7 +86,7 @@
     {
       "name": "session-scheduler",
       "description": "Thin file-backed task ledger for orchestrator \u2192 executor workflows. Uses session-chat (>=0.17.24) for pane-verified transport.",
-      "version": "0.8.5",
+      "version": "0.8.6",
       "author": {
         "name": "Girish Attri"
       },
@@ -105,7 +105,7 @@
     {
       "name": "session-workspace",
       "description": "Manage tmux projects, autonomous workers, application services and Chrome DevTools. Use advisory roles and optional reviewed Git workflows.",
-      "version": "0.27.3",
+      "version": "0.27.4",
       "author": {
         "name": "Girish Attri"
       },

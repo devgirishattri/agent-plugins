@@ -16,9 +16,9 @@ Every plugin below ships for both providers at the same version number.
 |--------|---------|---------|
 | `session-manager` | 2.0.1 | List local sessions and delete sessions with explicit confirmation. |
 | `session-chat` | 0.19.7 | Name tmux panes, send messages, and dispatch tasks between sessions |
-| `session-scheduler` | 0.8.5 | Track and assign tasks, retain decision notes, and route work to reviewers |
-| `knowledge` | 0.9.6 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.27.3 | Tmux projects with autonomous workers, managed applications, Chrome DevTools and optional reviewed Git |
+| `session-scheduler` | 0.8.6 | Track and assign tasks, retain decision notes, and route work to reviewers |
+| `knowledge` | 0.9.7 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
+| `session-workspace` | 0.27.4 | Tmux projects with autonomous workers, managed applications, Chrome DevTools and optional reviewed Git |
 | `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.4.0 | Guide users through changed controls with a live, clickable tour in a running app |
 
@@ -491,7 +491,7 @@ uncertain transition. The contract engine and other helpers do not report them y
 
 ### session-workspace
 
-Workspace 0.27.3 uses [one project layout](plugins/session-workspace/README.md#quick-start).
+Workspace 0.27.4 uses [one project layout](plugins/session-workspace/README.md#quick-start).
 Start with `{"project":"x"}` in `.agent-workspace/workspace.json`. Choose a
 unique ID. The orchestrator and checkout `main` default to `.`. Set `orchestrator`
 and `repos` to choose other directories. No mode selection is needed.

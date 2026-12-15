@@ -72,7 +72,7 @@ one or the user asks. A bounded search establishes the property only for the
 model and the ranges it explored.
 
 Read [references/bounded-state-check.md](references/bounded-state-check.md) for
-the procedure.
+the controls and evidence it needs.
 
 ## Maintain and consume
 

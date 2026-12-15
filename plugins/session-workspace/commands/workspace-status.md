@@ -10,17 +10,10 @@ allowed-tools: Bash(bash:*)
 
 ## Instructions
 
-Lead with the result. Add text only for errors or the follow-ups below. Report the result above.
+The command above has already run. Report its result and do not run it again.
 
-`status` is **read-only**. It never mutates tmux or any state file. For every planned pane it reports:
-
-- session existence and managed state
-- role, runtime, and configured model
-- resolved cwd
-- the tmux process actually running there
-- a health verdict
-
-It locates a slot ONLY by its pane marker: a pane in the session whose `@session_workspace_pane` marker equals the planned pane name.
+`status` is **read-only**. It finds a pane only by its `@session_workspace_pane`
+marker, which must equal the planned pane name.
 
 | Verdict | Meaning |
 |---|---|
@@ -33,11 +26,9 @@ Each pane also reports `running=yes|no` (healthy and launched). A pane with `idl
 
 For a session with a browser pane, status prints one health line for the CDP endpoint, for example `browser: browser http://127.0.0.1:9326 — up (Chrome/131.0)  cdp_clients=1`. Before a browser smoke, check that line says `up`; when it says `down`, start the pane with `workspace start SESSION --pane browser`. `SESSION --pane NAME` restricts the report to those panes (service panes or on-demand workers).
 
-Positional gap and adoption-candidate analysis belongs to `start`/`reconcile`, not to `status`.
+Gap and adoption analysis belongs to `start` and `reconcile`.
 
-`TARGET` restricts the report to one `sessions[].id`. An unknown target fails fast with a clear error. It does not silently return an empty report. `--json` emits the machine-readable rows.
+`TARGET` restricts the report to one `sessions[].id`. An unknown target fails.
 
-Use `--environment ID --services` for a repository's service group.
-Schemas 5 and 6 also support `--environment ID` with optional `--services` or `--development`.
-Group selection cannot be combined with a positional session or `--all`; it never
-attaches automatically. See the session-workspace environment reference.
+Group selection (`--environment ID`) cannot be combined with a positional session
+or `--all`. See `${CLAUDE_PLUGIN_ROOT}/skills/session-workspace/references/environments.md`.

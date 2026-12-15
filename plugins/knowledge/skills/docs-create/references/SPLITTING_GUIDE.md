@@ -4,13 +4,13 @@ A single document should cover a single coherent topic.
 
 ## When to Split
 
-- The document exceeds ~300 lines and covers 2+ distinct subsystems (e.g., auth + payment in the same doc)
-- The Table of Contents has 3+ top-level sections that could each stand alone
+- The document covers distinct subsystems (e.g., auth + payment in the same doc)
+- Its sections could each stand alone
 - Different audiences need different parts (e.g., API consumers vs. internal developers)
 
 ## When Long Is Fine
 
-- API references with many endpoints — a single file is easier to search than scattered files (300-700 lines is normal)
+- API references with many endpoints — a single file is easier to search than scattered files
 - Feature docs where the lifecycle, database, and endpoints are tightly coupled — splitting would force the reader to jump between files
 
 ## How to Split
@@ -20,6 +20,6 @@ A single document should cover a single coherent topic.
 - Name split docs by concept, in the same `snake_case` as the naming convention of the parent skill: `auth_overview.md`, `auth_api_reference.md`, `auth_mobile.md`. Never use `auth_part1.md`.
 - Update cross-references in all affected docs
 
-## Auto-Split Check
+## Suggest, Then Ask
 
-After you write a document, scan its Table of Contents. If 3 or more sections are each 80 or more lines and serve different purposes, suggest splitting to the user rather than delivering one massive file. Explain what the split would look like. The user decides.
+Length alone is not a reason to split. If a split would help readers, explain what it would look like. The user decides.

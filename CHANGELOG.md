@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-15 — Guides state the goal and leave the method to the agent
+
+- Workspace 0.27.4, Knowledge 0.9.7 and Scheduler 0.8.6 replace fixed steps,
+  counts and fill-in templates with the goal, the facts to cover and examples.
+  No script, flag or exit code changes.
+- Workspace: plan and review packets state the facts that apply instead of
+  filling five labels. An adversarial review chooses the cases that matter for
+  the change and names any relevant case it did not check. On Claude,
+  `design-sketch`, `blast-radius` and the bounded state check are shorter.
+- Knowledge: a snapshot covers the commits of the session instead of the last
+  five or ten, and uses any headings that help. `docs-create` no longer
+  prescribes a document template, or line and reference counts for tables and
+  splits.
+- On Claude, `workspace-start`, `workspace-stop` and `workspace-restart` now
+  point to the skill file by path. The skill name they gave before resolves to
+  the command itself.
+- On Codex, the `tasks-clean` command uses its skill instead of repeating it.
+- Previews, confirmations, digest checks, handoff IDs and data, role checks and
+  the independent docs review are unchanged.
+
 ## 2026-12-15 — Claude replies need a message ID
 
 - Claude Chat 0.19.7 rejects `--reply-to` with an empty message ID in
