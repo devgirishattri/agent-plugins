@@ -1456,6 +1456,48 @@ out=$(KNOWLEDGE_INBOX_RETENTION_DAYS=0 bash "$WRITER" purge --store "$store" --e
 assert_rc "purge_manifest_expired_control_exit0" 0 "$rc"
 assert_file_absent "purge_manifest_expired_control_purged" "$store/.inbox/${k9}.md"
 
+# --- pending journal: an interrupted apply still owns its candidate. A purge
+#     that ran before recovery deleted it, and a rollback then left neither the
+#     memory nor the candidate. Die-at-6 rolls back and die-at-8 rolls forward.
+#     The same manifest must purge after recovery when the candidate survives. ---
+for step in 6 8; do
+  store=$(bootstrap_store "$TMP/purge_journal_$step")
+  key=$(capture_synthetic "$store" "sess-pj$step" "Purge Journal $step" "fixture" project)
+  write_canonical "$TMP/pj_target_$step.md" project "Purge Journal $step" "fixture"
+  printf -- '- [Purge Journal %s](pj_item_%s.md) -- fixture\n' "$step" "$step" > "$TMP/pj_index_$step.md"
+  ei=$(sha_of "$store/MEMORY.md")
+  ec=$(sha_of "$store/.inbox/${key}.md")
+  KNOWLEDGE_TEST_DIE_AT_STEP="$step" bash "$WRITER" apply --store "$store" --target "pj_item_${step}.md" \
+    --staged-target "$TMP/pj_target_$step.md" --staged-index "$TMP/pj_index_$step.md" \
+    --expect-target absent --expect-index "$ei" --candidate "$key" --expect-candidate "$ec" > /dev/null 2>&1
+  bash "$WRITER" unlock --store "$store" --confirm "$store" > /dev/null 2>&1
+  assert_file_present "purge_journal_${step}_fixture_journal_pending" "$store/.journal"
+  assert_file_present "purge_journal_${step}_fixture_candidate_pending" "$store/.inbox/${key}.md"
+
+  bash "$WRITER" purge --store "$store" --ids "$key" > "$TMP/pj_plan_$step.txt"
+  assert_contains "purge_journal_${step}_plan_lists_candidate" "$(cat "$TMP/pj_plan_$step.txt")" "$key $ec"
+  out=$(bash "$WRITER" purge --store "$store" --ids "$key" --manifest "$TMP/pj_plan_$step.txt" --confirm "$store" 2>&1); rc=$?
+  assert_rc "purge_journal_${step}_refused_exit4" 4 "$rc"
+  assert_contains "purge_journal_${step}_refusal_names_recovery" "$out" "the next apply, index or retire recovers it"
+  assert_file_present "purge_journal_${step}_candidate_retained" "$store/.inbox/${key}.md"
+  assert_file_present "purge_journal_${step}_journal_untouched" "$store/.journal"
+  assert_file_absent "purge_journal_${step}_lock_released" "$store/.lock"
+
+  trigger_recovery_noop "$store" > /dev/null 2>&1
+  assert_rc "purge_journal_${step}_recovery_exit0" 0 "$?"
+  assert_clean_store "purge_journal_${step}_clean_after_recovery" "$store"
+  if [ "$step" -eq 6 ]; then
+    assert_file_absent "purge_journal_6_memory_rolled_back" "$store/pj_item_6.md"
+    assert_file_present "purge_journal_6_candidate_survives_rollback" "$store/.inbox/${key}.md"
+    bash "$WRITER" purge --store "$store" --ids "$key" --manifest "$TMP/pj_plan_6.txt" --confirm "$store" > /dev/null 2>&1
+    assert_rc "purge_journal_6_control_purges_after_recovery" 0 "$?"
+    assert_file_absent "purge_journal_6_control_candidate_purged" "$store/.inbox/${key}.md"
+  else
+    assert_file_present "purge_journal_8_memory_committed" "$store/pj_item_8.md"
+    assert_file_absent "purge_journal_8_candidate_consumed" "$store/.inbox/${key}.md"
+  fi
+done
+
 # ===========================================================================
 # 11. Security audit: argv containment (retire --slug traversal, purge
 #     --ids format) and duplicate-flag rejection ahead of role/store guards.

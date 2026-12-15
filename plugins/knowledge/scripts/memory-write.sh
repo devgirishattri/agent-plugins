@@ -1272,12 +1272,22 @@ _km_review_file() {
   fi
 }
 
+# _km_refuse_pending_journal <store> <operation>
+# A journal names the candidate that its interrupted transaction still owns.
+# Only apply, index and retire run recovery, so every other operation that
+# moves or deletes a candidate calls this under the store lock first.
+_km_refuse_pending_journal() {
+  local store="$1" operation="$2"
+  if km_path_exists "$store/.journal"; then
+    km_error "pending memory journal: recover the interrupted transaction before $operation (the next apply, index or retire recovers it)"
+    return 4
+  fi
+}
+
 _km_disposition_body() {
   local store="$1" operation="$2" id="$3" expected="$4" source dest
   _km_dismissed_dir "$store" 0 || return 4
-  if km_path_exists "$store/.journal"; then
-    km_error "pending memory journal: recover the interrupted transaction before $operation"; return 4
-  fi
+  _km_refuse_pending_journal "$store" "$operation" || return 4
   source="$store/.inbox/$id.md"; dest="$store/.inbox/.dismissed/$id.md"
   if [ "$operation" = restore ]; then source="$dest"; dest="$store/.inbox/$id.md"; fi
   if ! km_path_exists "$source"; then
@@ -1532,7 +1542,7 @@ _km_purge_plan() {
 # the exact shape PLAN emits before it can name a path: ids and hashes are
 # sha256, and in --ids mode each manifest id must belong to the typed,
 # already-validated approved set. Candidates resolve only under a real
-# (non-symlink) .inbox directory.
+# (non-symlink) .inbox directory. A pending journal refuses the whole purge.
 _km_purge_apply() {
   local store="$1" have_ids="$2" retention_days="$3" manifest="$4" approved_csv="${5:-}"
   local line
@@ -1592,6 +1602,7 @@ _km_purge_apply() {
   done
 
   _km_lock_acquire "$store" || return $?
+  _km_refuse_pending_journal "$store" purge || { _km_lock_release "$store"; return 4; }
 
   local nonce staged_dir sealed_manifest rc=0
   nonce=$(km_random_hex32) || { _km_lock_release "$store"; km_error "cannot generate nonce"; return 4; }

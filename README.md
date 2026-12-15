@@ -17,7 +17,7 @@ Every plugin below ships for both providers at the same version number.
 | `session-manager` | 2.0.1 | List local sessions and delete sessions with explicit confirmation. |
 | `session-chat` | 0.19.5 | Name tmux panes, send messages, and dispatch tasks between sessions |
 | `session-scheduler` | 0.8.4 | Track and assign tasks, retain decision notes, and route work to reviewers |
-| `knowledge` | 0.9.3 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
+| `knowledge` | 0.9.4 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
 | `session-workspace` | 0.27.3 | Tmux projects with autonomous workers, managed applications, Chrome DevTools and optional reviewed Git |
 | `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.4.0 | Guide users through changed controls with a live, clickable tour in a running app |
