@@ -80,7 +80,11 @@ Verify that you now have `STORE_PATH`.
 
 ## 3. Read MEMORY.md — index first
 
-Before you look at anything else, **Read** `<STORE_PATH>/MEMORY.md` in full.
+Hash each store file before you read it. Run `shasum -a 256 <file>`, record
+the hash, then read the file. If the file changes between the two steps, the
+writer later refuses the old hash. The other order hides the change.
+
+Start with the index. Hash and then **Read** `<STORE_PATH>/MEMORY.md` in full.
 This human-curated overview of what already exists is your first and best dedup
 signal. A name or topic that you recognize here, before you run a search, should
 become an UPDATE, not a new file.

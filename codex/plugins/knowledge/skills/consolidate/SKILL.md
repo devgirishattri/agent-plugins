@@ -44,8 +44,8 @@ candidates. Details: `../knowledge/references/compatibility.md`.
   Stop on a wrong role, missing store, unhealthy index or unreadable evidence.
 - For a healthy store, [evaluate candidates and present the complete diff](references/proposals.md).
   Choose the evidence and deduplication checks relevant to each item. Keep uncertain candidates pending.
-- Only for approved items, [apply and verify](references/apply.md). Compare current target and
-  index hashes against the approved versions. Refresh the diff and approval after conflicts.
+- Only for approved items, [apply and verify](references/apply.md). Pass the approved
+  target, index and candidate hashes, never new ones. Refresh the diff and approval after conflicts.
   Run the exit checks and report each unapplied item. Never infer consent to dismiss or restore.
 
 ## Boundaries

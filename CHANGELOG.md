@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-15 — Consolidate applies the approved bytes
+
+- Knowledge 0.9.5 makes `consolidate` pass the hashes that the user approved
+  to the memory writer, on both providers. Earlier instructions hashed the
+  index, the target and the candidate again just before each write. That hid a
+  change made after approval, and the write could replace it.
+- `consolidate` now hashes each store file before it reads it, stages every
+  file before approval and shows the hashes with the diffs. A changed file
+  stops the batch and needs a new approval. So does an approved item that
+  changes because you declined an earlier one.
+- Two updates to one memory now build on each other. After exit `4`,
+  `consolidate` checks whether the item was installed before it continues.
+- The writer, its options and its exit codes do not change. No migration is
+  needed.
+
 ## 2026-12-15 — Purge waits for an interrupted memory write
 
 - Knowledge 0.9.4 stops `memory-write.sh purge` with exit 4 while an
