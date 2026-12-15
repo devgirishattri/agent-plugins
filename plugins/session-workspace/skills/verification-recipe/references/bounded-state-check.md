@@ -10,10 +10,14 @@ bounds. It is not a proof about the implementation or an approval.
 State one safety invariant in terms a caller can observe. For example: "A result
 from an obsolete assignment generation never changes the task."
 
-Build the smallest deterministic model that can break it. Give each real
-operation an action. State the bounds, such as actors, generations, steps and
-retries. Explore all orderings within them, and count the states and transitions.
-A search that explored zero states or zero transitions cannot pass.
+Build the smallest deterministic model that can break it. Use no clocks,
+randomness or network access in the model. Give each real operation an action.
+State the bounds, such as actors, generations, steps and retries. Explore all
+orderings within them, and count the states and transitions. A search that
+explored zero states or zero transitions cannot pass.
+
+Consider a separate checker or diagram only after a small pilot shows coverage
+worth maintaining.
 
 Record which function each action and guard stands for, and the revision you
 read. When that code changes, the model is stale. Compare it with the code again

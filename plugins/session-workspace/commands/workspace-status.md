@@ -28,7 +28,7 @@ For a session with a browser pane, status prints one health line for the CDP end
 
 Gap and adoption analysis belongs to `start` and `reconcile`.
 
-`TARGET` restricts the report to one `sessions[].id`. An unknown target fails.
+`TARGET` restricts the report to one `sessions[].id`. An unknown target fails. `--json` emits one status row per planned pane.
 
 Group selection (`--environment ID`) cannot be combined with a positional session
 or `--all`. See `${CLAUDE_PLUGIN_ROOT}/skills/session-workspace/references/environments.md`.

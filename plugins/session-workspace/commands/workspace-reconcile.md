@@ -21,10 +21,10 @@ The command above has already run. Report its result and do not run it again.
 
 `--apply` performs the repair. Either way, the command only creates or repairs MISSING managed resources. It leaves a healthy, managed pane completely alone (never respawned).
 
-The command never claims an unmanaged pane in a planned slot implicitly. Claiming it
-always requires `--adopt --confirmed`. A dry run prints the adoption-candidate details
-(current command, existing markers). Review them, then re-run with
-`--apply --adopt --confirmed`. `workspace-start --adopt --confirmed` skips the preview.
+Never rename or claim an unmanaged pane implicitly. A dry run and an apply both
+show its current command and markers before any adoption. Review those details. An
+authorized follow-up with `--apply --adopt --confirmed` can claim it.
+`workspace-start --adopt --confirmed` can claim it directly.
 
 The same rule applies one level up. It covers a tmux **session** whose name matches the config but which carries no managed marker. Every session that predates the plugin is in this state.
 
