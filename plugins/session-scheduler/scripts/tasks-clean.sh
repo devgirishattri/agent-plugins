@@ -366,7 +366,7 @@ if [ "$APPLY" -ne 1 ]; then
   else
     echo "WARN: no preview digest (needs shasum or sha256sum)." >&2
     echo
-    echo "Re-run with --apply to actually delete."
+    echo "Install shasum or sha256sum, then preview again. That preview prints the command to delete exactly what it lists."
   fi
   exit 0
 fi

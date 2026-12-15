@@ -2986,6 +2986,18 @@ PATH="$TMP/pd-shim:$PATH" pd_run "$H" --apply >/dev/null
 if [ -z "$pd_bad" ]; then pass "tasks_clean_digest_without_working_hasher"
 else fail "tasks_clean_digest_without_working_hasher" "bad=$pd_bad"; fi
 
+# With no hasher at all, the preview has no digest. It must not suggest a plain
+# --apply, because that skips the check against the previewed list. The exported
+# function hides both tools from "command -v" in the script.
+H=$(pd_home pd-absent-hasher); pd_bad=""
+out=$(command() { if [ "${2:-}" = shasum ] || [ "${2:-}" = sha256sum ]; then return 1; fi; builtin command "$@"; }; export -f command; pd_run "$H"); pd_rc=$?
+[ "$pd_rc" -eq 0 ] && echo "$out" | grep -q "WARN: no preview digest" && echo "$out" | grep -q "a.json" || pd_bad="$pd_bad [preview rc=$pd_rc]"
+echo "$out" | grep -q "Install shasum or sha256sum, then preview again" || pd_bad="$pd_bad [no next step]"
+if echo "$out" | grep -q -- "--apply"; then pd_bad="$pd_bad [suggests a plain --apply]"; fi
+pd_run "$H" | grep -q -- "--apply --preview-sha256 " || pd_bad="$pd_bad [control]"
+if [ -z "$pd_bad" ]; then pass "tasks_clean_absent_hasher_gives_no_apply_hint"
+else fail "tasks_clean_absent_hasher_gives_no_apply_hint" "bad=$pd_bad"; fi
+
 # The digest binds content: a change inside the same list refuses too.
 # pd_stale <label> <home> <mutation> <must-survive path>...: preview, mutate,
 # apply the old digest (refused, nothing removed), then preview again and apply.

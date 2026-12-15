@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-15 — Cleanup previews never suggest a plain apply
+
+- Claude Chat 0.19.6 and Scheduler 0.8.5 change one cleanup message. When
+  neither `shasum` nor `sha256sum` is installed, a cleanup preview has no
+  digest. It told you to run `--apply` alone, which skips the check against
+  the previewed list. It now tells you to install one of them and preview
+  again.
+- `--apply` without a digest still works. The Codex versions advance to match
+  and their behavior does not change.
+
 ## 2026-12-15 — Consolidate applies the approved bytes
 
 - Knowledge 0.9.5 makes `consolidate` pass the hashes that the user approved
