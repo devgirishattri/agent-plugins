@@ -8,7 +8,7 @@ This file holds the full per-command contracts and the search and recall ranking
 
 | Command | Purpose |
 |---|---|
-| `/knowledge:docs-create [topic]` | Create or update project documentation using structured templates, reference-based notation, and validation tools. Runs the `docs-write.sh` reviewer-role preflight first (see the umbrella `SKILL.md`). |
+| `/knowledge:docs-create [topic]` | Create or update project documentation with reference-based notation, validation tools and an independent review. Runs the `docs-write.sh` reviewer-role preflight first (see the umbrella `SKILL.md`). |
 | `/knowledge:docs-review [target]` | Independently verify documentation accuracy against the codebase (report-only, no edits), delegating to the `doc-reviewer` subagent. |
 
 **Context — see the installed `context` skill for the full lifecycle:**

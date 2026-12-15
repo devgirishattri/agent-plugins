@@ -4,42 +4,19 @@ This guide explains how to document recurring code patterns, conventions, and ar
 
 ## When to Create Pattern Docs
 
-- A pattern appears in 3+ places across the codebase
+- A pattern recurs across the codebase
 - New developers keep asking "how do I do X here?"
 - Code reviews repeatedly catch the same convention violations
 - A non-obvious approach was chosen for good reasons that need to be recorded
 
-## Pattern Document Structure
+## What a Pattern Doc Answers
 
-Give each pattern doc this structure:
+- What the pattern is, and when to use it
+- The canonical way to do it, in a short code example
+- What not to do, and why
+- Which real files demonstrate it
 
-```
-# pattern_name.md
-
-**Date**: YYYY-MM-DD
-**Status**: Active | Deprecated | Superseded by [other_pattern.md]
-**Related**: [related pattern or module documentation, if any]
-
-## Overview
-
-[1-2 sentences: what this pattern is and when to use it]
-
-## Pattern
-
-[Focused code example, 5-15 lines, showing the canonical way to do it]
-
-## When to Use
-
-[Bullet list of scenarios where this pattern applies]
-
-## Anti-patterns
-
-[What NOT to do, with brief explanation of why]
-
-## Examples in Codebase
-
-[References to real files that demonstrate this pattern]
-```
+Choose headings that suit the pattern. If it is replaced, mark the doc as superseded and link to the new one.
 
 ## Common Pattern Categories
 
@@ -182,38 +159,12 @@ Decision records live under `docs/decisions/` and use semantic
 `snake_case.md` filenames. Keep dates in `decided:` metadata, not in the
 filename.
 
-## Context
-
-[What situation or problem prompted this decision.
-Include constraints, requirements, and any pressure that shaped it.]
-
-## Decision
-
-[What was decided. Be specific — name the technology,
-pattern, or approach chosen.]
-
-## Alternatives Considered
-
-### [Alternative 1]
-- Pros: ...
-- Cons: ...
-- Why rejected: ...
-
-### [Alternative 2]
-- Pros: ...
-- Cons: ...
-- Why rejected: ...
-
-## Consequences
-
-### Positive
-- [benefit 1]
-- [benefit 2]
-
-### Negative (accepted trade-offs)
-- [trade-off 1]
-- [trade-off 2]
+[The problem and its constraints, the decision, the alternatives
+and why each was rejected, and the trade-offs accepted.]
 ```
+
+Choose the headings. State the decision specifically: name the technology,
+pattern or approach. Include the negative consequences you accepted.
 
 ### When to Write an ADR
 
@@ -237,4 +188,4 @@ Place pattern docs where they make sense:
 - `docs/decisions/` — Architecture decision records
 - `src/module/patterns.md` — Module-specific patterns (alongside the code)
 
-If the project has 10 or more patterns, create a `docs/patterns/index.md` that lists all patterns grouped by category.
+When patterns become hard to find, add a `docs/patterns/index.md` that groups them by category.

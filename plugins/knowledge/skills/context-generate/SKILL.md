@@ -20,38 +20,17 @@ Include only the current state, relevant decisions and what remains.
 
 1. **Determine the snapshot name.** Use `$ARGUMENTS` with the handoff flags removed. If `$ARGUMENTS` has no name, derive one from the Claude session name or the current directory name. Snapshot and handoff names are canonical `snake_case` slugs that match `^[a-z0-9]+(_[a-z0-9]+)*$`. Reject a user-supplied name that does not match. To normalize a derived default, lowercase it, replace each run of non-alphanumeric characters with `_`, and trim leading and trailing underscores.
 
-2. **Gather the session context.** Check these sources:
-   - `git diff --stat HEAD` — files currently modified
-   - `git log --oneline -10` — recent commits in this session
-   - `git diff --name-only HEAD~5..HEAD` — files changed in last 5 commits
-   - Any `docs/TODO.md` or `docs/ISSUES.md` — tracked items
-   - Any open problems or blockers encountered during the conversation
+2. **Gather the session context.** Start from the conversation. Check the working tree, the commits this session made and the project's trackers when they help to establish the current state. Choose a commit range that covers this session.
 
-3. **Generate the summary** with these sections. Include only the sections that apply.
+3. **Write the summary.** Start the file with this header:
 
    ```
    # Session Context: <name>
    Generated: YYYY-MM-DD HH:MM
    Project: <current directory>
-
-   ## What Was Done
-   [Bullet list of completed work — features added, bugs fixed, refactors made]
-
-   ## Files Changed
-   [List of files modified/created/deleted with brief description]
-
-   ## Key Decisions
-   [Decisions made during the session and WHY — these are the hardest to reconstruct]
-
-   ## Open Issues
-   [Problems discovered, unresolved bugs, things that need attention]
-
-   ## Where I Left Off
-   [Current state — what's in progress, what the next step should be]
-
-   ## Notes for Next Session
-   [Gotchas, context that isn't obvious from the code, warnings]
    ```
+
+   Then use the structure that lets the next session resume fastest. Cover the current state and the next step. Add completed work, changed files, open problems, and warnings that are not obvious from the code when they matter. Give the reason for each decision, because reasons are the hardest part to reconstruct.
 
    **For every `--handoff` invocation**, also stage a separate JSON data file with `scope` and `items`. Follow the [handoff evidence contract](../knowledge/references/handoffs.md).
    - Use a stable logical repository ID and repository-relative paths.

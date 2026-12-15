@@ -6,7 +6,7 @@ user-invocable: true
 
 # Creating Documentation
 
-This skill is a structured process for creating and updating project documentation.
+Create or update project documentation that readers can trust and find.
 
 Distill can compose this workflow after the user approves its exact document patches in a combined batch. No additional skill invocation is needed. Keep the role preflight, the validation, and the independent review below. Include discovered tracker changes in the batch before you apply them.
 
@@ -26,10 +26,10 @@ Distill can compose this workflow after the user approves its exact document pat
 2. **Gather information.** Read all relevant source files. Check for existing docs. Map how components connect. Build an inventory of the file paths, functions, tables, endpoints, env vars, and external services involved. Do not start writing until you understand the full picture. Docs written from partial understanding mislead readers.
    Docs should be current-facing. Keep historical material only when it explains an active decision, constraint, migration, or provenance that readers still need.
 3. **Choose the document type.** Identify which sections apply (see `references/DOCUMENT_TYPES.md`). Most docs blend categories. Pick the sections that serve the reader. Do not force a single type.
-4. **Write using the template.** Fill in the template structure below. To update an existing doc, read it first. Change only the affected sections. Update the Date in metadata.
-5. **Add Key References.** If the doc references 5 or more files, functions, or tables, add a summary table at the end (format below). A short doc that touches only 2-3 files can skip this.
+4. **Write for the reader.** Choose the structure that answers the reader's questions. Follow the style of the project's existing docs. To update an existing doc, read all of it first. Change only the affected sections. Update its date, references and related links.
+5. **Add Key References when they help.** A summary table of files, functions or tables at the end helps readers who look up many names. List primary names, not internal helpers.
 6. **Log TODOs and issues.** If research finds incomplete features, bugs, or planned work, add them to `docs/TODO.md` or `docs/ISSUES.md`. Create these files if they do not exist. Never embed TODOs or issues in the documentation itself. See `references/TODO_TRACKING.md` for the format.
-7. **Check size and split if needed.** After writing, check whether to split the doc (see `references/SPLITTING_GUIDE.md`). If the doc covers 3 or more distinct subsystems at 80 or more lines each, suggest splitting to the user.
+7. **Consider a split.** If the doc covers separate topics for separate readers, suggest a split to the user. See `references/SPLITTING_GUIDE.md`.
 8. **Add diagrams.** Include Mermaid diagrams where prose cannot show a relationship clearly. See `references/DIAGRAMS_GUIDE.md` for types and examples.
 9. **Cross-reference.** Link to related docs. Update them if the new doc changes the picture.
 10. **Independent review.** After every docs write or edit, including a single-file change, run a fresh, read-only accuracy review. Complete it before you report the work done.
@@ -56,32 +56,14 @@ Place docs where readers will find them:
 - Project root for high-level architecture docs
 - If unsure, ask the user
 
-## Document Template
+## Metadata
 
-The metadata header (Date/Status/Related) is recommended for discoverability. It is not mandatory. Match the style of existing docs in the project.
+A short header helps readers judge and find a doc. It is optional. Match the project's existing docs.
 
 ```
-# [Document Title]
-
 **Date**: YYYY-MM-DD
 **Status**: Draft | Active | Deprecated
 **Related**: [related documentation, if any]
-
-## Overview
-
-[1-3 sentences: What this document covers and why it exists]
-
-## [Body Sections]
-
-[Pick sections from Document Types based on what the reader needs]
-
-## Key References
-
-[Include for docs with 5+ referenced files/functions/tables]
-
-## Related Documents
-
-[Links to related docs with brief description of relationship]
 ```
 
 ## Reference Notation
@@ -102,23 +84,7 @@ Use reference names instead of line numbers. Line numbers shift with every edit.
 - **Recurring patterns** — Error handling, auth middleware, data access, testing setup (see `references/CODE_PATTERNS.md`)
 - **Conventions** — How the codebase structures things that new developers need to follow
 
-Keep examples focused and short (5-15 lines). Show the pattern, not the full implementation. Use references to describe *what* exists. Use code examples to show *how* to do things.
-
-## Key References Table Format
-
-Group entries by file for scannability. For a large doc (20 or more references), list only primary functions. Skip internal helpers unless code outside the module calls them.
-
-| Type | Name | Location |
-|------|------|----------|
-
-## Updating Existing Documents
-
-1. Read the entire existing document first
-2. Identify what changed — new functions, removed tables, modified flows
-3. Update only affected sections — do not rewrite unchanged content
-4. Update the Date in metadata
-5. Verify Key References — add new ones, remove stale ones
-6. Check Related Documents — update cross-references if scope changed
+Keep examples short. Show the pattern, not the full implementation. Use references to describe *what* exists. Use code examples to show *how* to do things.
 
 ## Validation Tools
 

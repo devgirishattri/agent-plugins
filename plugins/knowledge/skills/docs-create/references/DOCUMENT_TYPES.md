@@ -1,12 +1,12 @@
 # Document Types
 
-Pick the sections that fit the document. Most real docs blend these categories.
+These categories are examples, not forms to fill in. Pick, rename or omit sections to suit the reader. Most real docs blend categories.
 
 ## API Reference
 
 Use this type for endpoint-by-endpoint documentation. Give each endpoint enough detail for a developer to integrate without reading the source code.
 
-**Per-endpoint structure:**
+**Useful details per endpoint:**
 - **Endpoint** — `METHOD /path`
 - **Description** — What it does, in one line
 - **Access** — Auth requirements, role, rate limits
@@ -17,7 +17,7 @@ Use this type for endpoint-by-endpoint documentation. Give each endpoint enough 
 - **Errors** — Status codes and when they occur
 - **Notes** — Edge cases, gotchas, related behavior
 
-If the doc has many endpoints, start with a summary table (`Method | Endpoint | Description`). Then detail each endpoint. If the doc has 10 or more endpoints, add a **Table of Contents**.
+If the doc has many endpoints, start with a summary table (`Method | Endpoint | Description`). Then detail each endpoint. Add a **Table of Contents** when readers need one to navigate.
 
 ## System / Architecture
 
@@ -60,7 +60,7 @@ Use this type to document recurring patterns and conventions that developers nee
 |---------|---------|
 | **Pattern Name** | Short, descriptive name |
 | **When to Use** | Scenarios where this pattern applies |
-| **Example** | Focused code example (5-15 lines) showing the pattern |
+| **Example** | Focused code example showing the pattern |
 | **Anti-patterns** | What NOT to do, with brief explanation |
 | **Related Patterns** | Links to related patterns |
 
@@ -95,7 +95,7 @@ Name decision files by semantic snake_case topic under `docs/decisions/`, e.g.
 
 Include these when they add value:
 
-- **Table of Contents** — For docs over ~150 lines with multiple sections
+- **Table of Contents** — For docs that readers navigate rather than read through
 - **Troubleshooting** — Common errors and their solutions (especially useful for integrations)
 - **Environment Configuration** — Env vars with descriptions (names only, never values)
 - **Cron Jobs / Background Tasks** — Schedule, purpose, what they do
