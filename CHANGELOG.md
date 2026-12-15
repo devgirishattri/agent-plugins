@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-15 — Recover an interrupted memory write directly
+
+- Knowledge 0.9.6 adds `memory-write.sh recover --store <path>` on both
+  providers. It finishes or undoes an interrupted `apply`, `index` or
+  `retire`, and prints which of the two happened. Before, only another
+  `apply`, `index` or `retire` did this.
+- The purge, `dismiss` and `restore` refusals, the doctor and `unlock` now
+  name the command. `unlock` is still needed first when the interrupted
+  process left a lock.
+- If the inbox item changed during the write, recovery still refuses and
+  keeps the item. The message now says how to keep it and finish.
+- `apply`, `index` and `retire` still recover on their own. No migration is
+  needed.
+
 ## 2026-12-15 — Cleanup previews never suggest a plain apply
 
 - Claude Chat 0.19.6 and Scheduler 0.8.5 change one cleanup message. When

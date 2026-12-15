@@ -48,7 +48,7 @@
     {
       "name": "knowledge",
       "description": "Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and read-only health and evidence checks.",
-      "version": "0.9.5",
+      "version": "0.9.6",
       "author": {
         "name": "Girish Attri"
       },

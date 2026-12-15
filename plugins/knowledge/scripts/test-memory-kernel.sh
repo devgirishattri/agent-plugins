@@ -1168,6 +1168,106 @@ assert_file_absent "sec_argv_control_candidate_consumed" "$store/.inbox/${key}.m
 assert_clean_store "sec_argv_control_clean" "$store"
 
 # ===========================================================================
+# 8c. recover: the public command. scripts/test-memory-recovery-model.py in the
+#     source checkout replays every crash point; this section covers refusals
+#     and the states that the model leaves out.
+# ===========================================================================
+echo "--- recover ---"
+
+# recover_fixture <label> <step> -- an apply that promotes a candidate and stops
+# after <step>, then a human unlock. Sets store, key, ec and the output of unlock.
+recover_fixture() {
+  local label="$1" step="$2" ei
+  store=$(bootstrap_store "$TMP/recover_$label")
+  key=$(capture_synthetic "$store" "sess-rc-$label" "Recover Item" "fixture" project)
+  write_canonical "$TMP/recover_target.md" project "Recover Item" "fixture"
+  printf -- '- [Recover Item](recover_item.md) -- fixture\n' > "$TMP/recover_index.md"
+  ei=$(sha_of "$store/MEMORY.md")
+  ec=$(sha_of "$store/.inbox/${key}.md")
+  KNOWLEDGE_TEST_DIE_AT_STEP="$step" bash "$WRITER" apply --store "$store" --target recover_item.md \
+    --staged-target "$TMP/recover_target.md" --staged-index "$TMP/recover_index.md" \
+    --expect-target absent --expect-index "$ei" --candidate "$key" --expect-candidate "$ec" > /dev/null 2>&1
+  unlock_out=$(bash "$WRITER" unlock --store "$store" --confirm "$store" 2>&1)
+}
+recover_call() { bash "$WRITER" recover --store "$store" 2>&1; }
+
+# argv
+store=$(bootstrap_store "$TMP/recover_argv")
+out=$(bash "$WRITER" recover 2>&1); assert_rc "recover_missing_store_exit2" 2 "$?"
+out=$(bash "$WRITER" recover --store 2>&1); assert_rc "recover_store_without_value_exit2" 2 "$?"
+out=$(bash "$WRITER" recover --store "$store" --store "$store" 2>&1); assert_rc "recover_repeated_store_exit2" 2 "$?"
+out=$(bash "$WRITER" recover --store "$store" --confirm "$store" 2>&1); assert_rc "recover_unknown_argument_exit2" 2 "$?"
+before=$(tree_hash "$store")
+out=$(recover_call); assert_rc "recover_nothing_pending_exit0" 0 "$?"
+assert_eq "recover_nothing_pending_output" "status: no-op (no interrupted write)" "$out"
+assert_eq "recover_nothing_pending_store_unchanged" "$before" "$(tree_hash "$store")"
+
+# unlock names the next step only when a journal is pending
+recover_fixture unlock_hint 6
+assert_contains "recover_unlock_names_next_step" "$unlock_out" "memory-write.sh recover --store $store"
+# reviewer and unnamed fleet panes are refused and the journal is untouched
+out=$(KNOWLEDGE_PANE_NAME=codex-reviewer bash "$WRITER" recover --store "$store" 2>&1); assert_rc "recover_reviewer_refused_exit6" 6 "$?"
+out=$(env -u KNOWLEDGE_PANE_NAME TMUX=/nonexistent,1,0 bash "$WRITER" recover --store "$store" 2>&1); assert_rc "recover_unresolved_identity_refused_exit6" 6 "$?"
+assert_file_present "recover_refused_journal_untouched" "$store/.journal"
+# a held lock is respected, and the same store recovers once it is free
+bash -c "source '$WRITER'; _km_lock_acquire '$store' || exit 9; sleep 3" &
+holder_pid=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do if [ -e "$store/.lock" ]; then break; fi; sleep 0.1; done
+out=$(KNOWLEDGE_TEST_LOCK_RETRY_MAX=3 KNOWLEDGE_TEST_LOCK_RETRY_DELAY=0.05 bash "$WRITER" recover --store "$store" 2>&1); assert_rc "recover_live_lock_exit5" 5 "$?"
+assert_file_present "recover_live_lock_journal_untouched" "$store/.journal"
+wait "$holder_pid" 2>/dev/null || true
+rm -f "$store/.lock" "$store"/.lock.claim.*
+out=$(recover_call); assert_rc "recover_control_exit0" 0 "$?"
+assert_contains "recover_control_undone" "$out" "status: undone"
+assert_clean_store "recover_control_clean" "$store"
+assert_eq "recover_unlock_hint_absent_after_recovery" "no lock present: $store" "$(bash "$WRITER" unlock --store "$store" --confirm "$store" 2>&1)"
+
+# The undo does not touch the inbox, so its report must look at the candidate.
+for state in pending changed missing; do
+  recover_fixture "undo_$state" 6
+  case "$state" in
+    changed) echo "edited after the crash" >> "$store/.inbox/${key}.md" ;;
+    missing) mv "$store/.inbox/${key}.md" "$TMP/recover_moved_$state.md" ;;
+  esac
+  out=$(recover_call); assert_rc "recover_undo_${state}_exit0" 0 "$?"
+  assert_contains "recover_undo_${state}_reported" "$out" "candidate: $key $state"
+  assert_file_absent "recover_undo_${state}_memory_absent" "$store/recover_item.md"
+done
+
+# Both files are in place and the candidate changed: every recovery refuses and
+# keeps it. Moving it out of the inbox finishes the write and loses nothing.
+recover_fixture forward_changed 8
+echo "edited after the crash" >> "$store/.inbox/${key}.md"
+changed=$(sha_of "$store/.inbox/${key}.md")
+for attempt in 1 2; do
+  out=$(recover_call); assert_rc "recover_changed_candidate_refused_exit4_$attempt" 4 "$?"
+done
+assert_contains "recover_changed_candidate_message" "$out" "moving it out of the inbox"
+assert_eq "recover_changed_candidate_retained" "$changed" "$(sha_of "$store/.inbox/${key}.md")"
+assert_file_present "recover_changed_candidate_journal_retained" "$store/.journal"
+assert_file_absent "recover_changed_candidate_lock_released" "$store/.lock"
+trigger_recovery_noop "$store" > /dev/null 2>&1; assert_rc "recover_changed_candidate_also_stops_index_exit4" 4 "$?"
+mv "$store/.inbox/${key}.md" "$TMP/recover_kept.md"
+out=$(recover_call); assert_rc "recover_after_moving_candidate_exit0" 0 "$?"
+assert_contains "recover_after_moving_candidate_completed" "$out" "status: completed"
+assert_file_present "recover_after_moving_candidate_memory_installed" "$store/recover_item.md"
+assert_clean_store "recover_after_moving_candidate_clean" "$store"
+assert_eq "recover_after_moving_candidate_copy_kept" "$changed" "$(sha_of "$TMP/recover_kept.md")"
+
+# a journal that names a path outside the store is refused and kept
+store=$(bootstrap_store "$TMP/recover_hostile")
+mkdir -p "$TMP/recover_hostile/victim_dir"; echo keep > "$TMP/recover_hostile/victim_dir/file"
+cur=$(sha_of "$store/MEMORY.md")
+plant_meta "$store" NONE NONE NONE "HASH $cur" NONE "HASH $cur" - - "../../victim_dir"
+out=$(recover_call); assert_rc "recover_hostile_journal_refused_exit4" 4 "$?"
+assert_file_present "recover_hostile_journal_retained" "$store/.journal/meta"
+assert_file_present "recover_hostile_journal_victim_intact" "$TMP/recover_hostile/victim_dir/file"
+rm -rf "$store/.journal"
+plant_meta "$store" NONE NONE NONE "HASH $cur" NONE "HASH $cur" - - ".staged.1.$GOOD_HEX32"
+out=$(recover_call); assert_rc "recover_hostile_journal_control_exit0" 0 "$?"
+assert_contains "recover_hostile_journal_control_operation" "$out" "operation: index"
+
+# ===========================================================================
 # 9. Locking: contention, paused-owner interleavings, unlock
 # ===========================================================================
 echo "--- locking ---"
@@ -1478,7 +1578,7 @@ for step in 6 8; do
   assert_contains "purge_journal_${step}_plan_lists_candidate" "$(cat "$TMP/pj_plan_$step.txt")" "$key $ec"
   out=$(bash "$WRITER" purge --store "$store" --ids "$key" --manifest "$TMP/pj_plan_$step.txt" --confirm "$store" 2>&1); rc=$?
   assert_rc "purge_journal_${step}_refused_exit4" 4 "$rc"
-  assert_contains "purge_journal_${step}_refusal_names_recovery" "$out" "the next apply, index or retire recovers it"
+  assert_contains "purge_journal_${step}_refusal_names_recovery" "$out" "memory-write.sh recover --store $store"
   assert_file_present "purge_journal_${step}_candidate_retained" "$store/.inbox/${key}.md"
   assert_file_present "purge_journal_${step}_journal_untouched" "$store/.journal"
   assert_file_absent "purge_journal_${step}_lock_released" "$store/.lock"

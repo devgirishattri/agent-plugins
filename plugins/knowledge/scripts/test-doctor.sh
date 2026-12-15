@@ -518,7 +518,7 @@ assert_contains "bad_lock_stale_dead" "$out" "stale lock: holder pid $dead is de
 assert_contains "bad_lock_stale_dead_cmd" "$out" "memory-write.sh unlock --store $bad_store --confirm $bad_store"
 assert_contains "bad_lock_orphaned_claim" "$out" "orphaned claim file: $bad_store/.lock.claim.999999999.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 assert_contains "bad_lock_orphaned_journal_tmp" "$out" "orphaned journal temp: $bad_store/.journal.tmp.999999999"
-assert_contains "bad_lock_orphaned_names_clearing_commands" "$out" "cleared by the next memory-write.sh apply, index or retire"
+assert_contains "bad_lock_orphaned_names_clearing_commands" "$out" "cleared by the next memory-write.sh recover, apply, index or retire"
 assert_not_contains "bad_lock_no_any_invocation_claim" "$out" "next memory-write.sh invocation"
 assert_contains "bad_lock_orphaned_staged" "$out" "orphaned staged directory: $bad_store/.staged.999999999"
 assert_contains "bad_docs_bad_decision_naming" "$out" "bad decision naming: docs/decisions/bad-name.md"
@@ -786,8 +786,9 @@ journal_store=$(bootstrap_store "$journal_repo")
 mkdir -p "$journal_store/.journal"
 out=$(cd "$journal_repo" && HOME="$clean_home" CODEX_HOME="$clean_home/.codex" bash "$DOCTOR" --store "$journal_store" 2>&1)
 assert_contains "lock_unrecovered_journal_warn" "$out" "unrecovered journal at $journal_store/.journal"
-# Only a transaction (apply, index or retire) runs recovery and the sweeps.
-assert_contains "lock_unrecovered_journal_names_recovering_commands" "$out" "the next memory-write.sh apply, index or retire recovers it"
+# Only recover and a transaction (apply, index or retire) run recovery and the sweeps.
+assert_contains "lock_unrecovered_journal_names_recover" "$out" "memory-write.sh recover --store $journal_store"
+assert_contains "lock_unrecovered_journal_names_recovering_commands" "$out" "the next apply, index or retire also recovers it"
 
 clean_lock_repo="$TMP/clean_lock_repo"
 clean_lock_store=$(bootstrap_store "$clean_lock_repo")
