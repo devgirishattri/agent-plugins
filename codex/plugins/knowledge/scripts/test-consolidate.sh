@@ -306,9 +306,9 @@ out=$(bash "$WRITER" apply --store "$fstore" --target feedback_projecta_commit_h
 assert_rc "flat_create_apply_exit0" 0 "$rc"
 assert_file_present "flat_create_target_present" "$fstore/feedback_projecta_commit_habits.md"
 
-# Item 2 (UPDATE): re-read MEMORY.md fresh (SKILL.md step 8.1) before staging
-# the next item -- the alpha-timeout learning duplicates an existing file;
-# extend its body, leave its index row exactly as-is.
+# Item 2 (UPDATE): the alpha-timeout learning duplicates an existing file;
+# extend its body, leave its index row exactly as-is. Section 11 covers the
+# hashes that SKILL.md records before approval.
 et=$(sha_of "$fstore/project_alpha_timeout_fix.md")
 ei=$(sha_of "$fstore/MEMORY.md")
 cat > "$TMP/flat_update_target.md" <<'EOF'
@@ -801,6 +801,207 @@ if [ -f "$CLAUDE_REMEMBER" ]; then
 else
   echo "  SKIP  cross_provider_consolidate -- plugins/knowledge/scripts/memory-remember.sh not present yet; this fixture will be exercised at the E/F gates once the Claude mirror lands."
 fi
+
+# ===========================================================================
+# 11. APPROVED HASHES: the skill stages every file and records every hash
+# before approval. It passes those same hashes to the writer. A hash computed
+# at apply time always matches, so it hides a change made after approval.
+# ===========================================================================
+echo "--- 11. approved hashes bind the apply ---"
+
+# approved_batch <label> -- builds one store and stages a two-item batch before
+# approval: item 1 promotes an inbox candidate (CREATE), item 2 is an UPDATE.
+# Sets hstore, hkey, h_index, h_index1, h_target, h_candidate, hs (staged dir).
+approved_batch() {
+  local label="$1" out
+  hstore=$(bootstrap_store "$TMP/approved_$label")
+  hs="$TMP/approved_staged_$label"
+  mkdir -p "$hs"
+  seed_alpha_beta_files "$hstore"
+  stage_candidate "$hs/candidate.md" "sess-approved-$label" "normal" "ProjectA Queue Limit" "cap the alpha queue" project
+  out=$(bash "$REMEMBER" --store "$hstore" --staged "$hs/candidate.md" 2>&1)
+  hkey=$(printf '%s\n' "$out" | sed -n 's/^capture_id: //p')
+  h_index=$(sha_of "$hstore/MEMORY.md")
+  h_target=$(sha_of "$hstore/project_alpha_timeout_fix.md")
+  h_candidate=$(sha_of "$hstore/.inbox/$hkey.md")
+
+  write_canonical "$hs/target1.md" project "ProjectA Queue Limit" "cap the alpha queue"
+  { cat "$hstore/MEMORY.md"; echo '- [ProjectA Queue Limit](project_queue_limit.md) -- cap the alpha queue'; } > "$hs/index1.md"
+  write_canonical "$hs/target2.md" project "ProjectA Alpha Timeout Fix" "doubles the retry timeout for alpha background jobs" 2026-01-01 2026-02-01
+  sed 's/-- extends retry timeout for alpha background jobs/-- doubles the retry timeout for alpha background jobs/' "$hs/index1.md" > "$hs/index2.md"
+  h_index1=$(sha_of "$hs/index1.md")
+}
+# apply_item1 / apply_item2 <expect-target> -- only recorded hashes by default.
+apply_item1() {
+  bash "$WRITER" apply --store "$hstore" --target project_queue_limit.md \
+    --staged-target "$hs/target1.md" --staged-index "$hs/index1.md" \
+    --expect-target absent --expect-index "$h_index" --candidate "$hkey" --expect-candidate "$h_candidate" 2>&1
+}
+apply_item2() {
+  bash "$WRITER" apply --store "$hstore" --target project_alpha_timeout_fix.md \
+    --staged-target "$hs/target2.md" --staged-index "$hs/index2.md" \
+    --expect-target "${1:-$h_target}" --expect-index "$h_index1" 2>&1
+}
+
+# control: an unchanged batch applies in order with no hash computed after approval.
+approved_batch control
+out=$(apply_item1); assert_rc "approved_control_item1_exit0" 0 "$?"
+out=$(apply_item2); assert_rc "approved_control_item2_chained_index_exit0" 0 "$?"
+assert_eq "approved_control_final_index_is_reviewed_index" "$(sha_of "$hs/index2.md")" "$(sha_of "$hstore/MEMORY.md")"
+assert_eq "approved_control_final_target_is_reviewed_target" "$(sha_of "$hs/target2.md")" "$(sha_of "$hstore/project_alpha_timeout_fix.md")"
+assert_file_absent "approved_control_candidate_consumed" "$hstore/.inbox/$hkey.md"
+
+# the index changes after approval: nothing is written, and item 2 depends on item 1.
+approved_batch index
+echo '- [ProjectB Other Pane](project_other_pane.md) -- added after approval' >> "$hstore/MEMORY.md"
+before=$(tree_hash "$hstore")
+out=$(apply_item1); assert_rc "approved_index_change_refused_exit4" 4 "$?"
+assert_contains "approved_index_change_message" "$out" "index CAS mismatch"
+out=$(apply_item2); assert_rc "approved_index_change_later_item_refused_exit4" 4 "$?"
+assert_eq "approved_index_change_no_write" "$before" "$(tree_hash "$hstore")"
+
+# the index changes between two items: item 1 stays, item 2 is not written.
+approved_batch between
+out=$(apply_item1); assert_rc "approved_between_items_item1_exit0" 0 "$?"
+echo '- [ProjectB Other Pane](project_other_pane.md) -- added between items' >> "$hstore/MEMORY.md"
+before=$(tree_hash "$hstore")
+out=$(apply_item2); assert_rc "approved_between_items_item2_refused_exit4" 4 "$?"
+assert_contains "approved_between_items_message" "$out" "index CAS mismatch"
+assert_eq "approved_between_items_no_write" "$before" "$(tree_hash "$hstore")"
+
+# the candidate changes after approval.
+approved_batch candidate
+echo 'Changed after approval.' >> "$hstore/.inbox/$hkey.md"
+before=$(tree_hash "$hstore")
+out=$(apply_item1); assert_rc "approved_candidate_change_refused_exit4" 4 "$?"
+assert_contains "approved_candidate_change_message" "$out" "candidate hash mismatch"
+assert_eq "approved_candidate_change_no_write" "$before" "$(tree_hash "$hstore")"
+
+# the target changes after approval. The last two checks repeat the earlier
+# procedure, which took a new target hash here, to show what it overwrites.
+approved_batch target
+out=$(apply_item1); assert_rc "approved_target_change_item1_exit0" 0 "$?"
+echo 'Edited by another pane after approval.' >> "$hstore/project_alpha_timeout_fix.md"
+before=$(tree_hash "$hstore")
+out=$(apply_item2); assert_rc "approved_target_change_refused_exit4" 4 "$?"
+assert_contains "approved_target_change_message" "$out" "target CAS mismatch"
+assert_eq "approved_target_change_no_write" "$before" "$(tree_hash "$hstore")"
+out=$(apply_item2 "$(sha_of "$hstore/project_alpha_timeout_fix.md")"); assert_rc "new_hash_control_hides_the_change_exit0" 0 "$?"
+assert_not_contains "new_hash_control_loses_the_other_edit" "$(cat "$hstore/project_alpha_timeout_fix.md")" "Edited by another pane"
+
+# the user declines item 1. The index that item 2 expects and the index that it
+# writes both change, so item 2 needs a new approval. The approved pair cannot
+# apply. The revised pair gives exactly the approved row and nothing from item 1.
+approved_batch subset
+cp "$hstore/MEMORY.md" "$hs/reviewed-index.md"
+old_expect="$h_index1"; old_staged=$(sha_of "$hs/index2.md")
+before=$(tree_hash "$hstore")
+out=$(apply_item2); assert_rc "subset_approved_pair_refused_exit4" 4 "$?"
+assert_eq "subset_approved_pair_no_write" "$before" "$(tree_hash "$hstore")"
+sed 's/-- extends retry timeout for alpha background jobs/-- doubles the retry timeout for alpha background jobs/' "$hs/reviewed-index.md" > "$hs/index2.md"
+h_index1="$h_index"; new_staged=$(sha_of "$hs/index2.md")
+if [ "$h_index1" != "$old_expect" ] && [ "$new_staged" != "$old_staged" ]; then
+  pass "subset_changes_the_expected_and_staged_index"
+else
+  fail "subset_changes_the_expected_and_staged_index" "a declined item left the hashes of item 2 unchanged"
+fi
+out=$(apply_item2); assert_rc "subset_revised_pair_exit0" 0 "$?"
+assert_eq "subset_final_index_is_revised_index" "$new_staged" "$(sha_of "$hstore/MEMORY.md")"
+assert_contains "subset_approved_row_present" "$(cat "$hstore/MEMORY.md")" "- [ProjectA Alpha Timeout Fix](project_alpha_timeout_fix.md) -- doubles the retry timeout for alpha background jobs"
+assert_not_contains "subset_declined_row_absent" "$(cat "$hstore/MEMORY.md")" "project_queue_limit.md"
+assert_file_present "subset_declined_candidate_pending" "$hstore/.inbox/$hkey.md"
+
+# two items update one file. Each later staged target must start from the one
+# before it. The hash chain alone accepts a file that lost the first change.
+# two_updates <label> <yes|no> -- "yes" builds the second update on the first.
+two_updates() {
+  local label="$1" chained="$2" t1 t2 base
+  approved_batch "$label"
+  base="$hstore/project_alpha_timeout_fix.md"
+  t1="$hs/update1.md"; t2="$hs/update2.md"
+  { cat "$base"; echo 'First approved addition.'; } > "$t1"
+  if [ "$chained" = yes ]; then base="$t1"; fi
+  { cat "$base"; echo 'Second approved addition.'; } > "$t2"
+  cp "$hstore/MEMORY.md" "$hs/same-index.md"
+  bash "$WRITER" apply --store "$hstore" --target project_alpha_timeout_fix.md --staged-target "$t1" \
+    --staged-index "$hs/same-index.md" --expect-target "$h_target" --expect-index "$h_index" >/dev/null 2>&1 || return 1
+  bash "$WRITER" apply --store "$hstore" --target project_alpha_timeout_fix.md --staged-target "$t2" \
+    --staged-index "$hs/same-index.md" --expect-target "$(sha_of "$t1")" --expect-index "$h_index" >/dev/null 2>&1
+}
+two_updates same_file yes; assert_rc "two_updates_chained_exit0" 0 "$?"
+assert_contains "two_updates_chained_keeps_first" "$(cat "$hstore/project_alpha_timeout_fix.md")" "First approved addition."
+assert_contains "two_updates_chained_keeps_second" "$(cat "$hstore/project_alpha_timeout_fix.md")" "Second approved addition."
+two_updates same_file_control no; assert_rc "two_updates_unchained_control_exit0" 0 "$?"
+assert_not_contains "two_updates_unchained_control_loses_first" "$(cat "$hstore/project_alpha_timeout_fix.md")" "First approved addition."
+
+# exit 4 before and after the install. The candidate changes at one writer
+# checkpoint: step 3 is before the checks, step 8 is after both files are in place.
+# apply_item1_candidate_changes_at <step>
+apply_item1_candidate_changes_at() {
+  CHANGE_AT="$1" CHANGE_FILE="$hstore/.inbox/$hkey.md" bash -c '
+    writer="$1"; shift
+    source "$writer"
+    _km_maybe_die() { if [ "$1" = "$CHANGE_AT" ]; then echo "Changed during the write." >> "$CHANGE_FILE"; fi; }
+    cmd_apply "$@"' _ "$WRITER" --store "$hstore" --target project_queue_limit.md \
+    --staged-target "$hs/target1.md" --staged-index "$hs/index1.md" \
+    --expect-target absent --expect-index "$h_index" --candidate "$hkey" --expect-candidate "$h_candidate" 2>&1
+}
+# add_dismissal -- a second, independent candidate that the user agreed to dismiss.
+add_dismissal() {
+  stage_candidate "$hs/dismiss.md" "sess-dismiss" "normal" "ProjectB Old Note" "obsolete beta note" reference
+  dkey=$(bash "$REMEMBER" --store "$hstore" --staged "$hs/dismiss.md" 2>&1 | sed -n 's/^capture_id: //p')
+  h_dismiss=$(sha_of "$hstore/.inbox/$dkey.md")
+}
+apply_dismissal() {
+  bash "$WRITER" dismiss --store "$hstore" --candidate "$dkey" --expect-candidate "$h_dismiss" 2>&1
+}
+approved_batch exit4_none; add_dismissal
+out=$(apply_item1_candidate_changes_at none); assert_rc "exit4_control_exit0" 0 "$?"
+out=$(apply_dismissal); assert_rc "exit4_control_dismissal_exit0" 0 "$?"
+
+approved_batch exit4_before; add_dismissal
+out=$(apply_item1_candidate_changes_at 3); assert_rc "exit4_before_write_exit4" 4 "$?"
+assert_contains "exit4_before_write_message" "$out" "candidate hash mismatch"
+assert_file_absent "exit4_before_write_target_absent" "$hstore/project_queue_limit.md"
+assert_eq "exit4_before_write_index_unchanged" "$h_index" "$(sha_of "$hstore/MEMORY.md")"
+assert_file_absent "exit4_before_write_no_journal" "$hstore/.journal"
+out=$(apply_dismissal); assert_rc "exit4_before_write_dismissal_exit0" 0 "$?"
+
+approved_batch exit4_after; add_dismissal
+out=$(apply_item1_candidate_changes_at 8); assert_rc "exit4_after_install_exit4" 4 "$?"
+for phrase in "index CAS mismatch" "target CAS mismatch" "candidate hash mismatch"; do
+  assert_not_contains "exit4_after_install_is_not_a_conflict_message: $phrase" "$out" "$phrase"
+done
+assert_eq "exit4_after_install_target_installed" "$(sha_of "$hs/target1.md")" "$(sha_of "$hstore/project_queue_limit.md")"
+assert_eq "exit4_after_install_index_installed" "$h_index1" "$(sha_of "$hstore/MEMORY.md")"
+assert_file_present "exit4_after_install_journal_kept" "$hstore/.journal"
+out=$(apply_dismissal); assert_rc "exit4_after_install_dismissal_refused_exit4" 4 "$?"
+assert_contains "exit4_after_install_dismissal_message" "$out" "pending memory journal"
+
+# a staged file changes after approval. The writer has no flag for this, so it
+# accepts the changed file. Only the hash check in SKILL.md step 8 finds it.
+approved_batch staged
+h_staged=$(sha_of "$hs/target1.md")
+assert_eq "approved_staged_control_hash_matches" "$h_staged" "$(sha_of "$hs/target1.md")"
+echo 'Changed after approval.' >> "$hs/target1.md"
+if [ "$(sha_of "$hs/target1.md")" != "$h_staged" ]; then
+  pass "approved_staged_change_found_by_hash_check"
+else
+  fail "approved_staged_change_found_by_hash_check" "the staged hash did not change"
+fi
+out=$(apply_item1); assert_rc "approved_staged_change_not_found_by_writer_exit0" 0 "$?"
+
+# The instructions must ask for that procedure. Line wraps do not matter.
+consolidate_docs=$(cat "$SKILL_MD" "$HERE"/../skills/consolidate/references/*.md | tr '\n' ' ' | tr -s ' ')
+assert_contains "instructions_pass_the_approved_hashes" "$consolidate_docs" "Pass the approved hashes. Never hash the store files again for these flags."
+assert_contains "instructions_hash_before_reading" "$consolidate_docs" "Hash each store file before you read it."
+assert_contains "instructions_check_staged_files" "$consolidate_docs" "must equal the approved staged hashes"
+assert_contains "instructions_subset_needs_approval" "$consolidate_docs" "Wait for approval before you apply these items."
+assert_not_contains "instructions_no_subset_exception" "$consolidate_docs" "this needs no second approval"
+assert_contains "instructions_chain_target_content" "$consolidate_docs" 'the "before" is the staged target of that item, not the stored file'
+assert_contains "instructions_exit4_may_be_installed" "$consolidate_docs" "The item may already be installed. Stop, and run no dismissal."
+assert_not_contains "instructions_no_hash_at_apply_time" "$consolidate_docs" "Compute the CAS hashes"
+assert_not_contains "instructions_no_index_rebuild_from_current_bytes" "$consolidate_docs" "from the *current* bytes"
 
 # ===========================================================================
 # summary

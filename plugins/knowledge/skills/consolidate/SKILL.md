@@ -117,7 +117,11 @@ Verify that you now have `STORE_PATH`.
 
 ## 3. Read MEMORY.md — index first
 
-Before you look at anything else, **Read** `<STORE_PATH>/MEMORY.md` in full.
+Hash each store file before you read it. Run `shasum -a 256 <file>`, record
+the hash, then read the file. If the file changes between the two steps, the
+writer later refuses the old hash. The other order hides the change.
+
+Start with the index. Hash and then **Read** `<STORE_PATH>/MEMORY.md` in full.
 This human-curated overview of what already exists is your first and best dedup
 signal. A name or topic that you recognize here, before you run a search, should
 become an UPDATE, not a new file.
@@ -155,7 +159,7 @@ Two sources, both in scope for this run:
    dismissed live in `<STORE_PATH>/.inbox/.dismissed/` and are out of scope
    (audit them read-only with `--list --dismissed`).
 
-   For each candidate you intend to consider, **Read** `<STORE_PATH>/.inbox/<id>.md`. This shows its full proposed frontmatter and body. The `--list` row alone is not enough to judge duplication.
+   For each candidate you intend to consider, hash and then **Read** `<STORE_PATH>/.inbox/<id>.md`. This shows its full proposed frontmatter and body. The `--list` row alone is not enough to judge duplication.
 
    **Evidence and origin.** In the review step, display the `evidence:` of each candidate. Older and manual candidates have none. Say so when it is absent. Also display `origin_session` and `origin_pane`. Pre-0.5.0 candidates have none. Treat those candidates as unattributed.
 
@@ -219,7 +223,8 @@ then decide.
 
 A `memory-search.sh` hit alone is never proof of duplication *or* proof of
 non-duplication. **Read the candidate file's actual body** before you decide
-either way. Never decide from the search row alone.
+either way. Never decide from the search row alone. Hash it before you read it.
+An UPDATE needs that hash.
 
 ## 6. Build the full proposed diff set (before showing anything to the user)
 
@@ -227,7 +232,7 @@ For **every** item, before presenting anything, work out:
 
 - **Target diff.**
   - For CREATE: the full new file content. Use canonical v1 frontmatter: `schema_version: 1`, `name`, `description`, `metadata.type`, and `created`/`updated` as today's date. Add `tags`, `status`, and similar fields as applicable. For the `feedback` and `project` types, the body needs `**Why:**` and `**How to apply:**`.
-  - For UPDATE: the file's current content (its "before") and your proposed new content (its "after"). Use a plain-markdown before/after. Never write a fabricated summary.
+  - For UPDATE: the file's current content (its "before") and your proposed new content (its "after"). Use a plain-markdown before/after. Never write a fabricated summary. If an earlier item in this batch writes the same file, the "before" is the staged target of that item, not the stored file. Build the new content from it, or the write loses the earlier change.
 - **Legacy upgrade, only when already updating that file.** If the UPDATE
   target is a legacy file (no `schema_version`), upgrade it to canonical v1 **in the same diff**. Never make the upgrade a separate, otherwise-unmotivated edit.
   - Derive `metadata.type` from its existing top-level `type:` if that is unambiguous.
@@ -251,6 +256,14 @@ For **every** item, before presenting anything, work out:
   - Propose the CREATE or UPDATE of the destination. Include a `supersedes: <old-slug>` field where applicable. Stop there.
   - Keep the old source. Source retirement needs a separate request after verification. Follow the [transfer reference](references/transfer.md).
   - Write the destination before you touch any source.
+- **Staged files and approved hashes.** Stage the exact bytes now, so that the user approves what step 8 writes. Number the items in apply order. For each item, write the final target content (the "staged target") and the final MEMORY.md content (the "staged index") to the scratch directory. Use the Write tool, not a heredoc. A CREATE also needs a staged target. Build the first staged index from the MEMORY.md that you read in step 3. Build each later one from the staged index of the item before it. Record these hashes for each item:
+
+  | Hash | Value |
+  |---|---|
+  | `--expect-target` | `absent` for a CREATE. For an UPDATE, the hash that you recorded before you read the target. If an earlier item in this batch writes the same file, use the sha256 of that staged target. |
+  | `--expect-index` | For the first item, the MEMORY.md hash from step 3. For each later item, the sha256 of the staged index of the item before it. |
+  | `--expect-candidate` | Only for an inbox candidate: the **raw** sha256 of the whole `.inbox/<id>.md` file from step 4. It is not the semantic capture key. |
+  | Staged target and staged index | The sha256 of each staged file. |
 
 ## 7. Present for approval — apply nothing yet
 
@@ -260,6 +273,7 @@ Show the user the **complete** diff set built in step 6. Include:
 - every flagged dangling link
 - every legacy upgrade you are folding in
 - which items are inbox candidates and which are session learnings
+- the apply order and the recorded hashes of each item
 
 State plainly which items you judged as UPDATE-over-CREATE, and why.
 
@@ -269,29 +283,25 @@ presentation — no separate follow-up question:
 - **CREATE/UPDATE** — promoted through the diff above (consumed on apply).
 - **DISMISS** — reviewed and judged obsolete, duplicate, or session residue;
   it moves to `.inbox/.dismissed/` (content preserved, reversible with
-  `restore`) and stops counting as pending. For each proposed dismissal, show the candidate id, the reviewed content (or a faithful summary), the reason, and its **raw sha256**. Take the hash with `shasum -a 256 "<STORE_PATH>/.inbox/<id>.md"` when you read the candidate for review. The user approves that displayed hash.
+  `restore`) and stops counting as pending. For each proposed dismissal, show the candidate id, the reviewed content (or a faithful summary), the reason, and its **raw sha256**. Use the hash that you recorded before you read the candidate in step 4. The user approves that displayed hash.
 - **LEAVE PENDING** — not decided this round; stays in the inbox.
 
 **Apply nothing until the user has approved.** Approval covers the diffs and the dispositions together.
 
 If the user declines some or all items, drop exactly those items from the batch. In step 8, apply or dismiss only what the user approved. If the user declined everything, apply nothing.
 
+If the user declines only some items, an approved item keeps its approval only when its diffs, staged files and expected hashes all stay the same. This covers every item before the first declined one. It also covers a disposition that does not depend on a declined item.
+
+Build each other approved item again. Start from the latest staged index and staged target that still apply, or from the content that you read in step 3. Never start from the current store files. Show the revised diffs, expected hashes, staged hashes and dependencies together. Wait for approval before you apply these items. In a Distill batch, an item that depends on a declined item needs a new proposal.
+
 A candidate that the user did not approve this round stays in the inbox untouched. In the final report, list it as "not promoted this round". Do not report it as an error. Never dismiss a candidate that the user did not review and approve for dismissal.
 
 ## 8. Apply — one item at a time, only after approval
 
-Process the approved items **one at a time, in sequence**. Never batch two applies against the same pre-computed hashes. MEMORY.md's content (and hash) changes after every successful apply. For each item:
+Process the approved items **one at a time, in sequence**. Each item has its own hashes, because MEMORY.md changes after every successful apply. For each item:
 
-1. **Re-Read** `<STORE_PATH>/MEMORY.md` now. Do not use the copy from step 3. It can be stale after a prior item in this same loop. Build this item's final MEMORY.md content from the *current* bytes.
-2. **Write** the final target content to a scratch file, the "staged target". Write the final MEMORY.md content to another scratch file, the "staged index". Use the Write tool, not a heredoc. For a CREATE, still write the staged target file. It holds the new file's whole content.
-3. Compute the CAS hashes, each its own plain, separate Bash step:
-   - `--expect-index`: `shasum -a 256 "<STORE_PATH>/MEMORY.md"` (the file you
-     just re-read, taken **immediately** before this apply call — not an
-     earlier snapshot).
-   - `--expect-target`: literal `absent` for a CREATE; otherwise
-     `shasum -a 256 "<STORE_PATH>/<target>.md"` on the current file.
-   - If this item is an inbox candidate, compute `--expect-candidate`. It is the **raw** sha256 of the whole current `<STORE_PATH>/.inbox/<id>.md` file, not the semantic capture key: `shasum -a 256 "<STORE_PATH>/.inbox/<id>.md"`.
-4. Invoke exactly one literal Bash segment:
+1. Run `shasum -a 256` on the staged target and the staged index. Both must equal the approved staged hashes. If one differs, stop and present the item again.
+2. Invoke exactly one literal Bash segment. Pass the approved hashes. Never hash the store files again for these flags. A new hash always matches the current file, so it hides a change made after approval and the write overwrites that change:
    ```
    bash "${CLAUDE_PLUGIN_ROOT}/scripts/memory-write.sh" apply \
      --store <STORE_PATH> --target <basename>.md \
@@ -302,17 +312,23 @@ Process the approved items **one at a time, in sequence**. Never batch two appli
    Include `--candidate`/`--expect-candidate` **only** for inbox-candidate
    items; omit both for session-learning items (there is no stored candidate
    to consume).
-5. Handle the exit code. **Every** mutation goes through this one call. Report
-   every exit. Never work around one.
+3. Handle the exit code. **Every** mutation goes through this one call. Report
+   every exit. Never work around one. After any exit other than `0`, do not
+   apply the later items. They build on this one.
 
    | Code | Meaning | Required action |
    |---|---|---|
    | `0` | Success. | Report the created or updated file. For a candidate item, report that it was consumed from the inbox. Continue to the next item (back to sub-step 1). |
    | `2` | Usage error in how this skill built the call. This is a bug in this workflow, not the user's data. | Stop and report. Do not guess at a different argv. |
    | `3` | Store resolution failed. This should not happen once step 2 succeeded. | Stop and report. |
-   | `4` | CAS mismatch or store-integrity failure. Something changed the store concurrently since your last read, or a candidate was tampered with. | **Do not retry blindly.** Re-read the current state. Re-run the step-6 diff for this item against the fresh content. Re-present it to the user for a fresh approval before you try again. |
+   | `4` | A conflict, a store-integrity failure or an interrupted write. It does not prove that nothing was written. | Follow **Exit `4`** below. |
    | `5` | The store is locked by a concurrent writer. | **Report the message (it names the exact `unlock` recovery command) and stop.** Never retry in a loop. Never run `unlock` yourself. That is a human decision. |
    | `6` | Reviewer-role refusal, or an unresolved fleet identity inside tmux. This is expected, correct behavior in a `*-reviewer` pane or an unnamed fleet pane. | **Relay the single stderr line verbatim and stop.** Never retry. Never work around it (for example by unsetting `KNOWLEDGE_PANE_NAME` yourself). |
+
+**Exit `4`.** Read the message and check whether `<STORE_PATH>/.journal` exists.
+
+- **Conflict before the write.** The message says `index CAS mismatch`, `target CAS mismatch` or `candidate hash mismatch`, and no `.journal` exists. This item wrote nothing. **Do not retry with a new hash.** Hash and read the current files again. Build the step-6 diff again for this item and every later one. Present them to the user for a fresh approval. An approved dismissal can still run when it does not depend on this batch's unapplied items and its reason still holds.
+- **Any other message, a `.journal`, or an unclear result.** The item may already be installed. Stop, and run no dismissal. Compare the current index, target and candidate with the approved before hashes and staged hashes. Report the message and what is installed. Do not run the item again until the user has seen that state and approved the next step.
 
 **Approved dismissals** — one candidate at a time, after the approved
 CREATE/UPDATE items:
@@ -324,7 +340,7 @@ CREATE/UPDATE items:
      --store <STORE_PATH> --candidate <capture-id> --expect-candidate <raw-sha256>
    ```
 3. Exit codes mean the same as for `apply`.
-   - `4` covers two cases. In the first, the candidate changed: re-read it and re-present it. In the second, both a pending copy and a dismissed copy of the same id exist: relay the message and stop. Never delete either copy yourself.
+   - `4` covers three cases. In the first, the candidate changed: re-read it and re-present it. In the second, both a pending copy and a dismissed copy of the same id exist: relay the message and stop. Never delete either copy yourself. In the third, an interrupted write is pending: relay the message and stop.
    - A re-run for an already-dismissed candidate with the same bytes is a no-op success.
 
 If the user later wants a dismissed candidate back, the reverse is `memory-write.sh restore` with the same `--store --candidate --expect-candidate` arguments. Run it only on an explicit user request that names the candidate. Show its id and the raw sha256 of `.inbox/.dismissed/<id>.md`. Pass exactly that displayed hash.

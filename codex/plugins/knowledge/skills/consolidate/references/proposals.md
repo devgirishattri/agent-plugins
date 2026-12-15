@@ -29,7 +29,7 @@ Two sources, both in scope for this run:
    dismissed live in `<STORE_PATH>/.inbox/.dismissed/` and are out of scope
    (audit them read-only with `--list --dismissed`).
 
-   For each candidate you intend to consider, **Read**
+   For each candidate you intend to consider, hash and then **Read**
    `<STORE_PATH>/.inbox/<id>.md` to see its full proposed frontmatter and body
    (the `--list` row alone is not enough to judge duplication).
 
@@ -93,7 +93,8 @@ then decide.
 
 A `memory-search.sh` hit alone is never proof of duplication *or* proof of
 non-duplication. **Read the candidate file's actual body** before you decide
-either way. Never decide from the search row alone.
+either way. Never decide from the search row alone. Hash it before you read it.
+An UPDATE needs that hash.
 
 ## 6. Build the full proposed diff set (before showing anything to the user)
 
@@ -105,7 +106,7 @@ For **every** item, before presenting anything, work out:
   applicable; body with `**Why:**`/`**How to apply:**` for `feedback`/
   `project` types). For UPDATE: the file's current content (its "before") and
   your proposed new content (its "after") — a plain-markdown before/after,
-  never a fabricated summary.
+  never a fabricated summary. If an earlier item in this batch writes the same file, the "before" is the staged target of that item, not the stored file. Build the new content from it, or the write loses the earlier change.
 - **Legacy upgrade, only when already updating that file.** If the UPDATE
   target is a legacy file (no `schema_version`), upgrade it to canonical v1
   **in the same diff** — never as a separate, otherwise-unmotivated edit.
@@ -147,13 +148,22 @@ For **every** item, before presenting anything, work out:
   stub, empty, or delete the old source file as part of this same run: that
   requires a separate request and approval after the destination is verified.
   Follow the [transfer reference](transfer.md). Keep the source in place until then.
+- **Staged files and approved hashes.** Stage the exact bytes now, so that the user approves what step 8 writes. Number the items in apply order. For each item, write the final target content (the "staged target") and the final MEMORY.md content (the "staged index") to the scratch directory. Use the file-editing tool, not a heredoc. A CREATE also needs a staged target. Build the first staged index from the MEMORY.md that you read in step 3. Build each later one from the staged index of the item before it. Record these hashes for each item:
+
+  | Hash | Value |
+  |---|---|
+  | `--expect-target` | `absent` for a CREATE. For an UPDATE, the hash that you recorded before you read the target. If an earlier item in this batch writes the same file, use the sha256 of that staged target. |
+  | `--expect-index` | For the first item, the MEMORY.md hash from step 3. For each later item, the sha256 of the staged index of the item before it. |
+  | `--expect-candidate` | Only for an inbox candidate: the **raw** sha256 of the whole `.inbox/<id>.md` file from step 4. It is not the semantic capture key. |
+  | Staged target and staged index | The sha256 of each staged file. |
 
 ## 7. Present for approval — apply nothing yet
 
 Show the user the **complete** diff set built in step 6: every target file's
 before/after (or full new content), the MEMORY.md index diff, every flagged
-dangling link, every legacy upgrade you're folding in, and which items are
-inbox candidates vs. session learnings. State plainly which items you judged
+dangling link, every legacy upgrade you're folding in, which items are
+inbox candidates vs. session learnings, and the apply order and recorded hashes
+of each item. State plainly which items you judged
 as UPDATE-over-CREATE and why.
 
 Give **every inbox candidate exactly one disposition** in this same
@@ -166,7 +176,7 @@ presentation — no separate follow-up question:
 - **LEAVE PENDING** — not decided this round; stays in the inbox.
 
 For each proposed dismissal, show the candidate id, its reviewed content,
-reason for dismissal, and raw SHA256. Approval binds those exact bytes.
+reason for dismissal, and the raw SHA256 that you recorded in step 4. Approval binds those exact bytes.
 
 **Apply nothing until the user has approved.** Approval covers the diffs and
 the dispositions together. If the user declines some or all items, drop
@@ -175,3 +185,7 @@ nothing, if everything was declined) in step 8. A candidate that isn't
 approved this round stays in the inbox untouched; mention it in the final
 report as "not promoted this round," not as an error. Never dismiss a
 candidate the user did not review and approve for dismissal.
+
+If the user declines only some items, an approved item keeps its approval only when its diffs, staged files and expected hashes all stay the same. This covers every item before the first declined one. It also covers a disposition that does not depend on a declined item.
+
+Build each other approved item again. Start from the latest staged index and staged target that still apply, or from the content that you read in step 3. Never start from the current store files. Show the revised diffs, expected hashes, staged hashes and dependencies together. Wait for approval before you apply these items. In a Distill batch, an item that depends on a declined item needs a new proposal.

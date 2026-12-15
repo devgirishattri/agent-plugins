@@ -1,26 +1,9 @@
 ## 8. Apply — one item at a time, only after approval
 
-Process the approved items **one at a time, in sequence** — never batch two
-applies against the same pre-computed hashes, because MEMORY.md's content (and
-hash) changes after every successful apply. For each item:
+Process the approved items **one at a time, in sequence**. Each item has its own hashes, because MEMORY.md changes after every successful apply. For each item:
 
-1. **Re-Read** `<STORE_PATH>/MEMORY.md` right now (fresh — not the copy from
-   step 3, which can be stale after a prior item in this same loop) and build
-   this item's final MEMORY.md content from the *current* bytes.
-2. **Write with the file-editing tool** (not a heredoc) the final target content to a scratch
-   file — the "staged target" — and the final MEMORY.md content to another
-   scratch file — the "staged index." For a CREATE, still write the staged
-   target file (it's the whole new file's content).
-3. Compute the CAS hashes, each its own plain, separate Bash step:
-   - `--expect-index`: `shasum -a 256 "<STORE_PATH>/MEMORY.md"` (the file you
-     just re-read, taken **immediately** before this apply call — not an
-     earlier snapshot).
-   - `--expect-target`: literal `absent` for a CREATE; otherwise
-     `shasum -a 256 "<STORE_PATH>/<target>.md"` on the current file.
-   - If this item is an inbox candidate: `--expect-candidate` is the **raw**
-     sha256 of the whole current `<STORE_PATH>/.inbox/<id>.md` file (not the
-     semantic capture key) — `shasum -a 256 "<STORE_PATH>/.inbox/<id>.md"`.
-4. Invoke exactly one literal Bash segment:
+1. Run `shasum -a 256` on the staged target and the staged index. Both must equal the approved staged hashes. If one differs, stop and present the item again.
+2. Invoke exactly one literal Bash segment. Pass the approved hashes. Never hash the store files again for these flags. A new hash always matches the current file, so it hides a change made after approval and the write overwrites that change:
    ```
    bash "<PLUGIN_ROOT>/scripts/memory-write.sh" apply \
      --store <STORE_PATH> --target <basename>.md \
@@ -31,17 +14,23 @@ hash) changes after every successful apply. For each item:
    Include `--candidate`/`--expect-candidate` **only** for inbox-candidate
    items; omit both for session-learning items (there is no stored candidate
    to consume).
-5. Handle the exit code. **Every** mutation goes through this one call. Report
-   every exit. Never work around one.
+3. Handle the exit code. **Every** mutation goes through this one call. Report
+   every exit. Never work around one. After any exit other than `0`, do not
+   apply the later items. They build on this one.
 
    | Code | Meaning | Required action |
    |---|---|---|
    | `0` | Success. | Report the created or updated file. For a candidate item, report that it was consumed from the inbox. Continue to the next item (back to sub-step 1). |
    | `2` | Usage error in how this skill built the call. This is a bug in this workflow, not the user's data. | Stop and report. Do not guess at a different argv. |
    | `3` | Store resolution failed. This should not happen once step 2 succeeded. | Stop and report. |
-   | `4` | CAS mismatch or store-integrity failure. Something changed the store concurrently since your last read, or a candidate was tampered with. | **Do not retry blindly.** Re-read the current state. Re-run the step-6 diff for this item against the fresh content. Re-present it to the user for a fresh approval before you try again. |
+   | `4` | A conflict, a store-integrity failure or an interrupted write. It does not prove that nothing was written. | Follow **Exit `4`** below. |
    | `5` | The store is locked by a concurrent writer. | **Report the message (it names the exact `unlock` recovery command) and stop.** Never retry in a loop. Never run `unlock` yourself. That is a human decision. |
    | `6` | Reviewer-role refusal, or an unresolved fleet identity inside tmux. This is expected, correct behavior in a `*-reviewer` pane or an unnamed fleet pane. | **Relay the single stderr line verbatim and stop.** Never retry. Never work around it (for example by unsetting `KNOWLEDGE_PANE_NAME` yourself). |
+
+**Exit `4`.** Read the message and check whether `<STORE_PATH>/.journal` exists.
+
+- **Conflict before the write.** The message says `index CAS mismatch`, `target CAS mismatch` or `candidate hash mismatch`, and no `.journal` exists. This item wrote nothing. **Do not retry with a new hash.** Hash and read the current files again. Build the step-6 diff again for this item and every later one. Present them to the user for a fresh approval. An approved dismissal can still run when it does not depend on this batch's unapplied items and its reason still holds.
+- **Any other message, a `.journal`, or an unclear result.** The item may already be installed. Stop, and run no dismissal. Compare the current index, target and candidate with the approved before hashes and staged hashes. Report the message and what is installed. Do not run the item again until the user has seen that state and approved the next step.
 
 **Approved dismissals** — one candidate at a time, after the approved
 CREATE/UPDATE items:
@@ -56,9 +45,9 @@ CREATE/UPDATE items:
      --store <STORE_PATH> --candidate <capture-id> --expect-candidate <raw-sha256>
    ```
 3. Exit codes mean the same as for `apply`. `4` covers a changed candidate
-   (re-read and re-present it) and the case where both a pending and a
-   dismissed copy of the same id exist — relay it and stop; never delete
-   either copy yourself. A re-run for an already-dismissed candidate with the
+   (re-read and re-present it), a pending interrupted write (relay it and
+   stop) and the case where both a pending and a dismissed copy of the same
+   id exist — relay it and stop; never delete either copy yourself. A re-run for an already-dismissed candidate with the
    same bytes is a no-op success.
 
 If the user later wants a dismissed candidate back, the reverse is
