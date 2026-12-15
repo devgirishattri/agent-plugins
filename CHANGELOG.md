@@ -9,10 +9,19 @@
 - The purge, `dismiss` and `restore` refusals, the doctor and `unlock` now
   name the command. `unlock` is still needed first when the interrupted
   process left a lock.
-- If the inbox item changed during the write, recovery still refuses and
-  keeps the item. The message now says how to keep it and finish.
-- `apply`, `index` and `retire` still recover on their own. No migration is
-  needed.
+- Recovery now changes no memory file when it cannot tell which version to
+  keep. It returns `4` when a file was edited after the interruption, when a
+  saved copy is damaged, or when undoing the write could remove the only copy
+  of an inbox item's text. Before, it could overwrite or delete that text. The
+  message says how to keep the files as they are.
+- If the inbox item changed but the write is installed, recovery still refuses
+  and keeps the item. The message now says how to finish.
+- A failed removal is now an error. Before, recovery could report success and
+  leave the inbox item or the journal in place.
+- The `unlock` and `recover` commands in messages are quoted, so they work
+  when a path contains a space.
+- `apply`, `index` and `retire` still recover on their own, with the same
+  checks. No migration is needed.
 
 ## 2026-12-15 — Cleanup previews never suggest a plain apply
 

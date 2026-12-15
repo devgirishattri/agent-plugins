@@ -5,9 +5,9 @@ One store, one writer, one interrupted apply, index or retire. The process can
 stop after any numbered step, and again at any named point inside recovery.
 Between those stops the user can unlock, recover, purge or dismiss. Every
 transition that the model finds runs against both providers' real writer
-through its public commands. Two concurrent writers, a candidate that changes
-during the write and a damaged journal are outside this model. The memory
-kernel suite covers those. Run from the marketplace source checkout.
+through its public commands. Two concurrent writers, files that somebody edits
+after the stop, failed removals and a damaged journal are outside this model.
+The memory kernel suite covers those. Run from the marketplace source checkout.
 """
 
 from collections import deque
@@ -80,21 +80,20 @@ def interrupted(op, step):
 
 def recover(state, omit):
     """Yield each way one recovery can stop, and the way it finishes."""
-    state = replace(state, staged=False)  # The sweep runs first.
     if not state.journal:
-        yield Event("recover", "no-op"), state
+        yield Event("recover", "no-op"), replace(state, staged=False)
         return
     if state.target and (state.index or omit == "index-check"):
         done = replace(state, candidate=False)
         for point, at in zip(FORWARD, (state, done)):
             yield Event("recover-crash", point), replace(at, locked=True)
-        yield Event("recover", "completed"), replace(done, journal=False)
+        yield Event("recover", "completed"), replace(done, journal=False, staged=False)
         return
     op_start = replace(state, target=False)
     restored = replace(op_start, index=False)
     for point, at in zip(ROLLBACK, (state, op_start, restored, restored)):
         yield Event("recover-crash", point), replace(at, locked=True)
-    yield Event("recover", "undone"), replace(restored, journal=False)
+    yield Event("recover", "undone"), replace(restored, journal=False, staged=False)
 
 
 def normalize(op, state):
@@ -276,11 +275,13 @@ class Fixture:
 
     def observe(self, store):
         target, index = digest(store / self.target), digest(store / "MEMORY.md")
+        candidate = digest(store / ".inbox" / f"{self.key}.md")
         assert target in (self.before[0], self.after[0]) and index in (self.before[1], self.after[1])
+        assert candidate in (self.candidate_sha, "absent"), "the inbox item changed"
         return State(
             target=not self.op.target or target == self.after[0],
             index=index == self.after[1],
-            candidate=bool(self.key) and (store / ".inbox" / f"{self.key}.md").is_file(),
+            candidate=candidate != "absent",
             journal=(store / ".journal").exists(),
             staged=any(store.glob(".staged.*")),
             locked=(store / ".lock").exists())

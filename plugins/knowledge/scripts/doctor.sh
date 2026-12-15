@@ -609,7 +609,8 @@ section_memory() {
 section_locks() {
   [ -n "$STORE" ] || return 0
 
-  local unlock_cmd="bash $WRITER unlock --store $STORE --confirm $STORE"
+  local unlock_cmd
+  unlock_cmd=$(printf 'bash %q unlock --store %q --confirm %q' "$WRITER" "$STORE" "$STORE")
   local lock="$STORE/.lock"
   local holder_claim=""
 
@@ -669,7 +670,7 @@ section_locks() {
   fi
 
   if [ -d "$STORE/.journal" ]; then
-    emit WARN memory-lock "unrecovered journal at $STORE/.journal -- a prior write transaction was interrupted; run: bash $WRITER recover --store $STORE (the next apply, index or retire also recovers it; purge with a manifest, dismiss and restore refuse until then)"
+    emit WARN memory-lock "unrecovered journal at $STORE/.journal -- a prior write transaction was interrupted; run: $(printf 'bash %q recover --store %q' "$WRITER" "$STORE") (the next apply, index or retire also recovers it; purge with a manifest, dismiss and restore refuse until then)"
   fi
 
   local f
