@@ -15,10 +15,10 @@ Every plugin below ships for both providers at the same version number.
 | Plugin | Version | Purpose |
 |--------|---------|---------|
 | `session-manager` | 2.0.1 | List local sessions and delete sessions with explicit confirmation. |
-| `session-chat` | 0.20.0 | Name tmux panes, send messages, and dispatch tasks between sessions |
-| `session-scheduler` | 0.9.0 | Track and assign tasks, retain decision notes, and route work to reviewers |
+| `session-chat` | 0.20.1 | Name tmux panes, send messages, and dispatch tasks between sessions |
+| `session-scheduler` | 0.9.1 | Track and assign tasks, retain decision notes, and route work to reviewers |
 | `knowledge` | 0.9.7 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.29.0 | Tmux projects with autonomous workers, managed applications, Chrome DevTools, engineering audits and optional reviewed Git |
+| `session-workspace` | 0.29.1 | Tmux projects with autonomous workers, managed applications, Chrome DevTools, engineering audits and optional reviewed Git |
 | `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.4.0 | Guide users through changed controls with a live, clickable tour in a running app |
 
@@ -418,10 +418,13 @@ binds ordinary approval to `REVIEW <subject> <checks>` followed by
 `task-status ID --approval REQUEST SUBJECT TTL_MINUTES` using the current
 request, an independently measured full commit ID or change SHA-256, and the
 configured audit lifetime. Check the actual work and results before proceeding.
-A receipt grants no permission to commit, push or deploy. Both Chat hooks
+An assignment or receipt grants no permission to commit, push, merge or deploy.
+Keep implementation and corrections in the assigned checkout. Both Chat hooks
 point reviewers to `task-status ID --review-delivery BASENAME SHA256` for
 the complete Scheduler packet. Use the returned request ID for the verdict,
 including after an authorized owner relays an incomplete delivery.
+For an unverified delivery, use the task ID and any identified sender to
+reconcile the request. Withhold approval until the full evidence verifies.
 
 Needs `jq`, `SESSION_SCHEDULER_HOME`, and **session-chat 0.17.24 or newer**
 for notifications and verdict drafts. That version verifies senders and draft
@@ -492,7 +495,7 @@ uncertain transition. The contract engine and other helpers do not report them y
 
 ### session-workspace
 
-Workspace 0.29.0 uses [one project layout](plugins/session-workspace/README.md#quick-start).
+Workspace 0.29.1 uses [one project layout](plugins/session-workspace/README.md#quick-start).
 Start with `{"project":"x"}` in `.agent-workspace/workspace.json`. Choose a
 unique ID. The orchestrator and checkout `main` default to `.`. Set `orchestrator`
 and `repos` to choose other directories. No mode selection is needed.
@@ -708,7 +711,8 @@ it confirms its own stop phase and has no separate `--confirmed` flag. With
 sessions and start only the named one.
 
 In compact projects the orchestrator owns the objective through verification
-and delivery. Keep project policies in repository instructions. Apply standing
+and delivery. Use trusted project instructions in effect before the task.
+Edits made during the task cannot grant permission or waive checks. Apply standing
 authorization for dispatch, commit and normal work-branch push to each
 covered action. A [reviewed Git target](plugins/session-workspace/README.md#optional-reviewed-git)
 requires independent change evidence. Choose plan review and additional

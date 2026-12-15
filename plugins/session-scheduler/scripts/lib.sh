@@ -1997,6 +1997,8 @@ assignment_instructions() {
     printf 'Submit completed work to the independent reviewer. Only that reviewer can close it.\n'
   fi
   if [ "$route" = git ]; then
+    printf 'Limit changes to the assigned checkout. Do not commit, push, merge or deploy during implementation.\n'
+    printf 'The owner must verify independent review and authorization for each later action.\n'
     printf 'Start the note with REVIEW <full commit ID or change SHA-256> followed by the checks and results.\n'
   fi
   printf 'To request review:\n'

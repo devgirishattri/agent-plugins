@@ -47,6 +47,23 @@ class ContractFixture(unittest.TestCase):
 
 
 class Contracts(ContractFixture):
+    def test_reviewed_git_assignment_scope(self):
+        original = self.read()
+        for git in (False, True):
+            with self.subTest(git=git):
+                task = dict(original)
+                if git:
+                    task['meta'] = {'approval_mode': 'git'}
+                self.write(task)
+                self.store.dispatch = Mock(return_value=True)
+                self.assertEqual(self.assign()['state'], 'assigned')
+                pane, packet = self.store.dispatch.call_args[0]
+                self.assertEqual(pane, 'executor')
+                self.assertIn('task-contract verify T1 --generation 1', packet)
+                self.assertEqual('Limit changes to the assigned checkout' in packet, git)
+                self.assertEqual('Do not commit, push, merge or deploy during implementation' in packet, git)
+                self.assertEqual('independent review and authorization for each' in packet, git)
+
     def test_full_cycle_and_source_log_receipt_expiry_tampering(self):
         self.assign();self.assertEqual(self.verify()['state'],'passed');self.review();self.complete()
         self.assertEqual(self.store.inspect()['state'],'admitted')

@@ -326,7 +326,11 @@ class Store:
             if isinstance(data.get('meta'),dict): data['meta']['review_request_msg_id']=None
             data['assignee']=pane;data['status']='assigned';data['prompt']=prompt
             generation=c['generation'];revision=self.reserve(data,'dispatching',75)
-        delivered=self.dispatch(pane,f"Task {self.id}, generation {generation}.\n{prompt}\nUse task-contract verify {self.id} --generation {generation}; then task-review {self.id} --generation {generation} <note>. Do not run task-done as executor. Shared task: {self.path}. Store paths are inherited; never export replacements.")
+        scope = ""
+        if isinstance(data.get('meta'), dict) and data['meta'].get('approval_mode') == 'git':
+            scope = ("Limit changes to the assigned checkout. Do not commit, push, merge or deploy during implementation.\n"
+                     "The owner must verify independent review and authorization for each later action.\n")
+        delivered=self.dispatch(pane,f"Task {self.id}, generation {generation}.\n{prompt}\n{scope}Use task-contract verify {self.id} --generation {generation}; then task-review {self.id} --generation {generation} <note>. Do not run task-done as executor. Shared task: {self.path}. Store paths are inherited; never export replacements.")
         def update(data,c):
             c['phase']='idle' if delivered else 'uncertain'
             c['delivery']='delivered' if delivered else 'unknown'

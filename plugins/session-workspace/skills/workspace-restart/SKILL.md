@@ -14,6 +14,7 @@ Before execution, check the requested target, the live project sessions and
 can stop every project-marked session and then start only the named target.
 A session restart drops its dynamic workers. Confirm the effective stop and
 start sets are authorized before proceeding. An omitted target means `all`.
+As orchestrator, never include the session holding your own pane in the stop set.
 
 Resolve `PLUGIN_ROOT` from this selected skill's installed source path: it
 is the directory two levels above this `SKILL.md`. Use that absolute path;
