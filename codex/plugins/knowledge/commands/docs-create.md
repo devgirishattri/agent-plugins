@@ -1,5 +1,5 @@
 ---
-description: Create or update project documentation using structured templates and validation tools
+description: Create or update project documentation and verify it against the source
 argument-hint: "[topic or file to document]"
 ---
 
@@ -21,21 +21,12 @@ argument-hint: "[topic or file to document]"
 
    Exit `0` means proceed to step 4. Any non-zero exit — including `6` with stderr `reviewer role: docs writes refused`, or an unresolved fleet identity asking to set `KNOWLEDGE_PANE_NAME` — means **stop immediately**: do not read the skill, do not write or edit any file. Relay the script's stderr line to the user as the reason no docs were written.
 
-4. Read the skill instructions at `$PLUGIN_ROOT/skills/docs-create/SKILL.md`.
-5. Follow the structured process to create or update documentation.
-6. If no topic is provided in `$ARGUMENTS`, ask the user what they want to document.
-7. After writing or updating docs, derive the unique parent directory of every
-   changed documentation file. Run the validators once per parent directory;
-   replace `<PLUGIN_ROOT>` and `<DOCS_DIR>` with resolved literal paths before each invocation.
-
-   ```bash
-   bash "<PLUGIN_ROOT>/scripts/check-todos.sh" "<DOCS_DIR>"
-   bash "<PLUGIN_ROOT>/scripts/validate-links.sh" "<DOCS_DIR>"
-   bash "<PLUGIN_ROOT>/scripts/check-freshness.sh" "<DOCS_DIR>" 30
-   ```
-
-8. Delegate an independent, report-only review of the changed docs to a fresh subagent using `$PLUGIN_ROOT/skills/docs-review/SKILL.md`. Give it the target and absolute `PLUGIN_ROOT`, explicitly tell it not to delegate again or edit files, wait for it, and relay the verdict. Only when the runtime has no delegation capability may you review directly; disclose that non-independent fallback.
-9. Report the validation and independent-review results to the user.
+4. Read `<PLUGIN_ROOT>/skills/docs-create/SKILL.md` in full. Step 3 is its
+   required preflight. If `$ARGUMENTS` has no topic, ask the user what to document.
+5. Follow the skill for the requested edits, validation and independent review.
+   For this command, include the skill's freshness check with the marker and
+   link checks after every write or edit. Run each check once per distinct
+   parent directory. Report the validation results and review verdict.
 
 ## User Request
 

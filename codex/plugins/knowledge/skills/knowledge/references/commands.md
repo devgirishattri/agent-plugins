@@ -26,7 +26,7 @@ recall hooks remain separately configurable.
 
 | Command | Purpose |
 |---|---|
-| `$knowledge:docs-create [topic]` | Create or update project documentation using structured templates, reference-based notation, and validation tools. Runs the `docs-write.sh` reviewer-role preflight first (see the umbrella `SKILL.md`). |
+| `$knowledge:docs-create [topic]` | Create or update documentation for the reader’s task. Cite stable references and validate the result. Runs the `docs-write.sh` reviewer-role preflight first (see the umbrella `SKILL.md`). |
 | `$knowledge:docs-review [target]` | Independently verify documentation accuracy against the codebase (report-only, no edits), delegating the installed review procedure to a fresh read-only subagent. |
 
 **Context — each command has a same-named installed skill for its full

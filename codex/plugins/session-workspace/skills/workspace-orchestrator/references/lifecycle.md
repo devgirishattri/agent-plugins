@@ -7,15 +7,14 @@ review.
 
 ## Shared packet
 
-Every plan, assignment, audit, and authorization packet includes:
+Write each plan, assignment, audit and authorization packet in the form that
+suits it. Always state:
 
-```text
-WHAT: exact requested outcome
-WHY: user/business reason
-WHERE: target id, resolved cwd, and concrete components
-WHEN: timing/deadline or n/a
-PAST: diagnostics, prior attempts, source verification, and reviewer conditions or n/a
-```
+- the exact requested outcome and the reason for it
+- the target ID, resolved cwd and concrete components
+
+Add timing, diagnostics, prior attempts, source verification and reviewer
+conditions when they apply. Leave out what does not apply.
 
 Multiline packets use file-backed dispatch or scheduler assignment. A delivered
 or durably queued packet is successful and must not be resent merely because a

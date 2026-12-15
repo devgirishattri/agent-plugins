@@ -26,40 +26,19 @@ Include only the current state, relevant decisions and what remains.
    lowercasing, replacing non-alphanumeric runs with `_`, and trimming
    leading/trailing underscores.
 
-2. **Gather session context** by checking:
-   - `git diff --stat HEAD` — files currently modified
-   - `git log --oneline -10` — recent commits in this session
-   - `git diff --name-only HEAD~5..HEAD` — files changed in last 5 commits
-   - Any `docs/TODO.md` or `docs/ISSUES.md` — tracked items
-   - Any open problems or blockers encountered during the conversation
-   - The existing same-name snapshot, if any, in the inherited context store.
-     For v2 handoffs, retain its logical repository ID and every work-item ID.
+2. **Check the current state.** Choose evidence that explains what changed
+   in this session. For example, compare the working tree with the starting
+   revision or check an open issue against the relevant commits.
+   Read any existing snapshot of the same name in the inherited store.
+   For a v2 handoff, retain the logical repository ID and every work-item ID.
 
-3. **Generate the summary** with these sections (include only what's relevant):
-
-   ```
-   # Session Context: <name>
-   Generated: YYYY-MM-DD HH:MM
-   Project: <current directory>
-
-   ## What Was Done
-   [Completed work and its evidence; keep proposals and unverified outcomes separate]
-
-   ## Files Changed
-   [List of files modified/created/deleted with brief description]
-
-   ## Key Decisions
-   [Decisions made during the session and WHY — these are the hardest to reconstruct]
-
-   ## Open Issues
-   [Unresolved problems, omitted checks, and unknown outcomes]
-
-   ## Where I Left Off
-   [Current state, the next action, and any prerequisite or required approval]
-
-   ## Notes for Next Session
-   [Gotchas, context that isn't obvious from the code, warnings]
-   ```
+3. **Write for the next session.** Identify the snapshot with
+   `# Session Context: <name>`, `Generated: YYYY-MM-DD HH:MM` and
+   `Project: <current directory>`. Organize the body around what the reader
+   needs to resume. Explain consequential decisions and point to changed
+   files and evidence. Distinguish completed work from proposals, skipped
+   checks and uncertain outcomes. Describe any blocker, next action and
+   prerequisite or approval still needed.
 
    **For every `--handoff` invocation**, also stage a separate JSON data file
    with `scope` and `items`, following the [handoff evidence contract](../knowledge/references/handoffs.md).
@@ -110,5 +89,3 @@ Include only the current state, relevant decisions and what remains.
    before notifying a peer or transferring a fact to memory. Deleting the
    source needs separate confirmation.
    Mention a next action only if it helps the user resume the task.
-
-Keep the summary to what another session needs to continue the work, not a transcript of everything that happened.

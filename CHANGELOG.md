@@ -16,7 +16,8 @@
 - On Claude, `workspace-start`, `workspace-stop` and `workspace-restart` now
   point to the skill file by path. The skill name they gave before resolves to
   the command itself.
-- On Codex, the `tasks-clean` command uses its skill instead of repeating it.
+- The Codex `tasks-clean` command passes the original arguments unchanged to
+  its skill. The Claude command still contains the full cleanup instructions.
 - Previews, confirmations, digest checks, handoff IDs and data, role checks and
   the independent docs review are unchanged.
 
