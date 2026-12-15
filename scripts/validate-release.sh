@@ -167,6 +167,8 @@ abort("ERROR: gate check accepted a gate that is skipped after a failed shard") 
 puts "OK: validate-release gates all #{Array(jobs[gate_id]["needs"]).length} CI shard jobs"
 RUBY
 
+ruby scripts/test-ci-suites.rb
+
 while IFS= read -r shell_file; do
   bash -n "$shell_file"
 done < <(find plugins codex/plugins scripts -type f -name '*.sh' | sort)
