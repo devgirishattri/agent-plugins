@@ -2838,6 +2838,20 @@ if [ -z "$mc_bad" ]; then
 else
   fail "messages_clean_digest_without_working_hasher" "bad=$mc_bad"
 fi
+# With no hasher at all, the preview has no digest. It must not suggest a plain
+# --apply, because that skips the check against the previewed list. The exported
+# function hides both tools from "command -v" in the script.
+D=$(mc_dir absent-hasher); mc_bad=""
+mc_out=$(command() { if [ "${2:-}" = shasum ] || [ "${2:-}" = sha256sum ]; then return 1; fi; builtin command "$@"; }; export -f command; mc_run "$D"); mc_rc=$?
+[ "$mc_rc" -eq 0 ] && echo "$mc_out" | grep -q "WARN: no preview digest" && echo "$mc_out" | grep -qF "$MC_A" || mc_bad="$mc_bad [preview rc=$mc_rc]"
+echo "$mc_out" | grep -q "Install shasum or sha256sum, then preview again" || mc_bad="$mc_bad [no next step]"
+if echo "$mc_out" | grep -q -- "--apply"; then mc_bad="$mc_bad [suggests a plain --apply]"; fi
+mc_run "$D" | grep -q -- "--apply --preview-sha256 " || mc_bad="$mc_bad [control]"
+if [ -z "$mc_bad" ]; then
+  pass "messages_clean_absent_hasher_gives_no_apply_hint"
+else
+  fail "messages_clean_absent_hasher_gives_no_apply_hint" "bad=$mc_bad"
+fi
 # The digest binds content: same name, different bytes.
 D=$(mc_dir replaced); sha=$(mc_run "$D" | mc_sha); mc_bad=""
 printf 'different\n' > "$D/$MC_A"

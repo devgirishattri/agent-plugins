@@ -20,7 +20,7 @@
     },
     {
       "name": "session-chat",
-      "version": "0.19.5",
+      "version": "0.19.6",
       "source": {
         "source": "local",
         "path": "./codex/plugins/session-chat"
@@ -34,7 +34,7 @@
     },
     {
       "name": "session-scheduler",
-      "version": "0.8.4",
+      "version": "0.8.5",
       "source": {
         "source": "local",
         "path": "./codex/plugins/session-scheduler"
