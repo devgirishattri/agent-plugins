@@ -30,8 +30,9 @@ At stage `execute` with a designated reviewer, only the assigned executor can
 submit and only the independent reviewer can approve. Force cannot skip this.
 For a reviewed Git workflow, set `--meta approval_mode=git` at creation and
 use `REVIEW <subject> <checks>` and `APPROVE <subject> <request-id> <evidence>`.
-The owner must verify the exact change, freshness and results before requesting
-authorization. Record a separate correction with the same workflow and
+The owner checks freshness and actual results against the exact change.
+Apply existing project authorization. A verdict cannot grant permission.
+Reassign blocked work or link a separate correction with the same workflow and
 `--meta fix_of=<original-id>`. Links never close the original task.
 
 ## Lifecycle
@@ -73,12 +74,12 @@ Every ledger write is atomic (tmp + mv). Every read-modify-write (status transit
 
 Known limitation: two simultaneous *reassignments of the same task* still race on the prompt file. Coordinate those serially.
 
-## Nested transport and escalation
+## Nested transport and recovery
 
 `/task-assign`, `/task-review`, `/task-done`, and `/task-block` perform nested session-chat/tmux transport (dispatch or notification) in addition to their ledger writes. Transport contract:
 
 1. Invoke exactly one literal Bash segment: `bash "<canonical installed helper>" <arguments>`.
-2. In a sandboxed runtime (e.g. Codex), request scoped escalation/approval for that exact installed helper on the first attempt whenever it may dispatch or notify through session-chat/tmux.
+2. Use existing grants. Request scoped access only if the provider requires it for this exact helper.
 3. Never work around the sandbox with `bash -c`, wrappers, `env`, assignment prefixes, exports, pipelines, chaining, redirection, substitution, or broad provider-home access.
 4. Escalation is transport access, not authority: role, recipient, argument, confirmation, and lifecycle policies remain authoritative.
 5. If transport fails **after** a state transition, inspect `/task-status <id>` before acting. Then follow these rules:
@@ -257,7 +258,7 @@ Decision: reconcile generation 2 before reassigning. Reason: review delivery was
 
 ## Failure modes
 
-- For an ordinary task, a queued or unsubmitted assignment keeps its durable copy and records `assigned`. On status 4, press Enter once in the named pane.
+- For an ordinary task, a queued or unsubmitted assignment keeps its durable copy and records `assigned`. For status 4, involve the user only if staged input still blocks delivery. Never submit a provider choice.
 - On an ordinary task, the first eligible inline transition attempts an assigner acknowledgement. If file preparation or file dispatch fails, it can send the acknowledgement's first line, including the actor's note, inline. A successful or queued file dispatch, including status 4, records `dispatched`. A successful inline send records `inline-fallback`. An unsubmitted inline fallback can record `failed`. The record's `file` is null when no file was written. A contracted review dispatches to the reviewer only.
 
   A `failed` ack is a **partial success**: the transition already happened. Never rerun the helper. Never use --force to repair the notification. Follow the transport contract above.

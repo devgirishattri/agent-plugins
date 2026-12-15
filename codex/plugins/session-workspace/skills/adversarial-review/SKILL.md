@@ -61,7 +61,7 @@ Every finding ends with exactly one disposition, each backed by evidence:
 
 Agreement between models, a majority vote, or the absence of findings is not
 approval and not proof of correctness. Disagreement is resolved by evidence,
-not by count. The configured reviewer, existing approval gates, and explicit
-user confirmation remain authoritative. Attach the report, or a reference to
+not by count. Honor the configured reviewer, required approvals and project
+authorization. Attach the report, or a reference to
 it, to the existing review packet or scheduler note; do not create another
 approval ledger.

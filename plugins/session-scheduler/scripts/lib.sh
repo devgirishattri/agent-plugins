@@ -550,26 +550,17 @@ session_chat_dispatch() {
 packet_contract_block() {
   cat <<EOF
 Shared scheduler home (provenance): $1
-Environment contract (the path above is provenance, not a command):
-- Use only the values your process inherited at launch. If they are absent or
-  differ, stop and ask for a relaunch; never derive another ledger.
-- Run each scheduler helper as ONE literal Bash segment:
-  bash "<installed session-scheduler plugin root>/scripts/<helper>.sh" ...
-  No export, env or variable prefixes, chaining, pipes, redirection, or
-  command/process substitution.
+Use the inherited stores. If missing or different, stop for a correct relaunch.
+Use one literal Bash segment per installed helper, without wrappers, environment
+prefixes, pipes, chaining, redirection or substitution.
 
 Transport contract:
-- Helpers update the ledger first, then notify through session-chat/tmux.
-- In a sandbox, request scoped approval for the exact helper
-  on the first attempt; never work around it (bash -c, wrappers, env,
-  exports, broad provider-home access). Approval grants transport only; role, recipient,
-  argument, confirmation and lifecycle rules still apply.
-- If notification fails after a transition, check task-status first:
-  never rerun task-done or task-block on a done/blocked task, and never
-  use --force to repair a notification. Report the partial success; send a
-  separate session-chat message only when authorized.
-- task-review may retry dispatch only while the task is in review with no
-  recorded successful reviewer dispatch; never duplicate a delivered packet.
+- Use existing grants. Request scoped access only if the provider requires it
+  for this exact helper. Keep role, recipient and authorization checks.
+- Check task-status and delivery before retrying. After a committed transition,
+  never rerun task-done or task-block or use --force to repair notification.
+- Retry ordinary task-review dispatch only in review with no recorded successful reviewer dispatch
+  and confirmed non-delivery. Count queued packets as accepted and never duplicate a delivered packet.
 EOF
 }
 
@@ -1493,7 +1484,7 @@ verdict_discard_unreferenced() {
 SESSION_CHAT_UNSUBMITTED=4
 # sched_warn_unsubmitted <pane> <what>: the stderr note for a status-4 result.
 sched_warn_unsubmitted() {
-  echo "WARN: the $2 to '$1' is staged in that pane's input line but was not submitted (session-chat status 4); its durable copy stays queued. Press Enter in pane '$1'. Do not resend." >&2
+  echo "WARN: the $2 to '$1' is staged in that pane's input line but was not submitted (session-chat status 4); its durable copy stays queued. Do not resend. If still blocked, tell the user \"Press Enter in pane '$1' only if the staged message matches.\"" >&2
 }
 
 # verdict_notify <task-id> <event-id>
@@ -1983,6 +1974,18 @@ check_review_transition() {
     printf '%s' "$note" | python3 -I -B "$SCHEDULER_SCRIPTS_DIR/review/evidence.py" \
       --transition "$file" "$status" "$event" || { _sched_diag_note sched.transition.illegal; return 1; }
   fi
+}
+
+# Ordinary tasks allow overlapping roles and an owner to ask for feedback.
+# Only a distinct assignee's submission and delivery can verify as a review.
+# Git and execute reviews always keep the bound header, including on retry.
+review_packet_kind() {
+  jq -r --arg sender "$2" '
+    if .meta.approval_mode == "git" then "git"
+    elif .stage == "execute" then "review"
+    elif .assigner == .reviewer or .assigner == .assignee or .assignee == .reviewer
+      or .assignee != $sender or .history[-1].actor != .assignee then "feedback"
+    else "review" end' "$1"
 }
 
 assignment_instructions() {

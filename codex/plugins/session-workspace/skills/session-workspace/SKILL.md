@@ -53,6 +53,10 @@ the ID). Set `browser.repo` to group Chrome with that repository. Without it,
 Chrome runs in a separate session. Set `browsers` for multiple sessions.
 Preview resolved names and ports with `workspace plan --json`.
 
+For a compact objective, use the [orchestrator](../workspace-orchestrator/SKILL.md).
+Follow project authorization for dispatch, commit and normal work-branch push.
+`reviewed_git` requires independent change evidence. Keep deployment separate.
+
 ## Commands
 
 In a terminal, the subcommand is the word after `workspace`. Use `status` to report lifecycle state.
@@ -112,17 +116,12 @@ providers to clear old launcher state. Optional session and prompt reminders
 and Stop health notices only provide context. Use workspace plan, status and
 doctor to check the configuration and live panes.
 
-## Reviewed orchestration
+## Versioned reviewed orchestration
 
-When the plan shows `orchestration.active`, use
-`$session-workspace:workspace-orchestrator`. The normalized workspace plan is
-the sole target map; the orchestrator coordinates and every Git mutation runs
-in the target executor. The fixed lifecycle requires correlated explicit plan
-approval, user confirmation, scheduler-tracked execution, reviewer-authored
-explicit audit approval, and separate commit/push/deploy confirmations. Its
-freshness windows come from `orchestration.gates`. Projects using `reviewed_git` have advisory roles. Ledger and session-chat records
-are machine-verifiable evidence; user confirmations remain conversational and
-must never be described as harness-enforced.
+For active orchestration in schemas 4–6 with neither `peers.advisory` nor
+`orchestration.advisory` true, use the configured role map and
+[versioned checkpoints](../workspace-orchestrator/references/lifecycle.md#authorization).
+Retain explicit plan, dispatch, audit, commit, push and deployment gates.
 
 ## Schema v5: independent environments
 

@@ -1,7 +1,7 @@
 ---
 description: List named tmux panes in the current tmux session, or all sessions
 argument-hint: "[all]"
-allowed-tools: Bash(bash:*)
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/list-panes.sh" *)
 ---
 
 ## Named Panes

@@ -84,7 +84,7 @@ unaffected.
    bash "<PLUGIN_ROOT>/scripts/task-contract.sh" reconcile <id> --generation <N> --note "<observed outcome and recovery rationale>"
    ```
 
-   A session-chat status 4 warning means the input is staged and the durable packet is queued. Press Enter once in the named pane. Do not resend or reconcile solely for this warning.
+   A session-chat status 4 warning means the input is staged and the durable packet is queued. Only if still blocked, ask the user to verify and submit the staged message. Do not resend or reconcile solely for this warning.
 
    An in-flight reservation must have expired first. Reconcile never undoes
    external effects; stop or fence the old worker before reassigning. Nothing

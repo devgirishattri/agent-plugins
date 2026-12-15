@@ -1,7 +1,7 @@
 ---
 description: Search archived inter-pane messages and dispatch bodies
 argument-hint: <pattern> [--days N] [--peer NAME]
-allowed-tools: Bash(bash:*)
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/message-search.sh" *)
 ---
 
 ## Message Search

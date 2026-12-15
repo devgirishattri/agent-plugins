@@ -1,75 +1,30 @@
 # Reviewed Git orchestration
 
-Use `workspace plan --json` and `workspace status --json`. Require an
-active `orchestration` plan. Select one target by ID, confirm the live
-orchestrator and use the resolved directory, branches, remote, deployment
-strategy and `orchestration.gates`. Route repository changes to its executor.
+Use the active `orchestration.targets` in `workspace plan --json`. Match each
+target ID to its resolved checkout, work and release branches, remote and
+deployment strategy. Verify the live actors in `workspace status --json`.
+Use the target's project instructions for policy and checks. If the binding
+changes, resolve it and refresh affected evidence before acting.
+Compact layouts normalize to schema 6. Use the flags below to choose the
+applicable requirements. The general `harness.advisory` flag applies to
+versioned role maps too.
 
-- For a `reviewed_git` project, check `peers.advisory` and
-  `orchestration.advisory`. Choose distinct
-  executor and reviewer workers for the target checkout. Check their
-  `worker.checkout` and `worker.owner` in status. Start missing workers
-  using `workspace start --checkout ID --role executor` or `--role reviewer`.
-  Approval checks are workflow instructions. No hook enforces them.
-- For versioned `orchestration` in schemas 4–6, check the role map in the plan
-  against live pane names and roles in `workspace status --json`. Use the assigned
-  workers or the versioned peer instructions below.
+- **Compact** (`peers.advisory` and `orchestration.advisory` are true).
+  For a `reviewed_git` target, select distinct owner, executor and independent
+  reviewer. Match `worker.checkout` and `worker.owner` to the checkout and
+  coordinating pane. Roles remain advisory. Honor standing project
+  authorization for each action. Require independent review of the actual
+  change. Decide whether plan review or extra investigation helps unless
+  explicitly required. A freshness window alone does not require a plan review.
+- **Versioned** (active orchestration in schemas 4–6 with neither
+  `peers.advisory` nor `orchestration.advisory` true). Preserve the configured
+  role map, ownership, plan review and explicit user confirmations.
+  Use the assigned workers or the versioned peer instructions below.
 
-Follow [the lifecycle gates](lifecycle.md) for the requested action.
+Use the [reviewed Git lifecycle](lifecycle.md) for evidence, delivery and
+release safeguards. Neither hooks nor the plan authorize Git actions.
 
-Stop if the target is absent/ambiguous, identity does not match, a configured
-pane is unhealthy, or the plan/config changed after evidence was collected.
-Never infer missing coordinates or fall back to a project-local command.
-
-A target executor or reviewer whose plan pane has `"launch": "on_demand"` is
-down until you need it, and that is not unhealthy. Start it with `--pane`
-before its first packet and close it once its part is done, as in
-[lifecycle.md](lifecycle.md) "On-demand workers". Never
-stop or restart the session that holds your own pane.
-
-## Immutable boundary
-
-- Follow this order: status → plan → independent plan
-  approval → explicit user confirmation → scheduler assignment → independent
-  audit → separately authorized commit → push → deploy.
-- Plan approval is a correlated reviewer reply containing an explicit
-  `APPROVE` token. For the audit, require a reviewer-authored closing note
-  `APPROVE <subject> <request-id> <evidence>`. Verify the current change and
-  request with `task-status --approval` and check the evidence independently.
-  A dispatch, pane scrape, `task-review` or `task-done` alone cannot authorize a commit.
-- Plan and audit evidence expire using the plan’s `orchestration.gates` fields
-  `plan_review_ttl_minutes` and `audit_ttl_minutes`. Parse `Z` and numeric-offset
-  timestamps to epoch seconds before comparing them.
-- User confirmations are conversational gates. Report them honestly; neither
-  the harness nor scheduler can prove them.
-- The orchestrator coordinates only. Commit, fetch, push, checkout, merge, and
-  fast-forward alignment are dispatched to and executed by the target executor.
-- JSON supplies literals, not executable policy. Project-specific build/test
-  requirements still come from the target repository's `AGENTS.md`; include
-  them in review and assignment packets without treating them as config code.
-
-Use installed `session-chat` skills for questions and correlated plan review.
-Use `session-scheduler` for every implementation assignment. Prefer one
-`task-new … --assign` for ready work. Reuse an existing task on recovery.
-Check pane health on delivery trouble. The pinned ledger and message archive
-hold the evidence. Avoid duplicate packets, parallel logs and routine polling.
-
-## Intent mapping
-
-Natural-language requests map to: status, plan review, executor dispatch,
-post-execution review, commit authorization, push authorization, deploy
-authorization, selftest, or prompt preview.
-
-Historical project-local names such as `status`, `plan`, `dispatch`, `review`,
-`commit`, `push`, `deploy`, `selftest`, and `prompt` map to these workflows.
-Do not require the retired aliases to exist.
-
-## References
-
-- [lifecycle.md](lifecycle.md) — exact gates, packets,
-  Git floor, deploy preflight, and evidence rules.
-- [workspace-json.md](workspace-json.md) — schema-v4
-  configuration contract and example.
+See [workspace-json.md](workspace-json.md) for configuration examples.
 
 ## Versioned peer orchestrators (v6)
 
@@ -97,8 +52,8 @@ Never parse pane names to find workers. Read
 ## Scoped ownership (v5)
 
 Use the normalized target's `orchestrator` as the only owning coordinator. Root
-delegates to that local coordinator, which follows the same immutable reviewed
-lifecycle. Root delegates to locals through messages, never scheduler assignment.
+delegates to that local coordinator, which follows the same versioned
+requirements. Root delegates to locals through messages, never scheduler assignment.
 Local coordinators create tasks with `--meta environment=<id>` for their own
 executor/reviewer pair and report results to root through messages. Coordinators
 do not close tasks. Locals can read target AGENTS.md files and Git evidence directly

@@ -1,7 +1,7 @@
 ---
 description: Reconcile drifted tmux state against config; recommended preview-first path for adopting unmanaged panes
 argument-hint: "[TARGET|all] [--config PATH] [--apply] [--adopt --confirmed] | --environment ID [--services|--development] [--apply]"
-allowed-tools: Bash(bash:*)
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.sh" reconcile *)
 ---
 
 ## Result

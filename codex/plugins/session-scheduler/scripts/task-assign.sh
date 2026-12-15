@@ -357,6 +357,6 @@ fi
 [ -n "$REVIEWER" ] && echo "Reviewer: $REVIEWER"
 [ -n "$WORKFLOW_ID" ] && echo "Workflow: $WORKFLOW_ID"
 echo "Scheduler home: $SCHEDULER_HOME_ABS"
-[ "$DISPATCH_UNSUBMITTED" = 1 ] && echo "Dispatch: unsubmitted (press Enter in $ASSIGNEE; do not re-run task-assign)"
+[ "$DISPATCH_UNSUBMITTED" = 1 ] && echo "Dispatch: unsubmitted in $ASSIGNEE (queued, do not re-run task-assign)"
 [ "$DISPATCH_UNSUBMITTED" = 1 ] && sched_warn_unsubmitted "$ASSIGNEE" "assignment packet"
 exit 0

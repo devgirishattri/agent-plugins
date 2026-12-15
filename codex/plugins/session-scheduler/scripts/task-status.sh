@@ -123,10 +123,18 @@ case "$MODE" in
     [ -n "$home" ] && printf 'Scheduler home\t%s\n' "$home"
     jq -r '.meta | objects | .review_request_msg_id | strings
       | select(test("^[a-f0-9]{8,16}\\z")) | "Review request\t" + .' "$task"
+    # Inline findings must survive a lost notification. File verdicts have a
+    # separate verified view below. Keep their history excerpts out of it.
     jq -r '.history | arrays | .[] | objects
-      | select(.event == "review" or .event == "review-dispatching" or .event == "reconciled")
       | select((.note | type) == "string")
+      | select(.event == "review" or .event == "review-dispatching" or .event == "reconciled"
+          or ((.event == "blocked" or .event == "done" or .event == "admitted")
+              and (.note | test("[(]verdict .* sha256:[0-9a-f]{64}[)]") | not)))
       | "Review/recovery note\t" + ({ts, event, actor, note} | tojson)' "$task"
+    jq -r '.meta | objects
+      | (select(.review_dispatch_status != null)
+          | "Review dispatch\t" + ({review_dispatch_status, review_dispatched_at} | tojson)),
+        (.last_ack | objects | "Last acknowledgement\t" + ({event, target, status, at} | tojson))' "$task"
     print_verdict_events "$task"
     deps=$(jq -r '(.depends_on // [])[]' "$task" 2>/dev/null)
     if [ -n "$deps" ]; then

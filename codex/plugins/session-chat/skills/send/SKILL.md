@@ -5,7 +5,10 @@ description: "Send one new, short, single-line message to a named tmux pane."
 
 # Send
 
-Use the transport directly for a known target. Skip routine health checks and report the result or shortest actionable error.
+Use existing grants for authorized coordination. Invoke the installed helper
+as one literal Bash segment. Request scoped access only if the provider
+requires it for that helper. Check prior delivery before retrying.
+Skip routine health checks for a known target.
 
 Accept optional `--task <task-id>` before the positional arguments. Preserve
 this association when calling the helper; do not infer a task ID. Task IDs use
@@ -40,4 +43,4 @@ If the target is not found, suggest `$session-chat:panes`. If this pane has no n
 If the output reports a single-line or length limit, suggest `$session-chat:dispatch <pane-name> <task prompt>`.
 If the output reports multiple panes named the same target, tell the user to rename one pane with `$session-chat:whoami <name>`.
 If a live timeout is followed by `Queued ...`, report durable delivery. To prevent duplicates, do not retry a queued result. Raise `SESSION_CHAT_VERIFY_TIMEOUT_MS` only when immediate live delivery matters. Retry only a hard failure that did not queue, after fixing its cause.
-If the output is `Unsubmitted to ...` (exit `4`), report it as **not** delivered: the line sits unsubmitted in the recipient's input and its durable copy stays queued. Do not resend. Ask the user to verify the staged text and press Enter once if it matches. Use `$session-chat:pane-health <target>` only if delivery remains uncertain.
+If the output is `Unsubmitted to ...` (exit `4`), report it as **not** delivered: the line sits unsubmitted in the recipient's input and its durable copy stays queued. Do not resend. If still blocked on staged input, ask the user to verify the text and press Enter once if it matches. Use `$session-chat:pane-health <target>` only if delivery remains uncertain.

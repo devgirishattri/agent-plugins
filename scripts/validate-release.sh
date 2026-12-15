@@ -1137,17 +1137,19 @@ for provider_root in (root / "plugins", root / "codex/plugins"):
             r"SESSION_(SCHEDULER|CONTEXT)_HOME=\S*\s+bash(\s|$)",
             "agent-facing scheduler docs must not instruct an assignment-prefixed helper",
         )
-    # 0.5.4 nested-transport contract: packets and helpers must carry the
-    # first-attempt scoped-escalation and partial-success/non-retry guidance.
-    require_phrases(scheduler / "lib.sh", "Transport contract:", "on the first attempt", "never rerun task-done or task-block", "use --force to repair", "never duplicate a delivered packet", "no recorded successful reviewer dispatch")
+    # Keep scoped transport guidance and partial-success recovery in packets and skills.
+    require_phrases(scheduler / "lib.sh", "Transport contract:", "Use existing grants", "never rerun task-done or task-block", "use --force to repair", "never duplicate a delivered packet", "no recorded successful reviewer dispatch")
     require_phrases(scheduler / "task-done.sh", "Do NOT rerun task-done", "use --force to repair", "partial success")
     require_phrases(scheduler / "task-block.sh", "Do NOT rerun task-block", "use --force to repair", "partial success")
     sched_task_doc_names = ("task-new", "task-assign", "task-review", "task-done", "task-block")
-    escalation_docs = [scheduler_plugin / "commands" / f"{name}.md" for name in sched_task_doc_names]
+    transport_docs = [scheduler_plugin / "commands" / f"{name}.md" for name in sched_task_doc_names]
     if provider_root != root / "plugins":
-        escalation_docs += [scheduler_plugin / "skills" / name / "SKILL.md" for name in sched_task_doc_names]
-    for doc in escalation_docs:
-        require_phrases(doc, "on the first attempt", "one literal Bash segment")
+        transport_docs += [scheduler_plugin / "skills" / name / "SKILL.md" for name in sched_task_doc_names]
+    for doc in transport_docs:
+        if doc.parent.name == "commands" and not doc.exists():
+            continue
+        require_phrases(doc, "Use existing grants", "one literal Bash segment")
+        reject_pattern(doc, r"(?i)on the first attempt", "do not request preemptive escalation")
         doc_key = doc.stem if doc.stem != "SKILL" else doc.parent.name
         if doc_key in ("task-done", "task-block"):
             require_phrases(doc, "never rerun", "--force")
@@ -1155,7 +1157,7 @@ for provider_root in (root / "plugins", root / "codex/plugins"):
             require_phrases(doc, "never duplicate")
     guide = scheduler_plugin / ("references/workflow.md" if provider_root == root / "plugins"
                                 else "skills/task-assign/references/workflow.md")
-    require_phrases(guide, "Transport contract", "on the first attempt")
+    require_phrases(guide, "Transport contract", "Use existing grants")
 
 require_tokens(
     root / "plugins/session-chat/scripts/detect-incoming-message.sh",
@@ -1203,6 +1205,7 @@ python3 -B scripts/test-verification-evidence.py
 python3 -B scripts/test-pr-status.py
 python3 -B scripts/test-task-contract.py
 python3 -B scripts/test-scheduler-state-model.py
+python3 -B scripts/test-compact-workflow.py
 python3 -B scripts/test-contract-legacy.py
 python3 scripts/plugin-evals.py
 python3 scripts/test-shared-helpers.py

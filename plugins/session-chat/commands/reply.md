@@ -1,12 +1,15 @@
 ---
 description: Reply to a received message, auto-correlating it via the message id
 argument-hint: "[--task TASK_ID] <pane> <message-id> <message>"
-allowed-tools: Bash(bash:*), Write
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/send-message.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch-to-session.sh" *)
 ---
 
 ## Instructions
 
-Use the transport directly for a known target. Skip routine health checks and report the result or shortest actionable error.
+Use existing grants for authorized coordination. Invoke the installed helper
+as one literal Bash segment. Request scoped access only if the provider
+requires it for that helper. Check prior delivery before retrying.
+Skip routine health checks for a known target.
 
 `/reply` responds to a message you received and **automatically correlates** the reply. The transport prepends the `[re:<id>]` token for you, so the original sender's `/check-replies` matches it. Never type `[re:<id>]` yourself. Pass the id and let `--reply-to` add it exactly once. Reply directly to the sender, including across project and role boundaries.
 
@@ -23,14 +26,14 @@ The token goes at the very start of the message body. Only that leading position
 2. Choose the transport by the reply's shape:
    - **Short and single-line** (no newlines, ≲1000 chars) → `/send` transport:
      ```
-     bash ${CLAUDE_PLUGIN_ROOT}/scripts/send-message.sh --reply-to <message-id> [--task <task-id>] "<pane>" "<message>"
+     bash "${CLAUDE_PLUGIN_ROOT}/scripts/send-message.sh" --reply-to <message-id> [--task <task-id>] "<pane>" "<message>"
      ```
    - **Long or multiline** → `/dispatch` transport with **data-safe staging**. Never embed the body in a shell heredoc or command, because arbitrary content is unsafe as shell source:
-     1. Choose a fresh private temporary path or an unused file in your own messages store under `drafts/<pane-name>/`. Keep the full message intact.
+     1. Prefer an unused private file in your granted messages store under `drafts/<pane-name>/` or a fresh private temporary path. Keep the full message intact.
      2. Use the **Write tool** to write the **verbatim reply body** to that path. Never interpolate the body into a bash command.
      3. Dispatch it. The script reads the file with `cat`, so nothing in it is shell-evaluated:
         ```
-        bash ${CLAUDE_PLUGIN_ROOT}/scripts/dispatch-to-session.sh --reply-to <message-id> [--task <task-id>] "<pane>" "<prompt-file-path>"
+        bash "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch-to-session.sh" --reply-to <message-id> [--task <task-id>] "<pane>" "<prompt-file-path>"
         ```
      4. After delivery, queueing or an unsubmitted result, the transport may remove an eligible unchanged own draft. Keep retained drafts. Clean up a separate temporary file after success. Preserve the source after a hard failure.
    - Put a complete verdict or packet in **one** reply. Do not send a short reply and then follow-ups that complete it. A correction is one full replacement packet that names the message id it replaces.
@@ -42,4 +45,4 @@ The token goes at the very start of the message body. Only that leading position
    - If the target is not found, run `/panes` to show available targets.
    - If it mentions duplicate names, ask the user to rename one pane via `/whoami`.
    - `Queued …` is durable success. A receiving hook will process the row when it fits. Once it is queued, do not resend it.
-   - "Unsubmitted …" (exit status 4) is **not** success: the reply sits unsubmitted in the recipient's input line and its durable copy stays queued. Do not resend. Ask the user to verify the staged text and press Enter once if it matches. Use `/pane-health <target>` only if delivery remains uncertain.
+   - "Unsubmitted …" (exit status 4) is **not** success: the reply sits unsubmitted in the recipient's input line and its durable copy stays queued. Do not resend. If still blocked on staged input, ask the user to verify the text and press Enter once if it matches. Use `/pane-health <target>` only if delivery remains uncertain.

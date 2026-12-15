@@ -1,7 +1,7 @@
 ---
 description: Dependency/config health check for the session-workspace engine
 argument-hint: "[--config PATH] [--json]"
-allowed-tools: Bash(bash:*)
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/workspace-doctor.sh" *)
 ---
 
 ## Result

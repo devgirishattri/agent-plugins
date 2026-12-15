@@ -5,7 +5,9 @@ to a layout with one unambiguous `web` checkout. Optional `reviewed_git.gates`
 sets `plan_review_ttl_minutes` and `audit_ttl_minutes` (1–1440, default 60 each).
 The plan uses `reviewed-git-v1`, `merge-no-ff-v1` and optional per-target
 `align_work_after_release` (default false). Workers remain on demand and
-reviewer roles advisory. Check `orchestration.advisory` and review the plan.
+reviewer roles advisory. Check `orchestration.advisory`. The audit covers
+the actual change. The plan window limits a plan approval when used.
+Keep authorization and required procedures in project instructions.
 
 # Schema-v4 Orchestration Configuration
 

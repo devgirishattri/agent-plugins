@@ -40,18 +40,13 @@ or context store.
 
 ## Transport contract
 
-`task-assign` dispatches through session-chat/tmux. For a task without a verification contract, it writes the assignment transition after dispatch. In Codex, request scoped escalation/approval for the
-exact installed helper on the first attempt whenever it may dispatch. Invoke
-that helper as one literal Bash segment with raw token zero still `bash`; never
-work around the sandbox with `bash -c`, a wrapper, `env`, an assignment prefix,
-an export, a pipeline, chaining, redirection, substitution, or broad
-provider-home access.
+`task-assign` dispatches through session-chat/tmux. For a task without a verification contract, it writes the assignment transition after dispatch.
+Use existing grants. Request scoped access only if the provider requires it for this exact helper.
+Invoke the installed helper as one literal Bash segment. Never bypass the sandbox.
 
-Escalation grants transport access only. The recorded role and recipient, exact
-arguments, confirmation requirements, and lifecycle rules remain authoritative;
-never use --force to repair transport.
+Preserve the recorded role, recipient and authorization. Never use --force to repair transport.
 
-For a contracted task, the helper accepts only the pane, task ID and one prompt. Force never bypasses the contract. It reserves a generation before dispatch. Session-chat status 4 counts as delivery and names the pane where the user can press Enter. If transport reports an uncertain outcome, inspect the task and follow the assigner's reconciliation procedure. [Task contracts](../task-contract/SKILL.md)
+For a contracted task, the helper accepts only the pane, task ID and one prompt. Force never bypasses the contract. It reserves a generation before dispatch. Session-chat status 4 means the packet is queued with staged input. Involve the user only if it remains blocked. If transport reports an uncertain outcome, inspect the task and follow the assigner's reconciliation procedure. [Task contracts](../task-contract/SKILL.md)
 
 ## Assignments without a verification contract
 
@@ -61,8 +56,8 @@ and the per-task handoff directory is removed if empty. Fix the hard transport
 cause and retry the same legal assignment. An unsubmitted dispatch (session-chat
 status 4, the packet line staged in the executor's input) is not a hard
 failure: the prompt stays, the ledger records the assignment, the output says
-`Dispatch: unsubmitted`, and a WARN names the pane. Press Enter in that pane;
-do not rerun task-assign.
+`Dispatch: unsubmitted`, and a WARN names the pane. Only if still blocked, ask the user to verify and submit that message.
+Do not rerun task-assign.
 
 - `--eta MINUTES` — stores `eta_at`; overdue tasks are flagged `OVERDUE` in status/board views.
 - `--stage NAME` — set/overwrite the stage label.

@@ -1,7 +1,7 @@
 ---
 description: Show which sent messages have a correlated reply and which are still unconfirmed
 argument-hint: "[--pending] [--since MINUTES] [--task TASK_ID]"
-allowed-tools: Bash(bash:*)
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-replies.sh" *)
 ---
 
 ## Sent-Message Status

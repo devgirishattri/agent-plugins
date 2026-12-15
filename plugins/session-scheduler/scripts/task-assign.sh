@@ -381,7 +381,7 @@ echo "  ledger:   $SCHED_HOME_ABS"
 [ -n "$CONTEXT_DIR" ] && echo "  context:  $CONTEXT"
 [ -n "$REVIEWER" ] && echo "  reviewer: $REVIEWER (auto-dispatched on /task-review)"
 [ -n "$WORKFLOW" ] && echo "  workflow: $WORKFLOW"
-[ "$DISPATCH_UNSUBMITTED" = 1 ] && echo "  dispatch: unsubmitted (press Enter in $PANE; do not re-run /task-assign)"
+[ "$DISPATCH_UNSUBMITTED" = 1 ] && echo "  dispatch: unsubmitted in $PANE (queued, do not re-run /task-assign)"
 echo
 echo "Track with: /task-status $ID"
 [ "$DISPATCH_UNSUBMITTED" = 1 ] && sched_warn_unsubmitted "$PANE" "assignment packet"

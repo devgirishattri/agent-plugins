@@ -26,6 +26,6 @@ the whole script escalated/approved.
 Flag a `Location` that differs from the intended repository or worktree.
 `DEAD` means the pane's process exited — sends to it will queue forever. The user should restart it or remove the pane.
 `DUPLICATE` means two panes share a name — rename one with `$session-chat:whoami <name>` in that pane.
-`UNSUBMITTED` means a message is still in the input line. Ask the user to verify the staged text and press Enter once if it matches. Do not resend the queued copy.
+`UNSUBMITTED` means a message is still in the input line. If still blocked on staged input, ask the user to verify the text and press Enter once if it matches. Do not resend the queued copy.
 Backlog `ready/total` shows messages waiting for the next turn. A nonempty queue alone does not mean the pane is stuck.
 `STALE(pid)` means the recorded PID is no longer live. A subsequent send can reclaim a lock with a recorded dead PID. `STALE(?)` means the PID is missing or unreadable and leaves ownership unresolved.

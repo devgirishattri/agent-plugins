@@ -33,7 +33,7 @@ no outstanding review requirement, and settled acceptable checks. `blocked`,
 ready. An outdated unresolved thread still requires disposition.
 
 This is a conservative observation, not a proof of repository policy completeness
-or authorization to merge. Use the existing reviewed Git lifecycle and user
+or authorization to merge. Follow the applicable reviewed Git lifecycle and project
 authorization. A new commit or changed checks/reviews requires a fresh read.
 Do not auto-retry failed writes or treat a status request as a babysitting loop.
 

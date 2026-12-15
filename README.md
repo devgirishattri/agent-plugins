@@ -15,10 +15,10 @@ Every plugin below ships for both providers at the same version number.
 | Plugin | Version | Purpose |
 |--------|---------|---------|
 | `session-manager` | 2.0.1 | List local sessions and delete sessions with explicit confirmation. |
-| `session-chat` | 0.19.7 | Name tmux panes, send messages, and dispatch tasks between sessions |
-| `session-scheduler` | 0.8.6 | Track and assign tasks, retain decision notes, and route work to reviewers |
+| `session-chat` | 0.20.0 | Name tmux panes, send messages, and dispatch tasks between sessions |
+| `session-scheduler` | 0.9.0 | Track and assign tasks, retain decision notes, and route work to reviewers |
 | `knowledge` | 0.9.7 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.28.0 | Tmux projects with autonomous workers, managed applications, Chrome DevTools, engineering audits and optional reviewed Git |
+| `session-workspace` | 0.29.0 | Tmux projects with autonomous workers, managed applications, Chrome DevTools, engineering audits and optional reviewed Git |
 | `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.4.0 | Guide users through changed controls with a live, clickable tour in a running app |
 
@@ -390,8 +390,7 @@ establish task completion. Live hook JSON needs Python or jq to decode its
 
 ### session-scheduler
 
-Scheduler 0.8.0 and Workspace 0.25.0 support the same reviewed workflow on
-both providers. Upgrade the participating panes together. Use `task-new` for
+Upgrade Chat, Scheduler and Workspace in participating panes together. Use `task-new` for
 new work, `task-assign` to resume an existing task and `task-status` to inspect
 it. See the workflow reference for [Codex](codex/plugins/session-scheduler/skills/task-assign/references/workflow.md)
 or [Claude](plugins/session-scheduler/references/workflow.md).
@@ -399,12 +398,11 @@ Use `task-status --board` for the dashboard. The board and doctor scripts
 remain available for existing automation. Select `task-contract` explicitly
 to opt into pinned verification before assignment.
 
-For example, after plan approval and dispatch authorization, an orchestrator
-can use the following Codex skill invocation. Claude uses the same arguments
+For authorized reviewed work, an orchestrator can use this Codex skill. Claude uses the same arguments
 with `/session-scheduler:task-new`.
 
 ```text
-$session-scheduler:task-new "Check pagination" --stage execute --workflow example --reviewer audit --meta approval_mode=git --assign worker --prompt "Check the approved pagination change and run the agreed tests."
+$session-scheduler:task-new "Check pagination" --stage execute --workflow example --reviewer audit --meta approval_mode=git --assign worker --prompt "Check the pagination change and verify page boundaries."
 ```
 
 Use `--prompt-file PATH` for a private session-chat draft owned by the sender
@@ -420,7 +418,10 @@ binds ordinary approval to `REVIEW <subject> <checks>` followed by
 `task-status ID --approval REQUEST SUBJECT TTL_MINUTES` using the current
 request, an independently measured full commit ID or change SHA-256, and the
 configured audit lifetime. Check the actual work and results before proceeding.
-A receipt grants no permission to commit, push or deploy.
+A receipt grants no permission to commit, push or deploy. Both Chat hooks
+point reviewers to `task-status ID --review-delivery BASENAME SHA256` for
+the complete Scheduler packet. Use the returned request ID for the verdict,
+including after an authorized owner relays an incomplete delivery.
 
 Needs `jq`, `SESSION_SCHEDULER_HOME`, and **session-chat 0.17.24 or newer**
 for notifications and verdict drafts. That version verifies senders and draft
@@ -491,7 +492,7 @@ uncertain transition. The contract engine and other helpers do not report them y
 
 ### session-workspace
 
-Workspace 0.28.0 uses [one project layout](plugins/session-workspace/README.md#quick-start).
+Workspace 0.29.0 uses [one project layout](plugins/session-workspace/README.md#quick-start).
 Start with `{"project":"x"}` in `.agent-workspace/workspace.json`. Choose a
 unique ID. The orchestrator and checkout `main` default to `.`. Set `orchestrator`
 and `repos` to choose other directories. No mode selection is needed.
@@ -706,10 +707,16 @@ it confirms its own stop phase and has no separate `--confirmed` flag. With
 `behavior.stop_scope: all`, a targeted restart can stop other project-marked
 sessions and start only the named one.
 
-The default project layout and schemas 4–6 support `workspace-orchestrator` and its fixed
-`reviewed-git-v1` lifecycle. The orchestrator assigns work, the executor implements
-it and performs authorized Git operations, and the reviewer records the audit.
-Commit, push and deploy have separate gates. For ordinary targets the executor
+In compact projects the orchestrator owns the objective through verification
+and delivery. Keep project policies in repository instructions. Apply standing
+authorization for dispatch, commit and normal work-branch push to each
+covered action. A [reviewed Git target](plugins/session-workspace/README.md#optional-reviewed-git)
+requires independent change evidence. Choose plan review and additional
+checks as useful unless required. Verify CI against the actual delivered SHA.
+Release and other sensitive operations keep their own authorization requirements.
+
+Versioned schemas 4–6 retain their explicit dispatch, commit, push and deployment
+checkpoints. For ordinary targets the executor
 merges into the release branch after separate user confirmation. A v5 executor
 bound to one branch may commit and push that work branch. For those lanes,
 the separately authorized release merge runs in the main checkout.
@@ -844,15 +851,13 @@ generated agent instructions (skills, commands, assignment and review packets)
 never combine environment setup with helper execution. Packets repeat the
 absolute homes only as provenance and relaunch guidance.
 
-`task-assign`, `task-review`, `task-done` and `task-block` perform nested
-session-chat/tmux transport for legacy tasks. Contracted assignment and review
-also use transport; contracted done and block use it only with `--note-file`. A
-sandboxed runtime (e.g. Codex) should grant scoped escalation/approval for the
-exact installed helper on its first invocation. The helpers never self-escalate,
-and agents must not bypass a transport denial with wrappers or command
-composition. A notification that fails after a completed `done`/`blocked`
-transition is reported as an explicit partial success: never rerun the
-transition, and `--force` is never a notification repair.
+Assignments, reviews and notifications use Chat and tmux. Use existing
+[provider permissions and store grants](plugins/session-workspace/README.md#coordination-permissions).
+Run the installed helper directly. Request narrowly scoped access only when
+the provider requires it. Never bypass a denial. After an uncertain outcome
+check the ledger and recipient before retrying. A failed notification after
+a committed transition is partial success. Never repeat that transition or
+use `--force` to repair delivery.
 
 ### Session manager and provider homes
 

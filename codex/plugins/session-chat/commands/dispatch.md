@@ -5,7 +5,15 @@ argument-hint: <session-name> <prompt>
 
 ## Instructions
 
-Use the transport directly for a known target. Skip routine health checks.
+For an incomplete Scheduler review, reconcile the ledger and delivery.
+An authorized owner can relay the exact current packet by file with
+`--reply-to <original-request-id>` from task status and no `--task`.
+Do not substitute a new request ID or relay a missing or changed packet.
+
+Use existing grants for authorized coordination. Invoke the installed helper
+as one literal Bash segment. Request scoped access only if the provider
+requires it for that helper. Check prior delivery before retrying.
+Skip routine health checks for a known target.
 
 Accept optional `--task <task-id>` before the positional arguments. Pass it
 through to the helper; do not infer an ID. Task IDs use letters, digits, `_`
@@ -35,4 +43,4 @@ and `-`. Follow the canonical skill for envelope and conflict behavior.
 7. If there is an error about no name, suggest `$session-chat:whoami <name>`.
 8. For duplicate names, suggest `$session-chat:whoami <name>` in one pane.
 9. If a live timeout is followed by `Queued dispatch ...`, report durable queued success and do not retry. Raise `SESSION_CHAT_VERIFY_TIMEOUT_MS` only when immediate live delivery matters. Retry only a hard failure that did not queue, after fixing its cause.
-10. If the output is `Unsubmitted dispatch ...` (exit `4`), report it as **not** delivered: the notification sits unsubmitted in the recipient's input line and its durable copy stays queued. Do not re-dispatch. Ask the user to verify the staged text and press Enter once if it matches. Use `$session-chat:pane-health <target>` only if delivery remains uncertain.
+10. If the output is `Unsubmitted dispatch ...` (exit `4`), report it as **not** delivered: the notification sits unsubmitted in the recipient's input line and its durable copy stays queued. Do not re-dispatch. If still blocked on staged input, ask the user to verify the text and press Enter once if it matches. Use `$session-chat:pane-health <target>` only if delivery remains uncertain.

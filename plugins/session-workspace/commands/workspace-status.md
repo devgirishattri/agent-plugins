@@ -1,7 +1,7 @@
 ---
 description: Show current session-workspace lifecycle state
 argument-hint: "[TARGET|all] [--config PATH] [--json] [--pane NAME...] | --environment ID [--services|--development] [--json]"
-allowed-tools: Bash(bash:*)
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.sh" status *)
 ---
 
 ## Result

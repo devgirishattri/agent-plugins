@@ -5,7 +5,10 @@ description: "Answer or acknowledge an incoming message or dispatch using its or
 
 # Reply
 
-Use the transport directly for a known target. Skip routine health checks and report the result or shortest actionable error.
+Use existing grants for authorized coordination. Invoke the installed helper
+as one literal Bash segment. Request scoped access only if the provider
+requires it for that helper. Check prior delivery before retrying.
+Skip routine health checks for a known target.
 
 Accept optional `--task <task-id>` before the positional arguments. Preserve
 this association when calling the helper; do not infer a task ID. Task IDs use
@@ -43,8 +46,8 @@ guard, retry the same reply id through the dispatch-file path below.
 
 For a multi-line, long, or quoting-sensitive reply:
 
-Use a fresh private temporary directory or your own messages store under
-`drafts/<pane-name>/`. Keep the full body intact and use a fresh filename.
+Use your private `drafts/<pane-name>/` in the shared messages store
+or a fresh private temporary directory. Keep the full body intact and use a fresh filename.
 To read past a preview, use the full delivery path from the hook. For task
 decisions check the Scheduler copy. Leave transport and ledger files alone.
 

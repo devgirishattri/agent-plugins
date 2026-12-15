@@ -1,156 +1,88 @@
-# Reviewed Git Lifecycle
+# Reviewed Git lifecycle
 
-The normalized `workspace-plan --json` target is authoritative throughout a
-workflow. Re-run status before each mutating authorization. If its coordinates
-or the workspace config changed, discard prior evidence and restart at plan
-review.
+Use the [target and ownership rules](reviewed-git.md) and the current
+`orchestration.gates`. Bind work and evidence to the checkout, task and exact
+change. Preserve stricter project requirements. The executor performs the
+target's Git mutations. Neither messages nor review evidence authorize
+publication.
 
-## Shared packet
+## Authorization
 
-Write each plan, assignment, audit and authorization packet in the form that
-suits it. Always state:
+**Compact** (`peers.advisory` and `orchestration.advisory`). Apply the user's
+scope and standing project authorization independently to dispatch, commit
+and normal work-branch push. Proceed without renewed confirmation for covered
+actions. Choose how to coordinate and verify the work. Require the independent
+change audit below. Request plan review or further investigation when useful
+or required. Resolve findings and continue through authorized delivery.
+Deployment retains the separate requirements below.
 
-- the exact requested outcome and the reason for it
-- the target ID, resolved cwd and concrete components
+**Versioned schemas 4–6 only.** For active orchestration with neither
+`peers.advisory` nor `orchestration.advisory` true, keep the existing checkpoints.
+Never stop or restart the session holding your own pane. Check the effect
+of environment operations and `behavior.stop_scope: all` first.
 
-Add timing, diagnostics, prior attempts, source verification and reviewer
-conditions when they apply. Leave out what does not apply.
+- Before each mutation recheck plan, status, pane health, branch, dirty state,
+  HEAD, local and remote divergence, work/release counts and active tasks.
+  Stop on unexpected changes, missing evidence or release ahead of work.
+  A changed plan or config requires a new plan review.
+- Before dispatch send a read-only `PLAN REVIEW` by file to the configured
+  reviewer. Include target, outcome, plan, files, applicable instructions,
+  acceptance criteria, checks, risks and exclusions. For competing interfaces see the
+  [design sketch](../../design-sketch/SKILL.md). Require a fresh correlated
+  approval and explicit user confirmation before Scheduler assignment.
+- After independent audit require an explicit user commit request. Dispatch
+  commit alone, excluding push, release checkout, merge and deployment.
+  Require the SHA, status and recent log.
+- Require a separate explicit user push request after commit. Dispatch a
+  read-only executor preflight. Show the exact outgoing commits and obtain
+  final user confirmation before dispatching the push. Require the pushed
+  SHA and verify zero commits ahead or behind afterwards.
 
-Multiline packets use file-backed dispatch or scheduler assignment. A delivered
-or durably queued packet is successful and must not be resent merely because a
-reply is pending.
+## Review evidence
 
-## Status
+For a required plan approval, verify a correlated Chat reply from the
+independent reviewer with explicit `APPROVE`, its conditions and freshness
+under `plan_review_ttl_minutes`. Compare timezone-aware timestamps. Silence,
+delivery and an agent's own review cannot supply independent approval.
 
-1. Use session-chat pane discovery and health to verify the configured
-   orchestrator, target executor, and target reviewer are live and not locked.
-   An executor or reviewer whose plan pane has `"launch": "on_demand"` may be
-   down; report it as on demand, not missing, and start it as in "On-demand
-   workers" before you send it anything.
-   In a project with advisory roles or schema 6 with `peers`, the target has no fixed panes. Use the workers
-   you own on that checkout (`status --json` rows whose `worker.owner` is your
-   pane and `worker.checkout` is the target's `environment`), and start missing
-   ones with `workspace start --checkout ENVIRONMENT --role executor|reviewer`.
-   Use `workspace show NAME` or `workspace hide NAME` to change visibility.
-   In a project with advisory roles, `workspace stop --worker NAME` interrupts immediately.
-   In a versioned project, stop an idle worker with `workspace stop --worker NAME --confirmed`.
-   On `[busy]` leave it running until the reported condition changes.
-2. Confirm the live orchestrator, worker identities and assignments against
-   the current plan and workspace status. Use workspace doctor if needed.
-3. Inspect the root and target checkout directly using read-only queries.
-   Ask workers for additional evidence when useful.
-4. Report current branch, dirty state, HEAD, existing local/remote-ref
-   divergence, work-to-release and release-to-work counts, and active scheduler
-   tasks.
-5. Halt downstream actions on missing panes, dirty/incorrect branch state not
-   expected by that stage, release ahead of work, or stale/ambiguous evidence.
+Use Scheduler for reviewed implementation. For example,
+`/session-scheduler:task-new NAME --stage execute --workflow ID --reviewer PANE --meta approval_mode=git --assign EXECUTOR --prompt TEXT`.
+Use a private `--prompt-file` for long assignments. Include the scope, conditions,
+checks, limits and any required environment tags. Attach required verification contracts before assignment.
+For contracted transitions put `--generation N` immediately after the task ID
+and preserve admission requirements.
 
-These checks use existing refs only. An executor preflight refreshes remote refs
-before push or deploy.
+- The executor submits `task-review` with `REVIEW <subject> <checks and results>`.
+  Use the full commit ID or SHA-256 of the complete change including relevant
+  untracked files. Verify the same bytes independently.
+- The designated reviewer checks the full packet, actual work and results.
+  Use Scheduler's `--review-delivery` when Chat supplies the digest.
+  Record `APPROVE <subject> <request-id> <evidence>` through `task-done`
+  only for the current request. Use `task-block` for unresolved findings.
+- The owner independently measures the subject and checks
+  `/session-scheduler:task-status ID --approval REQUEST SUBJECT AUDIT_TTL_MINUTES`
+  using the current request and `audit_ttl_minutes`. Verify the reviewer,
+  task, generation, time, actual results and conditions. A done status,
+  free text or delivery receipt cannot replace this check.
 
-## Plan review
+Reassign blocked work for corrections or link a distinct fix with
+`--meta fix_of=ORIGINAL_ID` in the same workflow. A link does not approve
+the original. Obtain fresh review for changed or expired evidence.
+If a task has closed, use a new task and preserve the earlier verdict.
 
-1. Run status and read the applicable target `AGENTS.md` files. Ask the reviewer to verify the plan against those instructions.
-2. File-dispatch a read-only `PLAN REVIEW` to the configured reviewer. Include
-   the shared packet, complete plan, files, acceptance criteria, verification,
-   risks, and exclusions.
-3. Wait for its correlated reply. Approval requires an explicit `APPROVE` token
-   plus any conditions. `task-done`, delivery, silence, or inferred sentiment
-   is insufficient.
-4. Record no extra evidence file. The correlated session-chat record is the
-   evidence and expires after `plan_review_ttl_minutes`.
-5. Stop after approval unless the user explicitly confirms executor dispatch.
-
-Optional: when the plan introduces an interface or has competing designs, the
-plan can include a design sketch. The sketch gives the actual caller, the
-proposed interface, a simpler alternative, and the observation that would
-change the decision. See the
-[`design-sketch` skill](../../design-sketch/SKILL.md). Skip it for simple plans.
-The sketch adds no approval step and no extra evidence file.
-
-## Executor dispatch and audit
-
-1. Recheck status and the fresh, correlated plan approval. Obtain explicit
-   dispatch authorization. Use direct chat for a question or a read-only plan
-   check. Use a scheduler task for every implementation assignment.
-2. Prefer one `/session-scheduler:task-new` call for ready work. Supply a name,
-   `--stage execute --workflow ID --reviewer PANE --meta approval_mode=git`,
-   any required environment tag, then `--assign EXECUTOR --prompt TEXT`.
-   Use `--prompt-file PATH` for a long packet in your own private chat draft.
-   Add `--context auto` before the prompt only if a separate handoff adds value.
-   When the user explicitly selects a verification contract, create, attach
-   and assign separately. Preserve its generation and admission requirements.
-3. Send one self-contained assignment. Include the shared packet, approved
-   plan and conditions, repository instructions, scope, acceptance criteria,
-   required tests and the boundaries below. Let the executor choose how to
-   implement and verify the work within those limits.
-
-```text
-Stay inside the configured target cwd.
-Do not commit, push, merge, or deploy without a separate authorization.
-When implementation and tests finish, call task-review so the configured reviewer receives the audit packet.
-Report exact changed paths and verification results.
-```
-
-4. The executor records `REVIEW <subject> <checks>` in the task-review note. Agree on one
-   exact subject, either the full commit ID or the SHA-256 of the complete change including
-   any applicable untracked content. The configured reviewer verifies the same bytes and
-   chooses the checks that address the material risks.
-   Obtain the whole packet through the scheduler
-   when the hook supplies its digest. For an incomplete delivery, check the ledger first.
-   When authorized, the owner can forward the unchanged packet once via file dispatch
-   with `--reply-to <original-request-id>` from single-task status. Omit `--task`.
-   If either the ID or the original packet is missing, stop recovery.
-   If recovery fails, report missing evidence and withhold approval.
-5. Record an approval as `APPROVE <subject> <request-id> <evidence>` in the task-done note
-   or own verdict draft. Otherwise use task-block with a concrete reason. Contracted
-   transitions require the current `--generation N` immediately after the task ID.
-6. Before any commit authorization, independently recompute the subject. Use
-   `/session-scheduler:task-status <id> --approval <request-id> <subject> <audit_ttl_minutes>`
-   with the current request and normalized TTL. Check the structured reviewer, task, generation,
-   timestamp and subject. Verify `reviewer_evidence` against the required results and unresolved
-   conditions. The helper cannot judge free text or run the checks for you. A changed target invalidates
-   affected approval. A done receipt or an informal reply cannot replace this
-   check. Retain the contract admission and explicit user gates below.
-
-If delivery is uncertain, inspect the existing task and receipt before retrying.
-Do not send a second implementation packet via chat. Reassign a blocked task
-when the scope is unchanged and authorized. For a distinct corrective task,
-use the same workflow with `--meta fix_of=ORIGINAL_ID`. Read `task-status --workflow ID`
-to resolve the chain. Check on a new message, a missed ETA or a decision
-point. Report the latest work and outstanding blockers without treating
-a linked correction as approval of the original task.
-
-## On-demand workers
-
-A target executor or reviewer whose normalized plan pane has
-`"launch": "on_demand"` runs only while it has work. `<session>` below is the
-plan session that holds the pane.
-
-1. Just before its first packet or scheduler assignment, start it with
-   `workspace start <session> --pane <pane>` and wait for `[ready]`: the
-   reviewer before plan review and again before the audit, the executor before
-   the assignment and before each authorized commit, push, or deploy step.
-   `[kept]` means it is already running.
-2. On `[not ready]`, the pane is running. Its agent did not keep an input line
-   on screen, or it shows a choice. Read the pane: a first-run question such
-   as folder trust needs the user.
-   Do not dispatch until a later start reports `[ready]`.
-3. A started worker has an empty conversation. Every packet must stand alone;
-   the shared packet, the scheduler task, and the session-chat archive are the
-   record, never the worker's memory of an earlier step.
-4. Close it with `workspace stop <session> --pane <pane> --confirmed` once its
-   part is done: the reviewer after it has replied to a plan review or closed
-   the task with its verdict, the executor after the audit closes its task and
-   after each authorized step it ran. Leave a worker running when its next
-   step follows right away.
-5. `[busy] ... left running` (exit 1) names why: a task still `assigned` to
-   it, a task it reviews in `review`, unread messages, or a running turn.
-   Leave it and check again later. Reserve `--force` for a user-directed override.
-6. Avoid stopping the coordinator's own session mid-task. Hand off work before
-   a restart that would interrupt coordination.
+If delivery is uncertain, inspect the ledger, receipt and recipient. Never
+repeat a committed transition or duplicate a queued packet. Recover a
+confirmed missing delivery using the Scheduler transport guidance. For an
+incomplete review the owner can relay the unchanged packet by file with
+`--reply-to ORIGINAL_REQUEST_ID` and no `--task`. Withhold approval until
+the full current evidence verifies.
 
 ## Commit
+
+Check authority, fresh audit, checkout, work branch and pending changes.
+Commit only the reviewed scope using repository conventions. Verify the
+resulting commit against the reviewed change. Commit authority never implies
+push authority.
 
 For a task with a verification contract, require a fresh successful
 `task-contract inspect <id> --fresh` before authorizing the commit preflight. It checks
@@ -163,33 +95,25 @@ an ancestor of the resulting commit. If files differ, evidence expires, or a che
 is unavailable, stop and obtain fresh verification/review. Never rewrite an
 admission to make it fit a new revision.
 
-These checks add evidence requirements; all existing explicit approval and
-authorization gates below still apply. They do not authorize commit or push.
+## Push and CI
 
-Requires a user-explicit commit request and fresh audit approval.
+For an authorized normal push, refresh the configured remote. Verify a clean
+work branch with no missing remote commits. Confirm the audit still covers
+every outgoing change and is current. Resolve any divergence or changed
+evidence first. If already at the intended tip, proceed to verification.
+Otherwise require at least one authorized outgoing commit and run
+`git push <remote> <work_branch>`. Never force, use a leading `+`, delete
+refs, bypass hooks or infer release authority. Verify that the remote work tip matches the intended
+commit, including after an uncertain push. Do not replay a successful push.
 
-Dispatch the executor to verify the work branch and pending reviewed changes,
-then commit only that reviewed scope using repository conventions. The packet
-explicitly forbids push, release checkout, merge, and deploy. Require the commit
-SHA, final status, and recent log. Commit authorization never implies push.
+Check the project's CI for that exact commit. Distinguish pending, unavailable,
+failed and passed checks. Investigate failures and carry corrections through
+fresh verification, review and authorized delivery. Report the revision,
+actual results and unresolved gaps.
 
-## Push
+## Deploy with `merge-no-ff-v1`
 
-Requires a separate user-explicit push request after commit.
-
-1. Dispatch a read-only executor preflight that refreshes the configured remote.
-   The preflight proves four facts. The current branch is the work branch. The tree
-   is clean. Local work is ahead of `<remote>/<work>`. Local work is not behind it.
-2. Show the exact outgoing commits and obtain final user confirmation.
-3. Dispatch only a normal `git push <remote> <work_branch>`. Require the pushed
-   SHA and empty post-push ahead/behind output.
-
-Never force, use a leading `+`, delete a ref, bypass hooks, or infer deploy
-authority.
-
-## Deploy: `merge-no-ff-v1`
-
-Requires a separate user-explicit deploy request. Every command runs in the
+Require a separate explicit user request for deployment. Every command runs in the
 executor pane.
 
 The read-only executor preflight refreshes the configured remote and proves all
@@ -231,9 +155,29 @@ required evidence, acceptance criteria, verification, reply contract, and
 prohibitions. Prompt preview labels the packet `UNSENT`. It performs no dispatch
 and no ledger write.
 
-## Evidence taxonomy
+## On-demand workers (versioned fixed panes only)
 
-Machine-verifiable: validated plan coordinates, pane identity/health, correlated
-review replies, scheduler state/history/authorship, TTL calculations, and Git
-preflight output. Conversational only: the user's dispatch, commit, push, and
-deploy confirmations. Record those confirmations separately.
+A target executor or reviewer whose normalized plan pane has
+`"launch": "on_demand"` runs only while it has work. `<session>` below is the
+plan session that holds the pane.
+
+1. Just before its first packet or scheduler assignment, start it with
+   `workspace start <session> --pane <pane>` and wait for `[ready]`: the
+   reviewer before plan review and again before the audit, the executor before
+   the assignment and before each authorized commit, push, or deploy step.
+   `[kept]` means it is already running.
+2. On `[not ready]`, the pane is running. Its agent did not keep an input line
+   on screen, or it shows a choice. Read the pane: a first-run question such
+   as folder trust needs the user.
+   Do not dispatch until a later start reports `[ready]`.
+3. A started worker has an empty conversation. Every packet must stand alone;
+   the shared packet, the scheduler task, and the session-chat archive are the
+   record, never the worker's memory of an earlier step.
+4. Close it with `workspace stop <session> --pane <pane> --confirmed` once its
+   part is done: the reviewer after it has replied to a plan review or closed
+   the task with its verdict, the executor after the audit closes its task and
+   after each authorized step it ran. Leave a worker running when its next
+   step follows right away.
+5. `[busy] ... left running` (exit 1) names why: a task still `assigned` to
+   it, a task it reviews in `review`, unread messages, or a running turn.
+   Leave it and check again later. Reserve `--force` for a user-directed override.

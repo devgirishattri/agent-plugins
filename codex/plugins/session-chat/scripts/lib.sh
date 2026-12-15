@@ -1739,7 +1739,7 @@ send_text() {
     # / verify timeout) is retryable.
     if [ "$status" -eq 4 ]; then
       release_send_lock "$lock_dir"
-      echo "ERROR: send to $pane_id landed in the recipient's input line but was not submitted after one extra Enter. The text is left staged there and the durable copy stays queued; press Enter in that pane (\$session-chat:pane-health shows it as UNSUBMITTED)." >&2
+      echo "ERROR: send to $pane_id landed in the recipient's input line but was not submitted after one extra Enter. The text is left staged there and the durable copy stays queued. Do not resend. If still blocked, ask the user to check and submit only the staged message (\$session-chat:pane-health shows it as UNSUBMITTED)." >&2
       return 4
     fi
     if [ "$status" -ne 2 ]; then

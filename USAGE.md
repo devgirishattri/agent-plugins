@@ -139,8 +139,19 @@ To stop it, use `workspace stop --environment web --services --confirmed`.
 See [resource configuration](plugins/session-workspace/README.md#managed-services-and-chrome-devtools)
 for idle stop, multiple browsers and global browser sessions.
 
-For independent Git review, add [`reviewed_git`](plugins/session-workspace/README.md#optional-reviewed-git).
-The orchestrator follows the configured workflow with advisory roles.
+Give the compact orchestrator an objective, such as “Fix pagination and verify
+the delivered revision.” Define the authorized repositories, branch and
+operations in project instructions. The orchestrator chooses workers, tests
+and recovery. It can dispatch, commit and push normally to a work branch
+when those actions are already authorized.
+
+Use [`reviewed_git`](plugins/session-workspace/README.md#optional-reviewed-git)
+to require independent review of the change. Reviewers can return findings.
+The orchestrator can request corrections, obtain fresh evidence and verify CI
+for the pushed commit. Releases retain separate authorization.
+See [provider access](plugins/session-workspace/README.md#coordination-permissions)
+if the sandbox blocks coordination.
+
 Keep a versioned file for custom pins or grants, secret delivery or fixed panes.
 Schemas 1–6 require `stores.pin`. Each role's `grants` list is optional. All layouts leave
 reads and tool decisions to the provider. Reviewers can inspect related

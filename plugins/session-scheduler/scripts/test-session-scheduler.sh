@@ -1028,10 +1028,10 @@ else
 fi
 
 # --- Test 33d: assignment + review packets carry the nested-transport contract ---
-if grep -qF "Transport contract:" "$apf" && grep -qF "on the first attempt" "$apf" \
+if grep -qF "Transport contract:" "$apf" && grep -qF "Use existing grants" "$apf" \
    && grep -qF "never rerun task-done or task-block" "$apf" && grep -qF "use --force to repair" "$apf" \
    && grep -qF "never duplicate a delivered packet" "$apf" \
-   && grep -qF "Transport contract:" "$rpf" && grep -qF "on the first attempt" "$rpf" \
+   && grep -qF "Transport contract:" "$rpf" && grep -qF "Use existing grants" "$rpf" \
    && grep -qF "never rerun task-done or task-block" "$rpf"; then
   pass "packets_transport_contract"
 else
@@ -1084,26 +1084,29 @@ else
   fail "task_block_partial_success_warning" "rc=$rc status=$ab_status ack_status=$ab_ack_status ack_file=$ab_ack_file out=$out"
 fi
 
-# --- Test 33g: agent-facing docs carry the first-attempt escalation + non-retry guidance ---
+# --- Test 33g: agent-facing docs carry the existing grant + non-retry guidance ---
 doc_missing=""
 for n in task-new task-assign task-review task-done task-block; do
-  d="$HERE/../commands/$n.md"
-  if ! grep -qF "on the first attempt" "$d" || ! grep -qF "one literal Bash segment" "$d"; then
-    doc_missing="$doc_missing $n(escalation)"
-  fi
+  for d in "$HERE/../commands/$n.md" "$HERE/../skills/$n/SKILL.md"; do
+    [ -f "$d" ] || continue
+    if ! grep -qF "Use existing grants" "$d" || ! grep -qF "one literal Bash segment" "$d"; then
+      doc_missing="$doc_missing $n(grants)"
+    fi
+    case "$n" in
+      task-done|task-block)
+        if ! grep -qF "never rerun" "$d" || ! grep -qF "use --force to repair" "$d"; then
+          doc_missing="$doc_missing $n(partial-success)"
+        fi ;;
+      task-review)
+        grep -qF "never duplicate" "$d" || doc_missing="$doc_missing $n(duplicate)" ;;
+    esac
+  done
 done
-for n in task-done task-block; do
-  d="$HERE/../commands/$n.md"
-  if ! grep -qF "never rerun" "$d" || ! grep -qF "use --force to repair" "$d"; then
-    doc_missing="$doc_missing $n(partial-success)"
-  fi
-done
-grep -qF "never duplicate" "$HERE/../commands/task-review.md" || doc_missing="$doc_missing task-review(duplicate)"
 grep -qF "Transport contract" "$HERE/../references/workflow.md" || doc_missing="$doc_missing workflow(contract)"
 if [ -z "$doc_missing" ]; then
-  pass "docs_transport_escalation_guidance"
+  pass "docs_transport_grants_guidance"
 else
-  fail "docs_transport_escalation_guidance" "missing:$doc_missing"
+  fail "docs_transport_grants_guidance" "missing:$doc_missing"
 fi
 
 # --- Test 34: ledger dirs are 0700 and task/prompt files 0600 (umask 077) ---

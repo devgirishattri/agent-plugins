@@ -52,6 +52,10 @@ the ID). Set `browser.repo` to group Chrome with that repository. Without it,
 Chrome runs in a separate session. Set `browsers` for multiple sessions.
 Preview resolved names and ports with `workspace plan --json`.
 
+For a compact objective, use the [orchestrator](../workspace-orchestrator/SKILL.md).
+Follow project authorization for dispatch, commit and normal work-branch push.
+`reviewed_git` requires independent change evidence. Keep deployment separate.
+
 ## Commands
 
 | Command | Purpose |
