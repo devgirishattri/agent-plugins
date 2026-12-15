@@ -669,18 +669,18 @@ section_locks() {
   fi
 
   if [ -d "$STORE/.journal" ]; then
-    emit WARN memory-lock "unrecovered journal at $STORE/.journal -- a prior write transaction was interrupted; it auto-recovers on the next memory-write.sh invocation"
+    emit WARN memory-lock "unrecovered journal at $STORE/.journal -- a prior write transaction was interrupted; the next memory-write.sh apply, index or retire recovers it, and purge with a manifest, dismiss and restore refuse until then"
   fi
 
   local f
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    emit WARN memory-lock "orphaned journal temp: $f (dead generation, auto-cleared on the next memory-write.sh invocation)"
+    emit WARN memory-lock "orphaned journal temp: $f (dead generation, cleared by the next memory-write.sh apply, index or retire)"
   done < <(find "$STORE" -mindepth 1 -maxdepth 1 -name '.journal.tmp.*' 2>/dev/null)
 
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    emit WARN memory-lock "orphaned staged directory: $f (dead generation, auto-cleared on the next memory-write.sh invocation)"
+    emit WARN memory-lock "orphaned staged directory: $f (dead generation, cleared by the next memory-write.sh apply, index or retire)"
   done < <(find "$STORE" -mindepth 1 -maxdepth 1 -name '.staged.*' 2>/dev/null)
 }
 

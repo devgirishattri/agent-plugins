@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-15 — Purge waits for an interrupted memory write
+
+- Knowledge 0.9.4 stops `memory-write.sh purge` with exit 4 while an
+  interrupted write's journal is pending, on both providers. Earlier releases
+  deleted the candidate. If recovery then rolled the write back, neither the
+  memory nor its candidate remained. `dismiss` and `restore` already refused.
+- The refusal and the doctor warnings now name the commands that recover the
+  journal: `apply`, `index` and `retire`. The doctor said that any
+  `memory-write.sh` command did.
+- After recovery, make a new purge plan. No migration is needed.
+
 ## 2026-12-15 — Shorter guides
 
 - Scheduler 0.8.4, Chat 0.19.5, Knowledge 0.9.3 and Workspace 0.27.3 shorten
