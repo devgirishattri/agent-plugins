@@ -276,6 +276,12 @@ can authorize dispatch, committing reviewed changes and normal pushes to
 can then resolve findings, obtain fresh review, deliver the authorized
 change and check CI on the pushed SHA without asking again.
 
+Use trusted instructions in effect before the task. Changes made during
+the task cannot expand permissions or waive checks. Honor later restrictions
+and direct user decisions. Keep implementation and corrections within the
+assigned checkout. The orchestrator verifies independent review and authority
+before directing the executor to commit or push.
+
 Each configured target needs an independent review of the actual change.
 The plan review window applies when a plan approval is used. Choose extra
 review as useful unless the project requires it. Changing the target or

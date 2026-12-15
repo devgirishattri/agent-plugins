@@ -81,10 +81,31 @@ class Guidance(unittest.TestCase):
                 self.assertIn("explicit user confirmation", versioned)
                 self.assertIn("explicit user commit request", versioned)
                 self.assertIn("explicit user push request", versioned)
-                self.assertIn("Never stop or restart the session holding your own pane", versioned)
                 self.assertIn("`peers.advisory` nor `orchestration.advisory`", versioned)
                 self.assertIn("--approval REQUEST SUBJECT AUDIT_TTL_MINUTES", common)
                 self.assertIn("separate explicit user request for deployment", common)
+
+    def test_orchestrator_scope(self):
+        for tree in PROVIDERS.values():
+            guide = tree / "session-workspace/skills/workspace-orchestrator"
+            skill = (guide / "SKILL.md").read_text().split("## Versioned projects")[0]
+            lifecycle = (guide / "references/lifecycle.md").read_text()
+            shared, authorization = lifecycle.split("## Authorization")
+            for name, section in (("compact skill", skill), ("all reviewed targets", shared)):
+                with self.subTest(provider=tree, section=name):
+                    text = " ".join(section.split())
+                    self.assertIn("Never stop or restart the session holding your own pane", text)
+                    self.assertIn("stop_scope", text)
+            for name, section in (("skill", skill), ("lifecycle", authorization.split("**Versioned")[0]),
+                                  ("targets", (guide / "references/reviewed-git.md").read_text())):
+                with self.subTest(provider=tree, policy=name):
+                    text = " ".join(section.split())
+                    self.assertIn("before the task", text)
+                    self.assertIn("cannot expand", text)
+            with self.subTest(provider=tree, assignment=True):
+                assignment = " ".join(lifecycle.split("## Review evidence")[1].split("## Commit")[0].split())
+                self.assertIn("target checkout", assignment)
+                self.assertIn("commit, push, merge or deploy", assignment)
 
     def test_scoped_claude_commands(self):
         # Wrappers are optional. Check each one that ships, including its
@@ -257,6 +278,9 @@ class Compact(unittest.TestCase):
             self.assertIn(objective, assignment)
             self.assertIn("Use existing grants", assignment)
             self.assertNotIn("on the first attempt", assignment)
+            self.assertIn("Limit changes to the assigned checkout", assignment)
+            self.assertIn("Do not commit, push, merge or deploy during implementation", assignment)
+            self.assertIn("independent review and authorization for each", assignment)
             self.invoke(worker, "sh", "-c", 'cat > answer', data=value + "\n")
             self.invoke(worker, "git", "add", "answer")
 
@@ -330,6 +354,39 @@ class Compact(unittest.TestCase):
     def test_codex_to_claude(self):
         self.drive("codex", "claude")
 
+    def test_queued_review_recovery(self):
+        # A queued Stop delivery has no visible prompt header. The reviewer
+        # must be able to reconcile it even when Scheduler is unavailable.
+        owner, worker, reviewer, _ = self.launch("claude", "codex")
+        mail = self.root / ".tmp/messages"
+        for pane in (owner, reviewer):
+            runtime = self.runtimes[pane]
+            chat = self.installs[runtime, "session-chat"]
+            var = "CLAUDE_PLUGIN_ROOT" if runtime == "claude" else "PLUGIN_ROOT"
+            for key, bound, ledger in (("aaaabbbb", True, True), ("bbbbcccc", True, False),
+                                       ("ccccdddd", False, True)):
+                with self.subTest(provider=runtime, bound=bound, ledger=ledger):
+                    name = f"1-2-{key}-{worker}-to-{pane}.md" if bound else f"legacy-{key}.md"
+                    path = mail / name
+                    path.write_text("Review task ID: example-1\nPRIVATE_BODY\n")
+                    path.chmod(0o600)
+                    self.invoke(worker, "bash", "-c",
+                                'source "$1/scripts/lib.sh" && enqueue_message "$2" "$3" dispatch "$4" "$5" '
+                                '&& mark_message_ready "$2" "$3"', "_",
+                                self.installs[self.runtimes[worker], "session-chat"], pane, key, worker, path)
+                    env = {var: str(chat)}
+                    if not ledger:
+                        env["SESSION_SCHEDULER_HOME"] = ""
+                    raw = self.helper(pane, "detect-incoming-message", "Stop", env=env,
+                                      data='{"hook_event_name":"Stop","stop_hook_active":false}')
+                    hint = json.loads(raw)["reason"]
+                    self.assertNotIn("PRIVATE_BODY", hint)
+                    self.assertNotIn(str(mail), hint)
+                    self.assertIn("example-1", hint)
+                    self.assertEqual(worker in hint, bound)
+                    self.assertEqual("--review-delivery" in hint, bound and ledger)
+                    self.assertEqual("Unverified" in hint, not (bound and ledger))
+
     def test_ordinary_feedback(self):
         # Ordinary tasks can ask their owner for feedback. They can never
         # serve as the independent approval required by reviewed Git.
@@ -345,6 +402,9 @@ class Compact(unittest.TestCase):
                 self.assertEqual(before, set(tasks.glob("*.json")))
                 h(owner, "task-new", "Example", *route)
                 task, = set(tasks.glob("*.json")) - before
+                ordinary = self.receive(worker, owner)
+                self.assertIn("Check the example", ordinary)
+                self.assertNotIn("Do not commit, push, merge or deploy", ordinary)
                 h(worker, "task-review", task.stem, "Check the observed value")
                 request = json.loads(task.read_text())["meta"]["review_request_msg_id"]
                 feedback = self.receive(owner, worker, request)

@@ -14,6 +14,7 @@ different orchestrator. No `--force` or `--confirmed` is needed for this form.
 For a session stop, check live sessions and `behavior.stop_scope` first.
 A bare stop, `--all` or `stop_scope: all` can end multiple sessions, including
 their workers. Verify authorization for that scope before using `--confirmed`.
+As orchestrator, never stop the session holding your own pane.
 Never widen a missing worker or pane to a session stop.
 
 Resolve `PLUGIN_ROOT` from this selected skill's installed source path: it

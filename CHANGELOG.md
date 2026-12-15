@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-16 — Workspace 0.29.1, Chat 0.20.1 and Scheduler 0.9.1
+
+- Compact orchestrators use trusted instructions in effect before the task.
+  Changes made during the task cannot expand authority or waive checks.
+  Orchestrators protect their own session across the full stop or restart scope.
+- Reviewed Git assignments, including corrections and verification contracts,
+  limit changes to the assigned checkout. The owner verifies independent
+  review and authority for later Git actions. Existing authorizations still apply.
+- Chat identifies the task and, when the delivery record matches, the sender
+  of an unverified review. The hook withholds the packet and its path.
+  Upgrade the three plugins together. No configuration or store migration is needed.
+
 ## 2026-12-15 — Workspace 0.29.0, Chat 0.20.0 and Scheduler 0.9.0
 
 - Compact orchestrators use standing project authorization through dispatch,
