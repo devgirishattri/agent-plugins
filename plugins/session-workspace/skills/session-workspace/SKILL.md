@@ -17,8 +17,25 @@ Start with `{"project":"x"}` in `.agent-workspace/workspace.json`. Choose a
 unique project ID. The orchestrator and checkout `main` default to `.`. Set
 `orchestrator` to choose its directory. Set `repos` to replace the default map.
 The [example layout](../../templates/workspace-layout.json) uses paths relative
-to the project directory. Absolute paths also work. Roles default to Codex.
-For a mixed project add `"runtimes": {"executor":"claude"}`.
+to the project directory. Absolute paths also work.
+
+Omit `stores` to use `.tmp/messages`, `.tmp/scheduler` and `.tmp/contexts`.
+To change paths, add `"stores": {"base": ".state", "overrides": {"messages": ".private/chat"}}`.
+This puts Chat in `.private/chat`, Scheduler in `.state/scheduler` and
+Context in `.state/contexts`. Each override replaces a whole path.
+Relative paths start at the project root. Use separate private subdirectories
+inside the project without symlinks or `..` components. Prepare them before
+first use. Restart affected panes together after a change.
+
+Workspace pins all three stores and grants each agent role access to them
+and shared `.agents/memory`. The memory grant does not set `KNOWLEDGE_MEMORY_HOME`.
+Only versioned files (schemas 1–6) support custom pins and per-role grants.
+They require `stores.pin` and default `roles.<role>.grants` to an empty list.
+
+The launcher defaults each role to Codex. For a mixed project add
+`"runtimes": {"executor":"claude"}`. If you leave the reviewer provider unspecified,
+the [orchestrator](../workspace-orchestrator/SKILL.md#choose-workers)
+prefers the other provider for review.
 Set optional role defaults with `"defaults": {"orchestrator":{"model":"MODEL","effort":"high"}}`.
 Replace `MODEL` with an available identifier. Executors and reviewers accept
 the same fields. Check `peers.defaults` in `workspace plan --json`.

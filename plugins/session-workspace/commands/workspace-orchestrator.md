@@ -4,9 +4,10 @@ argument-hint: "<intent, e.g. 'status', 'plan review for <target>: <task>', 'aut
 allowed-tools: Bash(bash:*)
 ---
 
-Use `session-workspace:workspace-orchestrator` for the requested task.
-When `workspace plan --json` reports `peers.advisory: true`, follow its
-advisory worker guidance. Choose staffing and worker lifecycle independently.
-Use the role defaults or select `--runtime`, `--model` and `--effort` for each worker.
+Read `${CLAUDE_PLUGIN_ROOT}/skills/workspace-orchestrator/SKILL.md` and follow it.
+When `workspace plan --json` reports `peers.advisory: true`, use the skill's
+guidance to choose workers and manage their lifecycle.
 For configured reviewed Git projects, follow the skill's target, identity,
 evidence and authorization checks.
+
+Apply these instructions to `$ARGUMENTS`.

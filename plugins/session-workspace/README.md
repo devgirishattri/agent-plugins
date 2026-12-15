@@ -33,8 +33,9 @@ project root, including sibling repositories. Choose a unique project ID
 for each independent workspace. Project and repository IDs use lowercase
 letters, digits and hyphens, starting with a letter or digit.
 
-On a fresh checkout, create the private coordination directories before
-starting agents. Initialize the memory index with Knowledge if needed.
+On a fresh checkout, create the [store directories](#coordination-stores)
+before starting agents. The commands below use the default paths. Initialize
+the memory index with Knowledge if needed.
 
 ```sh
 (umask 077 && mkdir -p .tmp/messages .tmp/scheduler .tmp/contexts .agents/memory)
@@ -70,11 +71,51 @@ when you intend to end the entire session and its workers.
 Reviewers should read wherever relevant and report findings without edits.
 Executors coordinate writes when they share a checkout. Roles are guidance
 in this format. Normal provider permissions remain in effect. All roles
-default to Codex. For a mixed project add a top-level field such as
+default to Codex in the launcher. For a mixed project add a top-level field such as
 `"runtimes": {"orchestrator":"codex","executor":"claude","reviewer":"codex"}`.
-The launcher pins Chat, Scheduler and Context stores under `.tmp` at the
-project root. A live project session belongs to the file that started it.
+A live project session belongs to the file that started it.
 Use the same path for subsequent commands.
+
+## Coordination stores
+
+In the compact layout, `stores` is optional. Workspace pins the following
+directories at launch and grants them to the orchestrator, executors and
+reviewers. All paths below start at the project root.
+
+| Store | Default path | Optional override |
+|---|---|---|
+| Chat | `.tmp/messages` | `stores.overrides.messages` |
+| Scheduler | `.tmp/scheduler` | `stores.overrides.scheduler` |
+| Context | `.tmp/contexts` | `stores.overrides.contexts` |
+
+Set `stores.base` to move all three paths together. An override replaces a
+whole path relative to the project root, even when you set a base.
+
+```json
+{
+  "project": "x",
+  "stores": {
+    "base": ".state",
+    "overrides": {"messages": ".private/chat"}
+  }
+}
+```
+
+This project uses `.private/chat`, `.state/scheduler` and `.state/contexts`.
+Absolute paths also work inside the project. Use separate private subdirectories
+without symlinks or `..` components. Keep stores outside one another. Never use
+a checkout or a directory containing source files as a store. Chat can
+change file permissions throughout its directory.
+
+Check the pane grants in `workspace plan --json`. Workspace does not create
+directories or move existing data. Before changing paths, finish active work,
+prepare the destination directories and restart all affected panes together.
+To restore the defaults, remove `stores` and restart with the original data.
+
+Compact projects also grant shared access to `.agents/memory`. Changing the
+coordination paths leaves this grant unchanged. It does not set `KNOWLEDGE_MEMORY_HOME`.
+Use a versioned project for custom pins, per-role grants or memory settings.
+Schemas 1–6 require `stores.pin` and default `roles.<role>.grants` to `[]`.
 
 ## Model and effort
 
@@ -97,9 +138,15 @@ selected provider.
 }
 ```
 
-Check `workspace plan --json` for `peers.defaults`. Start the orchestrator
-normally. It chooses the combination of provider, model and effort for each
-worker based on the task. It can leave any of the three flags out.
+The [orchestrator](skills/workspace-orchestrator/SKILL.md#choose-workers)
+honors explicit settings and chooses remaining executor settings by task
+complexity and risk. If you leave the reviewer provider unspecified, Claude
+prefers a Codex reviewer and Codex prefers a Claude reviewer. The orchestrator
+explains any unavailability before using an independent reviewer on its own provider.
+
+This preference guides the orchestrator. Direct launches and `peers.defaults`
+in `workspace plan --json` still use Codex for every omitted runtime. You can
+override launch settings for one worker.
 
 ```sh
 workspace start --checkout web --role executor --model build-v1 --effort high
@@ -529,7 +576,8 @@ Leave it unset to inherit the provider default. Codex uses its native approval
 configuration. Independent review, protected secrets, managed pane ownership,
 Scheduler contracts and explicit release approvals keep their own rules.
 
-`roles.<role>.grants` selects the stores the launcher makes available to that
+In [compact projects](#coordination-stores), Workspace sets grants and pins automatically.
+In versioned projects, `roles.<role>.grants` selects the stores the launcher makes available to that
 role. `stores.pin` selects exported coordination paths. Neither is a file read
 allowlist. Keep private stores scoped to the intended project.
 

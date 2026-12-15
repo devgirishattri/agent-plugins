@@ -18,7 +18,7 @@ Every plugin below ships for both providers at the same version number.
 | `session-chat` | 0.19.7 | Name tmux panes, send messages, and dispatch tasks between sessions |
 | `session-scheduler` | 0.8.6 | Track and assign tasks, retain decision notes, and route work to reviewers |
 | `knowledge` | 0.9.7 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.27.4 | Tmux projects with autonomous workers, managed applications, Chrome DevTools and optional reviewed Git |
+| `session-workspace` | 0.27.5 | Tmux projects with autonomous workers, managed applications, Chrome DevTools and optional reviewed Git |
 | `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.4.0 | Guide users through changed controls with a live, clickable tour in a running app |
 
@@ -491,14 +491,17 @@ uncertain transition. The contract engine and other helpers do not report them y
 
 ### session-workspace
 
-Workspace 0.27.4 uses [one project layout](plugins/session-workspace/README.md#quick-start).
+Workspace 0.27.5 uses [one project layout](plugins/session-workspace/README.md#quick-start).
 Start with `{"project":"x"}` in `.agent-workspace/workspace.json`. Choose a
 unique ID. The orchestrator and checkout `main` default to `.`. Set `orchestrator`
 and `repos` to choose other directories. No mode selection is needed.
 The orchestrator decides how many workers to start and can stop individual
 workers immediately. Set [role defaults](plugins/session-workspace/README.md#model-and-effort)
 for the orchestrator, executors and reviewers. Each worker can override its
-runtime, model and effort at launch. Reviewer read-only behavior is guidance. Add [managed apps and Chrome DevTools](plugins/session-workspace/README.md#managed-services-and-chrome-devtools)
+runtime, model and effort at launch. When you leave the reviewer provider
+unspecified, a Claude orchestrator prefers a Codex reviewer and a Codex
+orchestrator prefers Claude. Direct launches still default to Codex.
+Reviewer read-only behavior is guidance. Add [managed apps and Chrome DevTools](plugins/session-workspace/README.md#managed-services-and-chrome-devtools)
 and [optional reviewed Git](plugins/session-workspace/README.md#optional-reviewed-git)
 without selecting a permission mode. See the
 [upgrade notes for existing projects](plugins/session-workspace/README.md#migrating-a-project)
@@ -555,8 +558,9 @@ That copies the plugin's `templates/workspace-dispatcher.sh` to
 again after a plugin update: the dispatcher lives outside the versioned plugin
 cache and can otherwise go stale.
 
-Create `.agent-workspace/workspace.json` in the repository root. It describes
-sessions, panes, model grants, coordination stores and secrets. The installed
+Create `.agent-workspace/workspace.json` in the repository root. The default
+layout supplies store paths and grants. Use a versioned file for custom
+pins, per-role grants, fixed panes or secret delivery. The installed
 `workspace` command discovers this config from the current project. To support
 callers that invoke `./workspace.sh`, use the optional `templates/workspace.sh`
 shim. Keep project-specific behavior in the JSON config. See the
@@ -630,17 +634,21 @@ until those processes restart. Duplicate key rejection tightens old validation.
 
 ### Coordination directories
 
-Create the coordination directories yourself. The engine deliberately does not:
-for ordinary pane/session lifecycle it creates only its own state directory and
-the tmux lock directory. A configured browser is the exception: browser startup
-also creates its derived Chrome profile directory. On a fresh clone the
-`messages`, `scheduler`, and `contexts` directories under `stores.base` (and the
-memory root) must already exist or the first agent to write to one can fail.
+In the compact layout, omit `stores` to use the defaults. Workspace pins
+`.tmp/messages`, `.tmp/scheduler` and `.tmp/contexts` under the project root.
+All three agent roles get grants for these paths and `.agents/memory`.
+The memory grant does not set `KNOWLEDGE_MEMORY_HOME`. Workspace does not
+create these directories. Prepare them from the project root before first use.
 
 ```bash
-mkdir -p "$STORES_BASE"/{messages,scheduler,contexts}
-chmod 700 "$STORES_BASE"/{messages,scheduler,contexts}
+(umask 077 && mkdir -p .tmp/messages .tmp/scheduler .tmp/contexts .agents/memory)
 ```
+
+For [custom coordination paths](plugins/session-workspace/README.md#coordination-stores),
+set `stores.base` or individual paths in `stores.overrides`. Prepare those
+directories instead. Compact projects always supply grants and pins.
+For schemas 1–6, keep `stores.pin`. Each role's `grants` list is optional
+and defaults to empty.
 
 #### Message store access
 
@@ -671,9 +679,9 @@ additional stores. Codex uses `--add-dir` for additional writable stores,
 including protected metadata locations. No Workspace read allowlist is
 required. See [store access](plugins/session-workspace/README.md#permissions-and-shared-stores).
 
-A group with `pin_to_session: true` receives the coordination variables selected
-by `stores.pin`. To make panes write to
-that memory root, restate the same path as `KNOWLEDGE_MEMORY_HOME` in an
+In versioned files, a group with `pin_to_session: true` receives the coordination
+variables selected by `stores.pin`. To select `stores.memory.root` for Knowledge,
+restate the same path as `KNOWLEDGE_MEMORY_HOME` in an
 `env.groups` block. Nothing keeps the two in sync, so changing one alone makes
 them diverge silently.
 

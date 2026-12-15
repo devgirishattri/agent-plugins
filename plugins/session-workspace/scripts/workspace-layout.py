@@ -3,9 +3,11 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 
 ROLES = ("orchestrator", "executor", "reviewer")
+COORDINATION_STORES = ("messages", "scheduler", "contexts")
 ID = re.compile(r"[a-z0-9][a-z0-9-]*")
 COMMON = {"repo", "session_id", "pane_name", "port", "idle_stop_minutes"}
 
@@ -117,9 +119,71 @@ def add_reviewed_git(layout, cfg):
                             "targets": targets, "gates": gates}
 
 
+def project_stores(settings, root, workdirs):
+    """Keep the three launch pins and role grants together when paths change."""
+    if not isinstance(settings, dict) or set(settings) - {"base", "overrides"}:
+        raise ValueError("stores accepts only base and overrides")
+    overrides = settings.get("overrides", {})
+    if not isinstance(overrides, dict) or set(overrides) - set(COORDINATION_STORES):
+        raise ValueError("stores.overrides accepts only messages, scheduler and contexts")
+
+    def directory(value, field):
+        if not isinstance(value, str) or not value.strip() or any(ord(c) < 32 for c in value):
+            raise ValueError(f"{field} must be a nonempty path without control characters")
+        path = root / value
+        if ".." in path.parts or not path.is_relative_to(root):
+            raise ValueError(f"{field} must stay inside the project root without '..' components")
+        # Consumers refuse symlinks. Check every existing component, but let
+        # users preview the plan before creating the store directories.
+        relative = path.relative_to(root)
+        current = root
+        for part in relative.parts:
+            current /= part
+            try:
+                info = current.lstat()
+            except FileNotFoundError:
+                break
+            if not stat.S_ISDIR(info.st_mode):
+                raise ValueError(f"{field} must use directories without symlinks")
+        return relative
+
+    def contains(parent, child):
+        if child.is_relative_to(parent):
+            return True
+        # Existing directories can have alternate spellings on disk. Compare
+        # the child prefix at the same depth, skipping external checkouts.
+        depth = len(parent.parts)
+        if ".." in child.parts or len(child.parts) < depth:
+            return False
+        try:
+            return (root / parent).samefile(root.joinpath(*child.parts[:depth]))
+        except FileNotFoundError:
+            return False
+
+    base = directory(settings.get("base", ".tmp"), "stores.base")
+    # Chat hardens its tree recursively. Context rejects unrelated files.
+    # No store may contain another store or an agent's working directory.
+    reserved = [Path(".agents/memory")]
+    paths = {}
+    for name in COORDINATION_STORES:
+        field = f"stores.overrides.{name}" if name in overrides else f"stores.base/{name}"
+        path = directory(overrides.get(name, f"{base}/{name}"), field)
+        if path == Path(".") or any(contains(path, Path(cwd)) for cwd in workdirs):
+            raise ValueError(f"{field} must be a project subdirectory that does not contain an agent working directory")
+        if any(contains(path, other) or contains(other, path) for other in reserved):
+            raise ValueError(f"{field} must not overlap another store")
+        reserved.append(path)
+        if name in overrides:
+            paths[name] = str(path)
+    return {"base": str(base), "overrides": paths, "pin": list(COORDINATION_STORES),
+            "memory": {"mode": "shared", "root": ".agents/memory"}}
+
+
 def expand(layout, base):
-    if set(layout) - {"project", "orchestrator", "repos", "runtimes", "defaults", "services", "browser", "browsers", "reviewed_git"}:
-        raise ValueError("unsupported project field or mixed schemas. Use project, orchestrator, repos, runtimes, defaults, services, browser or browsers, reviewed_git")
+    fields = ("project", "orchestrator", "repos", "runtimes", "defaults", "stores",
+              "services", "browser", "browsers", "reviewed_git")
+    if set(layout) - set(fields):
+        raise ValueError("unsupported project field or mixed schemas. Use " + ", ".join(fields))
     project = layout.get("project")
     repos = layout.get("repos", {"main": "."})
     runtimes = layout.get("runtimes", {})
@@ -148,11 +212,13 @@ def expand(layout, base):
             raise ValueError(f"not a directory {value}")
         return os.path.relpath(path, base)
 
-    stores = ["messages", "scheduler", "contexts"]
+    orchestrator = directory(layout.get("orchestrator", "."))
+    checkouts = {name: directory(path) for name, path in repos.items()}
+    stores = project_stores(layout.get("stores", {}), base, [orchestrator, *checkouts.values()])
     # Grants supply provider directory arguments. The pinned group also
     # supplies the shared store variables to the CLI and its child shells.
     roles = {r: {"runtime": runtimes.get(r, "codex"), "env_group": "dev",
-                 "grants": stores + ["memory"]} for r in ROLES}
+                 "grants": stores["pin"] + ["memory"]} for r in ROLES}
     for role, settings in defaults.items():
         roles[role]["agent"] = settings
     cfg = {
@@ -161,13 +227,13 @@ def expand(layout, base):
         "runtimes": {r: {"program": r, "args": []} for r in sorted({v["runtime"] for v in roles.values()})},
         "roles": roles,
         "env": {"groups": {"dev": {"values": {}, "pin_to_session": True}}},
-        "stores": {"base": ".tmp", "pin": stores, "memory": {"mode": "shared", "root": ".agents/memory"}},
+        "stores": stores,
         "sessions": [{"id": "development", "name": project + "-development", "panes": [
             {"name": project + "-orchestrator", "role": "orchestrator",
-             "cwd": directory(layout.get("orchestrator", "."))}
+             "cwd": orchestrator}
         ]}],
-        "environments": [{"id": name, "cwd": directory(path), "services": [], "executors": "many"}
-                         for name, path in repos.items()],
+        "environments": [{"id": name, "cwd": cwd, "services": [], "executors": "many"}
+                         for name, cwd in checkouts.items()],
         "peers": {"session": "development", "advisory": True},
         "behavior": {"default_start_target": "development", "stop_scope": "selected", "attach": "if_terminal"},
         "harness": {"enabled": False, "roles": {r: r for r in ROLES}},

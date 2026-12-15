@@ -27,12 +27,30 @@ app or browser. Check `workspace status SESSION --json` before restarting
 a shared service. Preview DevTools client entries with `workspace browser-config
 --json`. Applying client changes requires an explicit request.
 
-Choose the worker's runtime, model and effort based on complexity, risk and
-the value of independent review. Use `peers.defaults` or override any field
-with `--runtime codex` or `--runtime claude`, `--model MODEL` and `--effort LEVEL`.
-Switching provider clears implicit model and effort. `inherit` on either
-setting leaves that choice to the provider. Use available models. A running
-worker keeps its settings. Use a new worker for a different choice.
+### Choose workers
+
+Honor explicit runtime, model and effort choices. Check `runtimes` and
+`defaults` in the file at the plan's `config_path`. The plan's `peers.defaults`
+shows `codex` even for an omitted runtime. Choose unspecified executor
+settings based on task complexity and risk.
+
+If neither the user nor `runtimes.reviewer` specifies a reviewer provider,
+prefer cross-provider review. Base the choice on your own runtime as the
+orchestrator, regardless of the executor.
+
+- As a Claude orchestrator, start the reviewer with `--runtime codex`.
+- As a Codex orchestrator, start the reviewer with `--runtime claude`.
+
+Use only authorized providers and available models. Switching providers
+clears implicit model and effort settings. Pass compatible choices with
+`--model MODEL` and `--effort LEVEL`. Keep the configured provider if switching
+would lose a requested setting. Use `inherit` to leave either choice to the provider.
+
+If the preferred provider is unavailable, tell the user why before using a
+separate reviewer on your own provider. Never substitute for a required provider.
+A running worker keeps its settings. Use a new worker for a different choice.
+
+### Manage workers
 
 - Start with `workspace start --checkout ID --role executor` or
   `workspace start --checkout ID --role reviewer`. Each unlabeled call creates a new

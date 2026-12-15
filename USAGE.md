@@ -45,12 +45,16 @@ below must already exist. Absolute paths work too.
 }
 ```
 
-Roles default to Codex. Omit `runtimes` for a Codex-only project. Use
-`defaults.orchestrator.model` to set a model available on the selected
-provider. The executor and reviewer accept the same optional fields.
+The launcher defaults each role to Codex. If you leave the reviewer
+provider unspecified, a Codex orchestrator prefers Claude for review and a
+Claude orchestrator prefers Codex. Set `runtimes.reviewer` to `codex` to
+choose a Codex reviewer explicitly. Use `defaults.orchestrator.model` to set an
+available model. The executor and reviewer accept the same optional fields.
 
-On a fresh project, prepare the private coordination directories. Check
-the resolved paths and `peers.defaults` in the plan before starting.
+Workspace supplies grants for all three roles. Omit `stores` to use the
+directories below. For [custom paths](plugins/session-workspace/README.md#coordination-stores),
+set `stores.base` or `stores.overrides` and prepare the corresponding directories.
+Check the resolved paths and `peers.defaults` in the plan before starting.
 
 ```sh
 (umask 077 && mkdir -p .tmp/messages .tmp/scheduler .tmp/contexts .agents/memory)
@@ -75,7 +79,7 @@ illustrate what it can do. Each unlabeled start adds a hidden worker.
 
 ```sh
 workspace start --checkout web --role executor --effort medium
-workspace start --checkout api --role reviewer --runtime codex --effort high --show
+workspace start --checkout api --role reviewer --effort high --show
 workspace status --json
 ```
 
@@ -118,7 +122,8 @@ for idle stop, multiple browsers and global browser sessions.
 
 For independent Git review, add [`reviewed_git`](plugins/session-workspace/README.md#optional-reviewed-git).
 The orchestrator follows the configured workflow with advisory roles.
-Keep a versioned file for secret delivery or fixed panes. All layouts leave
+Keep a versioned file for custom pins or grants, secret delivery or fixed panes.
+Schemas 1–6 require `stores.pin`. Each role's `grants` list is optional. All layouts leave
 reads and tool decisions to the provider. Reviewers can inspect related
 repositories without Workspace directory grants. The provider's Auto mode,
 sandbox, trust settings and the project's own rules still apply.
