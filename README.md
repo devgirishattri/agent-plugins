@@ -980,6 +980,8 @@ codex/
 
 scripts/
   validate-release.sh           # Pre-publish metadata and parity validation
+  test-provider-files.py        # Compare files at the same path in both plugin trees
+  provider-file-differences.txt # Reviewed exceptions to byte equality
   test-provider-parity.sh       # Cross-provider scheduler/context parity test
   check-commit-trailers.sh      # Rejects Co-Authored-By/Claude-Session lines
 
@@ -1029,6 +1031,12 @@ review of the upstream release, asset digests and controlled-test results.
 These checks do not themselves enable repository merge protection.
 
 - Keep provider-specific manifests separate.
+- Run `python3 -B scripts/test-provider-files.py` to compare files at the same
+  path under `plugins/` and `codex/plugins/`. New pairs must match byte for
+  byte by default. For a provider-specific difference, record the exact
+  relative path once in `scripts/provider-file-differences.txt` with the
+  reason. Remove the entry when the copies match or the pair goes away.
+  The check rejects stale entries and missing files in mirrored directories.
 - Keep Claude command behavior aligned with the corresponding Codex skills and
   any optional command references.
 - Codex exposes plugin skills as invocable `$plugin:skill` workflows. Treat

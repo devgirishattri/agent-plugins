@@ -10,9 +10,6 @@ from pathlib import Path
 import re
 
 ROOT=Path(__file__).resolve().parents[1]
-# Only explicitly reviewed provider-neutral files.
-# Older context-script drift remains an inventory, not a normalization target.
-SHARED_FILES=("memory-search.sh","inject-recall.sh","test-batch-search.sh")
 
 
 def function(text,name):
@@ -52,11 +49,6 @@ def main():
     args=parser.parse_args()
     if args.write and not args.provider: parser.error("--write requires --provider")
     problems=package(ROOT,args.provider,args.write)
-    if not args.write:
-        for name in SHARED_FILES:
-            path=Path("plugins/knowledge/scripts")/name
-            if (ROOT/path).read_bytes() != (ROOT/"codex"/path).read_bytes():
-                problems.append(f"{path}: reviewed provider-neutral file differs from Codex mirror")
     if problems: raise SystemExit("\n".join(problems))
     print("PASS: reviewed shared helpers are packaged identically")
 

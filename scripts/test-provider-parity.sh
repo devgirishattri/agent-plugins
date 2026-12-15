@@ -14,15 +14,7 @@ fail() {
   exit 1
 }
 
-# These helpers have no provider-specific behavior; keep the reviewed bytes equal.
-for helper in session-chat/scripts/own-draft-check.sh \
-              session-scheduler/diagnostics/registry.json \
-              session-scheduler/scripts/review/evidence.py \
-              session-scheduler/scripts/verdict-file.py \
-              session-scheduler/scripts/task-contract.py; do
-  cmp -s "$ROOT/plugins/$helper" "$ROOT/codex/plugins/$helper" \
-    || fail "shared verdict helper differs across providers: $helper"
-done
+python3 -B "$ROOT/scripts/test-provider-files.py"
 
 # Provider-specific root syntax is the only difference in the main tour guide.
 python3 - "$ROOT" <<'PY'
@@ -34,28 +26,6 @@ claude = (root / skill).read_text().replace('${CLAUDE_PLUGIN_ROOT}', '<PLUGIN_RO
 if claude != (root / 'codex' / skill).read_text():
     sys.exit("walkthrough routing differs between providers")
 PY
-
-# The live tour overlay, its example and its reference are shared across providers.
-diff -rq "$ROOT/plugins/session-walkthrough/scripts/tour" "$ROOT/codex/plugins/session-walkthrough/scripts/tour" \
-  || fail "walkthrough tour overlay differs across providers"
-diff -rq "$ROOT/plugins/session-walkthrough/examples" "$ROOT/codex/plugins/session-walkthrough/examples" \
-  || fail "walkthrough examples differ across providers"
-diff -rq "$ROOT/plugins/session-walkthrough/skills/session-walkthrough/references" \
-  "$ROOT/codex/plugins/session-walkthrough/skills/session-walkthrough/references" \
-  || fail "walkthrough references differ across providers"
-cmp -s "$ROOT/plugins/session-walkthrough/scripts/test-session-walkthrough.sh" \
-  "$ROOT/codex/plugins/session-walkthrough/scripts/test-session-walkthrough.sh" \
-  || fail "walkthrough suite differs across providers"
-
-# Both providers use the same evidence rules for written answers.
-cmp -s "$ROOT/plugins/knowledge/skills/knowledge/references/briefing.md" \
-  "$ROOT/codex/plugins/knowledge/skills/knowledge/references/briefing.md" \
-  || fail "knowledge briefing differs across providers"
-
-# The knowledge link validator has no provider-specific behavior.
-cmp -s "$ROOT/plugins/knowledge/scripts/validate-links.sh" \
-  "$ROOT/codex/plugins/knowledge/scripts/validate-links.sh" \
-  || fail "knowledge validate-links.sh differs across providers"
 
 # Extract one full creation record; unrelated hex in names is never an ID.
 created_task_id() {
@@ -556,8 +526,6 @@ diff "$TMP/claude-ack-normalized.md" "$TMP/codex-ack-normalized.md" >/dev/null \
 # the current snapshot has already disappeared.
 CLAUDE_CONTEXT_SCRIPTS="$ROOT/plugins/knowledge/scripts"
 CODEX_CONTEXT_SCRIPTS="$ROOT/codex/plugins/knowledge/scripts"
-cmp -s "$CLAUDE_CONTEXT_SCRIPTS/remove-context.sh" "$CODEX_CONTEXT_SCRIPTS/remove-context.sh" \
-  || fail "knowledge remove-context helper differs between providers"
 for provider in claude codex; do
   if [ "$provider" = "claude" ]; then
     context_scripts="$CLAUDE_CONTEXT_SCRIPTS"

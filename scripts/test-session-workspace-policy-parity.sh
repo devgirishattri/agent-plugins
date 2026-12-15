@@ -11,7 +11,6 @@ import subprocess
 import tempfile
 
 packages = [Path(root, "session-workspace").resolve() for root in ("plugins", "codex/plugins")]
-assert len({(p / "scripts/guard-lifecycle.sh").read_bytes() for p in packages}) == 1
 for package in packages:
     hooks = json.loads((package / "hooks/hooks.json").read_text())["hooks"]
     assert set(hooks) == {"SessionStart", "UserPromptSubmit", "Stop"}, hooks.keys()
