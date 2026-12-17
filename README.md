@@ -18,7 +18,7 @@ Every plugin below ships for both providers at the same version number.
 | `session-chat` | 0.20.1 | Name tmux panes, send messages, and dispatch tasks between sessions |
 | `session-scheduler` | 0.9.1 | Track and assign tasks, retain decision notes, and route work to reviewers |
 | `knowledge` | 0.9.7 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.29.1 | Tmux projects with autonomous workers, managed applications, Chrome DevTools, engineering audits and optional reviewed Git |
+| `session-workspace` | 0.29.2 | Tmux projects with autonomous workers, managed applications, Chrome DevTools, engineering audits and optional reviewed Git |
 | `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.4.0 | Guide users through changed controls with a live, clickable tour in a running app |
 
@@ -495,7 +495,7 @@ uncertain transition. The contract engine and other helpers do not report them y
 
 ### session-workspace
 
-Workspace 0.29.1 uses [one project layout](plugins/session-workspace/README.md#quick-start).
+Workspace 0.29.2 uses [one project layout](plugins/session-workspace/README.md#quick-start).
 Start with `{"project":"x"}` in `.agent-workspace/workspace.json`. Choose a
 unique ID. The orchestrator and checkout `main` default to `.`. Set `orchestrator`
 and `repos` to choose other directories. No mode selection is needed.
@@ -888,6 +888,7 @@ use `--force` to repair delivery.
 | `SESSION_WORKSPACE_IDLE_SAMPLE_SECONDS` | Yes | Yes | `30` | Seconds between idle-watcher samples, at most the idle window. Read when `start` arms the watcher. |
 | `SESSION_WORKSPACE_IDLE_SECONDS_PER_MINUTE` | Yes | Yes | `60` | Length in seconds of one `idle_stop_minutes` minute. Intended for tests. |
 | `SESSION_WORKSPACE_STOP_REASON` | Yes | Yes | Unset | Reason recorded for a `stop --pane`. The idle watcher sets it; leave it unset. |
+| `CLAUDE_CODE_AUTO_CONNECT_IDE` | Yes | Yes | `false` in managed panes | A VS Code window accepts one Claude Code session at a time. Managed panes do not connect automatically, so they do not disconnect each other. Run `/ide` in the Claude Code pane that needs the editor. In a versioned config (schemas 1–6), set `"true"` in `env.groups.<g>.values` to opt a pane group back in. The compact layout has no `env` field. The engine also clears an inherited `CLAUDE_CODE_SSE_PORT`. |
 | `SESSION_WORKSPACE_ATTACH_DRY_RUN` | Yes | Yes | `0` | Set to `1` to skip the terminal attach step. Intended for tests and automation. |
 
 All behavior lives in the plugin engine. An adopting project contributes only a

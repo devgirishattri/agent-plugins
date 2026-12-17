@@ -1003,6 +1003,12 @@ convention.
 | `env.groups.<g>.pin_to_session` | boolean | no | `false` | The group's `values` always enter each managed pane's process env. `true` *additionally* exports the `stores.pin` coordination vars to that pane and mirrors the pinnable group+coordination subset into the tmux session environment (`tmux set-environment`, non-hidden, session scope) so a later, unmanaged pane inherits it; `false` suppresses both (see "known limitations"). |
 | `env.pane_name_aliases` | array of strings | no | `[]` | Extra env-var names, each set to the pane's own name (replaces a project's bespoke `<PROJECT>_CODEX_PANE_NAME`-style variable). Same charset rule and engine-always collision rule as group values. |
 
+Managed panes default to `CLAUDE_CODE_AUTO_CONNECT_IDE=false` and an empty
+`CLAUDE_CODE_SSE_PORT`. A VS Code window accepts one Claude Code session at a
+time, so panes that connect automatically disconnect each other. Run `/ide`
+in the Claude Code pane that needs the editor. To opt a group back in, set
+`"CLAUDE_CODE_AUTO_CONNECT_IDE": "true"` in its `values`.
+
 Three variables are **engine-always** and never config-driven, at any
 level: `TMUX_PANE` (re-pinned to the real target pane id after respawn),
 `SESSION_CHAT_PANE_NAME`, and `KNOWLEDGE_PANE_NAME`. They are computed last

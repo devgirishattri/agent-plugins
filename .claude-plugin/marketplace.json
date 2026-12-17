@@ -105,7 +105,7 @@
     {
       "name": "session-workspace",
       "description": "Manage tmux projects, autonomous workers, application services and Chrome DevTools. Use advisory roles and optional reviewed Git workflows.",
-      "version": "0.29.1",
+      "version": "0.29.2",
       "author": {
         "name": "Girish Attri"
       },

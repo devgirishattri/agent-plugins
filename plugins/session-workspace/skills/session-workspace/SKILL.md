@@ -40,6 +40,12 @@ Set optional role defaults with `"defaults": {"orchestrator":{"model":"MODEL","e
 Replace `MODEL` with an available identifier. Executors and reviewers accept
 the same fields. Check `peers.defaults` in `workspace plan --json`.
 
+Claude Code panes do not connect to VS Code automatically, because a window
+accepts one session at a time. The engine sets `CLAUDE_CODE_AUTO_CONNECT_IDE=false`
+and clears an inherited `CLAUDE_CODE_SSE_PORT`. Run `/ide` in the Claude Code
+pane that needs the editor. Only versioned files can opt a group back in,
+with `"CLAUDE_CODE_AUTO_CONNECT_IDE": "true"` in `env.groups.<g>.values`.
+
 Start with `workspace start`. Use `workspace start --checkout web --role executor`
 or `--role reviewer` as often as needed. Each new worker gets six random letters.
 Inspect `workspace status --json`, then `workspace show NAME`, `workspace hide NAME`

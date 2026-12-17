@@ -374,6 +374,14 @@ _env_build_map() {
     i=$((i + 1))
   done
 
+  # A VS Code window accepts one Claude Code session at a time, so panes that
+  # auto-connect keep disconnecting each other. The port is cleared because a
+  # tmux server passes on the port of whichever window started it, which can
+  # belong to another project. Set before the group values: a project can opt
+  # back in, and manual /ide still works.
+  _env_set "CLAUDE_CODE_AUTO_CONNECT_IDE" "false"
+  _env_set "CLAUDE_CODE_SSE_PORT" ""
+
   n="${#ENV_GROUP_VALUE_NAMES[@]}"
   i=0
   while [ "$i" -lt "$n" ]; do
