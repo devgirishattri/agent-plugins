@@ -1397,6 +1397,34 @@ for expect in 'TMUX_PANE=%5' 'SESSION_CHAT_PANE_NAME=project-a-master' 'KNOWLEDG
   fi
 done
 
+# Evaluate the exports as the pane does, over the environment a tmux server
+# started from a VS Code terminal passes on.
+ide_env_after() {
+  CLAUDE_CODE_AUTO_CONNECT_IDE=true CLAUDE_CODE_SSE_PORT=38213 bash -c \
+    "$1"'printf "%s|%s" "$CLAUDE_CODE_AUTO_CONNECT_IDE" "$CLAUDE_CODE_SSE_PORT"'
+}
+if [ "$(ide_env_after '')" = 'true|38213' ]; then
+  pass "IDE env control: an unmanaged pane inherits the auto-connect setting and port"
+else
+  fail "IDE env control: an unmanaged pane inherits the auto-connect setting and port" "$(ide_env_after '')"
+fi
+if [ "$(ide_env_after "$ENV_OUT_MASTER")" = 'false|' ]; then
+  pass "IDE env: a managed pane does not auto-connect and drops the inherited port"
+else
+  fail "IDE env: a managed pane does not auto-connect and drops the inherited port" "$(ide_env_after "$ENV_OUT_MASTER")"
+fi
+IDE_OPTIN_ROOT="$TMPROOT/ide-optin-root"
+mkdir -p "$IDE_OPTIN_ROOT/.agent-workspace"
+cp -r "$HERE/fixtures/valid/component-a" "$HERE/fixtures/valid/component-b" "$HERE/fixtures/valid/component-c" "$IDE_OPTIN_ROOT/"
+jq '.env.groups.dev.values.CLAUDE_CODE_AUTO_CONNECT_IDE = "true"' \
+  "$HERE/fixtures/valid/project-a.json" > "$IDE_OPTIN_ROOT/.agent-workspace/workspace.json"
+IDE_OPTIN_OUT="$(bash "$HERE/adapters.sh" env-exports --config "$IDE_OPTIN_ROOT/.agent-workspace/workspace.json" --pane project-a-master --tmux-pane '%5' 2>"$TMPROOT/env-ide-optin.err")"
+if [ "$(ide_env_after "$IDE_OPTIN_OUT")" = 'true|' ]; then
+  pass "IDE env: an env group can opt back in without the inherited port"
+else
+  fail "IDE env: an env group can opt back in without the inherited port" "$IDE_OPTIN_OUT"
+fi
+
 ENV_OUT_D_EXEC="$(bash "$HERE/adapters.sh" env-exports --config "$HERE/fixtures/valid/project-d.json" --pane project-d-executor 2>"$TMPROOT/env-d.err")"
 if printf '%s' "$ENV_OUT_D_EXEC" | grep -q "SESSION_CHAT_TARGET_MESSAGES_DIR\|SESSION_SCHEDULER_HOME\|SESSION_CONTEXT_HOME"; then
   fail "env-exports: project-d (stores.pin=[]) exports no coordination vars" "$ENV_OUT_D_EXEC"

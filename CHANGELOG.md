@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-17 — Workspace 0.29.2
+
+- Managed panes no longer connect Claude Code to VS Code automatically. A
+  window accepts one session at a time, so each new pane disconnected the
+  previous one and left a "switched to another Claude Code session" warning.
+  Panes also drop a `CLAUDE_CODE_SSE_PORT` inherited from the tmux server,
+  which could attach them to another project's window.
+- Run `/ide` in the Claude Code pane that needs the editor. In a versioned
+  config (schemas 1–6), set `CLAUDE_CODE_AUTO_CONNECT_IDE` to `"true"` in
+  `env.groups.<g>.values` to restore automatic connection for a pane group.
+  The compact layout has no `env` field. Restart existing panes to apply the
+  change.
+
 ## 2026-12-16 — Workspace 0.29.1, Chat 0.20.1 and Scheduler 0.9.1
 
 - Compact orchestrators use trusted instructions in effect before the task.
