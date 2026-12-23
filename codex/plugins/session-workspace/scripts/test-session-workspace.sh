@@ -148,6 +148,68 @@ log()  { [ "$VERBOSE" -eq 1 ] && echo "[debug] $*" >&2; return 0; }
 pass() { PASS=$((PASS + 1)); echo "  PASS  $1"; }
 fail() { FAIL=$((FAIL + 1)); FAILURES+=("$1: $2"); echo "  FAIL  $1 — $2"; }
 
+# --- parts ----------------------------------------------------------------------
+# SESSION_WORKSPACE_TEST_PART runs one part of this file, so that a machine can run
+# both at the same time: `shell` is everything below up to the end, and `python` the
+# five Python files of run_python_files. Unset runs everything.
+PART="${SESSION_WORKSPACE_TEST_PART-all}"
+case "$PART" in
+  all|shell|python) ;;
+  *) echo "ERROR: SESSION_WORKSPACE_TEST_PART must be shell or python, not \"$PART\"" >&2; exit 2 ;;
+esac
+
+run_python_files() {
+  # v5 cross-session isolation and removed-Jev migration regressions (synthetic only).
+  if python3 -B "$HERE/test-environments.py"; then
+    pass "schema v5 environments and removed-Jev migration regressions"
+  else
+    fail "schema v5 environments and removed-Jev migration regressions" "see unittest output"
+  fi
+
+  # Schema v6 peer orchestrators: loading, validation, plan, compatibility.
+  if python3 -B "$HERE/test-peers.py"; then
+    pass "schema v6 peer orchestrators: config, validation and plan regressions"
+  else
+    fail "schema v6 peer orchestrators: config, validation and plan regressions" "see unittest output"
+  fi
+
+  if python3 -B "$HERE/test-tmux-sandbox.py"; then
+    pass "tmux isolation: a missing TMUX_TMPDIR never reaches the default server (sandbox teardown, PATH wrapper, engine guard)"
+  else
+    fail "tmux isolation: a missing TMUX_TMPDIR never reaches the default server (sandbox teardown, PATH wrapper, engine guard)" "see unittest output"
+  fi
+
+  if python3 -B "$HERE/test-peers-lifecycle.py"; then
+    pass "schema v6 peer orchestrators: orchestrator copies, workers, show/hide and ownership on a private tmux server"
+  else
+    fail "schema v6 peer orchestrators: orchestrator copies, workers, show/hide and ownership on a private tmux server" "see unittest output"
+  fi
+
+  if python3 -B "$HERE/test-stop-outcomes.py"; then
+    pass "stop and status report only what tmux confirmed"
+  else
+    fail "stop and status report only what tmux confirmed" "see unittest output"
+  fi
+}
+
+finish() {
+  echo "session-workspace tests: $PASS passed, $FAIL failed"
+  if [ "$FAIL" -ne 0 ]; then
+    echo
+    echo "Failures:"
+    for f in "${FAILURES[@]}"; do
+      echo "  - $f"
+    done
+    exit 1
+  fi
+  exit 0
+}
+
+if [ "$PART" = python ]; then
+  run_python_files
+  finish
+fi
+
 TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/session-workspace-test.XXXXXX")"
 
 # Decoy home for the whole suite. A confirmed stop runs the tmux-resurrect save
@@ -5621,45 +5683,5 @@ fi
 
 echo
 echo "-----------------------------------------------"
-# v5 cross-session isolation and removed-Jev migration regressions (synthetic only).
-if python3 -B "$HERE/test-environments.py"; then
-  pass "schema v5 environments and removed-Jev migration regressions"
-else
-  fail "schema v5 environments and removed-Jev migration regressions" "see unittest output"
-fi
-
-# Schema v6 peer orchestrators: loading, validation, plan, compatibility.
-if python3 -B "$HERE/test-peers.py"; then
-  pass "schema v6 peer orchestrators: config, validation and plan regressions"
-else
-  fail "schema v6 peer orchestrators: config, validation and plan regressions" "see unittest output"
-fi
-
-if python3 -B "$HERE/test-tmux-sandbox.py"; then
-  pass "tmux isolation: a missing TMUX_TMPDIR never reaches the default server (sandbox teardown, PATH wrapper, engine guard)"
-else
-  fail "tmux isolation: a missing TMUX_TMPDIR never reaches the default server (sandbox teardown, PATH wrapper, engine guard)" "see unittest output"
-fi
-
-if python3 -B "$HERE/test-peers-lifecycle.py"; then
-  pass "schema v6 peer orchestrators: orchestrator copies, workers, show/hide and ownership on a private tmux server"
-else
-  fail "schema v6 peer orchestrators: orchestrator copies, workers, show/hide and ownership on a private tmux server" "see unittest output"
-fi
-
-if python3 -B "$HERE/test-stop-outcomes.py"; then
-  pass "stop and status report only what tmux confirmed"
-else
-  fail "stop and status report only what tmux confirmed" "see unittest output"
-fi
-
-echo "session-workspace tests: $PASS passed, $FAIL failed"
-if [ "$FAIL" -ne 0 ]; then
-  echo
-  echo "Failures:"
-  for f in "${FAILURES[@]}"; do
-    echo "  - $f"
-  done
-  exit 1
-fi
-exit 0
+[ "$PART" = shell ] || run_python_files
+finish

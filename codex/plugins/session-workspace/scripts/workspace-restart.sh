@@ -85,6 +85,12 @@ if sw_inst_peers "$CONFIG_JSON"; then
   if sw_advisory && [ "$TARGET" = "$(printf '%s' "$CONFIG_JSON" | jq -r '.peers.session')" ]; then
     START_TARGET="$TARGET-1"
   fi
+  # Who runs this command. The start asks the same, and an answer that is missing only
+  # then would leave everything stopped.
+  if sw_advisory; then
+    CALLER="$(sw_caller_pane)" || exit 1
+    START_PASSTHRU+=(--restart-caller "$CALLER")
+  fi
   ORCH_INDEX=""
   if sw_advisory; then ORCH_INDEX="$(sw_orchestrator_index "$TARGET")"; fi
   if [ -n "$ORCH_INDEX" ]; then
@@ -100,15 +106,23 @@ if sw_inst_peers "$CONFIG_JSON"; then
       fi
       START_PASSTHRU+=(--runtime "$CHOICE_RUNTIME" --model "$CHOICE_MODEL" --effort "$CHOICE_EFFORT")
     fi
-    if [ "$NO_AGENTS" -eq 0 ] && printf '%s' "$CONFIG_JSON" | jq -e '.peers.lead != null' >/dev/null; then
-      sw_inst_scan || true
-      if [ "$SW_SCAN_UNKNOWN" -eq 1 ]; then
-        echo "ERROR: tmux did not answer, so the running agents could not be counted. Nothing was stopped. Run the command again when tmux answers." >&2
-        exit 1
-      fi
-      sw_cap_check "[{\"session\": \"$PROJECT_ID-development-$ORCH_INDEX\", \"name\": \"$PROJECT_ID-orchestrator-$ORCH_INDEX\"}]" \
+  fi
+  AGENT_SESSIONS="[]"
+  if sw_advisory; then AGENT_SESSIONS="$(sw_agent_sessions "$TARGET")" || exit 1; fi
+  if [ "$AGENT_SESSIONS" != "[]" ]; then
+    sw_inst_scan || true
+    if [ "$SW_SCAN_UNKNOWN" -eq 1 ]; then
+      echo "ERROR: tmux did not answer, so it is unknown which agents run. Nothing was stopped. Run the command again when tmux answers." >&2
+      exit 1
+    fi
+    # The workers in these sessions end with the stop, so only the agents themselves start.
+    AGENT_ROWS="$(sw_agent_rows "$AGENT_SESSIONS" | jq -c --arg p "$PROJECT_ID-" \
+      'map(select(.name == $p + "lead" or (.name | ltrimstr($p) | test("\\Aorchestrator-[0-9]+\\z"))))')" || exit 1
+    if [ "$NO_AGENTS" -eq 0 ]; then
+      sw_cap_check "$AGENT_ROWS" \
         "$(printf '%s' "$CONFIG_JSON" | jq -c --arg t "$TARGET" '[.sessions[] | select($t == "all" or .id == $t) | .name]')" || exit 1
     fi
+    sw_elsewhere_check "$AGENT_ROWS" "Nothing was stopped or started." || exit 1
   fi
 fi
 

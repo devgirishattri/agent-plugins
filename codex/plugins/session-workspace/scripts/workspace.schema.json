@@ -51,8 +51,8 @@
     "description": "Default project layout with advisory roles and optional managed services. Paths resolve from the project directory.",
     "not": {"anyOf": [
       {"required": ["browser", "browsers"]},
-      {"required": ["models", "runtimes"]}, {"required": ["models", "defaults"]},
-      {"required": ["efforts", "runtimes"]}, {"required": ["efforts", "defaults"]}
+      {"required": ["models", "runtimes"]},
+      {"required": ["efforts", "runtimes"]}
     ]},
     "required": ["project"],
     "additionalProperties": false,
@@ -166,7 +166,7 @@
       },
       "lead": {
         "type": "object",
-        "description": "Checked settings and caps. This version does not start a lead.",
+        "description": "Settings and caps of the lead session. With this block, a start without a session opens the lead, and the session ID lead and the pane name PROJECT-lead are reserved.",
         "additionalProperties": false,
         "properties": {
           "runtime": {"enum": ["claude", "codex"]},
@@ -183,7 +183,7 @@
       },
       "defaults": {
         "type": "object",
-        "description": "Optional settings for the role's configured provider. A worker can override either value when it starts.",
+        "description": "Optional settings for the role's configured provider. A worker can override either value when it starts. With models, the model must be listed and selects the role's provider. With efforts, the effort must be in the list of the role.",
         "propertyNames": {"enum": ["orchestrator", "executor", "reviewer"]},
         "additionalProperties": {
           "type": "object",

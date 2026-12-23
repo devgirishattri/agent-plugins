@@ -195,6 +195,9 @@ fi
 if [ "$PEERS" -eq 1 ]; then
   [ "$THEN_START" -eq 1 ] || sw_lock_acquire "$PROJECT_ID" || exit 1
   LOCK_HELD=1
+  if [ "$TARGET" = lead ] && [ "$STOP_SCOPE" != all ] && [ -z "$WORKER_ARG" ] && [ "${#PANE_ARGS[@]}" -eq 0 ] && sw_has_lead; then
+    sw_lead_alone_check || exit 1
+  fi
   sw_inst_begin
   STOP_SCOPE="$(printf '%s' "$CONFIG_JSON" | jq -r '.behavior.stop_scope // "selected"')"
   [ "$WIDEN_ALL" -eq 1 ] && STOP_SCOPE="all"

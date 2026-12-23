@@ -354,6 +354,20 @@ _sw_report_idle_note() {
   SW_IDLE_NOTE=""
 }
 
+# _sw_drop_made_pane PANE_ID SESSION_NAME — close a pane that this run made and in
+# which nothing was launched, with its session if this run made that too. A pane that was
+# there before (SW_PANES_BEFORE, _sw_process_session) stays.
+SW_PANES_BEFORE=""
+SW_PANE_SESSION=""
+_sw_drop_made_pane() {
+  if grep -Fxq -- "$2" <<<"$SW_CREATED_SESSIONS"; then
+    tmux kill-session -t "=$2" 2>/dev/null || return 0
+    SW_CREATED_SESSIONS="$(grep -Fxv -- "$2" <<<"$SW_CREATED_SESSIONS")"$'\n'
+  elif ! grep -Fxq -- "$1" <<<"$SW_PANES_BEFORE"; then
+    tmux kill-pane -t "$1" 2>/dev/null || true
+  fi
+}
+
 # _sw_claim_pane PANE_ID SESSION_ID PANE_PLAN_JSON — (unless suppressed)
 # launch, then set the pane name and markers. Shared by "started", "adopted"
 # and "relaunched" outcomes.
@@ -366,6 +380,10 @@ _sw_report_idle_note() {
 # no agent was running anywhere. Launching first means a failed launch leaves
 # the pane exactly as it was found (unmarked, so it is re-attempted), and only
 # a launch that really happened is recorded.
+#
+# One marker is written first: who launches an orchestrator, in a file with a `lead`
+# block. The cap and the automatic start go by it, so an agent without it would count
+# as the user's. It does not make a pane managed, and a failed launch takes it back.
 _sw_claim_pane() {
   local pane_id="$1" session_id="$2" pane_plan="$3"
   local pane_name role runtime
@@ -373,7 +391,19 @@ _sw_claim_pane() {
   role="$(printf '%s' "$pane_plan" | jq -r '.role')"
   runtime="$(printf '%s' "$pane_plan" | jq -r '.runtime.name')"
 
-  _sw_launch_pane "$pane_id" "$pane_plan" || return 1
+  local marked_first=0 starter_before=""
+  if [ "$role" = orchestrator ] && ! _sw_launch_suppressed_for "$pane_plan" && sw_has_lead; then
+    marked_first=1
+    if ! starter_before="$(sw_pane_started_by "$pane_id")" || ! sw_set_pane_started_by "$pane_id" "$SW_STARTED_BY"; then
+      echo "ERROR: tmux did not record who starts $pane_name, so its agent was not started." >&2
+      _sw_drop_made_pane "$pane_id" "$SW_PANE_SESSION"
+      return 1
+    fi
+  fi
+  if ! _sw_launch_pane "$pane_id" "$pane_plan"; then
+    [ "$marked_first" -eq 0 ] || sw_set_pane_started_by "$pane_id" "$starter_before" || true
+    return 1
+  fi
   # From here on a failure leaves a running agent behind.
   [ "$SW_LAUNCH_SUPPRESSED" -eq 1 ] || SW_LAUNCHED_PANE="$pane_id"
   sw_set_pane_name "$pane_id" "$pane_name" || return 1
@@ -383,7 +413,8 @@ _sw_claim_pane() {
   SW_IDLE_NOTE=""
   if [ "$SW_LAUNCH_SUPPRESSED" -eq 0 ]; then
     sw_set_pane_launched "$pane_id" "$runtime" || return 1
-    sw_set_pane_started_by "$pane_id" "$SW_STARTED_BY"
+    # Elsewhere this marker only informs.
+    [ "$marked_first" -eq 1 ] || sw_set_pane_started_by "$pane_id" "$SW_STARTED_BY" || true
     if [ "$runtime" != "shell" ]; then
       SW_LAUNCHED_AGENTS="${SW_LAUNCHED_AGENTS}${pane_id} ${pane_name}"$'\n'
     fi
@@ -599,6 +630,14 @@ _sw_session_panes() {
   return 1
 }
 
+# _sw_own_agent SESSION_JSON — the name of the agent that a session of a project
+# layout exists for: the orchestrator, or the lead. Nothing for another session.
+_sw_own_agent() {
+  printf '%s' "${CONFIG_JSON:-null}" | jq -r --argjson s "$1" '
+    if (try .peers.advisory catch null) != true then empty
+    else [($s.all_panes // $s.panes)[] | select(.role == "orchestrator" or .role == "lead") | .name][0] // empty end'
+}
+
 # _sw_process_session SESSION_JSON — the per-session slot-filling loop.
 _sw_process_session() {
   local session_json="$1"
@@ -654,12 +693,26 @@ _sw_process_session() {
     _sw_pin_session_env "$session_name" "$session_json"
   fi
 
-  local window_target worker_owner owner_window="" pane_rows
+  local window_target worker_owner owner_window="" pane_rows own_agent own_pane=""
   # A session that holds workers (peers) uses the window of the orchestrator
   # pane, found by its marker, so a renumbered window is neither recreated
   # nor missed when a shown worker is split into it.
   worker_owner="$(printf '%s' "$session_json" | jq -r '[(.panes // [])[] | select((.worker // null) != null) | .worker.owner][0] // empty')"
-  if [ "$DRY_RUN" -eq 0 ] && [ -n "$worker_owner" ]; then
+  # The agent of an orchestrator or lead session is found in any window of it, so
+  # that a moved window does not get a second agent. A running one is preferred.
+  own_agent="$(_sw_own_agent "$session_json")"
+  SW_PANE_SESSION="$session_name"
+  SW_PANES_BEFORE=""
+  if [ -n "$own_agent" ]; then
+    _sw_session_panes "$session_name" || return 0
+    SW_PANES_BEFORE="$(cut -f2 <<<"$SW_LISTING")"
+    IFS=$'\t' read -r own_pane owner_window <<<"$(awk -F'\t' -v p="$PROJECT_ID" -v n="$own_agent" '
+      $3"" == p"" && $4"" == n"" {
+        rank = ($5 == "1") ? 1 : ($9 == "" ? 2 : 3)
+        if (rank > best) { best = rank; row = $2 "\t" $6 }
+      }
+      END { print row }' <<<"$SW_LISTING")"
+  elif [ "$DRY_RUN" -eq 0 ] && [ -n "$worker_owner" ]; then
     _sw_session_panes "$session_name" || return 0
     owner_window="$(awk -F'\t' -v n="$worker_owner" '$4"" == n"" {print $6; exit}' <<<"$SW_LISTING")"
   fi
@@ -747,6 +800,7 @@ _sw_process_session() {
       [ "$(printf '%s' "$pane_json" | jq -r 'if (.worker // null) != null then "yes" else "no" end')" = "yes" ] && pane_window=""
       found_pane="$(awk -F'\t' -v w="$pane_window" -v p="$PROJECT_ID" -v n="$pane_name" \
         '(w == "" || $6 == w) && $3"" == p"" && $4"" == n"" {print $2; exit}' <<<"$pane_rows")"
+      if [ -n "$own_pane" ] && [ "$pane_name" = "$own_agent" ]; then found_pane="$own_pane"; fi
       SLOT_PANES+=("$found_pane")
       i=$((i + 1))
     done

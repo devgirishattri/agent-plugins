@@ -169,7 +169,7 @@ def coordination_var_name(store):
                 owner: $p.worker.owner,
                 root_orchestrator: null
               }
-             elif $peers and $p.role == $cfg.harness.roles.orchestrator then {
+             elif $peers and ($p.role == $cfg.harness.roles.orchestrator or ($cfg.peers.advisory and $p.role == "lead")) then {
                 environments: $cfg.environments,
                 environment: null,
                 peer: $p.name,

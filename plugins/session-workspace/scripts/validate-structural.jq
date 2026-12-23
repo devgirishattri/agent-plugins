@@ -157,7 +157,7 @@ def harness_engine_vars: [
   # ---- schema-v6 peer orchestrators. Shape only; workspace-v5.py checks the
   #      sessions, panes and environments against the expanded config. ----
   (if .schema_version == 6 and has("peers") then
-     chk(.peers; (["session", "limits", "advisory"] + (if (try .peers.advisory) == true then ["models", "efforts", "workers", "lead"] else [] end)); ["session"]; "peers"),
+     chk(.peers; (["session", "limits", "advisory"] + (if (try .peers.advisory) == true then ["models", "efforts", "defaults", "workers", "lead"] else [] end)); ["session"]; "peers"),
      (if (.peers | type) == "object" then
         .peers as $peers |
         (if ($peers | has("session")) and (($peers.session | type) != "string" or ($peers.session | length) == 0) then

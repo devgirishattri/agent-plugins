@@ -220,30 +220,79 @@ sw_inst_cleanup() {
 # sw_caller_pane — the pane name of the caller: SESSION_WORKSPACE_PANE_NAME, or
 # the marker of $TMUX_PANE. Empty for a plain terminal. Fails when tmux did not
 # answer: a guess would give a copy or a worker to the wrong orchestrator.
+# A restart asks once, before its stop, and hands the answer to its start
+# (SW_RESTART_CALLER), because the calling pane can end with the stop.
 sw_caller_pane() {
   local name="${SESSION_WORKSPACE_PANE_NAME:-}"
+  if [ -n "${SW_RESTART_CALLER+set}" ]; then printf '%s' "$SW_RESTART_CALLER"; return 0; fi
   if [ -z "$name" ] && [ -n "${TMUX_PANE:-}" ]; then
     if ! name="$(sw_get_pane_option "$TMUX_PANE" "$MARKER_PANE")"; then
-      echo "ERROR: tmux did not answer, so it is unknown which pane runs this command. Nothing was started. Run the command again when tmux answers." >&2
+      echo "ERROR: tmux did not answer, so it is unknown which pane runs this command. Nothing was stopped or started. Run the command again when tmux answers." >&2
       return 1
     fi
   fi
   printf '%s' "$name"
 }
 
-# sw_starter_name — who runs this start: the caller's pane name, else `user`.
-sw_starter_name() {
-  local name LC_ALL=C
-  name="$(sw_caller_pane)" || return 1
-  [[ "$name" =~ ^[A-Za-z0-9._-]{1,128}$ ]] || name="user"
-  printf '%s' "$name"
+# sw_has_lead — true for a project layout with a lead block.
+sw_has_lead() {
+  printf '%s' "$CONFIG_JSON" | jq -e '.peers | .advisory == true and .lead != null' >/dev/null
 }
 
-# sw_set_starter — STARTER is who runs this start. lead.max_orchestrators counts by
-# the pane marker, so a lead that only its own pane marker names is written there too.
+# sw_lead_worker_check [ROWS_JSON] — refuse a worker launch by the lead: each
+# orchestrator manages its own workers. With ROWS_JSON (sw_agent_rows) only when a
+# worker is among them. It guards against accidents and is not a security boundary.
+sw_lead_worker_check() {
+  local caller
+  sw_has_lead || return 0
+  if [ $# -gt 0 ]; then
+    printf '%s' "$CONFIG_JSON" | jq -e --argjson rows "$1" '
+      any(.sessions[].panes[] | select(.worker != null) | .name; . as $n | any($rows[]; .name == $n))' >/dev/null || return 0
+  fi
+  caller="$(sw_caller_pane)" || return 1
+  [ "$caller" = "$PROJECT_ID-lead" ] || return 0
+  echo "ERROR: the lead does not start workers. Nothing was started. Give the work to an orchestrator, which starts its own workers: workspace start development --no-attach" >&2
+  return 1
+}
+
+# sw_set_starter — who runs this start. CALLER is the pane name as it is, and
+# STARTER is the name for the record: `user` for a plain terminal, or when the name
+# does not fit there. lead.max_orchestrators counts by the pane marker, so a lead
+# that only its own pane marker names is written there too.
 sw_set_starter() {
-  STARTER="$(sw_starter_name)" || return 1
-  if [ -z "$SW_STARTED_BY" ] && [ "$STARTER" = "$PROJECT_ID-lead" ]; then SW_STARTED_BY="$STARTER"; fi
+  local LC_ALL=C
+  CALLER="$(sw_caller_pane)" || return 1
+  STARTER="$CALLER"
+  [[ "$STARTER" =~ ^[A-Za-z0-9._-]{1,128}$ ]] || STARTER="user"
+  if [ -z "$SW_STARTED_BY" ] && [ "$CALLER" = "$PROJECT_ID-lead" ]; then SW_STARTED_BY="$CALLER"; fi
+}
+
+# sw_copy_starter INDEX — the started_by of a new record. When the record was lost and
+# the agent still runs, that is who launched it, from the last scan: its pane marker,
+# or the user without one. Otherwise it is STARTER, and always in a file without a lead.
+sw_copy_starter() {
+  if ! sw_has_lead; then printf '%s' "$STARTER"; return 0; fi
+  printf '%s' "$SW_SCAN_PANES" | jq -r --arg pid "$PROJECT_ID" --arg n "$1" --arg by "$STARTER" '
+    [.[] | select(.project == $pid and .session == $pid + "-development-" + $n
+                  and .pane == $pid + "-orchestrator-" + $n and (.dead | not) and .launched != "")][0]
+    | if . == null then $by elif .started_by == "" then "user" else .started_by end'
+}
+
+# sw_lead_alone_check — may `stop lead` end the lead's tmux session? Not when a live
+# pane with another workspace name is in it: that agent would end as well. It reads
+# tmux itself, because the cleanup of the records must not run before it.
+sw_lead_alone_check() {
+  local others
+  sw_inst_scan || true
+  if [ "$SW_SCAN_UNKNOWN" -eq 1 ]; then
+    echo "ERROR: tmux did not answer, so it is unknown which panes are in tmux session $PROJECT_ID-lead. Nothing was stopped or started. Run the command again when tmux answers." >&2
+    return 1
+  fi
+  others="$(printf '%s' "$SW_SCAN_PANES" | jq -r --arg s "$PROJECT_ID-lead" '
+    [.[] | select(.session == $s and .pane != "" and .pane != $s and (.dead | not)) | "\(.pane) (\(.pane_id))"] | join(", ")')" || return 1
+  [ -n "$others" ] || return 0
+  echo "ERROR: tmux session $PROJECT_ID-lead also holds $others, which would end with the lead. Nothing was stopped or started. Move each of these panes back to the session of its orchestrator, or stop them: workspace stop all --confirmed ends every session. Then run the command again." >&2
+  return 1
 }
 
 # sw_running_provider SESSION PANE — the launch marker of an agent pane that runs in
@@ -265,14 +314,20 @@ sw_inst_with_orchestrator() {
 }
 
 # sw_inst_refresh_starters STARTER — name STARTER in the record of every copy
-# whose session this run created (SW_CREATED_SESSIONS, lifecycle.sh). A copy that
-# was kept keeps the stored one.
+# whose session this run created (SW_CREATED_SESSIONS, lifecycle.sh). With a lead block
+# also of one whose agent it launched (SW_LAUNCHED_AGENTS), because the cap counts by
+# launch. A copy that was kept keeps the stored one.
 sw_inst_refresh_starters() {
-  local stored fresh
-  [ -n "$SW_CREATED_SESSIONS" ] && sw_advisory || return 0
+  local stored fresh launched=""
+  if sw_has_lead; then launched="$SW_LAUNCHED_AGENTS"; fi
+  [ -n "$SW_CREATED_SESSIONS$launched" ] && sw_advisory || return 0
   stored="$(sw_read_instances "$PROJECT_ID")"
-  fresh="$(jq -nc --argjson inst "$stored" --argjson cfg "$CONFIG_JSON" --arg created "$SW_CREATED_SESSIONS" --arg by "$1" '
-    [$cfg.sessions[] | select(.name as $n | $created | split("\n") | index($n) != null) | .instance.index | select(. != 1)] as $new
+  fresh="$(jq -nc --argjson inst "$stored" --argjson cfg "$CONFIG_JSON" --arg created "$SW_CREATED_SESSIONS" \
+    --arg launched "$launched" --arg by "$1" '
+    ([$launched | split("\n")[] | select(. != "") | split(" ")[1]]) as $agents
+    | [$cfg.sessions[] | select(.instance != null)
+       | select((.name as $n | $created | split("\n") | index($n) != null) or (.panes[0].name as $n | $agents | index($n) != null))
+       | .instance.index | select(. != 1)] as $new
     | $inst | .orchestrators |= map(if .index as $i | $new | index($i) != null then .started_by = $by else . end)')" || return 1
   [ "$fresh" = "$(printf '%s' "$stored" | jq -c .)" ] || sw_inst_commit "$fresh" 0
 }
@@ -380,9 +435,20 @@ sw_inst_changed() {
 
 # --- caps of the lead block -----------------------------------------------------
 
+# sw_agent_sessions TARGET — the tmux names of the orchestrator and lead sessions that
+# a start of TARGET brings up, as JSON. `all` is the first orchestrator and the lead.
+sw_agent_sessions() {
+  local index
+  index="$(sw_orchestrator_index "$1")"
+  printf '%s' "$CONFIG_JSON" | jq -c --arg t "$1" --arg n "$index" '
+    .project.id as $pid
+    | (if $n == "" then [] else [$pid + "-development-" + $n] end)
+      + (if .peers.lead != null and ($t == "all" or $t == "lead") then [$pid + "-lead"] else [] end)'
+}
+
 # sw_agent_rows SESSION_NAMES_JSON [PANE...] — the agent panes that a start of these
-# orchestrator sessions keeps or launches, as [{session, name}]. Without PANE these
-# are the orchestrator, and a worker pane that lives there without a launched agent.
+# sessions (sw_agent_sessions) keeps or launches, as [{session, name}]. Without PANE
+# these are the orchestrator or the lead, and a worker pane that lives there without a launched agent.
 sw_agent_rows() {
   local sessions="$1"
   shift
@@ -392,7 +458,7 @@ sw_agent_rows() {
        | (if ($ARGS.positional | length) > 0 then
             $ARGS.positional[] as $p | $workers[] | select(. == $p or . == $pid + "-" + $p)
           else
-            ($pid + "-orchestrator-" + ($s | ltrimstr($pid + "-development-"))),
+            (if $s == $pid + "-lead" then $s else $pid + "-orchestrator-" + ($s | ltrimstr($pid + "-development-")) end),
             ($panes[] | select(.project == $pid and .session == $s and (.dead | not) and .launched == "") | .pane
               | select(. as $n | $workers | index($n) != null))
           end) | {session: $s, name: .}] | unique' --args "$@"
@@ -415,11 +481,29 @@ sw_worker_launch_check() {
   return 1
 }
 
+# sw_elsewhere_check ROWS_JSON NOTHING — refuse to start an agent of these rows
+# (sw_agent_rows) that already runs in another tmux session, because its session was
+# renamed or its pane was moved. Reads the last sw_inst_scan, which the caller has
+# checked for gaps. NOTHING is the end of the message: what this command did not do.
+sw_elsewhere_check() {
+  local found name here there
+  found="$(jq -nr --argjson rows "$1" --argjson panes "$SW_SCAN_PANES" --arg pid "$PROJECT_ID" '
+    [$rows[] as $w
+     | [$panes[] | select(.project == $pid and .pane == $w.name and (.dead | not) and .launched != "") | .session] as $in
+     | select(($in | length) > 0 and ($in | index($w.session)) == null) | [$w.name, $w.session, $in[0]]][0] // empty | @tsv')" || return 1
+  [ -n "$found" ] || return 0
+  IFS=$'\t' read -r name here there <<<"$found"
+  echo "ERROR: $name already runs in tmux session $there, not in $here. $2 Rename that session or move the pane back to $here, or close the pane. Then run the command again." >&2
+  return 1
+}
+
 # sw_cap_check ROWS_JSON [SESSIONS_JSON] — may this command have these agent panes
 # (sw_agent_rows) running? Every number comes from the last sw_inst_scan, which the
 # caller has checked for gaps. A pane counts when its agent was launched. One of ROWS
 # that runs in its own session is kept and adds nothing. Panes of SESSIONS_JSON do not
 # count, because the caller stops them first. Prints the refusal and returns 1.
+# An orchestrator counts for the caller that launched its agent. The pane marker says
+# who that was; the record is used only for a pane without that marker.
 # An agent is a caller with a workspace pane name, from any project; anyone else is
 # the user, who gets a warning. The caps guard against accidents. They are not a
 # security boundary.
@@ -435,7 +519,8 @@ sw_cap_check() {
         and (.role as $r | ["lead", "orchestrator", "executor", "reviewer"] | index($r) != null)
         and (.session as $s | $gone | index($s) == null))] as $live
     | [$rows[] | select(. as $w | any($live[]; .session == $w.session and .pane == $w.name) | not)] as $new
-    | [$live[] | select(.role == "orchestrator" and (.started_by == $pid + "-lead" or (.session as $s | $led | index($s) != null)))] as $by_lead
+    | [$live[] | select(.role == "orchestrator") | .session as $s
+        | select(if .started_by != "" then .started_by == $pid + "-lead" else ($led | index($s)) != null end)] as $by_lead
     | [$caps.max_agents // "-", ($live | length), ($new | length),
        $caps.max_orchestrators // "-", ($by_lead | length),
        ([$new[] | select(.name | ltrimstr($pid + "-orchestrator-") | test("\\A[0-9]+\\z"))] | length)] | @tsv')" || return 1

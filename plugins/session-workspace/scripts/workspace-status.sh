@@ -206,6 +206,10 @@ while IFS= read -r session_json; do
       # renumbered window still counts; the configured index is the fallback.
       [ "$session_exists" -eq 1 ] && p_win="$(sw_owner_window_index "$s_name" "$(printf '%s' "$worker_json" | jq -r '.owner')" "$s_win")"
     fi
+    # The orchestrator or lead of a project layout is found in any window, as start does.
+    if [ "$p_role" = orchestrator ] || [ "$p_role" = lead ]; then
+      if sw_advisory; then pane_window=""; fi
+    fi
     if [ "$session_exists" -eq 1 ]; then
       # Scoped to THIS session's window, never server-wide: a stale same-named
       # marker left on a pane in some OTHER session (an old orphaned session,
@@ -213,7 +217,8 @@ while IFS= read -r session_json; do
       # false-report this slot as healthy.
       pane_project=""
       if pane_rows="$(sw_pane_rows "$s_name" "$pane_window" "$p_name")"; then
-        IFS=$'\t' read -r found_pane found_win dead pane_project <<<"$pane_rows"
+        # A live pane comes before a dead one with the same marker.
+        IFS=$'\t' read -r found_pane found_win dead pane_project <<<"$(sort -s -t $'\t' -k3,3 <<<"$pane_rows")"
       else
         unknown=true
       fi

@@ -30,6 +30,9 @@ def add_resources(layout, cfg):
         if (not isinstance(sid, str) or not ID.fullmatch(sid)
                 or sid == "all" or re.fullmatch(r"development(?:-[0-9]+)?", sid)):
             raise ValueError("invalid or reserved service session_id")
+        if sid == "lead" and "lead" in layout:
+            raise ValueError('session_id "lead" is reserved for the lead session in a file with a lead block. '
+                             "Use another session_id for this service or browser")
         if sid not in groups:
             group = {"id": sid, "name": project + "-" + sid, "panes": []}
             groups[sid] = (repo, group)
@@ -42,6 +45,9 @@ def add_resources(layout, cfg):
         name = spec.get("pane_name", project + "-" + default_name)
         if not isinstance(name, str) or not ID.fullmatch(name):
             raise ValueError("invalid service pane_name")
+        if name == project + "-lead" and "lead" in layout:
+            raise ValueError(f"pane_name {json.dumps(name)} is reserved for the lead in a file with a lead block. "
+                             "Use another pane_name for this service or browser")
         p = {"name": name, "role": "service", "cwd": envs[repo]["cwd"] if repo else "."}
         if "idle_stop_minutes" in spec:
             p["idle_stop_minutes"] = spec["idle_stop_minutes"]
@@ -184,12 +190,17 @@ def project_stores(settings, root, workdirs):
             "memory": {"mode": "shared", "root": ".agents/memory"}}
 
 
+def provider_of(models, name):
+    """The provider whose list has this model, or None."""
+    return next((p for p, names in models.items() if name in names), None)
+
+
 def choice_lists(layout):
     """Check models, efforts, workers and lead. Return the ones that are set, with
     every list written out. The first entry of a list is its default."""
-    if {"models", "efforts"} & set(layout) and {"runtimes", "defaults"} & set(layout):
-        raise ValueError("models and efforts replace runtimes and defaults. Use one form, for example "
-                         + LISTS_EXAMPLE)
+    if {"models", "efforts"} & set(layout) and "runtimes" in layout:
+        raise ValueError("models and efforts replace runtimes. To give a role another provider, set defaults.<role>.model. "
+                         "Example: " + LISTS_EXAMPLE)
 
     def entries(value, field, valid, expected):
         values = [value] if isinstance(value, str) else value
@@ -226,6 +237,14 @@ def choice_lists(layout):
     if "efforts" in layout:
         out["efforts"] = {r: entries(v, f"efforts.{r}", EFFORTS.__contains__, "one of " + ", ".join(EFFORTS))
                           for r, v in mapping("efforts", ROLES).items()}
+    if {"models", "efforts"} & set(layout) and layout.get("defaults"):
+        # Kept for the engine: an explicit default wins over the rule for its role.
+        out["defaults"] = layout["defaults"]
+        for role, chosen in out["defaults"].items():
+            if "models" in out and "model" in chosen and provider_of(out["models"], chosen["model"]) is None:
+                raise ValueError(f"defaults.{role}.model {json.dumps(chosen['model'])} is not in models")
+            if "effort" in chosen and chosen["effort"] not in out.get("efforts", {}).get(role, [chosen["effort"]]):
+                raise ValueError(f"defaults.{role}.effort {json.dumps(chosen['effort'])} is not in efforts.{role}")
     if "workers" in layout:
         out["workers"] = workers = mapping("workers", ("show",))
         if type(workers.get("show", False)) is not bool:
@@ -242,7 +261,7 @@ def choice_lists(layout):
             if not isinstance(lead["model"], str) or not model(lead["model"]):
                 raise ValueError("lead.model must be a model name, not inherit")
             if models:
-                provider = next((p for p, names in models.items() if lead["model"] in names), None)
+                provider = provider_of(models, lead["model"])
                 if provider is None:
                     raise ValueError(f"lead.model {json.dumps(lead['model'])} is not in models")
                 if lead.setdefault("runtime", provider) != provider:
@@ -254,6 +273,21 @@ def choice_lists(layout):
             if cap in lead and (type(lead[cap]) is not int or lead[cap] < 1):
                 raise ValueError(f"lead.{cap} must be a whole number of 1 or more")
     return out
+
+
+def lead_role(lead, orchestrator, models):
+    """The lead's runtime and agent settings. What its block leaves out comes from the
+    orchestrator, or from the other provider's first model when it uses that one."""
+    settings = dict(orchestrator.get("agent", {}))
+    runtime = lead.get("runtime", orchestrator["runtime"])
+    if runtime != orchestrator["runtime"]:
+        settings.pop("model", None)
+        if models:
+            settings["model"] = models[runtime][0]
+        if settings.get("effort") not in EFFORTS:
+            settings.pop("effort", None)
+    settings.update({k: lead[k] for k in ("model", "effort") if k in lead})
+    return {**orchestrator, "runtime": runtime, "agent": settings}
 
 
 def expand(layout, base):
@@ -283,13 +317,17 @@ def expand(layout, base):
 
     lists = choice_lists(layout)
     if "models" in lists:
-        # The first provider in the file is the default. A reviewer gets the other one.
-        first = next(iter(lists["models"]))
-        runtimes = dict.fromkeys(ROLES, first)
-        runtimes["reviewer"] = next((p for p in lists["models"] if p != first), first)
-        defaults = {r: {"model": lists["models"][runtimes[r]][0]} for r in ROLES}
+        # The first provider in the file is the default, and a reviewer gets the one that
+        # the orchestrator does not use. A model in defaults selects its own provider.
+        models = lists["models"]
+        first = next(iter(models))
+        runtimes = {r: provider_of(models, defaults.get(r, {}).get("model")) for r in ROLES}
+        runtimes = {r: p or first for r, p in runtimes.items()}
+        if "model" not in defaults.get("reviewer", {}):
+            runtimes["reviewer"] = next((p for p in models if p != runtimes["orchestrator"]), first)
+        defaults = {r: {"model": models[runtimes[r]][0], **defaults.get(r, {})} for r in ROLES}
     for role, levels in lists.get("efforts", {}).items():
-        defaults[role] = {**defaults.get(role, {}), "effort": levels[0]}
+        defaults[role] = {"effort": levels[0], **defaults.get(role, {})}
 
     def directory(value):
         if not isinstance(value, str) or not value.strip() or any(ord(c) < 32 for c in value):
@@ -308,6 +346,8 @@ def expand(layout, base):
                  "grants": stores["pin"] + ["memory"]} for r in ROLES}
     for role, settings in defaults.items():
         roles[role]["agent"] = settings
+    if "lead" in lists:
+        roles["lead"] = lead_role(lists["lead"], roles["orchestrator"], lists.get("models"))
     cfg = {
         "schema_version": 6,
         "project": {"id": project, "display_name": project, "root": "."},
@@ -325,6 +365,10 @@ def expand(layout, base):
         "behavior": {"default_start_target": "development", "stop_scope": "selected", "attach": "if_terminal"},
         "harness": {"enabled": False, "roles": {r: r for r in ROLES}},
     }
+    if "lead" in lists:
+        cfg["sessions"].append({"id": "lead", "name": project + "-lead", "panes": [
+            {"name": project + "-lead", "role": "lead", "cwd": orchestrator}]})
+        cfg["behavior"]["default_start_target"] = "lead"
     add_resources(layout, cfg)
     add_reviewed_git(layout, cfg)
     return cfg

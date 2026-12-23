@@ -102,15 +102,23 @@ if [ "$TARGET" != "all" ]; then
   fi
 fi
 
-# The caps of a project layout: the orchestrators this run may bring up. `all`
-# leaves out a copy that is not running (below).
+# The caps of a project layout: the orchestrators and the lead that this run may
+# bring up. `all` leaves out a copy that is not running (below).
 if [ "$DRY_RUN" -eq 0 ] && [ "$PEERS" -eq 1 ] && sw_advisory; then
   sw_set_starter || exit 1
   CAP_SESSIONS="$(printf '%s' "$CONFIG_JSON" | jq -c --arg t "$TARGET" --argjson sess "$SW_SCAN_SESSIONS" '
-    [.sessions[] | select(.instance != null) | .name as $n
-     | select(if $t == "all" then .instance.index == 1 or any($sess[]; .session == $n) else .id == $t end) | $n]')" || exit 1
+    .peers.lead as $lead
+    | [.sessions[] | select(.instance != null or ($lead != null and .id == "lead")) | .name as $n
+     | select(if $t == "all" then (.instance.index // 1) == 1 or any($sess[]; .session == $n) else .id == $t end) | $n]')" || exit 1
   AGENT_ROWS="$(sw_agent_rows "$CAP_SESSIONS")" || exit 1
+  # An agent that this run would launch needs a choice that the lists still allow.
+  for ORCH_INDEX in $(printf '%s' "$CAP_SESSIONS" | jq -r --arg p "$PROJECT_ID-development-" '.[] | select(startswith($p)) | ltrimstr($p)'); do
+    sw_orchestrator_selection "$ORCH_INDEX" "" "" "" >/dev/null || exit 1
+  done
+  sw_lead_worker_check "$AGENT_ROWS" || exit 1
+  sw_worker_launch_check "$AGENT_ROWS" || exit 1
   sw_cap_check "$AGENT_ROWS" || exit 1
+  sw_elsewhere_check "$AGENT_ROWS" "Nothing was started." || exit 1
 fi
 
 if [ "$DRY_RUN" -eq 0 ] && [ "$PEERS" -eq 0 ]; then

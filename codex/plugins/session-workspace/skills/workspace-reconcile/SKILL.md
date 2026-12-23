@@ -28,8 +28,9 @@ Under schema 6 with `peers`, `reconcile all` skips orchestrator copies that are
 not running. `reconcile --apply` of an orchestrator session is the user's; an
 orchestrator pane gets `orchestrator.peer_lifecycle`.
 
-In a project layout with caps in `lead`, `--apply` checks them before it starts
-an orchestrator. A refusal starts nothing. Report it.
+In a project layout, `--apply` checks the caps in `lead` and the lists `models` and
+`efforts` before it starts an agent. A refusal starts nothing. Report it.
+`reconcile lead` covers only the lead session. `reconcile all` includes it.
 
 Safety gates: dry-run mode mutates nothing; applying takes the project lock;
 unknown targets fail; adoption is refused unless both `--adopt` and

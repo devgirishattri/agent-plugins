@@ -6,7 +6,8 @@ description: "Start a workspace or launch additional executor and reviewer panes
 # workspace-start
 
 When the plan reports `peers.advisory: true`, `workspace start` opens the
-orchestrator. Without `repos` the checkout ID is `main`. Start workers as needed
+orchestrator. With a `lead` block it opens the lead session, `<project>-lead`,
+and no orchestrator. Without `repos` the checkout ID is `main`. Start workers as needed
 with `workspace start --checkout ID --role executor` or `--role reviewer`.
 Each unlabeled call creates another worker with a random six-letter suffix.
 Add `--show` for visibility or `--label L` to address a stable worker. If
@@ -26,8 +27,14 @@ terminal, start picks or creates a numbered orchestrator:
 This default creates a new orchestrator, with its own model usage, each time
 every existing one is in use. To reattach, name it: `workspace start development-N`.
 
+With a `lead` block, `workspace start` without a target never numbers. Use
+`workspace start development` for an orchestrator. An automatic start by the user
+never opens an orchestrator that the lead started.
+
 Your tool call has no terminal, so it never numbers. It starts or keeps exactly
-the session you name, or `development`. A start of `development` or
+the session you name, or `development`. The lead is the exception: for
+`<project>-lead`, `workspace start development --no-attach` picks an orchestrator
+that is not running and prints its name. A start of `lead`, `development` or
 `development-N` then waits for each agent pane it launched. On `[not ready]`
 it exits 1 and leaves the pane running.
 
@@ -54,6 +61,10 @@ Changing provider drops both implicit settings. `--model inherit` or
 `--effort inherit` uses the provider default. A retry with a conflicting
 choice for a live label or a running orchestrator fails. Use a fresh worker or
 another number for different settings.
+
+The lead takes its settings only from the `lead` block. Start refuses these flags
+for it. It also refuses a worker start by the lead. The lead gives that work to an
+orchestrator.
 
 If the plan has `peers.models` or `peers.efforts`, choose only from those lists.
 A model selects its provider. Start refuses any other value and names the allowed

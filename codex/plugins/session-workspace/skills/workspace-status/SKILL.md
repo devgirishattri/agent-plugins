@@ -37,7 +37,9 @@ Do not report such a row as not running.
 
 In the default layout, the first orchestrator has pane
 `<project>-orchestrator-1` in tmux session `<project>-development-1`.
-`development-1` means `development`. A line on stderr reports a running
+`development-1` means `development`. With a `lead` block, session `lead` has pane
+`<project>-lead`. `started_by` in an orchestrator's row names the pane that
+started it. A line on stderr reports a running
 `<project>-development` session from before 0.30.0. Its workers are not listed.
 Relay the line. The upgrade steps are in the
 [session-workspace guide](../session-workspace/SKILL.md#project-setup).

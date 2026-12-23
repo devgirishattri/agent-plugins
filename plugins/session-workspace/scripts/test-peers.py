@@ -622,6 +622,15 @@ class Lists(Base):
                'lead': {'runtime': 'claude', 'model': 'opus', 'effort': 'xhigh',
                         'max_orchestrators': 2, 'max_agents': 6}}
 
+    def test_the_lead_guide_asks_for_proof_before_a_stop(self):
+        # Status reports running false next to health unknown, so false proves nothing.
+        guide = ' '.join((HERE.parent / 'skills/workspace-orchestrator/references/lead.md').read_text().split())
+        finish = guide[guide.index('## Finish'):]
+        for text in ('The command exits 0', 'has `health: "unknown"`', '`health: "missing"` or `health: "dead"`',
+                     'do not stop anything', '`running: false` is not proof'):
+            self.assertIn(text, finish)
+        self.assertLess(finish.index('do not stop anything'), finish.index('workspace stop development-N'))
+
     def expand(self, **changes):
         layout = {k: v for k, v in dict(self.EXAMPLE, **changes).items() if v is not ...}
         return module('workspace_layout', 'workspace-layout.py').expand(layout, self.root)
@@ -660,8 +669,13 @@ class Lists(Base):
             ({'lead': {'max_agents': 0}}, 'lead.max_agents must be a whole number'),
             ({'lead': {'max_agents': True}}, 'lead.max_agents must be a whole number'),
             ({'lead': {'max_orchestrators': 1.5}}, 'lead.max_orchestrators must be a whole number'),
-            ({'runtimes': {'executor': 'claude'}}, 'models and efforts replace runtimes and defaults'),
-            ({'models': ..., 'defaults': {}}, 'models and efforts replace runtimes and defaults'),
+            ({'runtimes': {'executor': 'claude'}}, 'models and efforts replace runtimes'),
+            ({'models': ..., 'runtimes': {}, 'defaults': {}}, 'models and efforts replace runtimes'),
+            ({'defaults': {'executor': {'model': 'other'}}}, 'defaults.executor.model "other" is not in models'),
+            ({'defaults': {'reviewer': {'model': 'inherit'}}}, 'defaults.reviewer.model "inherit" is not in models'),
+            ({'defaults': {'executor': {'effort': 'xhigh'}}}, 'defaults.executor.effort "xhigh" is not in efforts.executor'),
+            ({'models': ..., 'defaults': {'reviewer': {'effort': 'low'}}}, 'defaults.reviewer.effort "low" is not in efforts.reviewer'),
+            ({'defaults': {'executor': {'runtime': 'codex'}}}, 'defaults.executor accepts only model and effort'),
         ]:
             with self.subTest(changes=str(changes)), self.assertRaises(ValueError) as caught:
                 self.expand(**changes)
@@ -682,6 +696,7 @@ class Lists(Base):
         both, claude, efforts = {}, {'models': {'claude': ['opus', 'fable']}}, {'models': ...}
         older = dict(models=..., efforts=..., defaults={'executor': {'model': 'build', 'effort': 'high'}})
         codex_first = {'models': {'codex': 'gpt-6.3-astra', 'claude': ['opus', 'fable']}}
+        chosen = lambda **roles: {'defaults': roles}
         cases = [
             # layout, role, provider of the owner, flags, choice or part of the error
             (both, 'orchestrator', 'claude', {}, ('claude', 'opus', 'xhigh')),
@@ -706,6 +721,23 @@ class Lists(Base):
             (older, 'executor', 'codex', {'model': 'any'}, ('codex', 'any', 'high')),
             (older, 'executor', 'codex', {'runtime': 'claude'}, ('claude', 'inherit', 'inherit')),
             (older, 'reviewer', 'codex', {}, ('codex', 'inherit', 'inherit')),
+            # defaults next to the lists: a model selects the provider, and what is
+            # missing comes from the lists.
+            (chosen(executor={'model': 'gpt-6.3-astra'}), 'executor', 'claude', {}, ('codex', 'gpt-6.3-astra', 'medium')),
+            (chosen(executor={'model': 'fable', 'effort': 'high'}), 'executor', 'claude', {}, ('claude', 'fable', 'high')),
+            (chosen(executor={'effort': 'high'}), 'executor', 'claude', {}, ('claude', 'opus', 'high')),
+            (chosen(executor={'effort': 'high'}), 'executor', 'claude', {'runtime': 'codex'}, ('codex', 'gpt-6.3-astra', 'high')),
+            (chosen(orchestrator={'model': 'gpt-6.3-astra'}), 'orchestrator', 'claude', {}, ('codex', 'gpt-6.3-astra', 'xhigh')),
+            (chosen(orchestrator={'model': 'gpt-6.3-astra'}), 'executor', 'codex', {}, ('claude', 'opus', 'medium')),
+            # Only a model of the reviewer's own stops it from avoiding its owner's provider.
+            (chosen(reviewer={'model': 'fable'}), 'reviewer', 'claude', {}, ('claude', 'fable', 'xhigh')),
+            (chosen(reviewer={'effort': 'high'}), 'reviewer', 'claude', {}, ('codex', 'gpt-6.3-astra', 'high')),
+            (chosen(reviewer={'effort': 'high'}), 'reviewer', 'codex', {}, ('claude', 'opus', 'high')),
+            # Without a list for the role, a level that one provider has does not move to the other.
+            (dict(chosen(executor={'effort': 'ultra'}), efforts=...), 'executor', 'claude', {}, ('claude', 'opus', 'ultra')),
+            (dict(chosen(executor={'effort': 'ultra'}), efforts=...), 'executor', 'claude', {'runtime': 'codex'},
+             ('codex', 'gpt-6.3-astra', 'inherit')),
+            (dict(chosen(executor={'model': 'any'}), models=...), 'executor', 'codex', {}, ('codex', 'any', 'medium')),
         ]
         rows = [dict(cfg=self.expand(**layout), role=role, owner=owner, flags=dict(dict(runtime='', model='', effort=''), **flags))
                 for layout, role, owner, flags, _ in cases]
@@ -733,8 +765,10 @@ class Lists(Base):
                          {k: self.EXAMPLE[k] for k in ('models', 'efforts', 'workers', 'lead')})
         self.assertEqual({r: tuple(c.values()) for r, c in peers['defaults'].items()},
                          {'orchestrator': ('claude', 'opus', 'xhigh'), 'executor': ('claude', 'opus', 'medium'),
-                          'reviewer': ('codex', 'gpt-6.3-astra', 'xhigh')})
-        self.assertIn('It does not start a lead.', self.run_script('workspace-plan.sh').stdout)
+                          'reviewer': ('codex', 'gpt-6.3-astra', 'xhigh'), 'lead': ('claude', 'opus', 'xhigh')})
+        text = self.run_script('workspace-plan.sh').stdout
+        self.assertIn('== session: lead (x-lead) ==', text)
+        self.assertNotIn('does not start a lead', text)
 
         def doctor(**env):
             report = json.loads(self.run_script('workspace-doctor.sh', '--json', CODEX_HOME=str(self.root), **env).stdout)
@@ -747,7 +781,7 @@ class Lists(Base):
             checks = doctor()
             self.assertEqual(checks['models.codex'][0], 'INFO', content)
             self.assertIn('skipped', checks['models.codex'][1])
-        self.assertIn('does not start a lead', checks['peers.lead'][1])
+        self.assertEqual(checks['peers.lead'], ('INFO', 'session x-lead: runtime=claude model=opus effort=xhigh max_orchestrators=2 max_agents=6'))
         self.assertIn('skipped', checks['models.claude'][1])
         self.assertNotIn('effort.environment', checks)
         cache.write_text(json.dumps({'models': [{'slug': 'gpt-6.3-astra', 'supported_reasoning_levels': levels}]}))
@@ -770,6 +804,78 @@ class Lists(Base):
         path.write_text(json.dumps({'project': 'x'}))
         self.assertFalse({'peers.lead', 'models.codex', 'models.claude', 'effort.environment'}
                          & set(doctor(CLAUDE_CODE_EFFORT_LEVEL='low')))
+
+    def test_lead_settings(self):
+        astra = 'gpt-6.3-astra'
+        for lead, changes, expected in [
+            ({}, {}, ('claude', 'opus', 'xhigh')),
+            ({'model': astra}, {}, ('codex', astra, 'xhigh')),
+            ({'runtime': 'codex'}, {}, ('codex', astra, 'xhigh')),
+            ({'model': 'fable', 'effort': 'low'}, {}, ('claude', 'fable', 'low')),
+            # What is missing comes from the orchestrator's own defaults ...
+            ({}, {'defaults': {'orchestrator': {'model': 'fable', 'effort': 'medium'}}}, ('claude', 'fable', 'medium')),
+            # ... but not its model when the lead uses the other provider.
+            ({'runtime': 'claude'}, {'defaults': {'orchestrator': {'model': astra, 'effort': 'medium'}}}, ('claude', 'opus', 'medium')),
+            ({}, {'models': ..., 'efforts': ...}, ('codex', 'inherit', 'inherit')),
+            ({'model': 'any'}, {'models': ..., 'efforts': ..., 'runtimes': {'orchestrator': 'claude'}}, ('claude', 'any', 'inherit')),
+            ({'runtime': 'claude'}, {'models': ..., 'efforts': ..., 'defaults': {'orchestrator': {'model': 'build', 'effort': 'ultra'}}},
+             ('claude', 'inherit', 'inherit')),
+            ({}, {'models': ..., 'efforts': ..., 'defaults': {'orchestrator': {'model': 'build', 'effort': 'ultra'}}}, ('codex', 'build', 'ultra')),
+        ]:
+            with self.subTest(lead=lead, changes=str(changes)):
+                cfg = self.expand(lead=lead, **changes)
+                role = cfg['roles']['lead']
+                self.assertEqual((role['runtime'], role['agent'].get('model', 'inherit'), role['agent'].get('effort', 'inherit')), expected)
+                self.assertIn(role['runtime'], cfg['runtimes'])
+
+    def test_lead_session(self):
+        path = self.root / 'workspace.json'
+
+        def plan(**changes):
+            path.write_text(json.dumps(dict({k: v for k, v in self.EXAMPLE.items() if k != 'lead'}, **changes)))
+            r = self.run_script('workspace-plan.sh', '--json')
+            return json.loads(r.stdout) if r.returncode == 0 else r.stderr
+        without, block = plan(), {'lead': {'model': 'fable'}}
+        first, lead = plan(**block)['sessions']
+        self.assertEqual([first], without['sessions'])
+        self.assertEqual((lead['id'], lead['name'], [p['name'] for p in lead['panes']]), ('lead', 'x-lead', ['x-lead']))
+        mine, other = lead['panes'][0], first['panes'][0]
+        self.assertEqual((mine['role'], mine['agent']['model'], mine['scope']['peer']), ('lead', 'fable', 'x-lead'))
+        for field in ('cwd', 'grants', 'memory', 'env_names'):
+            self.assertEqual(mine[field], other[field], field)
+        self.assertEqual(lead['pinned_session_env'], first['pinned_session_env'])
+        # Control: without the block nothing mentions a lead.
+        self.assertEqual((set(without['peers']['defaults']), self.expand(lead=...)['behavior']['default_start_target']),
+                         ({'orchestrator', 'executor', 'reviewer'}, 'development'))
+        self.assertEqual(self.expand()['behavior']['default_start_target'], 'lead')
+        # The lead's names are reserved with the block only.
+        service = {'repo': 'main', 'command': ['true']}
+        browser = {'port': 39222, 'chrome_program': 'fixture', 'mcp_package': 'chrome-devtools-mcp@1.2.3'}
+        for resource, text in (({'services': {'web': dict(service, session_id='lead')}}, 'session_id "lead" is reserved for the lead'),
+                               ({'browser': dict(browser, session_id='lead')}, 'session_id "lead" is reserved for the lead'),
+                               ({'services': {'web': dict(service, pane_name='x-lead')}}, 'pane_name "x-lead" is reserved for the lead')):
+            self.assertIn(text, plan(**resource, **block))
+            self.assertEqual(len(plan(**resource)['sessions']), 2)
+        self.assertEqual(len(plan(services={'lead': dict(service)}, **block)['sessions']), 3)
+
+    def test_defaults_next_to_the_lists(self):
+        def defaults(**changes):
+            (self.root / 'workspace.json').write_text(json.dumps(dict(self.EXAMPLE, **changes)))
+            r = self.run_script('workspace-plan.sh', '--json')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            plan = json.loads(r.stdout)
+            pane = plan['sessions'][0]['panes'][0]
+            self.assertEqual((pane['runtime']['name'], pane['agent']['model'], pane['agent']['effort']),
+                             tuple(plan['peers']['defaults']['orchestrator'].values()))
+            return {r: tuple(c.values()) for r, c in plan['peers']['defaults'].items()}
+        # The reviewer avoids the provider that the orchestrator really gets.
+        plan = defaults(defaults={'orchestrator': {'model': 'gpt-6.3-astra', 'effort': 'medium'}})
+        self.assertEqual({r: plan[r] for r in ('orchestrator', 'executor', 'reviewer')},
+                         {'orchestrator': ('codex', 'gpt-6.3-astra', 'medium'), 'executor': ('claude', 'opus', 'medium'),
+                          'reviewer': ('claude', 'opus', 'xhigh')})
+        self.assertEqual(defaults(defaults={'reviewer': {'model': 'opus'}})['reviewer'], ('claude', 'opus', 'xhigh'))
+        # Control: an empty defaults changes nothing.
+        self.assertEqual(defaults(defaults={}), defaults())
 
     def test_orchestrator_records(self):
         (self.root / 'workspace.json').write_text(json.dumps(dict(self.EXAMPLE, services={

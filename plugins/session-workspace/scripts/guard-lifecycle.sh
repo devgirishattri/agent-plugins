@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Generic schema-v3+ lifecycle reminders. The inactive path is deliberately
 # pure bash and silent because UserPromptSubmit runs on every turn.
+# A lead of the default layout gets its role at session start, because no file of
+# the project has to name it. That path is pure bash too.
 set -uo pipefail
 
 EVENT=""
@@ -14,6 +16,16 @@ done
 
 CONFIG="${SESSION_WORKSPACE_CONFIG:-}"
 GUARDS="${SESSION_WORKSPACE_GUARDS_JSON:-}"
+if [ "$EVENT" = session ] && [ "${SESSION_WORKSPACE_ROLE:-}" = lead ] && [ -r "$CONFIG" ]; then
+  # A versioned file can have a role of its own with this name. It goes on below.
+  if [[ ! "$(<"$CONFIG")" =~ \"schema_version\"[[:space:]]*: ]]; then
+    PANE="${SESSION_WORKSPACE_PANE_NAME:-}"
+    case "$PANE" in *[!a-z0-9-]*) exit 0 ;; *-lead) : ;; *) exit 0 ;; esac
+    printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' \
+      "session-workspace: pane ${PANE} is the lead of this project. Before you act on an objective, read the Lead section of the session-workspace workspace-orchestrator skill. Delegate work to orchestrators. Do not start executors or reviewers. This role grants no permission."
+    exit 0
+  fi
+fi
 [ -n "$CONFIG" ] && [ -n "$GUARDS" ] || exit 0
 case "$EVENT" in
   session) FEATURE='"session_reminder":true'; HOOK_EVENT="SessionStart" ;;

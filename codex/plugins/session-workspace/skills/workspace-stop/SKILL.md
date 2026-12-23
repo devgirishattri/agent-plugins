@@ -22,6 +22,14 @@ In that layout, `development` and `development-1` name the first orchestrator.
 `<project>-development` session from before 0.30.0, with the workers inside it.
 Its queued chat messages are not moved.
 
+`stop lead --confirmed` ends only the lead. Orchestrators and workers keep running.
+If a pane of another agent was moved into the lead's session, `stop lead` and
+`restart lead` refuse and name it. Report it. Do not close that pane.
+`stop all --confirmed` includes the lead. Stop the lead before you remove the
+`lead` block from the project file, because `lead` is then an unknown target.
+As lead, stop only an orchestrator whose `started_by` in `workspace status --json`
+is your pane name.
+
 `[stopped]` and `[killed]` mean that tmux confirmed the removal. `[unknown]`
 means that the result is not confirmed. The command exits 1 and keeps the
 records. Report it. Check `workspace status --json` before any retry. Do not

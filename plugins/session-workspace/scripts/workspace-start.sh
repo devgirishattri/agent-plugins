@@ -45,8 +45,9 @@
 #   that name; exit 1 with `[limit]` at a configured limit.
 #
 # Project layouts (peers.advisory). `start development` (or a bare start) typed
-# in a terminal picks the orchestrator itself; see _sw_pick_orchestrator. A start
-# of an orchestrator that does not attach waits for the agents it launched. While
+# in a terminal, or run by the lead, picks the orchestrator itself; see
+# _sw_pick_orchestrator. With a `lead` block a bare start opens the lead instead. A
+# start of an orchestrator or the lead that does not attach waits for the agents it launched. While
 # a session from before 0.30.0 runs, the first orchestrator is refused
 # (instances.sh, upgrade guard). With `models` or `efforts` a start refuses a
 # choice that is not listed, and with `lead` it applies the caps (sw_cap_check).
@@ -123,7 +124,11 @@ _sw_in_use() {
 #   inside tmux: `development` when it is not running, else the lowest free
 #     number. Switching to a detached session would detach the current one, and
 #     the command would then bounce between the two.
-# A copy that <project.id>-lead started is never opened; its number stays used.
+#   for the lead (PICK_FOR_LEAD): the lowest orchestrator that is not running, else
+#     the lowest free number. A running one is never picked.
+# One that <project.id>-lead launched is not opened for anyone else; its number stays
+# used. The pane marker says who launched it, also for the first one, which has no
+# record of it. The record is used while the marker is not set.
 # Which sessions run, and whose they are, comes from the scan of sw_inst_begin,
 # which has no gaps here (`creates`).
 _sw_pick_orchestrator() {
@@ -137,8 +142,9 @@ _sw_pick_orchestrator() {
     include "runtime";
     . as $cfg | .project.id as $pid | .sessions[] | select(.instance != null) | . as $s
     | ([$sess[] | select(.session == $s.name)][0]) as $live
-    | ([$panes[] | select(.project == $pid and .session == $s.name and .pane == $s.panes[0].name and (.dead | not)) | .launched][0] // "") as $running
-    | [.instance.index, .name, .instance.started_by // "user",
+    | [$panes[] | select(.project == $pid and .session == $s.name and .pane == $s.panes[0].name)] as $mine
+    | ([$mine[] | select(.dead | not) | .launched][0] // "") as $running
+    | [.instance.index, .name, ([$mine[].started_by | select(. != "")][0] // .instance.started_by // "user"),
        ((start_choice($cfg; "orchestrator"; running_choice($cfg; "orchestrator"; compact_choice($cfg.roles.orchestrator; $s.panes[0]); $running);
            {runtime: $rt, model: $model, effort: $effort}; $running != ""; "") | has("error")) as $refused
         | if $live == null then (if $refused then "other" else "absent" end)
@@ -147,11 +153,11 @@ _sw_pick_orchestrator() {
   while IFS=$'\t' read -r n name by state; do
     used="$used$n "
     [ "$n" -ne 1 ] || first="$name"
-    [ "$by" != "$lead" ] || continue
+    [ "$PICK_FOR_LEAD" -eq 1 ] || [ "$by" != "$lead" ] || continue
     case "$state" in
       absent) ;;
       differs) continue ;;
-      ours) if [ -n "${TMUX:-}" ] || _sw_in_use "$name"; then continue; fi ;;
+      ours) if [ "$PICK_FOR_LEAD" -eq 1 ] || [ -n "${TMUX:-}" ] || _sw_in_use "$name"; then continue; fi ;;
       # Someone else's session under our first name, or a stored choice that has left
       # the lists: the start below explains it.
       *) [ "$n" -eq 1 ] || continue ;;
@@ -199,6 +205,8 @@ RUNTIME_ARG=""
 MODEL_ARG=""
 EFFORT_ARG=""
 WORKER_SELECTION=""
+RESTARTED=0
+unset SW_RESTART_CALLER
 NO_AGENTS=0
 NO_SERVICES=0
 NO_ATTACH=0
@@ -228,6 +236,9 @@ while [ $# -gt 0 ]; do
         --effort) EFFORT_ARG="$2" ;;
       esac
       shift 2 ;;
+    # Internal: workspace-restart became this process and knows who called it. The
+    # value can be empty, for a plain terminal.
+    --restart-caller) RESTARTED=1; SW_RESTART_CALLER="${2:-}"; shift 2 ;;
     --show) SHOW_FLAG=1; shift ;;
     --hide) HIDE_FLAG=1; shift ;;
     --no-agents) NO_AGENTS=1; shift ;;
@@ -322,7 +333,12 @@ sw_inst_peers "$CONFIG_JSON" && PEERS=1
 # One state home for the lock and the registry (instances.sh).
 [ "$PEERS" -eq 1 ] && sw_inst_normalize_state_home
 # A restart hands over its lock with this PID. Take it on before any check can fail.
-if [ "$PEERS" -eq 1 ]; then sw_lock_adopt "$PROJECT_ID" || true; fi
+ADOPTED_LOCK=0
+if [ "$PEERS" -eq 1 ] && sw_lock_adopt "$PROJECT_ID"; then ADOPTED_LOCK=1; fi
+if [ "$RESTARTED" -eq 1 ] && [ "$ADOPTED_LOCK" -eq 0 ]; then
+  echo "ERROR: --restart-caller is only for workspace restart, which holds the project lock. Nothing was started." >&2
+  exit 1
+fi
 if [ "$WORKER_FORM" -eq 1 ] && [ "$PEERS" -eq 0 ]; then
   echo "ERROR: --checkout needs a schema-6 config with peers or a project layout" >&2
   exit 1
@@ -365,6 +381,10 @@ if [ "$PEERS" -eq 1 ] && [ "$WORKER_FORM" -eq 0 ] && [ -t 1 ] && [ "$NO_ATTACH" 
    [ "$TARGET" = "$(printf '%s' "$CONFIG_JSON" | jq -r '.peers.session')" ]; then
   AUTO_NUMBER=1
 fi
+# `start development` by the lead numbers as well, with or without a terminal. Who
+# runs this command is known under the lock.
+PICK_FOR_LEAD=0
+TYPED_TARGET="$TARGET"
 TARGET="$(sw_canonical_target "$TARGET")"
 
 # A peers config also accepts <peers.session>-N (N 2..999) for a copy that is
@@ -387,7 +407,8 @@ sw_lock_acquire "$PROJECT_ID" || exit 1
 ADDED_WORKER=""      # "checkout<TAB>role<TAB>label" of a record this run added
 ADDED_COPY=""        # index of an orchestrator this run recorded
 COPY_SESSION_NAME="" # its tmux session name (the target id is not a tmux name)
-STARTER=""           # who runs this start (sw_starter_name), project layouts only
+CALLER=""            # the pane that runs this start, and its name for the record
+STARTER=""           # (sw_set_starter), project layouts only
 if [ "$PEERS" -eq 1 ]; then
   # Upgrade guard, before the cleanup can rewrite anything (instances.sh).
   if [ "$WORKER_FORM" -eq 1 ]; then
@@ -398,7 +419,17 @@ if [ "$PEERS" -eq 1 ]; then
   sw_inst_begin creates
   check_worker_options
   if [ "$WORKER_FORM" -eq 0 ] && sw_advisory; then sw_set_starter || exit 1; fi
+  if [ "$CALLER" = "$PROJECT_ID-lead" ] && sw_has_lead && [ "${#PANE_ARGS[@]}" -eq 0 ] &&
+     [ "$TYPED_TARGET" = "$(printf '%s' "$CONFIG_JSON" | jq -r '.peers.session')" ]; then
+    if [ "$ADOPT_FLAG" -eq 1 ]; then
+      echo "ERROR: for the lead, \"$TYPED_TARGET\" is an orchestrator that is not running, so there is nothing to adopt. Nothing was started. Leave out --adopt, or name the orchestrator: workspace start $TYPED_TARGET-N --adopt --confirmed" >&2
+      exit 1
+    fi
+    AUTO_NUMBER=1
+    PICK_FOR_LEAD=1
+  fi
   if [ "$WORKER_FORM" -eq 1 ]; then
+    sw_lead_worker_check || exit 1
     sw_caller_check_worker_verb "start a worker" 0 "$OWNER_ARG"
   elif [ "${#PANE_ARGS[@]}" -gt 0 ]; then
     sw_caller_check_worker_verb "start panes" 0 ""
@@ -429,19 +460,24 @@ if [ "$PEERS" -eq 1 ] && [ "$WORKER_FORM" -eq 0 ] && sw_advisory; then
     ORCH_INDEX="$(sw_orchestrator_index "$TARGET")"
     if [ -n "$ORCH_INDEX" ]; then
       ORCH_SELECTION="$(sw_orchestrator_selection "$ORCH_INDEX" "$RUNTIME_ARG" "$MODEL_ARG" "$EFFORT_ARG")" || exit 1
-      AGENT_ROWS="$(sw_agent_rows "[\"$PROJECT_ID-development-$ORCH_INDEX\"]")" || exit 1
+    elif [ -n "$RUNTIME_ARG$MODEL_ARG$EFFORT_ARG" ] && [ "$TARGET" = lead ] && sw_has_lead; then
+      echo "ERROR: the lead takes its settings from the lead block of $CONFIG_PATH, not from --runtime, --model or --effort. For an orchestrator, name it: workspace start development" >&2
+      exit 1
     elif [ -n "$RUNTIME_ARG$MODEL_ARG$EFFORT_ARG" ]; then
       echo "ERROR: --runtime, --model and --effort choose the settings of an orchestrator or a worker, not of session $TARGET" >&2
       exit 1
     fi
+    AGENT_ROWS="$(sw_agent_rows "$(sw_agent_sessions "$TARGET")")" || exit 1
   else
     AGENT_ROWS="$(sw_agent_rows "$(printf '%s' "$CONFIG_JSON" | jq -c --arg t "$TARGET" '[.sessions[] | select(.id == $t) | .name]')" "${PANE_ARGS[@]}")" || exit 1
   fi
   # With --no-agents nothing is launched. A later start is checked instead.
   if [ "$NO_AGENTS" -eq 0 ]; then
+    sw_lead_worker_check "$AGENT_ROWS" || exit 1
     sw_worker_launch_check "$AGENT_ROWS" || exit 1
     sw_cap_check "$AGENT_ROWS" || exit 1
   fi
+  if [ "${#PANE_ARGS[@]}" -eq 0 ]; then sw_elsewhere_check "$AGENT_ROWS" "Nothing was started." || exit 1; fi
 fi
 
 # --- peers: a new orchestrator copy --------------------------------------------
@@ -453,7 +489,8 @@ if [ "$COPY_NEW" -ne 0 ]; then
       echo "  [limit] $TARGET — peers.limits.orchestrators is $LIMIT_ORCH and $HAVE_ORCH orchestrator session(s) are recorded"
       exit 1
     fi
-    sw_inst_commit "$(sw_inst_with_orchestrator "$COPY_INDEX" "$STARTER" "$ORCH_SELECTION")" || exit 1
+    COPY_STARTER="$(sw_copy_starter "$COPY_INDEX")" || exit 1
+    sw_inst_commit "$(sw_inst_with_orchestrator "$COPY_INDEX" "$COPY_STARTER" "$ORCH_SELECTION")" || exit 1
     if ! printf '%s' "$CONFIG_JSON" | jq -e --arg t "$TARGET" 'any((.sessions // [])[]; .id == $t)' >/dev/null; then
       echo "ERROR: could not record orchestrator session \"$TARGET\"" >&2
       exit 1
@@ -771,13 +808,14 @@ if [ "$SW_PANE_SUBSET" -eq 1 ] && [ "$SW_FAILED_SLOTS" -eq 0 ]; then
   fi
 fi
 
-# A project-layout orchestrator that nobody attaches to is waited for as well, so
+# A project-layout orchestrator or lead that nobody attaches to is waited for as well, so
 # that a message sent right after this command lands. An attached start is not:
 # the user must reach the pane to answer a first-run question such as folder trust.
 if [ "$PEERS" -eq 1 ] && [ "$SW_PANE_SUBSET" -eq 0 ] && [ "$WILL_ATTACH" -eq 0 ] && [ "$SW_FAILED_SLOTS" -eq 0 ] &&
-   [ -n "$SW_LAUNCHED_AGENTS" ] && sw_advisory && sw_caller_is_orchestrator_target "$TARGET"; then
+   [ -n "$SW_LAUNCHED_AGENTS" ] && sw_advisory &&
+   { sw_caller_is_orchestrator_target "$TARGET" || { [ "$TARGET" = lead ] && sw_has_lead; }; }; then
   if ! command -v python3 >/dev/null 2>&1; then
-    echo "ERROR: python3 is required to wait for the orchestrator's agent to be ready" >&2
+    echo "ERROR: python3 is required to wait for the agent to be ready" >&2
     SW_FAILED_SLOTS=$((SW_FAILED_SLOTS + 1))
   else
     while read -r agent_pane_id agent_pane; do

@@ -139,12 +139,12 @@ sw_set_pane_launched() {
 }
 
 # sw_set_pane_started_by PANE_ID NAME — record (or, with an empty NAME, clear)
-# the harness pane that launched PANE_ID. Best effort: informational only.
+# the harness pane that launched PANE_ID. Returns tmux's status.
 sw_set_pane_started_by() {
   if [ -n "$2" ]; then
-    tmux set-option -p -t "$1" "$MARKER_STARTED_BY" "$2" 2>/dev/null || true
+    tmux set-option -p -t "$1" "$MARKER_STARTED_BY" "$2" 2>/dev/null
   else
-    tmux set-option -p -t "$1" -u "$MARKER_STARTED_BY" 2>/dev/null || true
+    tmux set-option -p -t "$1" -u "$MARKER_STARTED_BY" 2>/dev/null
   fi
 }
 

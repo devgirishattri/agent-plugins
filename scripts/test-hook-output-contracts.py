@@ -227,9 +227,11 @@ def chat_queued_message(box, provider, plugin_dir):
     return env, {}
 
 
-def workspace_env(box, provider, plugin_dir, fixture_name="harness-v3.json"):
+def workspace_env(box, provider, plugin_dir, fixture_name="harness-v3.json", change=None):
     """Launch identity of the declared orchestrator in the selected fixture."""
     fixture = json.loads((plugin_dir / "scripts" / "fixtures" / "valid" / fixture_name).read_text(encoding="utf-8"))
+    if change:
+        change(fixture)
     project = box.repo
     (project / ".agent-workspace").mkdir()
     (project / "component-a").mkdir()
@@ -261,6 +263,34 @@ def workspace_active(box, provider, plugin_dir):
     return workspace_env(box, provider, plugin_dir), {}
 
 
+def workspace_lead(box, provider, plugin_dir, role="lead"):
+    """Launch identity of a pane in a project layout, which has no guards."""
+    config = box.repo / ".agent-workspace" / "workspace.json"
+    config.parent.mkdir()
+    config.write_text(json.dumps({"project": "x", "lead": {}}), encoding="utf-8")
+    return {"SESSION_WORKSPACE_CONFIG": str(config), "SESSION_WORKSPACE_PROJECT_ROOT": str(box.repo),
+            "SESSION_WORKSPACE_PANE_NAME": f"x-{role}", "SESSION_WORKSPACE_ROLE": role,
+            "SESSION_WORKSPACE_PANE_CWD": str(box.repo)}, {}
+
+
+# What the hook of Workspace 0.31.0 (3acc484) says for the fixture below.
+VERSIONED_LEAD = ("session-workspace: pane sample-master has role lead. Use executor for implementation, reviewer for "
+                  "independent review and lead for coordination. Inspect relevant files across checkouts as needed.")
+
+
+def workspace_versioned_lead(box, provider, plugin_dir):
+    """A versioned file whose orchestrator role is named lead."""
+    def rename(fixture):
+        fixture["roles"]["lead"] = fixture["roles"].pop("master")
+        fixture["harness"]["roles"]["orchestrator"] = "lead"
+        fixture["sessions"][0]["panes"][0]["role"] = "lead"
+    return workspace_env(box, provider, plugin_dir, "peers-v6.json", rename), {}
+
+
+def workspace_other_role(box, provider, plugin_dir):
+    return workspace_lead(box, provider, plugin_dir, role="executor")
+
+
 # key -> [(name, setup, expected effect per provider; None = anything valid)]
 SCENARIOS = {
     ("chronos", "UserPromptSubmit", "inject-current-time.sh", ""): [
@@ -287,9 +317,13 @@ SCENARIOS = {
     ("session-chat", "Stop", "detect-incoming-message.sh", ""): [
         ("queued message", chat_queued_message, {"claude": "continues_turn", "codex": "continues_turn"})],
     ("session-workspace", "SessionStart", "guard-lifecycle.sh", "--event session"): [
-        ("reminders enabled", workspace_active, {"claude": "model_context", "codex": "model_context"})],
+        ("reminders enabled", workspace_active, {"claude": "model_context", "codex": "model_context"}),
+        ("lead of a project layout", workspace_lead, {"claude": "model_context", "codex": "model_context"}),
+        ("role lead in a versioned file", workspace_versioned_lead, {"claude": ("context", VERSIONED_LEAD), "codex": ("context", VERSIONED_LEAD)}),
+        ("executor of a project layout", workspace_other_role, {"claude": "silent", "codex": "silent"})],
     ("session-workspace", "UserPromptSubmit", "guard-lifecycle.sh", "--event prompt"): [
-        ("reminders enabled", workspace_active, {"claude": "model_context", "codex": "model_context"})],
+        ("reminders enabled", workspace_active, {"claude": "model_context", "codex": "model_context"}),
+        ("lead of a project layout", workspace_lead, {"claude": "silent", "codex": "silent"})],
     ("session-workspace", "Stop", "guard-health.sh", ""): [
         ("dirty root, missing panes", workspace_active, {"claude": "user_message", "codex": "user_message"})],
 }
@@ -311,7 +345,10 @@ def check(hook, label, stdout, stderr, code, expect):
     intent = CONTRACT[hook["key"]]
     effect = hook_output_effect(hook["provider"], hook["event"], stdout, stderr, code)
     check_hook_intent(intent, hook["event"], effect)
-    if expect == "silent":
+    if isinstance(expect, tuple):
+        if json.loads(stdout or "{}").get("hookSpecificOutput", {}).get("additionalContext") != expect[1]:
+            raise ValueError(f"expected the context {expect[1]!r}, got {stdout.strip()[:300]!r}")
+    elif expect == "silent":
         if stdout.strip() or any(effect[k] for k in ("model_context", "user_message", "continues_turn", "blocks", "stops")):
             raise ValueError(f"expected no output the runtime acts on, got {stdout.strip()[:200]!r}")
     elif expect and not effect[expect]:

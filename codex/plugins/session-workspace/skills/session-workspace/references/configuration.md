@@ -194,7 +194,8 @@ with pane `x-orchestrator-2`. The first keeps the session ID `development`.
 `development-1` for it.
 
 Run `workspace start` or `workspace start development` in a terminal. No flag
-or number is needed. Start picks the orchestrator and attaches to it.
+or number is needed. In a project with a [lead](#lead-session), only the second
+form opens an orchestrator. Start picks the orchestrator and attaches to it.
 
 | Where you run it | Orchestrator that start opens |
 |---|---|
@@ -220,7 +221,7 @@ a warning and attaches.
 Automatic numbering also stays off when standard output is not a terminal, such
 as in agent tool calls, scripts and CI. It stays off with `--no-attach`,
 `--no-agents`, `--adopt` or `--pane`. A start without a target then means
-`development`. `restart development` restarts that session and picks no other.
+`development`, or the lead in a project that has one. `restart development` restarts that session and picks no other.
 
 - `workspace stop development-2 --confirmed` ends one orchestrator and its
   workers. `workspace stop development --confirmed` ends the first one and its
@@ -239,7 +240,10 @@ as in agent tool calls, scripts and CI. It stays off with `--no-attach`,
 - Workspace records `started_by` for each numbered copy: the starting pane's
   name, or `user`. `plan --json` shows it in the session's `instance`. A record
   without the field counts as `user`. A start that creates the copy's session
-  again records the new starter. A start that keeps the session does not.
+  again records the new starter. A start that keeps the session does not. In a
+  project with a [lead](#lead-session), launching the agent of a copy that was
+  claimed with `--no-agents` also records the new starter. A kept agent never
+  changes its starter.
 - An orchestrator that was started with `--runtime`, `--model` or `--effort` has
   its choice in `instance.selection`.
 - Workspace removes the record of a copy or worker only when tmux confirms that
@@ -282,6 +286,93 @@ To downgrade, first run `workspace stop --confirmed` with 0.30.0. It ends every
 configured session. An older version does not know the `-1` names. It also
 drops `started_by` when it rewrites the state file.
 
+## Lead session
+
+A lead is one more agent session that talks to you and delegates. It opens
+orchestrators and gives each one a piece of the work. Each orchestrator starts and
+manages its own executors and reviewers. Add a `lead` block to the project file to
+get one. The block can be empty.
+
+```json
+{
+  "project": "x",
+  "models": {"claude": ["opus", "fable"], "codex": ["gpt-6.3-astra"]},
+  "lead": {"model": "opus", "effort": "xhigh", "max_orchestrators": 2, "max_agents": 6}
+}
+```
+
+```sh
+workspace start                        # opens x-lead and no orchestrator
+workspace start development            # opens an orchestrator yourself
+workspace restart lead
+workspace stop lead --confirmed
+```
+
+- The session ID is `lead`. The tmux session and its pane are both `x-lead`. It has
+  the working directory, stores and grants of the orchestrators.
+- `start`, `stop`, `restart`, `plan`, `status` and `reconcile` accept `lead`.
+  `doctor` has no target and reports the lead's settings and caps.
+- `start lead` in a terminal attaches. A start that does not attach waits for the
+  input line and prints `[ready]` or `[not ready]`.
+- Stopping or restarting the lead leaves orchestrators, workers and their records
+  as they are. If a pane of another agent was moved into the session `x-lead`, both
+  commands refuse and name the pane. Move it back first. `stop all` ends it too.
+- `start all`, `restart all`, `stop all` and `reconcile all` include the lead.
+  `start all` in a terminal still attaches to `x-development-1`. `start all --no-attach`
+  does not wait for the input lines, so check `workspace status` before you send work.
+- A missing `lead.runtime`, `lead.model` or `lead.effort` comes from the
+  orchestrator defaults. If the block selects another provider, the model
+  comes from that provider: its first model in `models`, or its own default.
+  The effort stays when it is one of the five levels of `efforts`.
+  `peers.defaults.lead` in `workspace plan --json` shows the result.
+- The lead takes its settings only from the block. `start lead --model X` is refused.
+
+At session start the plugin tells the agent in `x-lead` that it is the lead and which
+skill to read. Your `AGENTS.md` or `CLAUDE.md` does not have to describe it. On Codex,
+trust the plugin's hooks first.
+
+### What the lead can and cannot do
+
+| Command in the pane `x-lead` | Result |
+|---|---|
+| `workspace start development --no-attach` | Start picks `development` if it is not running, otherwise the lowest free number. It never gives the lead a running orchestrator, so it refuses `--adopt` here. It prints the session and the pane. |
+| `workspace start development-N` | Starts or keeps exactly that orchestrator. |
+| `workspace start --checkout ID --role ROLE`, also with `--owner` | Refused. The lead gives the work to an orchestrator. |
+| `workspace start SESSION --pane NAME` for a worker | Refused in the same way. |
+
+- Your own `workspace start development` never opens an orchestrator that the lead
+  started. To attach to it, name it: `workspace start development-2`.
+- If tmux does not record who starts an orchestrator, its agent is not started.
+- The [caps](#caps) limit how many orchestrators and agents run.
+- The worker refusal guards against accidents. It is not a security boundary. A program
+  can clear its pane name.
+- With a `lead` block, a worker start needs the name of its calling pane. If tmux does
+  not answer, start refuses, also with `--owner`.
+- Workspace does not create a worktree for each orchestrator and does not check that
+  two of them change different files. The lead's skill tells it to keep them apart.
+
+### Reserved names
+
+In a file with a `lead` block, the session ID `lead` and the pane name `x-lead` are
+reserved. A service or browser that uses one of them is refused, with the field in
+the message. A file without the block can use both names as before.
+
+### Upgrade from 0.31
+
+Version 0.31 accepted a `lead` block but started no lead. After the upgrade, a bare
+`workspace start` in such a project opens the lead and no orchestrator. Use
+`workspace start development` for an orchestrator, or remove the block. Rename a
+service or browser that uses a reserved name. Projects without the block do not
+change. Upgrade both providers together.
+
+To remove the lead, first run `workspace stop lead --confirmed`. Then remove the
+block. Without the block, `lead` is an unknown target. `workspace stop --all --confirmed`
+still ends a lead session that was left running, with every other session of the project.
+
+To downgrade to 0.31, stop the lead first, because an older version does not know the
+session. If the file uses `defaults` together with `models` or `efforts`, remove
+`defaults`. Version 0.31 refuses that combination.
+
 ## Allowed models and efforts
 
 Set `models` and `efforts` to say what agents may choose. Set `workers` and
@@ -305,9 +396,10 @@ belong to the default layout. Versioned files refuse them.
 | Field | Meaning | When you leave it out |
 |---|---|---|
 | `models.claude`, `models.codex` | Allowed models. The first one is the provider's default. A provider that is not listed cannot start. | Any model. Each role defaults to Codex. |
+| `defaults.<role>` | A default `model` or `effort` for `orchestrator`, `executor` or `reviewer`, chosen from the lists. | The first entry of each list |
 | `efforts.<role>` | Allowed levels for `orchestrator`, `executor` or `reviewer`, from `low`, `medium`, `high`, `xhigh` and `max`. The first one is the default. | Any level for that role. |
 | `workers.show` | `true` shows new workers in their orchestrator's window. | `false` |
-| `lead.runtime`, `lead.model`, `lead.effort` | Settings of a lead session. This version checks them and does not start a lead. | Not set |
+| `lead.runtime`, `lead.model`, `lead.effort` | Settings of the [lead session](#lead-session). | The orchestrator defaults |
 | `lead.max_orchestrators` | Most orchestrators that `<project>-lead` may have running. | No cap |
 | `lead.max_agents` | Most agent panes that the project may have running. | No cap |
 
@@ -316,6 +408,9 @@ belong to the default layout. Versioned files refuse them.
 - With `models`, the first provider in the file is the default for
   orchestrators and executors. A reviewer gets the listed provider that its
   own orchestrator does not use. With one listed provider, it gets that one.
+- `defaults` can sit next to the lists. Use it when two roles of one provider need
+  different default models. A default model selects its provider for the role. A
+  value that is not listed is an error. See [the example](#change-from-runtimes-and-defaults).
 - `--model` selects the provider that lists the model. `--runtime` alone uses
   that provider's first model.
 - Start refuses a provider, model or effort that is not listed. It names the
@@ -362,8 +457,10 @@ workspace start development-2 --runtime codex --effort medium
   the project whose agent was launched, in any tmux session. This includes a
   pane whose record was lost. Service and browser panes do not count, and
   neither does a pane that was started with `--no-agents`. The start that
-  launches its agent adds one. `max_orchestrators` counts live orchestrators that
-  `<project>-lead` started, and limits only that caller.
+  launches its agent adds one. `max_orchestrators` counts live orchestrators whose
+  agent `<project>-lead` launched, and limits only that caller. If one caller opens
+  an orchestrator with `--no-agents` and another launches its agent, it counts for
+  the one that launched it.
 - Start, `restart` and `reconcile --apply` check the caps before they change
   anything. A command that only keeps running panes passes. Restart does not
   count the panes that it stops. It holds the project lock from this check until
@@ -387,8 +484,8 @@ global environment, because that variable overrides `--effort`.
 ### Change from `runtimes` and `defaults`
 
 `runtimes` and `defaults` keep working, also together with `workers` and
-`lead`. You cannot combine them with `models` or `efforts`. To change a file,
-replace this:
+`lead`. The lists replace `runtimes`, so you cannot combine `runtimes` with
+`models` or `efforts`. You can keep `defaults`. To change a file, replace this:
 
 ```json
 {
@@ -412,8 +509,19 @@ with this:
 }
 ```
 
-Then add the other values that agents may choose. Upgrade both providers to
-0.31.0 first. Check `workspace plan --json` before the next start. Running panes
+Then add the other values that agents may choose. To keep different default models
+for two roles of one provider, keep their `defaults`. Here orchestrators use
+`opus` and executors use `fable`:
+
+```json
+{
+  "project": "x",
+  "models": {"claude": ["opus", "fable"], "codex": ["gpt-6.3-astra"]},
+  "defaults": {"executor": {"model": "fable", "effort": "medium"}}
+}
+```
+
+Upgrade both providers to 0.32.0 first. Check `workspace plan --json` before the next start. Running panes
 keep their settings.
 
 To downgrade to 0.30, change the file back to `runtimes` and `defaults` first.
@@ -433,7 +541,10 @@ Each refusal says that tmux did not answer. Run the command again when it does.
 - `reconcile` exits 1 when it cannot tell whether a numbered copy runs (same
   layouts).
 - A default-layout start exits 1 and starts nothing when it cannot read which
-  pane runs it. Set `--owner` to start a worker without that lookup.
+  pane runs it. Set `--owner` to start a worker without that lookup. A project with a
+  `lead` block always needs it.
+- `restart` in the default layout exits 1 and stops nothing when tmux does not say
+  which agents run.
 - `start` and `reconcile --apply` do not touch or adopt a session whose markers
   they cannot read. They do not start, restart or take over a pane when its
   listing, markers or command cannot be read. They report the failure and exit 1.

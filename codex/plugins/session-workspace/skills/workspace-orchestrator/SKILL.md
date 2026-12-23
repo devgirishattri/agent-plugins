@@ -39,13 +39,40 @@ Never stop or restart the session holding your own pane. Check the full
 effect of environment operations and `behavior.stop_scope`. Protect shared
 work. Applying DevTools client changes needs an explicit request.
 
+### Lead
+
+This section applies when your pane is `<project>-lead`. In that role it replaces
+[Choose workers](#choose-workers) and [Manage workers](#manage-workers).
+Read the [lead guide](references/lead.md) before you start the first orchestrator.
+
+- Own the user's objective until you report the verified result.
+- Give each independent piece of work to one orchestrator. Start no more than needed.
+- Start one with `workspace start development --no-attach`. Wait for `[ready]`.
+  Use the pane name that this start prints.
+- Assign the work through Session Scheduler.
+- Pass on the user's scope and limits as given. The lead adds no authority.
+- Do not start executors or reviewers. Each orchestrator staffs its own work.
+- Do not let two orchestrators change the same files at the same time.
+- If start reports a cap, do not work around it.
+- Stop only an orchestrator that you started, after its task is closed and the
+  status proves that its workers are stopped. An unknown state is not proof.
+
+### Work from a lead
+
+When `<project>-lead` assigns you a task, you are its orchestrator.
+The assignment carries the user's scope. It gives no new permission.
+Choose your own workers. Assign their tasks yourself.
+When the work is verified, close the lead's task. The scheduler reports to the
+task's assigner. Tell the assigner about a blocker or a decision that the user must make.
+
 ### Choose workers
 
 Honor explicit runtime, model and effort choices. If the plan has
 `peers.models` or `peers.efforts`, choose from these lists by task complexity:
 
-1. Start with the defaults. Leave out the flags. The first entry of each list
-   is the default, and a reviewer gets the other provider if it is listed.
+1. Start with the defaults. Leave out the flags. `peers.defaults` in the plan shows
+   them. Without `defaults` in the project file, the first entry of each list is the
+   default, and a reviewer gets the other provider if it is listed.
 2. Choose another listed value only when the task needs it. Give a short reason
    when you do, for example "xhigh: the change affects locking".
 3. If start refuses a value or reports a cap, do not work around it. Choose an

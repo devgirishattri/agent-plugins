@@ -12,13 +12,15 @@ identifies this layout. `peers.defaults` shows each role's runtime, model and
 effort. `workers[]` shows each worker's launch choices. `inherit` leaves the
 choice to the provider. If the project sets them, `peers.models`, `peers.efforts`,
 `peers.workers` and `peers.lead` show the allowed choices, worker visibility and
-caps. This version checks `lead` and applies its caps. It does not start a lead.
+caps. With a `lead` block, the plan has a session `lead` with pane `<project>-lead`,
+and `peers.defaults.lead` shows its resolved runtime, model and effort.
 An orchestrator with its own choice has it in `instance.selection`. Use `environments[].id` for checkout IDs. Inspect
 `sessions[].panes[].cwd` for resolved directories and `workers` for recorded names. Add `--running` to check live state.
 
 For managed apps and DevTools, check `environments[].services`, `browsers`
 and each service pane's command, port and idle settings. The default start
-opens only one orchestrator session. A global browser has its own session.
+opens only one session: the lead if the project has one, otherwise the first
+orchestrator. A global browser has its own session.
 The first orchestrator has session ID `development`, also written
 `development-1`, and tmux session `<project>-development-1`. A numbered copy's
 `instance` includes `started_by`: a pane name, or `user`.

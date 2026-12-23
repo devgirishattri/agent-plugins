@@ -8,12 +8,19 @@ def compact_choice(role; pane):
   (pane.agent // role.agent // {}) as $a
   | {runtime: (pane.runtime // role.runtime), model: ($a.model // "inherit"), effort: ($a.effort // "inherit")};
 
+# The effort that a role gets when its choice moves to another provider: its own
+# default if every provider has that level, else the first one in its list.
+def switched_effort($cfg; $role):
+  [($cfg.peers.defaults[$role].effort | select(IN("low", "medium", "high", "xhigh", "max"))),
+   $cfg.peers.efforts[$role][0], "inherit"] | map(select(. != null))[0];
+
 # The default choice of a role in a project layout. With `models`, a reviewer
-# gets the listed provider that its owner does not use.
+# gets the listed provider that its owner does not use, unless the file names
+# the reviewer's model.
 def role_choice($cfg; $role; $owner_runtime):
   compact_choice($cfg.roles[$role]; {})
   | $cfg.peers.models as $models
-  | if $models == null or $role != "reviewer" then .
+  | if $models == null or $role != "reviewer" or $cfg.peers.defaults.reviewer.model != null then .
     else (if $owner_runtime == "codex" then "claude" else "codex" end) as $other
       | .runtime = (if $models | has($other) then $other else $cfg.roles.executor.runtime end)
       | .model = $models[.runtime][0]
@@ -35,7 +42,7 @@ def apply_flags($cfg; $role; $base; $flags):
   | (if $flags.runtime != "" then $flags.runtime
      else ([($models // {}) | to_entries[] | select(.value | index($flags.model)) | .key][0] // $base.runtime) end) as $provider
   | (if $provider == $base.runtime then $base
-     else {model: (($models // {})[$provider][0] // "inherit"), effort: ($cfg.peers.efforts[$role][0] // "inherit")} end) as $rest
+     else {model: (($models // {})[$provider][0] // "inherit"), effort: switched_effort($cfg; $role)} end) as $rest
   | {runtime: $provider,
      model: (if $flags.model == "" then $rest.model else $flags.model end),
      effort: (if $flags.effort == "" then $rest.effort else $flags.effort end)};

@@ -59,8 +59,8 @@
 #                       Reads the file only: the doctor never writes it and never
 #                       cleans up a stale record.
 #   peers.lead, models.codex, models.claude, effort.environment
-#                       (project layouts with models, efforts or lead) INFO that this
-#                       version does not start a lead; WARN about a configured Codex
+#                       (project layouts with models, efforts or lead) INFO with the
+#                       lead's session, settings and caps; WARN about a configured Codex
 #                       model or effort that Codex's own model cache does not list;
 #                       WARN when CLAUDE_CODE_EFFORT_LEVEL is set here or in the tmux
 #                       server's global environment. Without a usable local list the
@@ -703,16 +703,21 @@ check_launch_lists() {
   printf '%s' "$CONFIG_JSON" | jq -e '.peers | .advisory == true and (.models // .efforts // .lead) != null' >/dev/null 2>&1 || return 0
   local cache="${CODEX_HOME:-$HOME/.codex}/models_cache.json" findings where="" globals="" skipped="" rc=0
   if printf '%s' "$CONFIG_JSON" | jq -e '.peers.lead != null' >/dev/null; then
-    add_check "peers.lead" "lead" "INFO" "this version checks the lead block and applies its caps; it does not start a lead"
+    add_check "peers.lead" "lead" "INFO" "$(printf '%s' "$CONFIG_JSON" | jq -r '
+      .peers.lead as $lead | .roles.lead as $role
+      | "session \(.project.id)-lead: runtime=\($role.runtime) model=\($role.agent.model // "inherit") effort=\($role.agent.effort // "inherit")"
+        + ([$lead | to_entries[] | select(.key | startswith("max_")) | " \(.key)=\(.value)"] | add // "")')"
   fi
-  if printf '%s' "$CONFIG_JSON" | jq -e '.peers | .models.codex != null or (.lead | .runtime == "codex" and .model != null)' >/dev/null; then
+  if printf '%s' "$CONFIG_JSON" | jq -e '.peers | .models.codex != null' >/dev/null ||
+     printf '%s' "$CONFIG_JSON" | jq -e '.roles.lead | .runtime == "codex" and (.agent.model // "inherit") != "inherit"' >/dev/null; then
     # A cache that is missing, unreadable or of another shape gives no findings and a failure.
     # `input` fails on an empty file, which plain jq accepts without running the filter.
     if findings="$(jq -nr --argjson cfg "$CONFIG_JSON" '
         input | ([.models[] | {key: (.slug | strings), value: ([.supported_reasoning_levels[].effort | strings])}]
          | if length == 0 or any(.[]; .value | length == 0) then error("shape") else from_entries end) as $known
         | $cfg.peers as $p
-        | (if $p.lead.runtime == "codex" then $p.lead else {} end) as $lead
+        | (if $p.lead != null and $cfg.roles.lead.runtime == "codex"
+           then $cfg.roles.lead.agent // {} | with_entries(select(.value != "inherit")) else {} end) as $lead
         | ([($p.models.codex // [])[] | {model: ., efforts: ([($p.efforts // {})[][]] | unique)}]
            + (if $lead.model then [{model: $lead.model, efforts: [$lead.effort // empty]}] else [] end))
         | group_by(.model)[] | {model: .[0].model, efforts: (map(.efforts[]) | unique)}

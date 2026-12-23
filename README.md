@@ -18,7 +18,7 @@ Every plugin below ships for both providers at the same version number.
 | `session-chat` | 0.20.2 | Name tmux panes, send messages, and dispatch tasks between sessions |
 | `session-scheduler` | 0.9.2 | Track and assign tasks, retain decision notes, and route work to reviewers |
 | `knowledge` | 0.9.8 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.31.0 | Tmux projects with autonomous workers, managed applications, Chrome DevTools, engineering audits and optional reviewed Git |
+| `session-workspace` | 0.32.0 | Tmux projects with autonomous workers, managed applications, Chrome DevTools, engineering audits and optional reviewed Git |
 | `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.4.1 | Guide users through changed controls with a live, clickable tour in a running app |
 
@@ -495,7 +495,7 @@ uncertain transition. The contract engine and other helpers do not report them y
 
 ### session-workspace
 
-Workspace 0.31.0 uses [one project layout](plugins/session-workspace/README.md#quick-start).
+Workspace 0.32.0 uses [one project layout](plugins/session-workspace/README.md#quick-start).
 Start with `{"project":"x"}` in `.agent-workspace/workspace.json`. Choose a
 unique ID. The orchestrator and checkout `main` default to `.`. Set `orchestrator`
 and `repos` to choose other directories. No mode selection is needed.
@@ -503,7 +503,9 @@ The orchestrator decides how many workers to start and can stop individual
 workers immediately. Set [role defaults](plugins/session-workspace/README.md#model-and-effort)
 for the orchestrator, executors and reviewers, or list the
 [allowed models and efforts](plugins/session-workspace/README.md#allowed-models-and-efforts).
-The same section covers worker visibility and caps on running agents. Each worker or
+The same section covers worker visibility and caps on running agents. Add a
+[lead session](plugins/session-workspace/README.md#lead-session) to have one agent
+delegate to several orchestrators. Each worker or
 orchestrator can override its runtime, model and effort at launch. When you leave the reviewer provider
 unspecified, a Claude orchestrator prefers a Codex reviewer and a Codex
 orchestrator prefers Claude. Without `models`, direct launches default to Codex.

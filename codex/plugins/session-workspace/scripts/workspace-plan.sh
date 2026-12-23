@@ -203,8 +203,7 @@ printf '%s\n' "$PLAN_JSON" | jq -r '
      (.peers.models // {} | to_entries[] | "  models \(.key): " + (.value | join(", "))),
      (.peers.efforts // {} | to_entries[] | "  efforts \(.key): " + (.value | join(", "))),
      (.peers.workers // empty | "  new workers: " + (if .show then "shown" else "hidden" end)),
-     (.peers.lead // empty | "  lead: " + ([to_entries[] | "\(.key)=\(.value)"] | join(" ")),
-        "  note: this version checks the lead block and applies its caps. It does not start a lead."),
+     (.peers.lead // empty | "  lead: " + ([to_entries[] | "\(.key)=\(.value)"] | join(" "))),
      (.environments[] | "  repo \(.id): \(.cwd)")
    elif has("peers") then
      "peers: session=\(.peers.session)  orchestrators=\([.sessions[] | select(has("instance"))] | length)  workers=\(.workers | length)  limits=\(.peers.limits | tojson)"
