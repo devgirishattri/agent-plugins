@@ -10,7 +10,10 @@ The orchestrator and checkout `main` default to `.`. `repos` replaces that
 checkout map. In the JSON plan, `peers.advisory: true`
 identifies this layout. `peers.defaults` shows each role's runtime, model and
 effort. `workers[]` shows each worker's launch choices. `inherit` leaves the
-choice to the provider. Use `environments[].id` for checkout IDs. Inspect
+choice to the provider. If the project sets them, `peers.models`, `peers.efforts`,
+`peers.workers` and `peers.lead` show the allowed choices, worker visibility and
+caps. This version checks `lead` and applies its caps. It does not start a lead.
+An orchestrator with its own choice has it in `instance.selection`. Use `environments[].id` for checkout IDs. Inspect
 `sessions[].panes[].cwd` for resolved directories and `workers` for recorded names. Add `--running` to check live state.
 
 For managed apps and DevTools, check `environments[].services`, `browsers`

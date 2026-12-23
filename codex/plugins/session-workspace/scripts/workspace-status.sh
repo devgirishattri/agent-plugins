@@ -213,7 +213,7 @@ while IFS= read -r session_json; do
       # false-report this slot as healthy.
       pane_project=""
       if pane_rows="$(sw_pane_rows "$s_name" "$pane_window" "$p_name")"; then
-        IFS=$'\t' read -r found_pane found_win pane_project <<<"$pane_rows"
+        IFS=$'\t' read -r found_pane found_win dead pane_project <<<"$pane_rows"
       else
         unknown=true
       fi
@@ -223,7 +223,6 @@ while IFS= read -r session_json; do
         elif [ "$pane_project" = "$PROJECT_ID" ]; then
           unknown=true
         fi
-        sw_pane_dead "$found_pane" && dead=1
         sw_pane_launched "$found_pane" || marks=$?
         case "$marks" in 0) launched=1 ;; 2) unknown=true ;; esac
         cur_cmd="$(sw_pane_current_command "$found_pane")"
@@ -235,7 +234,7 @@ while IFS= read -r session_json; do
     if [ "$unknown" = true ]; then
       health="unknown"
     elif [ -n "$found_pane" ]; then
-      if [ "$dead" -eq 1 ]; then health="dead"
+      if [ "$dead" = 1 ]; then health="dead"
       elif [ "$managed" -eq 1 ]; then health="healthy"
       else health="unmanaged-occupant"
       fi

@@ -96,8 +96,9 @@ sw_set_session_markers() {
   fi
 }
 
-# sw_session_marks NAME — read the session's own project and layout markers into
-# SW_MARK_PROJECT and SW_MARK_LAYOUT. Returns 1 when tmux did not answer. Never
+# sw_session_marks NAME|ID — read the session's own project and layout markers into
+# SW_MARK_PROJECT and SW_MARK_LAYOUT. A tmux id ($N) still names the same session
+# after a rename. Returns 1 when tmux did not answer. Never
 # take them from a list-sessions format: it shows the active pane's marker.
 SW_MARK_PROJECT=""
 SW_MARK_LAYOUT=""
@@ -107,7 +108,7 @@ sw_session_marks() {
   SW_MARK_LAYOUT="$(sw_get_session_option "$1" "$MARKER_LAYOUT")"
 }
 
-# sw_session_is_managed NAME PROJECT_ID — whose session is it? 0 ours, 1 not
+# sw_session_is_managed NAME|ID PROJECT_ID — whose session is it? 0 ours, 1 not
 # ours, 2 unknown.
 sw_session_is_managed() {
   local origin
@@ -160,9 +161,16 @@ sw_pane_launched() {
   [ -n "$launched" ]
 }
 
+# sw_pane_dead PANE_ID — 0 dead, 1 alive, 2 unknown: tmux did not answer, or the
+# pane is gone. Take the bit from a pane listing where one is at hand.
 sw_pane_dead() {
-  local pane_id="$1"
-  [ "$(tmux display-message -p -t "$pane_id" '#{pane_dead}' 2>/dev/null)" = "1" ]
+  local bit
+  bit="$(tmux display-message -p -t "$1" '#{pane_dead}' 2>/dev/null)" || return 2
+  case "$bit" in
+    1) return 0 ;;
+    0) return 1 ;;
+    *) return 2 ;;
+  esac
 }
 
 sw_pane_current_command() {
@@ -198,7 +206,7 @@ sw_listed_session() {
 }
 # sw_list_panes SCOPE_ARGS... — SCOPE_ARGS is `-a` or `-s -t =SESSION`.
 sw_list_panes() {
-  sw_tmux_listing list-panes "$@" -F "$(printf '#{session_name}\t#{pane_id}\t#{%s}\t#{%s}\t#{pane_dead}\t#{window_index}' "$MARKER_PROJECT" "$MARKER_PANE")"
+  sw_tmux_listing list-panes "$@" -F "$(printf '#{session_name}\t#{pane_id}\t#{%s}\t#{%s}\t#{pane_dead}\t#{window_index}\t#{%s}\t#{%s}\t#{%s}' "$MARKER_PROJECT" "$MARKER_PANE" "$MARKER_ROLE" "$MARKER_STARTED_BY" "$MARKER_LAUNCHED")"
 }
 
 # sw_session_observe NAME PROJECT_ID — set SW_SESSION_ID to tmux's own id of the
@@ -208,6 +216,8 @@ sw_list_panes() {
 #   unmanaged   the session exists and its markers are not this project's
 #   unverified  the session is listed, but its markers could not be read
 #   unknown     tmux did not answer the listing
+# The markers are read by that id, so they belong to the session it names even
+# when names change hands after the listing.
 SW_SESSION_STATE=""
 SW_SESSION_ID=""
 # shellcheck disable=SC2034  # read by workspace-stop and workspace-status
@@ -223,7 +233,7 @@ sw_session_observe() {
   esac
   SW_SESSION_ID="$(sw_listed_session "$1")"
   if [ -z "$SW_SESSION_ID" ]; then SW_SESSION_STATE=absent; return 0; fi
-  sw_session_is_managed "$1" "$2" || rc=$?
+  sw_session_is_managed "$SW_SESSION_ID" "$2" || rc=$?
   case "$rc" in
     0) SW_SESSION_STATE=managed ;;
     1) SW_SESSION_STATE=unmanaged ;;
@@ -231,8 +241,8 @@ sw_session_observe() {
   esac
 }
 
-# sw_pane_rows SESSION WINDOW_INDEX PANE_NAME — print "pane_id window project"
-# (tab-separated) for every pane of SESSION whose pane marker is PANE_NAME. An
+# sw_pane_rows SESSION WINDOW_INDEX PANE_NAME — print "pane_id window dead project"
+# (tab-separated; dead is 1 or 0, and project, which can be empty, comes last) for every pane of SESSION whose pane marker is PANE_NAME. An
 # empty WINDOW_INDEX covers the whole session. The session is listed first; if
 # that fails (it may have ended), a server-wide listing answers instead. Returns
 # 2 when tmux answered neither; no server is an answer with no rows.
@@ -241,7 +251,7 @@ sw_pane_rows() {
   sw_list_panes -s -t "=$1" || { rc=0; sw_list_panes -a || rc=$?; }
   [ "$rc" -ne 2 ] || return 2
   awk -F'\t' -v s="$1" -v w="$2" -v n="$3" \
-    '$1"" == s"" && (w == "" || $6 == w) && $4"" == n"" {print $2 "\t" $6 "\t" $3}' <<<"$SW_LISTING"
+    '$1"" == s"" && (w == "" || $6 == w) && $4"" == n"" {print $2 "\t" $6 "\t" $5 "\t" $3}' <<<"$SW_LISTING"
 }
 
 # sw_gone_after_kill pane|session ID KILL_STATUS [SESSION] — was it removed? Only
@@ -271,17 +281,17 @@ sw_gone_after_kill() {
 }
 
 # sw_pane_is_blank PANE_ID — true if the pane carries no session-workspace
-# markers at all AND its foreground process is an idle interactive shell
+# markers at all AND its foreground process is a recognized interactive shell
 # (freshly split / never repurposed by anything). Used to tell "our own
 # brand-new split" apart from "an unmanaged pane someone is using". A pane that
-# cannot be read is not blank.
+# cannot be read, or that has no command name, is not blank.
 sw_pane_is_blank() {
   local pane_id="$1" project command
   project="$(sw_get_pane_option "$pane_id" "$MARKER_PROJECT")" || return 1
   command="$(sw_pane_current_command "$pane_id")" || return 1
   [ -z "$project" ] || return 1
   case "$command" in
-    bash|sh|zsh|fish|ksh|dash|"") return 0 ;;
+    bash|sh|zsh|fish|ksh|dash) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -375,10 +385,44 @@ _sw_release_lock() {
   rm -rf "$retired"
 }
 
+# _sw_lock_mine LOCK_DIR — note that this process holds the lock, and release it
+# when the process ends. The handlers of a restart stay: one that releases the lock
+# and returns would let the restart go on without it.
+_sw_lock_mine() {
+  SW_LOCK_DIR="$1"
+  SW_LOCK_ACQUIRED=1
+  trap 'sw_lock_release' EXIT
+  [ "$SW_LOCK_ENDS" -eq 1 ] || trap 'sw_lock_release' INT TERM
+}
+
+# sw_lock_end_on_signals — a restart that is interrupted ends here instead of going
+# on without the lock. Call it before the lock is taken: a signal in between can
+# leave a lock with a dead PID, which the next command takes over. sw_lock_release
+# puts the handlers of a plain start back.
+SW_LOCK_ENDS=0
+sw_lock_end_on_signals() {
+  SW_LOCK_ENDS=1
+  trap 'sw_lock_release; exit 129' HUP
+  trap 'sw_lock_release; exit 130' INT
+  trap 'sw_lock_release; exit 143' TERM
+}
+
+# sw_lock_adopt PROJECT_ID — take on the lock that is recorded for this process. A
+# restart of a project layout is one process: workspace-restart becomes
+# workspace-stop and then workspace-start, and `exec` keeps the PID. Returns 1 for
+# any other lock, or none.
+sw_lock_adopt() {
+  local lock_dir
+  lock_dir="$(sw_project_state_dir "$1")/lock"
+  [ ! -L "$lock_dir" ] && [ "$(cat "$lock_dir/pid" 2>/dev/null)" = "$$" ] || return 1
+  sw_lock_end_on_signals
+  _sw_lock_mine "$lock_dir"
+}
+
 # sw_lock_acquire PROJECT_ID [TIMEOUT_SECONDS]
 # On success, sets SW_LOCK_DIR/SW_LOCK_ACQUIRED and installs an EXIT/INT/TERM
 # trap that releases the lock. A lock whose recorded holder is no longer
-# alive is taken over at once (no wait).
+# alive, or is this process, is taken over at once (no wait).
 sw_lock_acquire() {
   local project_id="$1"
   local timeout="${2:-${SESSION_WORKSPACE_LOCK_TIMEOUT:-30}}"
@@ -392,9 +436,7 @@ sw_lock_acquire() {
     if mkdir "$lock_dir" 2>/dev/null; then
       claim=0; _sw_claim_lock "$lock_dir" || claim=$?
       if [ "$claim" -eq 0 ]; then
-        SW_LOCK_DIR="$lock_dir"
-        SW_LOCK_ACQUIRED=1
-        trap 'sw_lock_release' EXIT INT TERM
+        _sw_lock_mine "$lock_dir"
         return 0
       elif [ "$claim" -eq 2 ]; then
         echo "ERROR: could not record the workspace lock holder in $lock_dir" >&2
@@ -403,12 +445,11 @@ sw_lock_acquire() {
     fi
 
     holder_pid="$( { tr -d '[:space:]' < "$lock_dir/pid"; } 2>/dev/null )"
+    if [ "$holder_pid" = "$$" ] && sw_lock_adopt "$project_id"; then return 0; fi
     if [ -n "$holder_pid" ] && ! kill -0 "$holder_pid" 2>/dev/null; then
       if _sw_reclaim_lock "$lock_dir" "$holder_pid"; then
         echo "WARNING: reclaiming stale workspace lock for \"$project_id\" (held by dead pid $holder_pid); taken over in place" >&2
-        SW_LOCK_DIR="$lock_dir"
-        SW_LOCK_ACQUIRED=1
-        trap 'sw_lock_release' EXIT INT TERM
+        _sw_lock_mine "$lock_dir"
         return 0
       fi
     fi
@@ -427,6 +468,11 @@ sw_lock_release() {
   [ "$SW_LOCK_ACQUIRED" -eq 1 ] || return 0
   [ -n "$SW_LOCK_DIR" ] && _sw_release_lock "$SW_LOCK_DIR"
   SW_LOCK_ACQUIRED=0
+  if [ "$SW_LOCK_ENDS" -eq 1 ]; then
+    SW_LOCK_ENDS=0
+    trap - HUP
+    trap 'sw_lock_release' INT TERM
+  fi
 }
 
 # ============================================================================

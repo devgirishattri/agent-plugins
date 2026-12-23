@@ -9,8 +9,9 @@ When the plan reports `peers.advisory: true`, `workspace start` opens the
 orchestrator. Without `repos` the checkout ID is `main`. Start workers as needed
 with `workspace start --checkout ID --role executor` or `--role reviewer`.
 Each unlabeled call creates another worker with a random six-letter suffix.
-Add `--show` for visibility or `--label L` to address a stable worker.
-No owner flag or worker quota applies. Report the returned name and check
+Add `--show` for visibility or `--label L` to address a stable worker. If
+`workers.show` makes new workers visible, `--hide` hides one. The plan shows it in `peers.workers`.
+No owner flag applies. Only the caps in `lead` limit the number of workers. Report the returned name and check
 `workspace status --json` before retrying an uncertain launch.
 
 In that layout the first orchestrator has pane `<project>-orchestrator-1` in
@@ -33,6 +34,10 @@ it exits 1 and leaves the pane running.
 If start says that tmux did not answer, it left the session or pane that it names
 as it was. Report it. Run the command again when tmux answers.
 
+If a failed worker start says that it left a pane open and kept the worker
+record, an agent can be running in that pane. Report the pane ID. Do not close
+the pane without authorization.
+
 If start refuses because the old `<project>-development` session is running,
 relay the printed steps. Do not stop that session without authorization. Never
 stop it if it holds your own pane. The upgrade steps are in the
@@ -43,11 +48,21 @@ for session and pane names. Start one with `workspace start SESSION --pane NAME
 --no-attach` or a repo group with `workspace start --environment ID --services`.
 A group can open Chrome. Select only the requested panes.
 
-On-demand project workers accept `--runtime codex` or `--runtime claude`, `--model MODEL`
-and `--effort LEVEL`. Each flag overrides its role default in `peers.defaults`.
+Workers and orchestrators of a project layout accept `--runtime codex` or `--runtime claude`,
+`--model MODEL` and `--effort LEVEL`. Each flag overrides its role default in `peers.defaults`.
 Changing provider drops both implicit settings. `--model inherit` or
 `--effort inherit` uses the provider default. A retry with a conflicting
-choice for a live label fails. Use a fresh worker for different settings.
+choice for a live label or a running orchestrator fails. Use a fresh worker or
+another number for different settings.
+
+If the plan has `peers.models` or `peers.efforts`, choose only from those lists.
+A model selects its provider. Start refuses any other value and names the allowed
+ones. It refuses `inherit` only for a field that has a list.
+
+If start names `lead.max_agents` or `lead.max_orchestrators`, a cap is reached and
+nothing was started. Do not work around it. Finish with the running agents, stop
+a worker that you own and no longer need, or tell the user. Only the user can
+start more, in a terminal of their own.
 
 Resolve `PLUGIN_ROOT` from this selected skill's installed source path: it
 is the directory two levels above this `SKILL.md`. Use that absolute path;

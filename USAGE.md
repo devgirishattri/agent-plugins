@@ -70,6 +70,10 @@ Claude orchestrator prefers Codex. Set `runtimes.reviewer` to `codex` to
 choose a Codex reviewer explicitly. Use `defaults.orchestrator.model` to set an
 available model. The executor and reviewer accept the same optional fields.
 
+To let agents choose from fixed lists, use `models` and `efforts` in place of
+`runtimes` and `defaults`. The first entry is the default. `lead` can cap the
+number of agents. See [allowed models and efforts](plugins/session-workspace/README.md#allowed-models-and-efforts).
+
 Workspace supplies grants for all three roles. Omit `stores` to use the
 directories below. For [custom paths](plugins/session-workspace/README.md#coordination-stores),
 set `stores.base` or `stores.overrides` and prepare the corresponding directories.
@@ -100,7 +104,8 @@ Give the orchestrator an outcome, for example:
 
 The orchestrator can decide to work alone. If it delegates, these commands
 illustrate what it can do. Each unlabeled start adds a hidden worker.
-`--show` makes the new pane visible.
+`--show` makes the new pane visible. With `"workers": {"show": true}` new workers
+are visible, and `--hide` hides one.
 
 ```sh
 workspace start --checkout web --role executor --effort medium
@@ -109,7 +114,7 @@ workspace status --json
 ```
 
 - `--runtime`, `--model` and `--effort` override the role defaults for one
-  worker. Changing providers clears inherited model and effort choices.
+  worker or orchestrator. Changing providers clears inherited model and effort choices.
   `inherit` leaves a choice to the provider. Status reports launch settings.
   Model selection does not select a billing account.
 - Use `--label alpha` for a repeatable start. A conflicting request for the

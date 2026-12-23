@@ -66,18 +66,20 @@ SW_SCAN_SESSIONS="[]"
 # any reason; the caller must then change nothing. The exit status is taken
 # from tmux itself, never from a pipeline or a process substitution. A session
 # whose markers could not be read has known false. SW_SCAN_UNKNOWN is 1 when tmux
-# left any question open; that no server runs is an answer.
+# left any question open; that no server runs is an answer (SW_SCAN_NO_SERVER).
 SW_SCAN_UNKNOWN=0
+SW_SCAN_NO_SERVER=0
 sw_inst_scan() {
   local panes_raw sessions_raw="" name known rc=0
   SW_SCAN_PANES="[]"
   SW_SCAN_SESSIONS="[]"
   SW_SCAN_UNKNOWN=0
+  SW_SCAN_NO_SERVER=0
   sw_list_panes -a || rc=$?
   panes_raw="$SW_LISTING"
   [ "$rc" -ne 0 ] || sw_list_sessions || rc=$?
   if [ "$rc" -ne 0 ]; then
-    [ "$rc" -eq 1 ] || SW_SCAN_UNKNOWN=1
+    if [ "$rc" -eq 1 ]; then SW_SCAN_NO_SERVER=1; else SW_SCAN_UNKNOWN=1; fi
     return 1
   fi
   while IFS=$'\t' read -r name _; do
@@ -88,9 +90,10 @@ sw_inst_scan() {
   done <<<"$SW_LISTING"
   SW_SCAN_PANES="$(printf '%s\n' "$panes_raw" | jq -Rsc '
     split("\n") | map(select(length > 0) | split("\t")
-      | {session: .[0], pane_id: .[1], project: .[2], pane: .[3], dead: (.[4] == "1"), window: (.[5] | tonumber? // 0)})')" || return 1
+      | {session: .[0], pane_id: .[1], project: .[2], pane: .[3], dead: (.[4] == "1"), window: (.[5] | tonumber? // 0),
+         role: (.[6] // ""), started_by: (.[7] // ""), launched: (.[8] // "")})')" || { SW_SCAN_UNKNOWN=1; return 1; }
   SW_SCAN_SESSIONS="$(printf '%s\n' "$sessions_raw" | jq -Rsc '
-    split("\n") | map(select(length > 0) | split("\t") | {session: .[0], project: .[1], origin: .[2], known: (.[3] == "true")})')" || return 1
+    split("\n") | map(select(length > 0) | split("\t") | {session: .[0], project: .[1], origin: .[2], known: (.[3] == "true")})')" || { SW_SCAN_UNKNOWN=1; return 1; }
 }
 
 # --- state file ---------------------------------------------------------------
@@ -143,7 +146,8 @@ sw_inst_commit() {
 # owner's tmux session (any window). An orchestrator copy is live when its tmux
 # session exists and carries this project's marker, and counts as live when the
 # markers cannot be read or only the config path is ours; the workers it owns
-# follow it. While a session from before 0.30.0 runs, the workers that the old
+# follow it. The same decides whether the first orchestrator's choice is live.
+# While a session from before 0.30.0 runs, the workers that the old
 # orchestrator name owns are live too: they are in that session.
 sw_inst_stale_filter() {
   local legacy="" legacy_rc=0 origin
@@ -155,7 +159,7 @@ sw_inst_stale_filter() {
     --argjson panes "$SW_SCAN_PANES" --argjson sess "$SW_SCAN_SESSIONS" --arg pid "$PROJECT_ID" '
     ($cfg.sessions // []) as $S
     | ($cfg.harness.roles.orchestrator // "") as $orole
-    | [$S[] | select((.instance.index // 1) > 1)
+    | [$S[] | select(.instance != null)
         | select(.name as $n | any($sess[]; .session == $n
             and ((.known | not) or .project == $pid or ($origin != "" and .origin == $origin))))
         | .instance.index] as $live_copies
@@ -183,7 +187,17 @@ sw_inst_cleanup() {
     echo "ERROR: tmux did not answer, so it is unknown which sessions belong to project $PROJECT_ID. Nothing was changed. Run the command again when tmux answers." >&2
     return 1
   fi
-  [ "$scanned" -eq 0 ] || return 0
+  if [ "$scanned" -ne 0 ]; then
+    # Without a server the first orchestrator does not run, and a new start of it
+    # uses the defaults. The other records stay as they are.
+    if [ "${1:-}" = creates ] && [ "$SW_SCAN_NO_SERVER" -eq 1 ]; then
+      stored="$(sw_read_instances "$PROJECT_ID")"
+      if printf '%s' "$stored" | jq -e 'any(.orchestrators[]; .index == 1)' >/dev/null; then
+        sw_inst_commit "$(printf '%s' "$stored" | jq -c '.orchestrators |= map(select(.index != 1))')" 0 || return 1
+      fi
+    fi
+    return 0
+  fi
   # Do this before pruning. The per-project registry is also shared by
   # same-ID configs, even when their checkout maps or role names differ.
   local origin
@@ -225,12 +239,29 @@ sw_starter_name() {
   printf '%s' "$name"
 }
 
-# sw_inst_with_orchestrator INDEX STARTER — a project layout records who started
-# the copy (started_by); STARTER is empty for a versioned one.
+# sw_set_starter — STARTER is who runs this start. lead.max_orchestrators counts by
+# the pane marker, so a lead that only its own pane marker names is written there too.
+sw_set_starter() {
+  STARTER="$(sw_starter_name)" || return 1
+  if [ -z "$SW_STARTED_BY" ] && [ "$STARTER" = "$PROJECT_ID-lead" ]; then SW_STARTED_BY="$STARTER"; fi
+}
+
+# sw_running_provider SESSION PANE — the launch marker of an agent pane that runs in
+# this tmux session, from the last scan. Nothing when it does not run there; a pane
+# that was claimed with --no-agents is a shell.
+sw_running_provider() {
+  printf '%s' "$SW_SCAN_PANES" | jq -r --arg pid "$PROJECT_ID" --arg s "$1" --arg n "$2" '
+    [.[] | select(.project == $pid and .session == $s and .pane == $n and (.dead | not)) | .launched][0] // ""'
+}
+
+# sw_inst_with_orchestrator INDEX STARTER [SELECTION] — a project layout records who
+# started the copy (started_by); STARTER is empty for a versioned one. SELECTION is
+# the choice of a start with --runtime, --model or --effort. It replaces a stored one.
 sw_inst_with_orchestrator() {
-  sw_read_instances "$PROJECT_ID" | jq -c --argjson n "$1" --arg by "$2" '
-    if any(.orchestrators[]; .index == $n) then .
-    else .orchestrators += [{index: $n} + (if $by == "" then {} else {started_by: $by} end)] end'
+  sw_read_instances "$PROJECT_ID" | jq -c --argjson n "$1" --arg by "$2" --argjson choice "${3:-null}" '
+    (if any(.orchestrators[]; .index == $n) then .
+     else .orchestrators += [{index: $n} + (if $by == "" or $n == 1 then {} else {started_by: $by} end)] end)
+    | if $choice == null then . else .orchestrators |= map(if .index == $n then .selection = $choice else . end) end'
 }
 
 # sw_inst_refresh_starters STARTER — name STARTER in the record of every copy
@@ -241,28 +272,72 @@ sw_inst_refresh_starters() {
   [ -n "$SW_CREATED_SESSIONS" ] && sw_advisory || return 0
   stored="$(sw_read_instances "$PROJECT_ID")"
   fresh="$(jq -nc --argjson inst "$stored" --argjson cfg "$CONFIG_JSON" --arg created "$SW_CREATED_SESSIONS" --arg by "$1" '
-    [$cfg.sessions[] | select(.name as $n | $created | split("\n") | index($n) != null) | .instance.index] as $new
+    [$cfg.sessions[] | select(.name as $n | $created | split("\n") | index($n) != null) | .instance.index | select(. != 1)] as $new
     | $inst | .orchestrators |= map(if .index as $i | $new | index($i) != null then .started_by = $by else . end)')" || return 1
   [ "$fresh" = "$(printf '%s' "$stored" | jq -c .)" ] || sw_inst_commit "$fresh" 0
 }
 
 # Resolve under the project lock. A labeled retry checks explicit options
 # against the existing launch, even after someone edits the role defaults.
+# OWNER is the orchestrator pane whose provider a reviewer avoids (runtime.jq): the
+# provider that it runs, not the one that the project file names now.
 sw_worker_selection() {
-  printf '%s' "$CONFIG_JSON" | jq -L "$SW_CONFIG_LIB_DIR" -ce \
-    --arg role "$1" --arg name "$2" --arg rt "$3" --arg model "$4" --arg effort "$5" '
+  # ROLE NAME OWNER RUNTIME MODEL EFFORT
+  local result owner_runtime
+  owner_runtime="$(sw_running_provider "$(printf '%s' "$CONFIG_JSON" | jq -r --arg n "$3" \
+    '[.sessions[] | select(any(.panes[]; .name == $n)) | .name][0] // ""')" "$3")" || return 1
+  result="$(printf '%s' "$CONFIG_JSON" | jq -L "$SW_CONFIG_LIB_DIR" -c --arg running "$owner_runtime" \
+    --arg role "$1" --arg name "$2" --arg owner "$3" --arg rt "$4" --arg model "$5" --arg effort "$6" '
     include "runtime";
-    .roles[$role] as $defaults
+    . as $cfg
     | [.sessions[].panes[] | select(.name == $name and .worker != null)][0] as $existing
-    | compact_choice($defaults; $existing) as $base
-    | (if $rt == "" then $base.runtime else $rt end) as $provider
-    | (if $provider == $base.runtime then $base else {model:"inherit", effort:"inherit"} end) as $fallback
-    | {runtime: $provider,
-       model: (if $model == "" then $fallback.model else $model end),
-       effort: (if $effort == "" then $fallback.effort else $effort end)}
-    | if (valid_choice | not) then error("expected --runtime codex or claude and plain model and effort identifiers")
-      elif $existing and . != $base then error("worker " + $name + " already has different launch settings. Check status or use a new label.")
-      else . end'
+    | (if $running != "" then $running
+       else [.sessions[].panes[] | select(.name == $owner) | pane_runtime($cfg; .)][0] end) as $owner_runtime
+    | (if $existing then compact_choice($cfg.roles[$role]; $existing) else role_choice($cfg; $role; $owner_runtime) end) as $base
+    | start_choice($cfg; $role; $base; {runtime: $rt, model: $model, effort: $effort}; $existing != null; "worker " + $name)')" || return 1
+  sw_print_choice "$result"
+}
+
+# sw_print_choice RESULT — print the choice of a start_choice result (runtime.jq),
+# or its error on stderr and return 1.
+sw_print_choice() {
+  if printf '%s' "$1" | jq -e 'has("error")' >/dev/null; then
+    echo "ERROR: $(printf '%s' "$1" | jq -r '.error')" >&2
+    return 1
+  fi
+  printf '%s' "$1" | jq -ce '.choice'
+}
+
+# sw_orchestrator_index TARGET — the number of the orchestrator that TARGET starts
+# (`all` starts the first one); nothing for another session.
+sw_orchestrator_index() {
+  local ps
+  ps="$(printf '%s' "$CONFIG_JSON" | jq -r '.peers.session // ""')"
+  case "$1" in
+    all|"$ps") echo 1 ;;
+    *) if [[ "$1" =~ ^${ps}-([0-9]+)$ ]]; then echo "${BASH_REMATCH[1]}"; fi ;;
+  esac
+}
+
+# sw_orchestrator_selection INDEX RUNTIME MODEL EFFORT — check the launch choice of
+# an orchestrator under the project lock, after the scan of sw_inst_begin. Prints
+# the choice that this start must record; nothing when it uses what is stored, or
+# the defaults. A pane that runs keeps its settings. One without a launched agent
+# is a new launch.
+sw_orchestrator_selection() {
+  local running live=false result
+  running="$(sw_running_provider "$PROJECT_ID-development-$1" "$PROJECT_ID-orchestrator-$1")" || return 1
+  [ -z "$running" ] || live=true
+  if [ -z "$2$3$4" ] && [ "$live" = true ]; then return 0; fi
+  result="$(printf '%s' "$CONFIG_JSON" | jq -L "$SW_CONFIG_LIB_DIR" -c --argjson n "$1" --argjson live "$live" \
+    --arg running "$running" --arg rt "$2" --arg model "$3" --arg effort "$4" '
+    include "runtime";
+    . as $cfg
+    | ([.sessions[] | select(.instance.index == $n) | .panes[0]][0] // {}) as $pane
+    | start_choice($cfg; "orchestrator"; running_choice($cfg; "orchestrator"; compact_choice($cfg.roles.orchestrator; $pane); $running);
+        {runtime: $rt, model: $model, effort: $effort}; $live; "orchestrator " + .project.id + "-orchestrator-\($n)")')" || return 1
+  result="$(sw_print_choice "$result")" || return 1
+  if [ -n "$2$3$4" ] && [ "$live" = false ]; then printf '%s' "$result"; fi
 }
 
 sw_inst_with_worker() {
@@ -279,14 +354,14 @@ sw_inst_drop_worker() {
     .workers |= map(select((.checkout == $c and .role == $r and .["label"] == $l) | not))'
 }
 
-# sw_inst_drop_session SESSION_ID — the records without that session's copy
-# (index above 1) and without the workers its orchestrator pane owned. Used
-# after a session is gone for sure, so it does not wait for a scan.
+# sw_inst_drop_session SESSION_ID — the records without that orchestrator's
+# session and without the workers its pane owned. A service session has no
+# record. Used after a session is gone for sure, so it does not wait for a scan.
 sw_inst_drop_session() {
   local owners index
   owners="$(printf '%s' "$CONFIG_JSON" | jq -c --arg id "$1" --arg orole "$(printf '%s' "$CONFIG_JSON" | jq -r '.harness.roles.orchestrator // ""')" '
     [(.sessions // [])[] | select(.id == $id) | (.panes // [])[] | select(.role == $orole) | .name]')"
-  index="$(printf '%s' "$CONFIG_JSON" | jq -r --arg id "$1" '[(.sessions // [])[] | select(.id == $id) | (.instance.index // 1)][0] // 1')"
+  index="$(printf '%s' "$CONFIG_JSON" | jq -r --arg id "$1" '[(.sessions // [])[] | select(.id == $id) | .instance.index][0] // 0')"
   sw_read_instances "$PROJECT_ID" | jq -c --argjson owners "$owners" --argjson idx "$index" '
     .orchestrators |= map(select(.index != $idx))
     | .workers |= map(select(.owner as $o | $owners | index($o) | not))'
@@ -301,6 +376,82 @@ sw_inst_set_visible() {
 # sw_inst_changed NEW_JSON — true when the records differ from the stored ones.
 sw_inst_changed() {
   [ "$(printf '%s' "$1" | jq -c '.')" != "$(sw_read_instances "$PROJECT_ID" | jq -c '.')" ]
+}
+
+# --- caps of the lead block -----------------------------------------------------
+
+# sw_agent_rows SESSION_NAMES_JSON [PANE...] — the agent panes that a start of these
+# orchestrator sessions keeps or launches, as [{session, name}]. Without PANE these
+# are the orchestrator, and a worker pane that lives there without a launched agent.
+sw_agent_rows() {
+  local sessions="$1"
+  shift
+  printf '%s' "$CONFIG_JSON" | jq -c --argjson sessions "$sessions" --argjson panes "$SW_SCAN_PANES" '
+    .project.id as $pid | .sessions as $all
+    | [$sessions[] as $s | ([$all[] | select(.name == $s) | .panes[] | select(.worker != null) | .name]) as $workers
+       | (if ($ARGS.positional | length) > 0 then
+            $ARGS.positional[] as $p | $workers[] | select(. == $p or . == $pid + "-" + $p)
+          else
+            ($pid + "-orchestrator-" + ($s | ltrimstr($pid + "-development-"))),
+            ($panes[] | select(.project == $pid and .session == $s and (.dead | not) and .launched == "") | .pane
+              | select(. as $n | $workers | index($n) != null))
+          end) | {session: $s, name: .}] | unique' --args "$@"
+}
+
+# sw_worker_launch_check ROWS_JSON — refuse a recorded worker that this start would
+# launch again with a choice that has left the lists. One that runs is kept.
+sw_worker_launch_check() {
+  local error
+  error="$(printf '%s' "$CONFIG_JSON" | jq -L "$SW_CONFIG_LIB_DIR" -r --argjson rows "$1" --argjson panes "$SW_SCAN_PANES" '
+    include "runtime";
+    . as $cfg | .project.id as $pid
+    | [.sessions[] | .name as $s | .panes[] | select(.worker != null) | .name as $n
+       | select($rows | index({session: $s, name: $n}) != null)
+       | select(any($panes[]; .project == $pid and .session == $s and .pane == $n and (.dead | not) and .launched != "") | not)
+       | .role as $role | compact_choice($cfg.roles[$role]; .) | choice_error($cfg; $role; ["runtime", "model", "effort"])
+       | select(. != null) | $n + " cannot start with its settings: " + .][0] // ""')" || return 1
+  [ -n "$error" ] || return 0
+  echo "ERROR: $error. Nothing was started. Use a new label for an allowed choice." >&2
+  return 1
+}
+
+# sw_cap_check ROWS_JSON [SESSIONS_JSON] — may this command have these agent panes
+# (sw_agent_rows) running? Every number comes from the last sw_inst_scan, which the
+# caller has checked for gaps. A pane counts when its agent was launched. One of ROWS
+# that runs in its own session is kept and adds nothing. Panes of SESSIONS_JSON do not
+# count, because the caller stops them first. Prints the refusal and returns 1.
+# An agent is a caller with a workspace pane name, from any project; anyone else is
+# the user, who gets a warning. The caps guard against accidents. They are not a
+# security boundary.
+sw_cap_check() {
+  local caller counts cap running adds lead_cap lead_running lead_adds nothing="Nothing was started."
+  printf '%s' "$CONFIG_JSON" | jq -e '.peers.lead | .max_agents != null or .max_orchestrators != null' >/dev/null || return 0
+  [ $# -lt 2 ] || nothing="Nothing was stopped or started."
+  caller="$(sw_caller_pane)" || return 1
+  counts="$(printf '%s' "$CONFIG_JSON" | jq -r --argjson rows "$1" --argjson gone "${2:-[]}" --argjson panes "$SW_SCAN_PANES" '
+    .project.id as $pid | .peers.lead as $caps
+    | [.sessions[] | select(.instance.started_by == $pid + "-lead") | .name] as $led
+    | [$panes[] | select(.project == $pid and .pane != "" and (.dead | not) and .launched != ""
+        and (.role as $r | ["lead", "orchestrator", "executor", "reviewer"] | index($r) != null)
+        and (.session as $s | $gone | index($s) == null))] as $live
+    | [$rows[] | select(. as $w | any($live[]; .session == $w.session and .pane == $w.name) | not)] as $new
+    | [$live[] | select(.role == "orchestrator" and (.started_by == $pid + "-lead" or (.session as $s | $led | index($s) != null)))] as $by_lead
+    | [$caps.max_agents // "-", ($live | length), ($new | length),
+       $caps.max_orchestrators // "-", ($by_lead | length),
+       ([$new[] | select(.name | ltrimstr($pid + "-orchestrator-") | test("\\A[0-9]+\\z"))] | length)] | @tsv')" || return 1
+  IFS=$'\t' read -r cap running adds lead_cap lead_running lead_adds <<<"$counts"
+  if [ "$caller" = "$PROJECT_ID-lead" ] && [ "$lead_cap" != - ] && [ "$lead_adds" -gt 0 ] &&
+     [ $((lead_running + lead_adds)) -gt "$lead_cap" ]; then
+    echo "ERROR: lead.max_orchestrators is $lead_cap, and $lead_running orchestrator(s) that $caller started are running. $nothing The user can run this command in a terminal of their own." >&2
+    return 1
+  fi
+  if [ "$cap" != - ] && [ "$adds" -gt 0 ] && [ $((running + adds)) -gt "$cap" ]; then
+    if [ -n "$caller" ]; then
+      echo "ERROR: lead.max_agents is $cap, and $running agent pane(s) of project $PROJECT_ID are running. This command would add $adds. $nothing The user can run it in a terminal of their own." >&2
+      return 1
+    fi
+    echo "WARNING: lead.max_agents is $cap. With this command $((running + adds)) agent panes of project $PROJECT_ID run." >&2
+  fi
 }
 
 # --- caller identity ----------------------------------------------------------
@@ -327,10 +478,10 @@ sw_inst_canon_file() {
   printf '%s/%s\n' "$dir" "$(basename "$1")"
 }
 
-# sw_inst_identity_bound — true when the launch environment of this process
+# sw_inst_identity_bound MARKED_PROJECT — true when the launch environment of this process
 # points at THIS project: SESSION_WORKSPACE_CONFIG is this config, or
-# SESSION_WORKSPACE_PROJECT_ROOT is this project's root, or $TMUX_PANE carries
-# this project's pane marker. A caller of another project's workspace, or a
+# SESSION_WORKSPACE_PROJECT_ROOT is this project's root, or MARKED_PROJECT, the
+# project marker of $TMUX_PANE, is this project. A caller of another project's workspace, or a
 # plain terminal, is not bound and stays the user.
 sw_inst_identity_bound() {
   local mine theirs root proot
@@ -349,10 +500,7 @@ sw_inst_identity_bound() {
     proot="$(canonicalize_dir "$proot")" || proot=""
     [ -n "$root" ] && [ "$root" = "$proot" ] && return 0
   fi
-  if [ -n "${TMUX_PANE:-}" ] && [ "$(sw_get_pane_option "$TMUX_PANE" "$MARKER_PROJECT")" = "$PROJECT_ID" ]; then
-    return 0
-  fi
-  return 1
+  [ "$1" = "$PROJECT_ID" ]
 }
 
 # Only an expanded compact layout carries this internal marker. Owner is
@@ -467,6 +615,16 @@ while True:
 ' "$PROJECT_ID-$1-$2-"
 }
 
+# sw_caller_marker OPTION — a marker of $TMUX_PANE. One that is not set is an
+# answer, and so is that no server runs. Otherwise a failed lookup says so and
+# returns 1: the user may do more than an orchestrator or a worker.
+sw_caller_marker() {
+  sw_get_pane_option "$TMUX_PANE" "$1" && return 0
+  [ "$(sw_tmux_server_state)" = absent ] && return 0
+  echo "ERROR: tmux did not answer, so it is unknown which pane runs this command. Nothing was stopped or started. Run the command again when tmux answers." >&2
+  return 1
+}
+
 # sw_caller_resolve — decide who runs this verb. A name that is not a pane-name
 # string is dropped. When $TMUX_PANE carries this project's pane marker the
 # marker must agree with the name (it fills in a missing name). A mismatch is
@@ -476,22 +634,22 @@ while True:
 # A name that is empty, malformed or no pane (for example a worker whose
 # record was removed) is refused with exit 1: it is no basis for user
 # authority. A caller with no identity, or one bound to another project, is
-# the user.
+# the user. A marker lookup that fails is refused with exit 1.
 sw_caller_resolve() {
   if sw_advisory; then
     SW_CALLER_KIND="user"
     SW_CALLER_NAME=""
     return 0
   fi
-  local raw="${SESSION_WORKSPACE_PANE_NAME-}" name marker="" proj pm claimed=0 bound=0
+  local raw="${SESSION_WORKSPACE_PANE_NAME-}" name marker="" proj="" pm claimed=0 bound=0
   name="$raw"
   [ "${SESSION_WORKSPACE_PANE_NAME+set}" = "set" ] && claimed=1
   case "$name" in
     *[!A-Za-z0-9._-]*) name="" ;;
   esac
   if [ -n "${TMUX_PANE:-}" ]; then
-    proj="$(sw_get_pane_option "$TMUX_PANE" "$MARKER_PROJECT")"
-    pm="$(sw_get_pane_option "$TMUX_PANE" "$MARKER_PANE")"
+    proj="$(sw_caller_marker "$MARKER_PROJECT")" || exit 1
+    pm="$(sw_caller_marker "$MARKER_PANE")" || exit 1
     [ "$proj" = "$PROJECT_ID" ] && marker="$pm"
   fi
   if [ -n "$marker" ]; then
@@ -507,7 +665,7 @@ sw_caller_resolve() {
   SW_CALLER_NAME="$name"
   SW_CALLER_KIND="user"
   [ "$claimed" -eq 1 ] || return 0
-  sw_inst_identity_bound && bound=1
+  sw_inst_identity_bound "$proj" && bound=1
   [ "$bound" -eq 1 ] || { SW_CALLER_NAME=""; return 0; }
   SW_CALLER_KIND="$([ -n "$name" ] && printf '%s' "$CONFIG_JSON" | jq -r --arg n "$name" '
     (.harness.roles // {}) as $r
@@ -517,7 +675,7 @@ sw_caller_resolve() {
       elif $role == $r.executor or $role == $r.reviewer then "worker"
       else "user" end' || echo unknown)"
   if [ -z "$SW_CALLER_KIND" ] || [ "$SW_CALLER_KIND" = "unknown" ]; then
-    echo "ERROR: harness identity $raw is not a pane of this workspace; nothing was changed" >&2
+    echo "ERROR: harness identity $raw is not a pane of this workspace; nothing was stopped or started" >&2
     exit 1
   fi
 }
@@ -621,18 +779,21 @@ sw_worker_resolve() {
 
 # sw_pane_find_session_wide SESSION_NAME PANE_NAME — print the pane id of the
 # live, managed pane with that name anywhere in the session (a hidden worker
-# has a window of its own), and its window index, tab-separated. Nothing when
-# there is none.
+# has a window of its own), and its window index, tab-separated. Prints nothing
+# and returns 1 when there is none, 2 when tmux did not answer.
 sw_pane_find_session_wide() {
-  local pid pmark widx
-  while IFS=$'\t' read -r pid pmark widx; do
-    [ -n "$pid" ] || continue
-    if [ "$pmark" = "$2" ] && sw_pane_is_managed "$pid" "$PROJECT_ID" "$2" && ! sw_pane_dead "$pid"; then
-      printf '%s\t%s\n' "$pid" "$widx"
-      return 0
-    fi
-  done < <(tmux list-panes -s -t "=$1" -F "$(printf '#{pane_id}\t#{%s}\t#{window_index}' "$MARKER_PANE")" 2>/dev/null)
-  return 1
+  local rows pid widx dead rc result=1
+  rows="$(sw_pane_rows "$1" "" "$2")" || return 2
+  while IFS=$'\t' read -r pid widx dead _; do
+    [ -n "$pid" ] && [ "$dead" != 1 ] || continue
+    rc=0
+    sw_pane_is_managed "$pid" "$PROJECT_ID" "$2" || rc=$?
+    case "$rc" in
+      0) printf '%s\t%s\n' "$pid" "$widx"; return 0 ;;
+      2) result=2 ;;
+    esac
+  done <<<"$rows"
+  return "$result"
 }
 
 # sw_worker_store_args PLAN_JSON PANE_NAME — fill SW_STORE_ARGS with the

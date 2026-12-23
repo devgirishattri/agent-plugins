@@ -610,5 +610,208 @@ class Differential(Base):
             self.assertFalse(any('XDG_STATE_HOME' in v for k, v in six.items() if k.startswith('exports ')), label)
 
 
+class Lists(Base):
+    """models, efforts, workers and lead of a project layout: checks, defaults and
+    the choice of one start. No tmux and no agent."""
+
+    EXAMPLE = {'project': 'x',
+               'models': {'claude': ['opus', 'fable'], 'codex': ['gpt-6.3-astra']},
+               'efforts': {'orchestrator': ['xhigh', 'medium'], 'reviewer': ['xhigh', 'high'],
+                           'executor': ['medium', 'high']},
+               'workers': {'show': False},
+               'lead': {'runtime': 'claude', 'model': 'opus', 'effort': 'xhigh',
+                        'max_orchestrators': 2, 'max_agents': 6}}
+
+    def expand(self, **changes):
+        layout = {k: v for k, v in dict(self.EXAMPLE, **changes).items() if v is not ...}
+        return module('workspace_layout', 'workspace-layout.py').expand(layout, self.root)
+
+    def run_script(self, name, *args, **env):
+        path = self.root / 'workspace.json'
+        return subprocess.run(['bash', str(HERE / name), '--config', str(path), *args], capture_output=True, text=True,
+                              env=dict(ENV, **dict(env, XDG_STATE_HOME=str(self.state))))
+
+    def test_configuration_errors(self):
+        for changes, message in [
+            ({'models': []}, 'models must be an object'),
+            ({'models': {}}, 'models must list at least one model'),
+            ({'models': {'other': 'a'}}, 'models has an unknown key "other"'),
+            ({'models': {'claude': []}}, 'models.claude must be a string or a nonempty list'),
+            ({'models': {'claude': ['opus', 'opus']}}, 'models.claude lists "opus" more than once'),
+            ({'models': {'claude': 'opus', 'codex': ['opus']}}, 'models lists "opus" for both'),
+            ({'models': {'claude': 'inherit'}}, 'models.claude has an invalid entry "inherit"'),
+            ({'models': {'claude': ['--other']}}, 'models.claude has an invalid entry'),
+            ({'models': {'claude': [7]}}, 'models.claude has an invalid entry 7'),
+            ({'efforts': {'writer': 'high'}}, 'efforts has an unknown key "writer"'),
+            ({'efforts': {'executor': []}}, 'efforts.executor must be a string or a nonempty list'),
+            ({'efforts': {'executor': ['high', 'high']}}, 'efforts.executor lists "high" more than once'),
+            ({'efforts': {'reviewer': 'ultra'}}, 'efforts.reviewer has an invalid entry "ultra"'),
+            ({'efforts': {'reviewer': ['inherit']}}, 'efforts.reviewer has an invalid entry'),
+            ({'workers': {'show': 'yes'}}, 'workers.show must be true or false'),
+            ({'workers': {'hide': True}}, 'workers has an unknown key "hide"'),
+            ({'lead': None}, 'lead must be an object'),
+            ({'lead': {'max': 1}}, 'lead has an unknown key "max"'),
+            ({'lead': {'runtime': 'shell'}}, 'lead.runtime must be claude or codex'),
+            ({'lead': {'model': 'inherit'}}, 'lead.model must be a model name'),
+            ({'lead': {'model': 'other'}}, 'lead.model "other" is not in models'),
+            ({'lead': {'runtime': 'codex', 'model': 'opus'}}, 'lead.runtime is codex, but models lists lead.model'),
+            ({'lead': {'runtime': 'codex'}, 'models': {'claude': 'opus'}}, 'lead.runtime codex is not in models'),
+            ({'lead': {'effort': 'ultra'}}, 'lead.effort must be one of'),
+            ({'lead': {'max_agents': 0}}, 'lead.max_agents must be a whole number'),
+            ({'lead': {'max_agents': True}}, 'lead.max_agents must be a whole number'),
+            ({'lead': {'max_orchestrators': 1.5}}, 'lead.max_orchestrators must be a whole number'),
+            ({'runtimes': {'executor': 'claude'}}, 'models and efforts replace runtimes and defaults'),
+            ({'models': ..., 'defaults': {}}, 'models and efforts replace runtimes and defaults'),
+        ]:
+            with self.subTest(changes=str(changes)), self.assertRaises(ValueError) as caught:
+                self.expand(**changes)
+            self.assertIn(message, str(caught.exception))
+        # Controls: a string is a list of one, every field is optional, and workers and
+        # lead work next to the older fields.
+        peers = self.expand(models={'codex': 'gpt-6.3-astra'}, efforts={'executor': 'low'}, lead={})['peers']
+        self.assertEqual((peers['models'], peers['efforts'], peers['lead']),
+                         ({'codex': ['gpt-6.3-astra']}, {'executor': ['low']}, {}))
+        self.assertEqual(self.expand(lead={'model': 'gpt-6.3-astra'})['peers']['lead'],
+                         {'model': 'gpt-6.3-astra', 'runtime': 'codex'})
+        cfg = self.expand(models=..., efforts=..., runtimes={'executor': 'claude'}, defaults={'executor': {'effort': 'high'}})
+        self.assertEqual(cfg['roles']['executor']['runtime'], 'claude')
+        self.assertEqual(self.expand(models=..., efforts=..., workers=..., lead=...)['peers'],
+                         {'session': 'development', 'advisory': True})
+
+    def test_choices(self):
+        both, claude, efforts = {}, {'models': {'claude': ['opus', 'fable']}}, {'models': ...}
+        older = dict(models=..., efforts=..., defaults={'executor': {'model': 'build', 'effort': 'high'}})
+        codex_first = {'models': {'codex': 'gpt-6.3-astra', 'claude': ['opus', 'fable']}}
+        cases = [
+            # layout, role, provider of the owner, flags, choice or part of the error
+            (both, 'orchestrator', 'claude', {}, ('claude', 'opus', 'xhigh')),
+            (both, 'executor', 'codex', {}, ('claude', 'opus', 'medium')),
+            (both, 'reviewer', 'claude', {}, ('codex', 'gpt-6.3-astra', 'xhigh')),
+            (both, 'reviewer', 'codex', {}, ('claude', 'opus', 'xhigh')),
+            (codex_first, 'executor', 'codex', {}, ('codex', 'gpt-6.3-astra', 'medium')),
+            (codex_first, 'reviewer', 'codex', {}, ('claude', 'opus', 'xhigh')),
+            (claude, 'reviewer', 'claude', {}, ('claude', 'opus', 'xhigh')),
+            (both, 'executor', 'claude', {'model': 'gpt-6.3-astra'}, ('codex', 'gpt-6.3-astra', 'medium')),
+            (both, 'reviewer', 'claude', {'model': 'fable', 'effort': 'high'}, ('claude', 'fable', 'high')),
+            (both, 'executor', 'claude', {'runtime': 'codex'}, ('codex', 'gpt-6.3-astra', 'medium')),
+            (both, 'executor', 'claude', {'model': 'other'}, 'Allowed: claude: opus, fable; codex: gpt-6.3-astra'),
+            (both, 'executor', 'claude', {'model': 'inherit'}, 'model inherit is not listed'),
+            (both, 'executor', 'claude', {'runtime': 'codex', 'model': 'opus'}, 'model opus is not listed for codex'),
+            (both, 'executor', 'claude', {'effort': 'xhigh'}, 'not in efforts.executor. Allowed: medium, high'),
+            (both, 'executor', 'claude', {'effort': 'inherit'}, 'not in efforts.executor'),
+            (claude, 'executor', 'claude', {'runtime': 'codex'}, 'runtime codex is not in models. Allowed: claude'),
+            (efforts, 'reviewer', 'codex', {'model': 'any'}, ('codex', 'any', 'xhigh')),
+            (efforts, 'executor', 'codex', {'runtime': 'claude'}, ('claude', 'inherit', 'medium')),
+            ({'efforts': {}}, 'executor', 'claude', {'effort': 'ultra'}, ('claude', 'opus', 'ultra')),
+            (older, 'executor', 'codex', {'model': 'any'}, ('codex', 'any', 'high')),
+            (older, 'executor', 'codex', {'runtime': 'claude'}, ('claude', 'inherit', 'inherit')),
+            (older, 'reviewer', 'codex', {}, ('codex', 'inherit', 'inherit')),
+        ]
+        rows = [dict(cfg=self.expand(**layout), role=role, owner=owner, flags=dict(dict(runtime='', model='', effort=''), **flags))
+                for layout, role, owner, flags, _ in cases]
+        r = subprocess.run(['jq', '-c', '-L', str(HERE), 'include "runtime"; .[] | . as $c | role_choice(.cfg; .role; .owner) '
+                            '| start_choice($c.cfg; $c.role; .; $c.flags; false; "")'],
+                           input=json.dumps(rows), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = r.stdout.splitlines()
+        self.assertEqual(len(lines), len(cases))
+        for case, line in zip(cases, lines):
+            with self.subTest(case=str(case)):
+                result, expected = json.loads(line), case[-1]
+                if isinstance(expected, str):
+                    self.assertIn(expected, result.get('error', ''))
+                else:
+                    self.assertEqual(result, {'choice': dict(zip(('runtime', 'model', 'effort'), expected))})
+
+    def test_plan_and_doctor(self):
+        path = self.root / 'workspace.json'
+        path.write_text(json.dumps(self.EXAMPLE))
+        r = self.run_script('workspace-plan.sh', '--json')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        peers = json.loads(r.stdout)['peers']
+        self.assertEqual({k: peers[k] for k in ('models', 'efforts', 'workers', 'lead')},
+                         {k: self.EXAMPLE[k] for k in ('models', 'efforts', 'workers', 'lead')})
+        self.assertEqual({r: tuple(c.values()) for r, c in peers['defaults'].items()},
+                         {'orchestrator': ('claude', 'opus', 'xhigh'), 'executor': ('claude', 'opus', 'medium'),
+                          'reviewer': ('codex', 'gpt-6.3-astra', 'xhigh')})
+        self.assertIn('It does not start a lead.', self.run_script('workspace-plan.sh').stdout)
+
+        def doctor(**env):
+            report = json.loads(self.run_script('workspace-doctor.sh', '--json', CODEX_HOME=str(self.root), **env).stdout)
+            return {c['id']: (c['status'], c['message'] + ' '.join(c['details'])) for c in report['checks']}
+        cache = self.root / 'models_cache.json'
+        levels = [{'effort': e} for e in ('medium', 'high', 'xhigh')]
+        for content in (None, '', ' \n', 'not json', '{"models": []}', '{"models": [{"slug": "gpt-6.3-astra"}]}'):
+            if content is not None:
+                cache.write_text(content)
+            checks = doctor()
+            self.assertEqual(checks['models.codex'][0], 'INFO', content)
+            self.assertIn('skipped', checks['models.codex'][1])
+        self.assertIn('does not start a lead', checks['peers.lead'][1])
+        self.assertIn('skipped', checks['models.claude'][1])
+        self.assertNotIn('effort.environment', checks)
+        cache.write_text(json.dumps({'models': [{'slug': 'gpt-6.3-astra', 'supported_reasoning_levels': levels}]}))
+        self.assertEqual(doctor()['models.codex'][0], 'OK')
+        cache.write_text(json.dumps({'models': [{'slug': 'gpt-6.3-astra', 'supported_reasoning_levels': levels[1:]}]}))
+        status, text = doctor()['models.codex']
+        self.assertEqual((status, 'does not list effort medium' in text), ('WARN', True), text)
+        cache.write_text(json.dumps({'models': [{'slug': 'other', 'supported_reasoning_levels': levels}]}))
+        checks = doctor(CLAUDE_CODE_EFFORT_LEVEL='low')
+        self.assertIn('WARN model gpt-6.3-astra is not listed', checks['models.codex'][1])
+        self.assertEqual(checks['effort.environment'][0], 'WARN')
+        # Without an answer from tmux its global environment is unknown, not clean.
+        self.assertNotIn('effort.tmux', checks)
+        (self.root / 'bin').mkdir()
+        (self.root / 'bin/tmux').write_text('#!/bin/sh\necho "lost server" >&2\nexit 1\n')
+        (self.root / 'bin/tmux').chmod(0o700)
+        checks = doctor(PATH=str(self.root / 'bin') + os.pathsep + ENV['PATH'])
+        self.assertIn('skipped: tmux did not answer', checks['effort.tmux'][1])
+        # Control: a layout without the new fields has none of these checks.
+        path.write_text(json.dumps({'project': 'x'}))
+        self.assertFalse({'peers.lead', 'models.codex', 'models.claude', 'effort.environment'}
+                         & set(doctor(CLAUDE_CODE_EFFORT_LEVEL='low')))
+
+    def test_orchestrator_records(self):
+        (self.root / 'workspace.json').write_text(json.dumps(dict(self.EXAMPLE, services={
+            'web': {'repo': 'main', 'command': ['true'], 'session_id': 'development-x'}})))
+        state = self.state / 'session-workspace/x/instances.json'
+        state.parent.mkdir(parents=True)
+        good = dict(runtime='claude', model='fable', effort='medium')
+
+        def session(*records):
+            state.write_text(json.dumps({'orchestrators': records}))
+            r = self.run_script('workspace-plan.sh', '--json')
+            return json.loads(r.stdout)['sessions'][0] if r.returncode == 0 else r.stderr
+        chosen = session({'index': 1, 'selection': dict(good, program='x')})
+        self.assertEqual(chosen['instance']['selection'], good)
+        self.assertEqual((chosen['panes'][0]['runtime']['name'], chosen['panes'][0]['agent']['model']), ('claude', 'fable'))
+        checks = json.loads(self.run_script('workspace-doctor.sh', '--json').stdout)['checks']
+        self.assertEqual([c['status'] for c in checks if c['id'] == 'peers.state'], ['OK'])
+        # Only an orchestrator's own session takes its record along.
+        r = subprocess.run(['bash', '-c', '''source "$1/instances.sh"; CONFIG_PATH="$2"; PROJECT_ID=x
+            CONFIG_JSON="$(load_workspace_config_raw "$2")"
+            for id in development-x development; do sw_orchestrator_index "$id"; echo "$id"
+              sw_inst_drop_session "$id" | jq '.orchestrators | length'; done''', 'x', str(HERE), str(self.root / 'workspace.json')],
+                           capture_output=True, text=True, env=dict(ENV, XDG_STATE_HOME=str(self.state)))
+        self.assertEqual(r.stdout.split(), ['development-x', '1', '1', 'development', '0'], r.stderr)
+        # Index 1 is a record only with a choice.
+        self.assertNotIn('selection', session({'index': 1}, {'index': 0, 'selection': good})['instance'])
+        for index, bad in ((1, None), (1, dict(good, runtime='shell')), (2, dict(good, model='--other'))):
+            self.assertIn('invalid orchestrator selection', session({'index': index, 'selection': bad}))
+
+    def test_versioned_files_refuse_the_fields(self):
+        path = self.root / 'workspace.json'
+        for d in ('component-a', 'component-b'):
+            (self.root / d).mkdir(exist_ok=True)
+        for field in ('models', 'efforts', 'workers', 'lead'):
+            for place in ((), ('peers',)):
+                cfg = peers_config()
+                (cfg['peers'] if place else cfg)[field] = self.EXAMPLE[field]
+                path.write_text(json.dumps(cfg))
+                r = self.run_script('workspace-plan.sh', '--json')
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn('unknown key in %s: %s' % ('peers' if place else 'top-level', field), r.stdout + r.stderr)
+
+
 if __name__ == '__main__':
     unittest.main()

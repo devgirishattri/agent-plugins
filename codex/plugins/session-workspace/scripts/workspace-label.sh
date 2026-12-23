@@ -132,7 +132,15 @@ sw_lock_acquire "$PROJECT_ID" || exit 1
 
 # Every current worker of this environment must be stopped.
 if [ -n "$(type -P tmux 2>/dev/null)" ]; then
-  running="$(tmux list-panes -a -F "#{$MARKER_PROJECT}	#{$MARKER_PANE}" 2>/dev/null | awk -F '\t' -v p="$PROJECT_ID" '$1"" == p"" { print $2 }')"
+  sw_tmux_bind
+  list_status=0
+  sw_list_panes -a || list_status=$?
+  # That no server runs is an answer.
+  if [ "$list_status" -eq 2 ]; then
+    echo "ERROR: tmux did not answer, so it is unknown whether the workers of environment $ENVIRONMENT are running. Nothing was changed. Run the command again when tmux answers." >&2
+    exit 1
+  fi
+  running="$(awk -F'\t' -v p="$PROJECT_ID" '$3"" == p"" {print $4}' <<<"$SW_LISTING")"
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     if printf '%s\n' "$running" | grep -Fxq -- "$name"; then

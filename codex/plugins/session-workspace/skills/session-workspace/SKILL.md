@@ -41,6 +41,14 @@ Set optional role defaults with `"defaults": {"orchestrator":{"model":"MODEL","e
 Replace `MODEL` with an available identifier. Executors and reviewers accept
 the same fields. Check `peers.defaults` in `workspace plan --json`.
 
+To list what agents may choose, use `models` and `efforts` in place of `runtimes`
+and `defaults`, for example `"models": {"claude":["opus"],"codex":["gpt-6.3-astra"]}`
+and `"efforts": {"executor":["medium","high"]}`. The first entry is the default.
+Start refuses any other value. `"workers": {"show":true}` shows new workers.
+`lead` sets the caps `max_orchestrators` and `max_agents`. This version does not
+start a lead session. Read [allowed models and efforts](references/configuration.md#allowed-models-and-efforts) for all fields, the
+migration example and the downgrade notes.
+
 Claude Code panes do not connect to VS Code automatically, because a window
 accepts one session at a time. The engine sets `CLAUDE_CODE_AUTO_CONNECT_IDE=false`
 and clears an inherited `CLAUDE_CODE_SSE_PORT`. Run `/ide` in the Claude Code

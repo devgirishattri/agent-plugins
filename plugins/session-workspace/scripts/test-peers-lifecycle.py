@@ -554,7 +554,7 @@ HTTPServer(('127.0.0.1', port), SimpleHTTPRequestHandler).serve_forever()
         self.write()
         self.assertEqual(self.plan()['peers']['defaults']['executor']['model'], 'inherit')
         worker = ('--checkout', 'web', '--role', 'executor')
-        r = self.script('workspace-start', '--model', 'test', '--no-attach')
+        r = self.script('workspace-start', 'development', '--pane', 'x-orchestrator-1', '--model', 'test')
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('require a project layout', r.stderr)
         self.assertEqual(self.sessions(), [])
@@ -1188,25 +1188,37 @@ exec "%(pinned)s" "$@"
         self.assertNotEqual(self.pane('x-orchestrator-1')['id'], pane)
         self.assertEqual(self.sessions(), [self.ONE, self.TWO])
 
-    def test_restart_keeps_its_target_when_another_terminal_is_faster(self):
-        # Hold the restart between its stop and its start.
+    def hold(self, script):
+        """Calls of this engine script that have HOLD in the environment wait for the gate."""
         gate = self.root / 'start-gate'
         shell = self.root / 'bin/bash'
-        shell.write_text('#!/bin/sh\ncase "$1" in *workspace-start.sh)\n  if [ -n "$HOLD_START" ]; then\n'
+        shell.write_text('#!/bin/sh\ncase "$1" in *' + script + '.sh)\n  if [ -n "$HOLD" ]; then\n'
                          '    : > "%s.waiting"\n    while [ ! -e "%s" ]; do sleep 0.1; done\n  fi ;;\nesac\n'
-                         'exec "%s" "$@"\n' % (gate, gate, shutil.which('bash', path=self.env['PATH'])))
+                         'exec "%s" "$@"\n' % (gate, gate, shutil.which('bash', path=BASE_ENV['PATH'])))
         shell.chmod(0o700)
-        self.no_attach('development')
-        restart = self.terminal('development', script='workspace-restart', env=dict(self.env, HOLD_START='1'))
+        return gate
+
+    def wait_held(self, gate, process=None):
         deadline = time.monotonic() + 60
         while not Path('%s.waiting' % gate).exists():
-            self.assertLess(time.monotonic(), deadline, restart.text())
+            if process and process.poll() is not None:
+                self.fail(process.communicate()[0])
+            self.assertLess(time.monotonic(), deadline)
             time.sleep(0.05)
+
+    def test_restart_keeps_its_target_when_another_terminal_starts(self):
+        # Hold the restart between its stop and its start. The other terminal waits
+        # for the lock, and then the restarted session is in use.
+        gate = self.hold('workspace-start')
+        self.no_attach('development')
+        restart = self.terminal('development', script='workspace-restart', env=dict(self.env, HOLD='1'))
+        self.wait_held(gate)
         self.assertEqual(self.sessions(), [])
         other = self.terminal('development')
-        self.wait_clients({self.ONE: 1}, other)
+        time.sleep(1)
+        self.assertEqual(self.sessions(), [])
         gate.touch()
-        self.wait_clients({self.ONE: 2}, restart, other)
+        self.wait_clients({self.ONE: 1, self.TWO: 1}, restart, other)
 
     # -- started_by ------------------------------------------------------------
     def test_started_by(self):
@@ -1483,6 +1495,333 @@ exec "%(pinned)s" "$@"
         self.tmux('detach-client', '-s', '=' + self.ONE)
         self.assertEqual(term.finish(), 0, term.text())
         self.assertNotIn('ready]', term.text())
+
+
+class Lists(Base):
+    """models, efforts, workers and lead of a project layout, with real panes. The
+    checks and defaults themselves are in test-peers.py."""
+
+    terminal, opened = CompactNames.terminal, CompactNames.opened
+    no_attach, instances_path = CompactNames.no_attach, CompactNames.instances_path
+    hold, wait_held = CompactNames.hold, CompactNames.wait_held
+
+    def setUp(self):
+        super().setUp()
+        stub = self.root / 'bin/claude'
+        stub.write_text(AGENT.replace('›', '❯'))
+        stub.chmod(0o700)
+        self.cfg = {'project': 'x', 'repos': {'web': 'component-a'},
+                    'models': {'claude': ['opus', 'fable'], 'codex': ['gpt-6.3-astra']},
+                    'efforts': {'orchestrator': ['xhigh', 'medium']}}
+        self.write()
+
+    def refused(self, text, *args, script='workspace-start', **kw):
+        """A refusal changes no record, session or pane."""
+        before = self.snapshot()
+        r = self.script(script, *args, **kw)
+        self.assertEqual(r.returncode, 1, self.out(r))
+        self.assertIn(text, r.stderr)
+        self.assertEqual(self.snapshot(), before)
+
+    def restart(self, target, **kw):
+        r = self.script('workspace-restart', target, '--no-attach', '--no-save', **kw)
+        self.assertEqual(r.returncode, 0, self.out(r))
+        return r
+
+    def choice(self, n):
+        """The plan and the record of orchestrator N, which must agree."""
+        session = next(s for s in self.plan()['sessions'] if s.get('instance', {}).get('index') == n)
+        pane = session['panes'][0]
+        # The plan shows null where the record has the word inherit.
+        planned = (pane['runtime']['name'], pane['agent']['model'] or 'inherit', pane['agent']['effort'] or 'inherit')
+        stored = [tuple(r['selection'].values()) for r in self.inst()['orchestrators'] if r['index'] == n and 'selection' in r]
+        self.assertEqual(stored, [planned] if 'selection' in session['instance'] else [])
+        return planned, bool(stored)
+
+    def test_an_orchestrator_keeps_its_choice(self):
+        default, fable = ('claude', 'opus', 'xhigh'), ('claude', 'fable', 'xhigh')
+        for flags, text in ((('--model', 'other'), 'Allowed: claude: opus, fable; codex: gpt-6.3-astra'),
+                            (('--effort', 'high'), 'not in efforts.orchestrator. Allowed: xhigh, medium')):
+            self.refused(text, 'development-2' if '--effort' in flags else 'development', *flags, '--no-attach')
+        self.no_attach('development', '--model', 'fable')
+        self.assertEqual(self.choice(1), (fable, True))
+        self.assertEqual([sorted(r) for r in self.inst()['orchestrators']], [['index', 'selection']])
+        self.refused('already has different launch settings', 'development', '--model', 'opus', '--no-attach')
+        # A terminal opens a free orchestrator only when it has these settings.
+        dry = dict(self.env, SESSION_WORKSPACE_ATTACH_DRY_RUN='1')
+        for flags, session in ((('--model', 'fable'), 'x-development-1'), (('--runtime', 'codex'), 'x-development-2')):
+            term = self.terminal('development', *flags, env=dry)
+            self.assertEqual(term.finish(), 0, term.text())
+            self.assertIn('would attach to "%s"' % session, term.text())
+        self.assertEqual(self.choice(2), (('codex', 'gpt-6.3-astra', 'xhigh'), True))
+        # A reviewer avoids the provider that its own orchestrator really uses.
+        self.assertEqual(self.worker(role='reviewer', label='a', caller='x-orchestrator-2').returncode, 0)
+        self.assertEqual([(w['runtime'], w['model']) for w in self.plan()['workers']], [('claude', 'opus')])
+        self.restart('development-2')
+        self.assertEqual(self.choice(2), (('codex', 'gpt-6.3-astra', 'xhigh'), True))
+        # A choice that left the lists is refused before the stop.
+        self.cfg['models']['claude'] = ['opus']
+        self.write()
+        self.refused('Allowed: claude: opus', 'development', '--no-attach', script='workspace-restart')
+        self.cfg['models']['claude'] = ['opus', 'fable']
+        self.write()
+        self.restart('all')
+        self.assertEqual(self.sessions(), ['x-development-1'])
+        self.assertEqual(self.choice(1), (fable, True))
+        # A plain start after a stop, or after the server ended, uses the defaults.
+        self.assertEqual(self.script('workspace-stop', 'development', '--confirmed').returncode, 0)
+        self.assertEqual(self.inst()['orchestrators'], [])
+        CompactNames.write_instances(self, [{'index': 1, 'selection': dict(runtime='claude', model='fable', effort='xhigh')}])
+        self.sandbox.kill_server()
+        self.no_attach('development')
+        self.assertEqual(self.choice(1), (default, False))
+
+    def test_worker_visibility(self):
+        def worker(label, *flags):
+            r = self.script('workspace-start', '--checkout', 'web', '--role', 'executor', '--label', label, *flags)
+            self.assertEqual(r.returncode, 0, self.out(r))
+            return self.pane('x-web-executor-' + label)['window'] == self.pane('x-orchestrator-1')['window']
+        self.cfg['workers'] = {'show': False}
+        self.write()
+        self.no_attach('development')
+        self.assertFalse(worker('a'))
+        self.cfg['workers'] = {'show': True}
+        self.write()
+        self.assertEqual((worker('c'), worker('d', '--hide')), (True, False))
+        # A running worker stays where it is.
+        self.assertTrue(worker('c', '--hide'))
+        self.refused('use --show or --hide', '--checkout', 'web', '--role', 'executor', '--show', '--hide')
+        # doctor reads the server's global environment.
+        self.tmux('set-environment', '-g', 'CLAUDE_CODE_EFFORT_LEVEL', 'low')
+        self.assertIn("tmux server's global environment; it overrides", self.script('workspace-doctor').stdout)
+        self.cfg = peers_config()
+        self.write()
+        self.refused('--hide requires a project layout', '--checkout', 'web', '--role', 'executor', '--hide')
+
+    def test_caps(self):
+        lead, one = dict(caller='x-lead'), dict(caller='x-orchestrator-1')
+        self.cfg['lead'] = {'max_orchestrators': 1, 'max_agents': 3}
+        self.write()
+        self.no_attach('development')
+        self.no_attach('development-2', **lead)
+        self.refused('lead.max_orchestrators is 1, and 1 orchestrator(s) that x-lead started', 'development-3', '--no-attach', **lead)
+        self.assertEqual(self.worker(label='a', **one).returncode, 0)
+        above = 'lead.max_agents is 3, and 3 agent pane(s) of project x are running. This command would add 1.'
+        # From any project, and also when only the pane marker names the caller.
+        self.refused(above, '--checkout', 'web', '--role', 'executor', caller='other-orchestrator-1', bind=False)
+        self.refused(above, 'development-3', '--no-attach', tmux_pane=self.pane('x-orchestrator-1')['id'])
+        # Controls: a start that only keeps running panes, a restart, and the user.
+        self.assertEqual(self.worker(label='a', **one).returncode, 0)
+        self.assertNotIn('max_agents', self.out(self.restart('development-2', **lead)))
+        r = self.worker(label='b')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertIn('WARNING: lead.max_agents is 3. With this command 4 agent panes', r.stderr)
+        # Above the cap a restart is refused before the stop.
+        self.refused('lead.max_agents is 3', 'development-2', '--no-attach', script='workspace-restart', **lead)
+        # Without an answer from tmux nobody starts anything.
+        pinned = shutil.which('tmux', path=self.env['PATH'])
+        fake = self.root / 'bin/tmux'
+        fake.write_text('#!/bin/sh\nfor arg do case "$arg" in list-panes) echo "lost server" >&2; exit 1;; esac; done\n'
+                        'exec "%s" "$@"\n' % pinned)
+        fake.chmod(0o700)
+        before = self.inst_bytes(), self.sessions()
+        for script, *args in (('workspace-start', '--checkout', 'web', '--role', 'executor'),
+                              ('workspace-restart', 'development', '--no-attach')):
+            r = self.script(script, *args)
+            self.assertEqual(r.returncode, 1, self.out(r))
+            self.assertIn('tmux did not answer', r.stderr)
+        fake.unlink()
+        self.assertEqual((self.inst_bytes(), self.sessions()), before)
+        # reconcile --apply creates the missing first orchestrator only below the cap.
+        self.tmux('kill-session', '-t', '=x-development-1')
+        self.cfg['lead'] = {'max_agents': 1}
+        self.write()
+        apply = ('development', '--apply')
+        r = self.script('workspace-reconcile', *apply, **lead)
+        self.assertEqual(r.returncode, 1, self.out(r))
+        self.assertIn('lead.max_agents is 1, and 1 agent pane(s)', r.stderr)
+        self.assertIsNone(self.pane('x-orchestrator-1'))
+        r = self.script('workspace-reconcile', *apply)
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertIn('WARNING: lead.max_agents is 1', r.stderr)
+        self.assertIsNotNone(self.pane('x-orchestrator-1'))
+        # Without lead there is no cap.
+        del self.cfg['lead']
+        self.write()
+        r = self.worker(label='c', **one)
+        self.assertEqual((r.returncode, 'max_agents' in self.out(r)), (0, False), self.out(r))
+
+    def background(self, script, *args, **env):
+        p = subprocess.Popen(['bash', str(HERE / (script + '.sh')), *args, '--config', str(self.path)], text=True,
+                             env=dict(self.env, SESSION_WORKSPACE_PANE_NAME='x-orchestrator-1', **env),
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.addCleanup(lambda: p.poll() is None and p.kill())
+        return p
+
+    def test_an_interrupted_restart_gives_up_its_place(self):
+        one, fable = dict(caller='x-orchestrator-1'), (('claude', 'fable', 'xhigh'), True)
+        self.cfg['lead'] = {'max_agents': 1}
+        self.write()
+        self.tmux('new-session', '-d', '-s', 'elsewhere', 'sleep 600')  # keeps the server
+        self.no_attach('development', '--model', 'opus')
+        lock, gate = self.instances_path().parent / 'lock', self.root / 'tmux-gate'
+        # One chosen tmux call of the restart waits for the gate, before or after it runs.
+        fake = self.root / 'bin/tmux'
+        fake.write_text("""#!/bin/sh
+case "$HOLD:$*" in
+  after:*kill-session*) "%(tmux)s" "$@"; rc=$? ;;
+  before:*has-session*x-development-1) rc= ;;
+  *) exec "%(tmux)s" "$@" ;;
+esac
+: > "%(gate)s.waiting"
+while [ ! -e "%(gate)s" ]; do sleep 0.1; done
+[ -z "$rc" ] || exit "$rc"
+exec "%(tmux)s" "$@"
+""" % dict(tmux=shutil.which('tmux', path=self.env['PATH']), gate=gate))
+        fake.chmod(0o700)
+
+        def restart(hold):
+            for f in (gate, Path('%s.waiting' % gate)):
+                f.unlink(missing_ok=True)
+            p = self.background('workspace-restart', 'development', '--no-attach', '--no-save', HOLD=hold)
+            self.wait_held(gate, p)
+            self.assertEqual((lock / 'pid').read_text().strip(), str(p.pid))
+            return p
+
+        def live():
+            rows = self.tmux('list-panes', '-a', '-F', '#{@session_workspace_pane} #{@session_workspace_launched}')
+            return sorted(r for r in rows.splitlines() if r.strip())
+        with self.subTest('killed in the stop'):
+            p = restart('after')
+            p.kill()
+            p.wait(timeout=60)
+            self.no_attach('development-1', '--model', 'fable', **one)
+            gate.touch()
+            p.communicate(timeout=60)  # until everything that the restart started has ended
+            self.assertEqual((live(), self.choice(1), lock.exists()), (['x-orchestrator-1 claude'], fable, False))
+        with self.subTest('ended in the start'):
+            p = restart('before')
+            p.terminate()
+            gate.touch()
+            text = p.communicate(timeout=60)[0]
+            self.assertEqual((p.returncode, live(), lock.exists()), (143, [], False), text)
+            self.no_attach('development-2', '--model', 'fable', **one)
+            self.assertEqual((live(), self.choice(2)), (['x-orchestrator-2 claude'], fable))
+
+    def test_a_restart_holds_the_lock(self):
+        one = dict(caller='x-orchestrator-1')
+        self.cfg['lead'] = {'max_agents': 1}
+        self.write()
+        self.no_attach('development', '--model', 'fable')
+        lock = self.instances_path().parent / 'lock'
+
+        background = self.background
+        # Interrupted before the stop: the session, its record and no lock are left.
+        gate, before = self.hold('workspace-plan'), self.snapshot()
+        restart = background('workspace-restart', 'development', '--no-attach', '--no-save', HOLD='1')
+        self.wait_held(gate, restart)
+        restart.terminate()
+        gate.touch()
+        restart.communicate(timeout=60)
+        self.assertEqual((restart.returncode != 0, self.snapshot(), lock.exists()), (True, before, False))
+        for name in ('start-gate', 'start-gate.waiting'):
+            (self.root / name).unlink()
+        # A stop that does not hold the lock of a restart does not start anything.
+        self.refused('--then-start is only for workspace restart', 'development', '--confirmed', '--config', str(self.path),
+                     '--then-start', 'development-1', script='workspace-stop', config=False)
+        # Between the stop and the start nobody else gets the place or the lock.
+        gate = self.hold('workspace-start')
+        restart = background('workspace-restart', 'development', '--no-attach', '--no-save', HOLD='1')
+        self.wait_held(gate, restart)
+        hasty = dict(caller='x-orchestrator-1', env=dict(self.env, SESSION_WORKSPACE_LOCK_TIMEOUT='0'))
+        r = self.script('workspace-start', 'development-2', '--no-attach', **hasty)
+        self.assertEqual((r.returncode, self.sessions()), (1, []), self.out(r))
+        self.assertIn('could not acquire workspace lock', r.stderr)
+        # One that waits is judged by the final count.
+        other = background('workspace-start', 'development-2', '--no-attach')
+        gate.touch()
+        texts = [p.communicate(timeout=60)[0] for p in (restart, other)]
+        self.assertEqual((restart.returncode, other.returncode), (0, 1), texts)
+        self.assertIn('lead.max_agents is 1, and 1 agent pane(s)', texts[1])
+        self.assertEqual((self.sessions(), self.choice(1)), (['x-development-1'], (('claude', 'fable', 'xhigh'), True)))
+        self.assertFalse(lock.exists())
+
+    def test_a_new_launch_needs_a_listed_choice(self):
+        def models(*names):
+            self.cfg['models']['claude'] = list(names)
+            self.write()
+        # A pane that was claimed without an agent is a new launch.
+        self.no_attach('development', '--model', 'fable', '--no-agents')
+        models('opus')
+        self.refused('model fable is not listed', 'development', '--no-attach')
+        models('opus', 'fable')
+        self.no_attach('development')
+        r = self.script('workspace-start', '--checkout', 'web', '--role', 'executor', '--label', 'b', '--model', 'fable')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        # Control: what runs is kept.
+        models('opus')
+        self.assertIn('[kept]', self.no_attach('development', '--pane', 'web-executor-b').stdout)
+        # A recorded worker that no longer runs is a new launch.
+        self.sandbox.kill_server()
+        r = self.script('workspace-start', 'development', '--pane', 'web-executor-b', '--no-attach')
+        self.assertEqual((r.returncode, self.sessions()), (1, []), self.out(r))
+        self.assertIn('x-web-executor-b cannot start with its settings: model fable is not listed', r.stderr)
+        self.assertIn('Nothing was started.', r.stderr)
+        models('opus', 'fable')
+        self.no_attach('development', '--pane', 'web-executor-b')
+
+    def test_the_provider_that_runs_counts(self):
+        self.no_attach('development')
+        self.cfg['models'] = {'codex': ['gpt-6.3-astra'], 'claude': ['opus', 'fable']}
+        self.write()
+        self.assertEqual(self.worker(role='reviewer', label='a', caller='x-orchestrator-1').returncode, 0)
+        self.assertEqual([w['runtime'] for w in self.plan()['workers']], ['codex'])
+        self.refused('already has different launch settings', 'development-1', '--model', 'gpt-6.3-astra', '--no-attach')
+        # Controls: its own model, and a new orchestrator with the other provider.
+        self.no_attach('development-1', '--model', 'opus')
+        self.assertEqual(self.choice(1)[1], False)
+        self.assertEqual(self.script('workspace-stop', 'development', '--confirmed').returncode, 0)
+        self.no_attach('development-1', '--model', 'gpt-6.3-astra', '--no-agents')
+        self.assertEqual(self.choice(1), (('codex', 'gpt-6.3-astra', 'xhigh'), True))
+        # `inherit` is refused only for a field that has a list.
+        self.assertEqual(self.script('workspace-stop', 'development', '--confirmed').returncode, 0)
+        del self.cfg['models']
+        self.write()
+        self.refused('effort inherit is not in efforts.orchestrator', 'development', '--effort', 'inherit', '--no-attach')
+        self.no_attach('development', '--model', 'inherit', '--no-agents')
+        self.assertEqual(self.choice(1), (('codex', 'inherit', 'xhigh'), True))
+
+    def test_the_cap_counts_a_pane_in_another_session(self):
+        self.cfg['lead'] = {'max_agents': 1}
+        self.write()
+        self.no_attach('development')
+        self.tmux('rename-session', '-t', '=x-development-1', 'renamed')
+        start = ('development', '--no-attach')
+        self.refused('lead.max_agents is 1, and 1 agent pane(s) of project x are running. This command would add 1. Nothing was started.',
+                     *start, caller='x-orchestrator-1')
+        # Control: in its own session the same pane is kept.
+        self.tmux('rename-session', '-t', '=renamed', 'x-development-1')
+        self.assertIn('[kept]', self.no_attach('development', caller='x-orchestrator-1').stdout)
+
+    def test_the_lead_count_covers_the_first_orchestrator(self):
+        self.cfg['lead'] = {'max_orchestrators': 1}
+        self.write()
+        cap = 'lead.max_orchestrators is 1, and 1 orchestrator(s) that x-lead started'
+        # Only the pane marker names this caller.
+        self.tmux('new-session', '-d', '-s', 'elsewhere', 'sleep 600')
+        marked = self.tmux('list-panes', '-t', '=elsewhere', '-F', '#{pane_id}').strip()
+        self.tmux('set-option', '-p', '-t', marked, '@session_workspace_pane', 'x-lead')
+        r = self.script('workspace-reconcile', 'development', '--apply', tmux_pane=marked)
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.refused(cap, 'development-2', '--no-attach', tmux_pane=marked)
+        # A pane without a launched agent does not count until a start launches it.
+        self.assertEqual(self.script('workspace-stop', 'development', '--confirmed').returncode, 0)
+        lead = dict(caller='x-lead')
+        self.no_attach('development', '--no-agents', **lead)
+        self.no_attach('development-2', **lead)
+        self.refused(cap, 'development', '--no-attach', **lead)
+        # Control: the user is not the lead.
+        self.no_attach('development')
 
 
 class Copies(Base):
@@ -2065,7 +2404,7 @@ class EngineFixes(Base):
         self.start_base()
         r = self.worker(owner='sample-master')
         self.assertEqual(r.returncode, 0, self.out(r))
-        msg = 'harness identity %s is not a pane of this workspace; nothing was changed'
+        msg = 'harness identity %s is not a pane of this workspace; nothing was stopped or started'
         for ghost in ['ghost', 'bad name!']:
             before = self.snapshot()
             for argv in [('workspace-start', '--checkout', 'vue3', '--role', 'executor', '--owner', 'sample-master', '--no-attach'),

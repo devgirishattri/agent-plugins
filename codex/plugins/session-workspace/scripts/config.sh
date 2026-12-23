@@ -272,8 +272,9 @@ sw_canonical_target() {
 }
 
 # sw_read_instances PROJECT_ID — the shape-valid records of instances.json as
-# {"version":1,"orchestrators":[{index,started_by?}],"workers":[{checkout,role,label,owner,visible,selection?}]}.
-# Only a project layout can apply the optional runtime, model and effort.
+# {"version":1,"orchestrators":[{index,started_by?,selection?}],"workers":[{checkout,role,label,owner,visible,selection?}]}.
+# Only a project layout can apply the optional runtime, model and effort. Index 1,
+# the first orchestrator, has a record only for such a choice.
 # A missing, symlinked, unreadable or malformed file gives the empty form, and
 # a record keeps only its known keys, so nothing else passes through.
 sw_read_instances() {
@@ -287,19 +288,20 @@ sw_read_instances() {
     return 0
   fi
   jq -c --arg re "$SW_WORKER_LABEL_RE" --arg starter "$SW_STARTER_RE" '
+    def choice: if has("selection") then {selection: (.selection | if type == "object" then {runtime,model,effort} else null end)} else {} end;
     if type == "object" then
       {version: 1,
        orchestrators: [((.orchestrators // []) | arrays | .[])
-         | select(type == "object" and (.index | type) == "number" and .index == (.index | floor) and .index >= 2 and .index <= 999)
-         | {index} + (if (.started_by | type) == "string" and (.started_by | test($starter)) then {started_by} else {} end)],
+         | select(type == "object" and (.index | type) == "number" and .index == (.index | floor) and .index <= 999
+             and (.index >= 2 or (.index == 1 and has("selection"))))
+         | {index} + (if (.started_by | type) == "string" and (.started_by | test($starter)) then {started_by} else {} end) + choice],
        workers: [((.workers // []) | arrays | .[])
          | select(type == "object"
              and (.checkout | type) == "string" and (.owner | type) == "string"
              and (.role == "executor" or .role == "reviewer")
              and (.["label"] | type) == "string" and (.["label"] == "" or (.["label"] | test($re)))
              and (.visible | type) == "boolean")
-         | {checkout, role, "label": .["label"], owner, visible}
-           + (if has("selection") then {selection: (.selection | if type == "object" then {runtime,model,effort} else null end)} else {} end)]}
+         | {checkout, role, "label": .["label"], owner, visible} + choice]}
     else {version: 1, orchestrators: [], workers: []} end
   ' "$path" 2>/dev/null || printf '%s' "$empty"
 }
@@ -322,6 +324,8 @@ sw_apply_instances() {
          | error("invalid model or effort in defaults." + .key)),
         (($inst.workers // [])[]? | objects | select(has("selection") and (.selection | valid_choice | not))
          | error("invalid worker selection in instances.json")),
+        (($inst.orchestrators // [])[]? | objects | select(has("selection") and (.selection | valid_choice | not))
+         | error("invalid orchestrator selection in instances.json")),
         .
       else . end
     | try ((.peers.session // null) as $ps
@@ -335,8 +339,14 @@ sw_apply_instances() {
         | ([.sessions[] | select(type == "object" and .id == $ps)][0]) as $decl
         | ([($inst.orchestrators // [])[]? | select(type == "object") | .index
             | select(type == "number" and . == floor and . >= 2 and . <= 999)] | unique) as $indexes
-        | .sessions |= [.[] | if type == "object" and .id == $ps then
-            (. + {instance: {of: $ps, index: 1}}),
+        # The choice an orchestrator was started with, on its session and its pane.
+        | def chosen($n):
+            ([($inst.orchestrators // [])[]? | objects | select(.index == $n and has("selection")) | .selection][0]) as $c
+            | if $c == null or $original.peers.advisory != true then .
+              else .instance.selection = $c
+                | .panes |= map(. + {runtime: $c.runtime, agent: ($c | {model, effort})}) end;
+          .sessions |= [.[] | if type == "object" and .id == $ps then
+            (. + {instance: {of: $ps, index: 1}} | chosen(1)),
             ($indexes[] as $n | $decl
               | .id = (.id + "-" + ($n | tostring))
               | .name |= ((if $original.peers.advisory == true then rtrimstr("-1") else . end) + "-" + ($n | tostring))
@@ -345,7 +355,8 @@ sw_apply_instances() {
                   + (if $original.peers.advisory == true then
                        {started_by: ([($inst.orchestrators // [])[]? | objects | select(.index == $n) | .started_by
                                       | strings | select(test($starter))][0] // "user")}
-                     else {} end))
+                     else {} end)
+              | chosen($n))
           else . end]
         | ([.sessions[] | select(type == "object") | .id as $sid | (.panes // [])[] | select(.role == $roles.orchestrator) | {key: .name, value: $sid}] | from_entries) as $owners
         | (reduce (($inst.workers // [])[]? | select(type == "object")) as $w ({seen: [], sessions: .sessions};
@@ -372,7 +383,7 @@ sw_apply_instances() {
               else . end))
           as $built
         | .sessions = $built.sessions
-        # An alternate provider is needed only while one of its workers exists.
+        # An alternate provider is needed only while one of its panes exists.
         | if .peers.advisory then
             reduce (.sessions[].panes[] | .runtime // empty) as $rt
               (.; .runtimes[$rt] = {program: $rt, args: []})

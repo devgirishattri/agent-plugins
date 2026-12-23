@@ -82,6 +82,8 @@ CONFIRMED_FLAG=0
 WIDEN_ALL=0
 FORCE_BUSY=0
 EXPECT_PANE_ID=""
+THEN_START=0
+declare -a START_ARGS=()
 WORKER_ARG=""
 GRACE_SECONDS="${SESSION_WORKSPACE_STOP_GRACE_SECONDS:-5}"
 declare -a PANE_ARGS=()
@@ -104,6 +106,9 @@ while [ $# -gt 0 ]; do
         %[0-9]*) EXPECT_PANE_ID="$2"; shift 2 ;;
         *) echo "ERROR: --expect-pane-id requires a tmux pane id such as %12" >&2; exit 1 ;;
       esac ;;
+    # Internal, and always last: workspace-restart became this process and holds
+    # the project lock. After the stop it becomes workspace-start with the rest.
+    --then-start) shift; THEN_START=1; START_ARGS=("$@"); break ;;
     --no-save) NO_SAVE=1; shift ;;
     --confirmed) CONFIRMED_FLAG=1; shift ;;
     --all) WIDEN_ALL=1; shift ;;
@@ -183,8 +188,12 @@ if [ "$CONFIRMED_FLAG" -ne 1 ] && ! sw_advisory; then
   echo "ERROR: workspace-stop refuses to run without --confirmed in a versioned workspace." >&2
   exit 1
 fi
+if [ "$THEN_START" -eq 1 ] && { ! sw_advisory || [ -n "$WORKER_ARG" ] || [ "${#PANE_ARGS[@]}" -gt 0 ] || ! sw_lock_adopt "$PROJECT_ID"; }; then
+  echo "ERROR: --then-start is only for workspace restart, which holds the project lock. Nothing was stopped or started." >&2
+  exit 1
+fi
 if [ "$PEERS" -eq 1 ]; then
-  sw_lock_acquire "$PROJECT_ID" || exit 1
+  [ "$THEN_START" -eq 1 ] || sw_lock_acquire "$PROJECT_ID" || exit 1
   LOCK_HELD=1
   sw_inst_begin
   STOP_SCOPE="$(printf '%s' "$CONFIG_JSON" | jq -r '.behavior.stop_scope // "selected"')"
@@ -313,7 +322,7 @@ if [ "${#PANE_ARGS[@]}" -gt 0 ]; then
         continue
       fi
       unverified=0
-      while IFS=$'\t' read -r pid _ pproject; do
+      while IFS=$'\t' read -r pid _ _ pproject; do
         [ -n "$pid" ] || continue
         if sw_pane_is_managed "$pid" "$PROJECT_ID" "$pane_name"; then
           found="$pid"
@@ -514,7 +523,8 @@ while [ "$i" -lt "$n" ]; do
     continue
   fi
 
-  window_target="=$sname:0"
+  # From here on the session is addressed by the id whose markers were read.
+  window_target="=$session_id:0"
   if [ "$SAVE_BEFORE_STOP" = "true" ] && [ "$sid" != "(unlisted)" ] && [ "$sid" != "(legacy)" ]; then
     retain="$(printf '%s' "$CONFIG_JSON" | jq -r --arg id "$sid" '(.sessions[] | select(.id == $id) | .retain_layout) // false')"
     if [ "$retain" = "true" ]; then
@@ -532,8 +542,8 @@ while [ "$i" -lt "$n" ]; do
   # session to stop (C-c), then allow the configured grace period before
   # the whole session is force-killed underneath them. A peers session also
   # holds hidden workers in windows of their own, so it asks every window.
-  sess_scope=(-t "=$sname")
-  [ "$PEERS" -eq 1 ] && sess_scope=(-s -t "=$sname")
+  sess_scope=(-t "=$session_id")
+  [ "$PEERS" -eq 1 ] && sess_scope=(-s -t "=$session_id")
   while IFS=$'\t' read -r pane_id pmark ppmark; do
     [ -z "$pane_id" ] && continue
     [ "$pmark" = "$PROJECT_ID" ] || continue
@@ -586,6 +596,10 @@ summary="killed: $KILLED  skipped (unmanaged): $SKIPPED_UNMANAGED  absent: $MISS
 [ "$UNKNOWN" -eq 0 ] || summary="$summary  unknown: $UNKNOWN"
 echo "$summary"
 
+# A restart keeps the lock: this process becomes the start.
+if [ "$THEN_START" -eq 1 ] && [ "$UNKNOWN" -eq 0 ]; then
+  exec bash "$HERE/workspace-start.sh" "${START_ARGS[@]}"
+fi
 sw_lock_release
 [ "$UNKNOWN" -eq 0 ] || exit 1
 exit 0

@@ -14,8 +14,9 @@
 # Only the owner or the user may show or hide a worker: another orchestrator
 # gets `[held] <session> / <pane> — owner X` and exit 3 with nothing changed,
 # and a worker pane may do neither. A worker that is not running is
-# `[absent]` (exit 1). If tmux refuses the move (no room in the window) the
-# command exits 1 and the record is unchanged.
+# `[absent]` (exit 1), and `[unknown]` (exit 1) when tmux did not answer. If
+# tmux refuses the move (no room in the window) the command exits 1 and the
+# record is unchanged.
 #
 # Usage: workspace-show.sh NAME [--config PATH]
 #        workspace-show.sh --hide NAME [--config PATH]      (what `workspace hide` runs)
@@ -99,11 +100,25 @@ sw_caller_require_owner "$S_NAME" "$W_NAME" "$W_OWNER"
 # window sits now; the configured index is only the fallback.
 S_WIN="$(sw_owner_window_index "$S_NAME" "$W_OWNER" "$S_WIN")"
 
+# 0 found, 1 not running (or not ours), 2 unknown. When has-session fails, only
+# the session listing can say that the session is absent.
 FOUND=""
-if tmux has-session -t "=$S_NAME" 2>/dev/null && sw_session_is_managed "$S_NAME" "$PROJECT_ID"; then
-  FOUND="$(sw_pane_find_session_wide "$S_NAME" "$W_NAME")" || FOUND=""
+FIND_STATUS=0
+if tmux has-session -t "=$S_NAME" 2>/dev/null; then
+  sw_session_is_managed "$S_NAME" "$PROJECT_ID" || FIND_STATUS=$?
+else
+  sw_session_observe "$S_NAME" "$PROJECT_ID"
+  FIND_STATUS=2
+  [ "$SW_SESSION_STATE" != absent ] || FIND_STATUS=1
 fi
-if [ -z "$FOUND" ]; then
+if [ "$FIND_STATUS" -eq 0 ]; then
+  FOUND="$(sw_pane_find_session_wide "$S_NAME" "$W_NAME")" || FIND_STATUS=$?
+fi
+if [ "$FIND_STATUS" -eq 2 ]; then
+  sw_inst_report "unknown" "$S_NAME" "$W_NAME" "tmux did not answer, so it is unknown whether the worker is running; it was not moved"
+  exit 1
+fi
+if [ "$FIND_STATUS" -ne 0 ]; then
   sw_inst_report "absent" "$S_NAME" "$W_NAME" "not running; start it with: workspace start --checkout $W_CHECKOUT --role $W_ROLE${W_LABEL:+ --label $W_LABEL}"
   exit 1
 fi

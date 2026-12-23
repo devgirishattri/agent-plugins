@@ -102,6 +102,17 @@ if [ "$TARGET" != "all" ]; then
   fi
 fi
 
+# The caps of a project layout: the orchestrators this run may bring up. `all`
+# leaves out a copy that is not running (below).
+if [ "$DRY_RUN" -eq 0 ] && [ "$PEERS" -eq 1 ] && sw_advisory; then
+  sw_set_starter || exit 1
+  CAP_SESSIONS="$(printf '%s' "$CONFIG_JSON" | jq -c --arg t "$TARGET" --argjson sess "$SW_SCAN_SESSIONS" '
+    [.sessions[] | select(.instance != null) | .name as $n
+     | select(if $t == "all" then .instance.index == 1 or any($sess[]; .session == $n) else .id == $t end) | $n]')" || exit 1
+  AGENT_ROWS="$(sw_agent_rows "$CAP_SESSIONS")" || exit 1
+  sw_cap_check "$AGENT_ROWS" || exit 1
+fi
+
 if [ "$DRY_RUN" -eq 0 ] && [ "$PEERS" -eq 0 ]; then
   sw_lock_acquire "$PROJECT_ID" || exit 1
 fi
@@ -114,7 +125,7 @@ if [ "$PEERS" -eq 1 ] && [ "$TARGET" = "all" ]; then
     copy_name="$(printf '%s' "$copy_json" | jq -r '.name')"
     sw_session_observe "$copy_name" "$PROJECT_ID"
     if [ "$SW_SESSION_STATE" = unknown ]; then
-      echo "ERROR: tmux did not answer, so it is unknown whether session $copy_name is running. Nothing was changed. Run the command again when tmux answers." >&2
+      echo "ERROR: tmux did not answer, so it is unknown whether session $copy_name is running. Nothing was started. Run the command again when tmux answers." >&2
       exit 1
     fi
     if [ "$SW_SESSION_STATE" = absent ]; then
@@ -130,6 +141,9 @@ else
 fi
 
 sw_process_plan "$PLAN_JSON" "$TARGET"
+if [ "$DRY_RUN" -eq 0 ] && [ "$PEERS" -eq 1 ] && sw_advisory; then
+  sw_inst_refresh_starters "$STARTER" || echo "WARNING: could not record who started this orchestrator copy" >&2
+fi
 
 echo
 if [ "$DRY_RUN" -eq 1 ]; then

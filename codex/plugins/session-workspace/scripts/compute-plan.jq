@@ -16,6 +16,8 @@ include "secret-policy";
 ## engine flag). A value of "inherit" is treated exactly like "omitted" at
 ## whichever level it appears. Compact workers snapshot their entire launch
 ## selection, including explicit inheritance, at the first successful start.
+## So does a compact orchestrator that was started with --runtime, --model or
+## --effort.
 ##
 ## Environment variable NAMES ONLY are ever computed here — never a value.
 ## Shown names are the union of: the role's env_group value keys, configured
@@ -155,7 +157,7 @@ def coordination_var_name(store):
         panes: [
           ($s.panes // [])[] | . as $p
           | ($cfg.roles[$p.role] // {}) as $role
-          | (if $cfg.peers.advisory and $p.worker and $p.agent then {} else $role.agent end) as $fallback
+          | (if $cfg.peers.advisory and $p.agent then {} else $role.agent end) as $fallback
           | pane_runtime($cfg; $p) as $runtime_name
           | ($cfg.runtimes[$runtime_name] // null) as $runtime
           | ($role.env_group // "none") as $env_group
@@ -275,7 +277,9 @@ def coordination_var_name(store):
   # pane is granted it or any worker runs. This field describes a location.
   peers: ({session: $cfg.peers.session, limits: ($cfg.peers.limits // {}),
           scheduler_store: (if ($pin | index("scheduler")) != null then store_path($store_base; $store_overrides; "scheduler") else null end)} + (if $cfg.peers.advisory then
-            {advisory: true, defaults: ($cfg.roles | del(.service) | map_values(compact_choice(.; {})))}
+            ($cfg.peers | {advisory, defaults: ([$cfg.sessions[] | select(.id == $cfg.peers.session) | pane_runtime($cfg; .panes[0])][0] as $first
+              | $cfg.roles | del(.service) | with_entries(.value = role_choice($cfg; .key; $first)))}
+              + with_entries(select(.key | IN("models", "efforts", "workers", "lead"))))
           else {} end)),
   workers: [
     ($cfg.sessions // [])[] | . as $s | ($s.panes // [])[] | select(has("worker"))

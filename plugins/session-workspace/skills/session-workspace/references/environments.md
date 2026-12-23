@@ -191,7 +191,8 @@ A label starts with a lowercase letter or digit and contains 1–24 characters
 from `a-z`, `0-9` and `-`. It is kept in the project
 state file `labels.json`, so the names survive restarts until the label is
 set again. The engine sets it under the project lock when every worker whose
-name would change is stopped. For an on-demand worker use `workspace stop SESSION --pane NAME --confirmed`.
+name would change is stopped. If tmux does not answer, the label stays as it is
+(exit 1). For an on-demand worker use `workspace stop SESSION --pane NAME --confirmed`.
 For an always-on worker, check `behavior.stop_scope` and stop the containing session before relabeling.
 Start the session again after relabeling if it was running. The engine validates the new names so they
 stay unique. Explicitly configured names do not change.
@@ -325,7 +326,8 @@ not filter file reads, tool calls or shell commands.
 
 The engine checks `SESSION_WORKSPACE_PANE_NAME` against the project’s pane
 marker on `$TMUX_PANE`. The marker can supply a missing name. Conflicting
-names produce `ERROR: caller identity does not match this pane`.
+names produce `ERROR: caller identity does not match this pane`. If tmux does not
+answer the marker lookup, the command exits 1 and changes nothing.
 
 A pane claim binds to this workspace through a matching
 `SESSION_WORKSPACE_CONFIG`, `SESSION_WORKSPACE_PROJECT_ROOT`, or tmux project
@@ -388,7 +390,8 @@ and exit 1 before anything is created.
   `  [shown] S / N (already)` or `  [hidden] S / N (already)`, exit 0.
 - On a config without `peers`, `show` and `hide` give `ERROR: workspace show needs a schema-6 config with peers` (`hide` for `hide`), exit 1.
 - A worker that is not running gives `  [absent] S / N — not running; start it with: workspace start --checkout ... --role ...`
-  and exit 1. An unknown name gives `ERROR: no worker "X" (workers: ...)` and exit 1.
+  and exit 1. If tmux did not answer, the line is `[unknown]` instead, also exit 1:
+  do not read it as not running. An unknown name gives `ERROR: no worker "X" (workers: ...)` and exit 1.
   If tmux refuses the move, the exit is 1 and the record stays unchanged.
 - Only the owner or the user may show or hide a worker. Another orchestrator gets
   `[held]` and exit 3.

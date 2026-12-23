@@ -10,6 +10,14 @@
 # an orchestrator session ends the workers it owned (they live in its tmux
 # session), and their records go with them.
 #
+# Project layouts: an orchestrator that was started with --runtime, --model or
+# --effort starts with the same choice again. `all` does this for the first one and
+# does not bring copies back. The choice, the lists and the caps are checked before
+# anything is stopped, under the project lock. The restart keeps that lock until the
+# start is finished, so no other start can take the place in between. It is one
+# process: it becomes the stop (--then-start) and then the start, and `exec` keeps
+# the PID that the lock records.
+#
 # Usage: workspace-restart.sh [TARGET|all] [--config PATH] [--no-save]
 #          [--no-agents] [--no-services] [--no-attach]
 set -uo pipefail
@@ -29,13 +37,16 @@ TARGET="all"
 TARGET_GIVEN=0
 CONFIG_OVERRIDE=""
 NO_SAVE=0
+NO_AGENTS=0
 declare -a START_PASSTHRU=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --config) CONFIG_OVERRIDE="${2:-}"; START_PASSTHRU+=(--config "$2"); shift 2 ;;
     --no-save) NO_SAVE=1; shift ;;
-    --no-agents|--no-services|--no-attach) START_PASSTHRU+=("$1"); shift ;;
+    --no-agents|--no-services|--no-attach)
+      [ "$1" != --no-agents ] || NO_AGENTS=1
+      START_PASSTHRU+=("$1"); shift ;;
     -h|--help) usage; exit 0 ;;
     all) TARGET="all"; TARGET_GIVEN=1; shift ;;
     -*) echo "ERROR: unknown option: $1" >&2; usage; exit 1 ;;
@@ -44,7 +55,7 @@ while [ $# -gt 0 ]; do
 done
 
 # Peers: refuse before anything is stopped. The stop and start steps check the
-# same rules again under the project lock.
+# same rules again. A versioned file has no lock here; each step takes it itself.
 ensure_jq
 ensure_tmux
 sw_tmux_bind
@@ -53,11 +64,18 @@ CONFIG_PATH="$RESTART_CONFIG_PATH"
 CONFIG_JSON="$(load_workspace_config_raw "$CONFIG_PATH")" || exit 1
 TARGET="$(sw_canonical_target "$TARGET")"
 START_TARGET="$TARGET"
+ONE_PROCESS=0
 if sw_inst_peers "$CONFIG_JSON"; then
   # shellcheck disable=SC2034  # read by sw_caller_resolve (instances.sh)
   PROJECT_ID="$(printf '%s' "$CONFIG_JSON" | jq -r '.project.id')"
   # One state home for the lock and the registry (instances.sh).
   sw_inst_normalize_state_home
+  if sw_advisory; then
+    sw_lock_end_on_signals
+    sw_lock_acquire "$PROJECT_ID" || exit 1
+    ONE_PROCESS=1
+    sw_inst_reload || exit 1
+  fi
   sw_caller_resolve
   sw_caller_check_session_verb "restart" "$TARGET_GIVEN" "$TARGET" 0 0 ""
   # A restart is a start: refuse before the stop (upgrade guard, instances.sh).
@@ -66,6 +84,31 @@ if sw_inst_peers "$CONFIG_JSON"; then
   # as development-1 it starts exactly the session that was stopped.
   if sw_advisory && [ "$TARGET" = "$(printf '%s' "$CONFIG_JSON" | jq -r '.peers.session')" ]; then
     START_TARGET="$TARGET-1"
+  fi
+  ORCH_INDEX=""
+  if sw_advisory; then ORCH_INDEX="$(sw_orchestrator_index "$TARGET")"; fi
+  if [ -n "$ORCH_INDEX" ]; then
+    CHOICE_ROW="$(printf '%s' "$CONFIG_JSON" | jq -L "$HERE" -r --argjson n "$ORCH_INDEX" '
+      include "runtime";
+      . as $cfg | [.sessions[] | select(.instance.index == $n) | .instance.selection // empty][0] // empty
+      | [.runtime, .model, .effort, (choice_error($cfg; "orchestrator"; ["runtime", "model", "effort"]) // "")] | @tsv')" || exit 1
+    if [ -n "$CHOICE_ROW" ]; then
+      IFS=$'\t' read -r CHOICE_RUNTIME CHOICE_MODEL CHOICE_EFFORT CHOICE_ERROR <<<"$CHOICE_ROW"
+      if [ -n "$CHOICE_ERROR" ]; then
+        echo "ERROR: $PROJECT_ID-orchestrator-$ORCH_INDEX cannot start again with its settings: $CHOICE_ERROR. Nothing was stopped. Stop it, then start it with an allowed choice." >&2
+        exit 1
+      fi
+      START_PASSTHRU+=(--runtime "$CHOICE_RUNTIME" --model "$CHOICE_MODEL" --effort "$CHOICE_EFFORT")
+    fi
+    if [ "$NO_AGENTS" -eq 0 ] && printf '%s' "$CONFIG_JSON" | jq -e '.peers.lead != null' >/dev/null; then
+      sw_inst_scan || true
+      if [ "$SW_SCAN_UNKNOWN" -eq 1 ]; then
+        echo "ERROR: tmux did not answer, so the running agents could not be counted. Nothing was stopped. Run the command again when tmux answers." >&2
+        exit 1
+      fi
+      sw_cap_check "[{\"session\": \"$PROJECT_ID-development-$ORCH_INDEX\", \"name\": \"$PROJECT_ID-orchestrator-$ORCH_INDEX\"}]" \
+        "$(printf '%s' "$CONFIG_JSON" | jq -c --arg t "$TARGET" '[.sessions[] | select($t == "all" or .id == $t) | .name]')" || exit 1
+    fi
   fi
 fi
 
@@ -78,9 +121,11 @@ declare -a STOP_ARGS=("$TARGET" --confirmed)
 [ -n "$CONFIG_OVERRIDE" ] && STOP_ARGS+=(--config "$CONFIG_OVERRIDE")
 [ "$NO_SAVE" -eq 1 ] && STOP_ARGS+=(--no-save)
 
-bash "$HERE/workspace-stop.sh" "${STOP_ARGS[@]}" || exit 1
-
 declare -a START_ARGS=("$START_TARGET")
 [ "${#START_PASSTHRU[@]}" -gt 0 ] && START_ARGS+=("${START_PASSTHRU[@]}")
 
+if [ "$ONE_PROCESS" -eq 1 ]; then
+  exec bash "$HERE/workspace-stop.sh" "${STOP_ARGS[@]}" --then-start "${START_ARGS[@]}"
+fi
+bash "$HERE/workspace-stop.sh" "${STOP_ARGS[@]}" || exit 1
 exec bash "$HERE/workspace-start.sh" "${START_ARGS[@]}"

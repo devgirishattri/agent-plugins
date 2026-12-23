@@ -58,6 +58,13 @@
 #                       hidden worker's window is sized with resize-window).
 #                       Reads the file only: the doctor never writes it and never
 #                       cleans up a stale record.
+#   peers.lead, models.codex, models.claude, effort.environment
+#                       (project layouts with models, efforts or lead) INFO that this
+#                       version does not start a lead; WARN about a configured Codex
+#                       model or effort that Codex's own model cache does not list;
+#                       WARN when CLAUDE_CODE_EFFORT_LEVEL is set here or in the tmux
+#                       server's global environment. Without a usable local list the
+#                       check says that it was skipped.
 #   peers.old_session   (project layouts) WARN while a session from before 0.30.0
 #                       is still running; with --json it is a line on stderr.
 #
@@ -650,7 +657,7 @@ check_peers_state() {
   [ -n "$CONFIG_JSON" ] || return 0
   [ "$CONFIG_VALID" -eq 1 ] || return 0
   printf '%s' "$CONFIG_JSON" | jq -e '.schema_version == 6 and (.peers // null) != null' >/dev/null 2>&1 || return 0
-  local project_id path status="OK" details="" raw_orch=0 raw_work=0 cfg_orch cfg_work raw ver
+  local project_id path status="OK" details="" raw_orch=0 raw_work=0 cfg_orch cfg_first cfg_work raw ver
   project_id="$(printf '%s' "$CONFIG_JSON" | jq -r '.project.id')"
   path="$(sw_instances_path "$project_id")"
   if [ ! -e "$path" ] && [ ! -L "$path" ]; then
@@ -666,12 +673,14 @@ check_peers_state() {
       raw_orch="$(jq '(.orchestrators // []) | if type == "array" then length else 0 end' "$path" 2>/dev/null || echo 0)"
       raw_work="$(jq '(.workers // []) | if type == "array" then length else 0 end' "$path" 2>/dev/null || echo 0)"
       cfg_orch="$(printf '%s' "$CONFIG_JSON" | jq '[(.sessions // [])[] | select((.instance.index // 1) > 1)] | length')"
+      # The first orchestrator has a record only for its launch choice.
+      cfg_first="$(printf '%s' "$CONFIG_JSON" | jq '[(.sessions // [])[] | select(.instance.index == 1 and .instance.selection != null)] | length')"
       cfg_work="$(printf '%s' "$CONFIG_JSON" | jq '[(.sessions // [])[] | (.panes // [])[] | select(.worker != null)] | length')"
       details="$raw_orch orchestrator record(s), $raw_work worker record(s) in the file; $cfg_orch copy session(s) and $cfg_work worker pane(s) in the loaded config"
-      if [ "$raw_orch" != "$cfg_orch" ] || [ "$raw_work" != "$cfg_work" ]; then
+      if [ "$raw_orch" != "$((cfg_orch + cfg_first))" ] || [ "$raw_work" != "$cfg_work" ]; then
         status="WARN"
         details="$details
-WARN the loader drops $((raw_orch - cfg_orch)) orchestrator and $((raw_work - cfg_work)) worker record(s) (wrong shape, unknown checkout or owner, or a duplicate)"
+WARN the loader drops $((raw_orch - cfg_orch - cfg_first)) orchestrator and $((raw_work - cfg_work)) worker record(s) (wrong shape, unknown checkout or owner, or a duplicate)"
       fi
       add_check "peers.state" "peers state" "$status" "$path: $cfg_orch extra orchestrator(s), $cfg_work worker(s)" \
         "$([ "$status" = "WARN" ] && echo "The next start/stop removes records whose pane is gone; a record that never loads stays until the file is removed.")" "$details"
@@ -684,6 +693,63 @@ WARN the loader drops $((raw_orch - cfg_orch)) orchestrator and $((raw_work - cf
       add_check "peers.tmux" "peers tmux" "WARN" "tmux $ver is older than 2.9: hidden worker windows cannot be sized (resize-window)" \
         "Upgrade tmux to >= 3.2."
     fi
+  fi
+}
+
+# The models, efforts and lead fields of a project layout. Local files and the
+# environment only: no network, and no provider CLI is run.
+check_launch_lists() {
+  [ "$CONFIG_VALID" -eq 1 ] || return 0
+  printf '%s' "$CONFIG_JSON" | jq -e '.peers | .advisory == true and (.models // .efforts // .lead) != null' >/dev/null 2>&1 || return 0
+  local cache="${CODEX_HOME:-$HOME/.codex}/models_cache.json" findings where="" globals="" skipped="" rc=0
+  if printf '%s' "$CONFIG_JSON" | jq -e '.peers.lead != null' >/dev/null; then
+    add_check "peers.lead" "lead" "INFO" "this version checks the lead block and applies its caps; it does not start a lead"
+  fi
+  if printf '%s' "$CONFIG_JSON" | jq -e '.peers | .models.codex != null or (.lead | .runtime == "codex" and .model != null)' >/dev/null; then
+    # A cache that is missing, unreadable or of another shape gives no findings and a failure.
+    # `input` fails on an empty file, which plain jq accepts without running the filter.
+    if findings="$(jq -nr --argjson cfg "$CONFIG_JSON" '
+        input | ([.models[] | {key: (.slug | strings), value: ([.supported_reasoning_levels[].effort | strings])}]
+         | if length == 0 or any(.[]; .value | length == 0) then error("shape") else from_entries end) as $known
+        | $cfg.peers as $p
+        | (if $p.lead.runtime == "codex" then $p.lead else {} end) as $lead
+        | ([($p.models.codex // [])[] | {model: ., efforts: ([($p.efforts // {})[][]] | unique)}]
+           + (if $lead.model then [{model: $lead.model, efforts: [$lead.effort // empty]}] else [] end))
+        | group_by(.model)[] | {model: .[0].model, efforts: (map(.efforts[]) | unique)}
+        | if $known[.model] == null then "WARN model \(.model) is not listed"
+          else .model as $m | .efforts[] | select(. as $e | $known[$m] | index($e) == null) | "WARN model \($m) does not list effort \(.)" end' "$cache" 2>/dev/null)"; then
+      if [ -n "$findings" ]; then
+        add_check "models.codex" "Codex models" "WARN" "Codex's local model list does not have every configured choice: $cache" \
+          "Check the names in models, efforts and lead. Start Codex once to refresh its list." "$findings"
+      else
+        add_check "models.codex" "Codex models" "OK" "Codex's local model list has every configured choice"
+      fi
+    else
+      add_check "models.codex" "Codex models" "INFO" "skipped: no usable local model list at $cache"
+    fi
+  fi
+  printf '%s' "$CONFIG_JSON" | jq -e '.peers | .models == null or .models.claude != null or .lead.runtime == "claude"' >/dev/null || return 0
+  if printf '%s' "$CONFIG_JSON" | jq -e '.peers | .models.claude != null or (.lead | .runtime == "claude" and .model != null)' >/dev/null; then
+    add_check "models.claude" "Claude models" "INFO" "skipped: Claude Code has no local model list to compare with"
+  fi
+  [ -z "${CLAUDE_CODE_EFFORT_LEVEL:-}" ] || where="this environment"
+  if [ -n "$(type -P tmux 2>/dev/null)" ]; then
+    source "$HERE/tmux-lib.sh"
+    if sw_tmux_resolve 2>/dev/null; then
+      sw_tmux_listing show-environment -g || rc=$?
+      globals="$SW_LISTING"
+      [ "$rc" -ne 2 ] || skipped=1
+    else
+      skipped=1
+    fi
+  fi
+  if grep -q '^CLAUDE_CODE_EFFORT_LEVEL=.' <<<"$globals"; then where="${where:+$where and }the tmux server's global environment"; fi
+  if [ -n "$where" ]; then
+    add_check "effort.environment" "effort variable" "WARN" "CLAUDE_CODE_EFFORT_LEVEL is set in $where; it overrides --effort for Claude Code" \
+      "Unset it before you start the workspace. For tmux: tmux set-environment -g -u CLAUDE_CODE_EFFORT_LEVEL"
+  fi
+  if [ -n "$skipped" ]; then
+    add_check "effort.tmux" "effort in tmux" "INFO" "skipped: tmux did not answer, so its global environment was not checked for CLAUDE_CODE_EFFORT_LEVEL"
   fi
 }
 
@@ -946,6 +1012,7 @@ check_pane_cwds
 check_secrets
 check_state_dir
 check_peers_state
+check_launch_lists
 check_old_session
 check_runtimes
 check_stores_drift

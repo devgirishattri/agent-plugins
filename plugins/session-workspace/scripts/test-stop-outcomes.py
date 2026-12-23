@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import shutil
 import sys
+import time
 import unittest
 
 _spec = importlib.util.spec_from_file_location(
@@ -39,11 +40,29 @@ def load(name, default):
 fault = load('fault.json', {})
 with open(os.path.join(ROOT, 'calls'), 'a') as f:
     f.write(verb + '\n')
+if 'before' in fault and verb == fault['before'][0] and fault['before'][1] in line:
+    # Once: something else changes the server right before this call.
+    commands = fault.pop('before')[2]
+    with open(os.path.join(ROOT, 'fault.json'), 'w') as f:
+        json.dump(fault, f)
+    for command in commands:
+        subprocess.check_call([REAL] + command)
 if verb in fault.get('refuse', []):
     sys.exit('refused by the test')
+for name, part in fault.get('fail_after', []):
+    if verb == name and part in line:  # the normal answer, but a failure
+        subprocess.call([REAL] + args)
+        sys.exit(1)
 for name, part in fault.get('lose', []):
     if verb == name and part in line:
+        if 'then' in fault:  # these calls fail from now on
+            fault['lose'] += fault.pop('then')
+            with open(os.path.join(ROOT, 'fault.json'), 'w') as f:
+                json.dump(fault, f)
         sys.exit('lost server')
+for name, part in fault.get('blank', []):
+    if verb == name and part in line:
+        sys.exit(0)
 if verb in ('kill-pane', 'kill-session') and 'after_kill' in fault:
     for command in fault.get('before_kill', []):
         subprocess.check_call([REAL] + command)
@@ -204,7 +223,7 @@ class Workers(Faults):
                 self.assertEqual(self.pane(self.NAME)['id'], self.pane_id)
 
     def test_marker_lookup_failure_is_not_absent_or_unmanaged(self):
-        for part in ('-t =sample-development:', '-p -t'):
+        for part in ('-t =$', '-p -t'):
             with self.subTest(part=part):
                 self.inject(lose=[['show-options', part]])
                 out = self.assert_unknown(self.stop_worker(), '[stopped]')
@@ -212,6 +231,44 @@ class Workers(Faults):
                 self.assertNotIn('[skip]', out)
                 self.assertEqual(self.calls('kill-pane'), 0)
                 self.assert_kept()
+
+    def test_show_and_hide_without_an_answer(self):
+        before = self.snapshot()
+        for verb, *lost in (('show', 'list-panes', ''), ('hide', 'list-panes', ''),
+                            ('show', 'show-options', '@session_workspace_pane'), ('show', 'show-options', '-t ='),
+                            ('show', 'has-session', '')):
+            with self.subTest(verb=verb, lost=lost):
+                self.inject(lose=[lost])
+                out = self.ok(self.script('workspace-' + verb, self.NAME), 1)
+                self.assertIn('[unknown] sample-development / ' + self.NAME, out)
+                self.assertNotIn('[absent]', out)
+                self.assertEqual(self.snapshot(), before)
+        # controls: an answer shows it, and no server means that it is absent
+        self.inject()
+        self.assertIn('[shown]', self.ok(self.script('workspace-show', self.NAME)))
+        self.tmux('kill-server')
+        self.assertIn('[absent]', self.ok(self.script('workspace-show', self.NAME), 1))
+
+    def test_a_caller_that_cannot_be_read_is_not_the_user(self):
+        show = lambda pane: self.script('workspace-show', self.NAME, tmux_pane=pane)
+        before = self.snapshot()
+        for option in ('project', 'pane'):
+            with self.subTest(option=option):
+                self.inject(lose=[['show-options', '-p -t %s -qv @session_workspace_%s' % (self.pane_id, option)]])
+                r = show(self.pane_id)
+                self.ok(r, 1)
+                self.assertIn('tmux did not answer, so it is unknown which pane runs this command', r.stderr)
+                self.assertEqual(self.snapshot(), before)
+        # controls: a worker is refused as a worker, and a pane without markers,
+        # like a server that does not run, is the user
+        self.inject()
+        r = show(self.pane_id)
+        self.ok(r, 1)
+        self.assertIn('worker pane %s may not' % self.NAME, r.stderr)
+        self.tmux('new-session', '-d', '-s', 'plain', 'sleep 600')
+        self.assertIn('[shown]', self.ok(show(self.tmux('list-panes', '-t', '=plain', '-F', '#{pane_id}').strip())))
+        self.tmux('kill-server')
+        self.assertIn('[absent]', self.ok(show('%99'), 1))
 
     def test_refused_kill_with_a_survivor(self):
         self.inject(refuse=['kill-pane', 'send-keys'])
@@ -340,6 +397,57 @@ class Services(ServicePane):
         out = self.ok(self.stop('web-services'))
         self.assertIn('[killed] x-web-services', out)
         self.assertEqual(self.sessions(), [])
+
+
+class SwappedNames(Faults):
+    """Two sessions swap names during a stop. A versioned config without peers: no
+    scan reads the markers before the stop does."""
+
+    NAME = 'project-a-development'
+    SWAP = [['rename-session', '-t', '=' + NAME, 'swapping'],
+            ['rename-session', '-t', '=other', NAME],
+            ['rename-session', '-t', '=swapping', 'other']]
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = json.loads((peers.FIXTURES / 'valid/project-a.json').read_text())
+        self.cfg['sessions'][0]['name'] = self.NAME
+        (self.root / 'component-c').mkdir()
+        self.write()
+
+    def session(self, name, project):
+        self.tmux('new-session', '-d', '-s', name, 'sleep 600')
+        self.tmux('set-option', '-t', '=%s:' % name, '@session_workspace_project', project)
+        self.tmux('set-option', '-p', '-t', '=%s:' % name, '@session_workspace_pane', name)
+        return self.pane(name)['id']
+
+    def ids(self):
+        return {p['id'] for p in self.panes()}
+
+    def test_between_the_listing_and_the_marker_read(self):
+        theirs, ours = self.session(self.NAME, 'foreign'), self.session('other', 'project-a')
+        # The foreign session is listed under our name, and then ours takes it.
+        self.inject(before=['show-options', '@session_workspace_project', self.SWAP])
+        out = self.ok(self.stop('development'))
+        self.assertEqual(self.ids(), {theirs, ours}, out)
+        self.assertIn('[skip]', out)
+        # controls: ours has the name now and is stopped; then the foreign one is not
+        self.inject()
+        self.assertIn('[killed] ' + self.NAME, self.ok(self.stop('development')))
+        self.tmux('rename-session', '-t', '=other', self.NAME)
+        self.assertIn('[skip]', self.ok(self.stop('development')))
+        self.assertEqual(self.ids(), {theirs})
+
+    def test_before_ctrl_c(self):
+        for before in ({'before': ['list-panes', '', self.SWAP]}, {}):
+            with self.subTest(swap=bool(before)):
+                self.session(self.NAME, 'project-a')
+                other = self.session('other', 'project-a')
+                self.inject(**before)
+                self.assertIn('[killed]', self.ok(self.stop('development')))
+                time.sleep(0.3)  # Ctrl-C would end it
+                self.assertEqual(self.ids(), {other})
+                self.tmux('kill-server')
 
 
 class CtrlCEndsTheServer(ServicePane):
@@ -577,13 +685,32 @@ class UnansweredLookups(Faults):
         self.assertIn('[kept]', self.ok(self.start('development')))
         self.assertIn('"health": "healthy"', self.ok(self.script('workspace-status', '--json')))
 
+    def test_a_dead_pane_is_not_running(self):
+        self.ok(self.start('development'))
+        self.tmux('set-option', '-g', 'remain-on-exit', 'on')
+        pane = self.pane('x-orchestrator-1')
+        lost = ('display-message', '-t %s #{pane_dead}' % pane['id'])
+        health = lambda: {k: (r['health'], r['running']) for k, r in self.rows('development').items()}
+        self.lost(lost)
+        self.assertEqual(health(), {pane['name']: ('healthy', True)})
+        os.kill(int(pane['pid']), 9)
+        for _ in range(100):
+            if self.pane(pane['name'])['dead']:
+                break
+            time.sleep(0.05)
+        self.assertEqual(health(), {pane['name']: ('dead', False)})
+        r = self.start('development')
+        self.assertIn('[started]', self.ok(r), self.out(r))
+        self.assertFalse(self.pane(pane['name'])['dead'])
+
     def test_a_pane_with_an_unknown_command_is_not_taken(self):
         self.tmux('new-session', '-d', '-s', self.ONE, 'sleep 600')
         for option, value in (('project', 'x'), ('session', 'development'), ('layout', str(self.path))):
             self.tmux('set-option', '-t', '=%s:' % self.ONE, '@session_workspace_' + option, value)
         before = self.pids()
-        for calls in ([('display-message', '#{pane_current_command}')], []):
-            self.lost(*calls)
+        command = [['display-message', '#{pane_current_command}']]
+        for fault in ({'lose': command}, {'blank': command}, {}):
+            self.inject(**fault)
             r = self.start('development')
             self.ok(r, 1)
             self.assertIn('unmanaged pane occupies this slot', r.stdout)
@@ -637,12 +764,69 @@ class UnansweredLookups(Faults):
 
     def test_a_failed_worker_start_keeps_a_window_it_cannot_read(self):
         self.ok(self.start('development'))
+        # Another client's pane in the new window stays; only ours is closed.
+        ids = lambda: {p['id'] for p in self.panes()}
+        before = ids()
+        self.inject(refuse=['respawn-pane'], before=['respawn-pane', '', [
+            ['split-window', '-d', '-t', '=x-development-1:x-web-executor-other', 'sleep 120']]])
+        self.ok(self.start(*self.WORKER[:-1], '--label', 'other'), 1)
+        window = self.tmux('list-panes', '-t', '=x-development-1:x-web-executor-other', '-F', '#{pane_id} #{pane_start_command}')
+        self.assertEqual([p + ' "sleep 120"' for p in ids() - before], window.splitlines())
         # Control: the window goes once tmux says that its pane has no marker.
-        for calls, kept in (([['list-panes', '-t @']], 1), ([], 0)):
+        for calls, kept in (([['show-options', '@session_workspace_pane']], 1), ([], 0)):
             windows = len(self.panes())
             self.inject(refuse=['respawn-pane'], lose=calls + [['set-option', '@session_workspace_pane']])
             self.ok(self.start(*self.WORKER[:-1], '--label', 'w%d' % kept), 1)
             self.assertEqual(len(self.panes()) - windows, kept)
+
+    def test_a_failed_worker_start_keeps_the_record_of_a_live_worker(self):
+        self.ok(self.start('development'))
+        labels = lambda: [w['label'] for w in self.inst()['workers']]
+        self.inject(lose=[['set-option', '@session_workspace_launched']])
+        r = self.start(*self.WORKER[:-1], '--label', 'live')
+        self.ok(r, 1)
+        self.assertIsNotNone(self.pane('x-web-executor-live'))
+        self.assertEqual(labels(), ['live'])
+        self.assertIn('its worker record was kept', r.stderr)
+        # Nothing is launched: the control, and a new pane that cannot be read (it
+        # is in no listing, so its own lookup decides).
+        dead = [['display-message', ' #{pane_dead}']]
+        for fault in ({'refuse': ['respawn-pane']}, {'lose': dead}, {'fail_after': dead}):
+            self.inject(**fault)
+            r = self.start(*self.WORKER[:-1], '--label', 'gone')
+            self.ok(r, 1)
+            self.assertEqual((labels(), len(self.panes())), (['live'], 2))
+        self.assertIn('tmux did not answer the pane lookup', r.stdout)
+
+    def test_a_launched_worker_pane_without_a_marker(self):
+        self.ok(self.start('development'))
+        labels = lambda: [w['label'] for w in self.inst()['workers']]
+        ids = lambda: {p['id'] for p in self.panes()}
+        write, read = ['set-option', '@session_workspace_pane'], ['show-options', '@session_workspace_pane']
+        shown = lambda label: self.start(*self.WORKER[:-1], '--label', label, '--show')
+        # Closed by its id: this run made it. The orchestrator beside it stays.
+        before = self.pids()
+        self.inject(lose=[write])
+        self.ok(shown('closed'), 1)
+        self.assertEqual((self.pids(), labels()), (before, []))
+        # Left open with its record: the marker read or the close fails, or the
+        # blank pane was there before.
+        for case, fault in (('read', dict(then=[read])), ('close', dict(refuse=['kill-pane'])), ('reused', {})):
+            with self.subTest(case=case):
+                old = ids()
+                if case == 'reused':
+                    self.tmux('split-window', '-d', '-t', '=x-development-1:', 'bash --norc')
+                self.inject(lose=[write], **fault)
+                r = shown(case)
+                self.ok(r, 1)
+                pane, = ids() - old
+                self.assertEqual(labels(), [case])
+                self.assertIn('tmux kill-pane -t ' + pane, r.stderr)
+                self.tmux('kill-pane', '-t', pane)
+        self.assertEqual(self.pids(), before)
+        self.inject()
+        self.ok(shown('fine'))
+        self.assertEqual(labels(), ['fine'])
 
     def test_reconcile_does_not_leave_out_an_unknown_copy(self):
         self.ok(self.start('development'))

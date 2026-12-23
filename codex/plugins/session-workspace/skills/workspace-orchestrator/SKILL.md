@@ -41,7 +41,17 @@ work. Applying DevTools client changes needs an explicit request.
 
 ### Choose workers
 
-Honor explicit runtime, model and effort choices. Check `runtimes` and
+Honor explicit runtime, model and effort choices. If the plan has
+`peers.models` or `peers.efforts`, choose from these lists by task complexity:
+
+1. Start with the defaults. Leave out the flags. The first entry of each list
+   is the default, and a reviewer gets the other provider if it is listed.
+2. Choose another listed value only when the task needs it. Give a short reason
+   when you do, for example "xhigh: the change affects locking".
+3. If start refuses a value or reports a cap, do not work around it. Choose an
+   allowed value, or tell the user.
+
+Without these lists, use the rest of this section. Check `runtimes` and
 `defaults` at the plan's `config_path`. The plan can show `codex` for an
 omitted provider. Choose other settings for the task.
 
@@ -58,8 +68,8 @@ keeps its settings.
 ### Manage workers
 
 Start with `workspace start --checkout ID --role executor` or
-`--role reviewer`. Unlabeled starts create new hidden workers. Use `--label L`
-for a stable name and `--show` for visibility. Check status before retrying
+`--role reviewer`. Unlabeled starts create new workers, hidden unless `peers.workers.show` is true. Use `--label L`
+for a stable name and `--show` or `--hide` for visibility. Check status before retrying
 an uncertain start.
 
 Use `workspace show NAME` or `workspace hide NAME` for visibility.

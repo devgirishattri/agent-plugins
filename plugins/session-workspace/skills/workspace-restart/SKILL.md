@@ -33,7 +33,11 @@ Real flags:
 - `--no-agents`, `--no-services`, `--no-attach`: pass through to start.
 
 In the default layout, `restart development` (or `development-1`) restarts that
-session. It never picks another orchestrator.
+session. It never picks another orchestrator. An orchestrator that was started
+with `--runtime`, `--model` or `--effort` starts with that choice again.
+Restart refuses before the stop if the choice is no longer in `models` or
+`efforts`, or if a cap in `lead` is reached. Report the refusal. Another start
+waits until the restart is finished.
 
 Under schema 6 with `peers`, restarting an orchestrator session (declared or
 `SESSION-N`) is the user's. It ends the session's workers and drops their

@@ -34,12 +34,13 @@
 #   copies back; a copy starts by name.
 #   `start --checkout ID --role executor|reviewer [--label L] [--show]
 #   [--owner PANE]` starts one worker of a checkout for an orchestrator (the
-#   caller, or --owner for the user). Compact workers also accept --runtime,
-#   --model and --effort. Cwd, grants and secrets come from the configured
+#   caller, or --owner for the user). Compact workers and orchestrators also
+#   accept --runtime, --model and --effort. Cwd, grants and secrets come from the configured
 #   role and checkout. A hidden worker (the default) gets a
 #   window of its own in its owner's tmux session, sized by
 #   SESSION_WORKSPACE_HIDDEN_SIZE (COLSxROWS, default 160x48); --show splits the
-#   orchestrator's window instead. Exit 3 with a `[held] ... owner X` line when
+#   orchestrator's window instead. A project layout can make --show the default
+#   (workers.show); --hide overrides that. Exit 3 with a `[held] ... owner X` line when
 #   another orchestrator holds the worker or its checkout, or left work under
 #   that name; exit 1 with `[limit]` at a configured limit.
 #
@@ -47,14 +48,17 @@
 # in a terminal picks the orchestrator itself; see _sw_pick_orchestrator. A start
 # of an orchestrator that does not attach waits for the agents it launched. While
 # a session from before 0.30.0 runs, the first orchestrator is refused
-# (instances.sh, upgrade guard).
+# (instances.sh, upgrade guard). With `models` or `efforts` a start refuses a
+# choice that is not listed, and with `lead` it applies the caps (sw_cap_check).
+# Both come before anything is recorded or launched.
 #
 # Usage: workspace-start.sh [TARGET|all] [--config PATH]
 #          [--no-agents] [--no-services] [--no-attach] [--adopt --confirmed]
 #        workspace-start.sh SESSION --pane NAME [--pane NAME...] [--config PATH] [--no-attach]
 #        workspace-start.sh --checkout ID --role executor|reviewer [--label L] [--show]
 #          [--owner PANE] [--config PATH] [--no-attach]
-#          Compact workers: [--runtime codex|claude] [--model MODEL] [--effort LEVEL]
+#        Compact workers and orchestrators: [--runtime codex|claude] [--model MODEL] [--effort LEVEL]
+#        Compact workers: [--hide]
 # shellcheck disable=SC2034  # NO_AGENTS / NO_SERVICES / ALLOW_ADOPT / DRY_RUN / SW_PANE_SUBSET are
 # the documented caller contract that the sourced lifecycle.sh reads (see its
 # header); ShellCheck cannot see across the `source` boundary.
@@ -75,7 +79,8 @@ Usage: workspace-start.sh [TARGET|all] [--config PATH]
        workspace-start.sh SESSION --pane NAME [--pane NAME...] [--config PATH] [--no-attach]
        workspace-start.sh --checkout ID --role executor|reviewer [--label L] [--show]
          [--owner PANE] [--config PATH] [--no-attach]
-         Compact workers: [--runtime codex|claude] [--model MODEL] [--effort LEVEL]
+       Compact workers and orchestrators: [--runtime codex|claude] [--model MODEL] [--effort LEVEL]
+       Compact workers: [--hide]
 EOF
 }
 
@@ -113,7 +118,8 @@ _sw_in_use() {
 # `start development` opens. The caller holds the project lock and has removed
 # stale records, and keeps the lock until the session is created and marked.
 #   outside tmux: the lowest orchestrator that is not running, or that has no
-#     client and no start attaching to it; else the lowest free number.
+#     client and no start attaching to it; else the lowest free number. With
+#     --runtime, --model or --effort, a running one must have these settings.
 #   inside tmux: `development` when it is not running, else the lowest free
 #     number. Switching to a detached session would detach the current one, and
 #     the command would then bounce between the two.
@@ -124,19 +130,30 @@ _sw_pick_orchestrator() {
   local ps="$1" lead="$PROJECT_ID-lead" rows names used=" " n name by state first="" origin
   origin="$(sw_layout_origin)" || return 1
   names="$(printf '%s' "$SW_SCAN_SESSIONS" | jq -r '.[].session')" || return 1
-  rows="$(printf '%s' "$CONFIG_JSON" | jq -r --argjson sess "$SW_SCAN_SESSIONS" --arg origin "$origin" '
-    .project.id as $pid | .sessions[] | select(.instance != null) | . as $s
+  # A running one with other settings is "differs". One that may not launch is "other",
+  # and the start of the first orchestrator below explains why.
+  rows="$(printf '%s' "$CONFIG_JSON" | jq -L "$SW_CONFIG_LIB_DIR" -r --argjson sess "$SW_SCAN_SESSIONS" --arg origin "$origin" \
+    --argjson panes "$SW_SCAN_PANES" --arg rt "$RUNTIME_ARG" --arg model "$MODEL_ARG" --arg effort "$EFFORT_ARG" '
+    include "runtime";
+    . as $cfg | .project.id as $pid | .sessions[] | select(.instance != null) | . as $s
     | ([$sess[] | select(.session == $s.name)][0]) as $live
+    | ([$panes[] | select(.project == $pid and .session == $s.name and .pane == $s.panes[0].name and (.dead | not)) | .launched][0] // "") as $running
     | [.instance.index, .name, .instance.started_by // "user",
-       (if $live == null then "absent" elif $live.project == $pid and $live.origin == $origin then "ours" else "other" end)] | @tsv')" || return 1
+       ((start_choice($cfg; "orchestrator"; running_choice($cfg; "orchestrator"; compact_choice($cfg.roles.orchestrator; $s.panes[0]); $running);
+           {runtime: $rt, model: $model, effort: $effort}; $running != ""; "") | has("error")) as $refused
+        | if $live == null then (if $refused then "other" else "absent" end)
+          elif $live.project != $pid or $live.origin != $origin then "other"
+          elif $refused then (if $running != "" then "differs" else "other" end) else "ours" end)] | @tsv')" || return 1
   while IFS=$'\t' read -r n name by state; do
     used="$used$n "
     [ "$n" -ne 1 ] || first="$name"
     [ "$by" != "$lead" ] || continue
     case "$state" in
       absent) ;;
+      differs) continue ;;
       ours) if [ -n "${TMUX:-}" ] || _sw_in_use "$name"; then continue; fi ;;
-      # Someone else's session under our first name: the start below explains it.
+      # Someone else's session under our first name, or a stored choice that has left
+      # the lists: the start below explains it.
       *) [ "$n" -eq 1 ] || continue ;;
     esac
     if [ "$n" -eq 1 ]; then printf '%s\n' "$ps"; else printf '%s-%s\n' "$ps" "$n"; fi
@@ -176,6 +193,7 @@ CHECKOUT_ARG=""
 ROLE_ARG=""
 LABEL_ARG=""
 SHOW_FLAG=0
+HIDE_FLAG=0
 OWNER_ARG=""
 RUNTIME_ARG=""
 MODEL_ARG=""
@@ -211,6 +229,7 @@ while [ $# -gt 0 ]; do
       esac
       shift 2 ;;
     --show) SHOW_FLAG=1; shift ;;
+    --hide) HIDE_FLAG=1; shift ;;
     --no-agents) NO_AGENTS=1; shift ;;
     --no-services) NO_SERVICES=1; shift ;;
     --no-attach) NO_ATTACH=1; shift ;;
@@ -240,13 +259,21 @@ if [ "${#PANE_ARGS[@]}" -gt 0 ]; then
   SW_PANE_SUBSET=1
 fi
 
-# Launch settings belong only to compact workers. Check again after locking.
+# These options belong to a project layout only. Check again after locking.
 check_worker_options() {
-  if [ -n "$RUNTIME_ARG$MODEL_ARG$EFFORT_ARG" ] && { [ -z "$CHECKOUT_ARG" ] || ! sw_advisory; }; then
-    echo "ERROR: --runtime, --model and --effort require a project layout and --checkout" >&2
+  if [ -n "$RUNTIME_ARG$MODEL_ARG$EFFORT_ARG" ] && { ! sw_advisory || [ "${#PANE_ARGS[@]}" -gt 0 ]; }; then
+    echo "ERROR: --runtime, --model and --effort require a project layout, and --checkout or an orchestrator" >&2
+    exit 1
+  fi
+  if [ "$HIDE_FLAG" -eq 1 ] && ! sw_advisory; then
+    echo "ERROR: --hide requires a project layout. Without --show a worker is hidden." >&2
     exit 1
   fi
 }
+if [ "$SHOW_FLAG" -eq 1 ] && [ "$HIDE_FLAG" -eq 1 ]; then
+  echo "ERROR: use --show or --hide, not both" >&2
+  exit 1
+fi
 WORKER_FORM=0
 if [ -n "$CHECKOUT_ARG" ]; then
   WORKER_FORM=1
@@ -262,8 +289,8 @@ if [ -n "$CHECKOUT_ARG" ]; then
     echo "ERROR: a label is 1-24 characters of a-z, 0-9 and -, starting with a letter or digit: $LABEL_ARG" >&2
     exit 1
   fi
-elif [ -n "$ROLE_ARG" ] || [ -n "$LABEL_ARG" ] || [ -n "$OWNER_ARG" ] || [ "$SHOW_FLAG" -eq 1 ]; then
-  echo "ERROR: --role, --label, --show and --owner belong to: workspace start --checkout ID --role executor|reviewer" >&2
+elif [ -n "$ROLE_ARG" ] || [ -n "$LABEL_ARG" ] || [ -n "$OWNER_ARG" ] || [ "$SHOW_FLAG" -eq 1 ] || [ "$HIDE_FLAG" -eq 1 ]; then
+  echo "ERROR: --role, --label, --show, --hide and --owner belong to: workspace start --checkout ID --role executor|reviewer" >&2
   exit 1
 fi
 
@@ -294,6 +321,8 @@ PEERS=0
 sw_inst_peers "$CONFIG_JSON" && PEERS=1
 # One state home for the lock and the registry (instances.sh).
 [ "$PEERS" -eq 1 ] && sw_inst_normalize_state_home
+# A restart hands over its lock with this PID. Take it on before any check can fail.
+if [ "$PEERS" -eq 1 ]; then sw_lock_adopt "$PROJECT_ID" || true; fi
 if [ "$WORKER_FORM" -eq 1 ] && [ "$PEERS" -eq 0 ]; then
   echo "ERROR: --checkout needs a schema-6 config with peers or a project layout" >&2
   exit 1
@@ -356,7 +385,7 @@ fi
 sw_lock_acquire "$PROJECT_ID" || exit 1
 
 ADDED_WORKER=""      # "checkout<TAB>role<TAB>label" of a record this run added
-ADDED_COPY=""        # index of a copy this run recorded
+ADDED_COPY=""        # index of an orchestrator this run recorded
 COPY_SESSION_NAME="" # its tmux session name (the target id is not a tmux name)
 STARTER=""           # who runs this start (sw_starter_name), project layouts only
 if [ "$PEERS" -eq 1 ]; then
@@ -368,7 +397,7 @@ if [ "$PEERS" -eq 1 ]; then
   fi
   sw_inst_begin creates
   check_worker_options
-  if [ "$WORKER_FORM" -eq 0 ] && sw_advisory; then STARTER="$(sw_starter_name)" || exit 1; fi
+  if [ "$WORKER_FORM" -eq 0 ] && sw_advisory; then sw_set_starter || exit 1; fi
   if [ "$WORKER_FORM" -eq 1 ]; then
     sw_caller_check_worker_verb "start a worker" 0 "$OWNER_ARG"
   elif [ "${#PANE_ARGS[@]}" -gt 0 ]; then
@@ -391,6 +420,30 @@ if [ "$PEERS" -eq 1 ]; then
   fi
 fi
 
+# --- project layout: launch choice and caps of an orchestrator ------------------
+ORCH_INDEX=""
+ORCH_SELECTION=""
+if [ "$PEERS" -eq 1 ] && [ "$WORKER_FORM" -eq 0 ] && sw_advisory; then
+  AGENT_ROWS="[]"
+  if [ "${#PANE_ARGS[@]}" -eq 0 ]; then
+    ORCH_INDEX="$(sw_orchestrator_index "$TARGET")"
+    if [ -n "$ORCH_INDEX" ]; then
+      ORCH_SELECTION="$(sw_orchestrator_selection "$ORCH_INDEX" "$RUNTIME_ARG" "$MODEL_ARG" "$EFFORT_ARG")" || exit 1
+      AGENT_ROWS="$(sw_agent_rows "[\"$PROJECT_ID-development-$ORCH_INDEX\"]")" || exit 1
+    elif [ -n "$RUNTIME_ARG$MODEL_ARG$EFFORT_ARG" ]; then
+      echo "ERROR: --runtime, --model and --effort choose the settings of an orchestrator or a worker, not of session $TARGET" >&2
+      exit 1
+    fi
+  else
+    AGENT_ROWS="$(sw_agent_rows "$(printf '%s' "$CONFIG_JSON" | jq -c --arg t "$TARGET" '[.sessions[] | select(.id == $t) | .name]')" "${PANE_ARGS[@]}")" || exit 1
+  fi
+  # With --no-agents nothing is launched. A later start is checked instead.
+  if [ "$NO_AGENTS" -eq 0 ]; then
+    sw_worker_launch_check "$AGENT_ROWS" || exit 1
+    sw_cap_check "$AGENT_ROWS" || exit 1
+  fi
+fi
+
 # --- peers: a new orchestrator copy --------------------------------------------
 if [ "$COPY_NEW" -ne 0 ]; then
   if ! printf '%s' "$CONFIG_JSON" | jq -e --arg t "$TARGET" 'any((.sessions // [])[]; .id == $t)' >/dev/null; then
@@ -400,7 +453,7 @@ if [ "$COPY_NEW" -ne 0 ]; then
       echo "  [limit] $TARGET — peers.limits.orchestrators is $LIMIT_ORCH and $HAVE_ORCH orchestrator session(s) are recorded"
       exit 1
     fi
-    sw_inst_commit "$(sw_inst_with_orchestrator "$COPY_INDEX" "$STARTER")" || exit 1
+    sw_inst_commit "$(sw_inst_with_orchestrator "$COPY_INDEX" "$STARTER" "$ORCH_SELECTION")" || exit 1
     if ! printf '%s' "$CONFIG_JSON" | jq -e --arg t "$TARGET" 'any((.sessions // [])[]; .id == $t)' >/dev/null; then
       echo "ERROR: could not record orchestrator session \"$TARGET\"" >&2
       exit 1
@@ -408,6 +461,10 @@ if [ "$COPY_NEW" -ne 0 ]; then
     ADDED_COPY="$COPY_INDEX"
     COPY_SESSION_NAME="$(printf '%s' "$CONFIG_JSON" | jq -r --arg t "$TARGET" '[(.sessions // [])[] | select(.id == $t) | .name][0] // ""')"
   fi
+elif [ -n "$ORCH_SELECTION" ]; then
+  sw_inst_commit "$(sw_inst_with_orchestrator "$ORCH_INDEX" "$STARTER" "$ORCH_SELECTION")" || exit 1
+  ADDED_COPY="$ORCH_INDEX"
+  COPY_SESSION_NAME="$PROJECT_ID-development-$ORCH_INDEX"
 fi
 
 # --- peers: one worker for an orchestrator -------------------------------------
@@ -440,7 +497,10 @@ if [ "$WORKER_FORM" -eq 1 ]; then
     echo "ERROR: unknown checkout \"$CHECKOUT_ARG\" (checkouts: $(printf '%s' "$CONFIG_JSON" | jq -r '[(.environments // [])[].id] | join(", ")'))" >&2
     exit 1
   fi
-  if [ "$SHOW_FLAG" -eq 0 ]; then
+  VISIBLE_JSON="$(printf '%s' "$CONFIG_JSON" | jq '.peers.workers.show == true')"
+  [ "$SHOW_FLAG" -eq 0 ] || VISIBLE_JSON=true
+  [ "$HIDE_FLAG" -eq 0 ] || VISIBLE_JSON=false
+  if [ "$VISIBLE_JSON" = false ]; then
     sw_hidden_size >/dev/null || exit 1
   fi
   if ! tmux has-session -t "=$OWNER_SESSION_NAME" 2>/dev/null || ! sw_session_is_managed "$OWNER_SESSION_NAME" "$PROJECT_ID"; then
@@ -449,7 +509,12 @@ if [ "$WORKER_FORM" -eq 1 ]; then
   fi
   WORKER_NAME="$(sw_worker_name "$CONFIG_JSON" "$CHECKOUT_ARG" "$ROLE_ARG" "$LABEL_ARG")"
   if sw_advisory; then
-    WORKER_SELECTION="$(sw_worker_selection "$ROLE_ARG" "$WORKER_NAME" "$RUNTIME_ARG" "$MODEL_ARG" "$EFFORT_ARG")" || exit 1
+    WORKER_SELECTION="$(sw_worker_selection "$ROLE_ARG" "$WORKER_NAME" "$WORKER_OWNER" "$RUNTIME_ARG" "$MODEL_ARG" "$EFFORT_ARG")" || exit 1
+    # A label that is in use names a worker in the session of its own orchestrator.
+    AGENT_ROWS="$(printf '%s' "$CONFIG_JSON" | jq -c --arg n "$WORKER_NAME" --arg s "$OWNER_SESSION_NAME" '
+      [{session: ([.sessions[] | select(any(.panes[]; .name == $n)) | .name][0] // $s), name: $n}]')" || exit 1
+    sw_worker_launch_check "$AGENT_ROWS" || exit 1
+    sw_cap_check "$AGENT_ROWS" || exit 1
   fi
   # A versioned worker is kept for its owner, held against another orchestrator.
   EXISTING="$(printf '%s' "$CONFIG_JSON" | jq -c --arg c "$CHECKOUT_ARG" --arg r "$ROLE_ARG" --arg l "$LABEL_ARG" '
@@ -496,8 +561,6 @@ if [ "$WORKER_FORM" -eq 1 ]; then
         exit 1
       fi
     fi
-    VISIBLE_JSON=false
-    [ "$SHOW_FLAG" -eq 1 ] && VISIBLE_JSON=true
     NEW_INSTANCES="$(sw_inst_with_worker "$CHECKOUT_ARG" "$ROLE_ARG" "$LABEL_ARG" "$WORKER_OWNER" "$VISIBLE_JSON" "$WORKER_SELECTION")" || exit 1
     sw_inst_commit "$NEW_INSTANCES" || exit 1
     if ! printf '%s' "$CONFIG_JSON" | jq -e --arg n "$WORKER_NAME" --arg o "$WORKER_OWNER" 'any((.sessions // [])[].panes[]?; .name == $n and .worker.owner == $o)' >/dev/null; then
@@ -600,24 +663,33 @@ if [ "$PEERS" -eq 1 ]; then
 fi
 
 # A record this run added is taken back when its pane or session did not come
-# up, so a failed start leaves no claim on the name.
+# up, so a failed start leaves no claim on the name. A worker whose agent was
+# launched keeps its record until tmux confirms that the pane is gone.
+WORKER_KEPT=0
 if [ "$SW_FAILED_SLOTS" -gt 0 ] && [ "$PEERS" -eq 1 ]; then
   if [ -n "$ADDED_WORKER" ]; then
     IFS=$'\t' read -r AW_CHECKOUT AW_ROLE AW_LABEL <<<"$ADDED_WORKER"
-    # The window this run made for the pane is closed with it when tmux says that
-    # the pane never got its marker. Only that window id: a window of the user's with
-    # the same name is not ours.
-    if [ -n "$SW_HIDDEN_WINDOW_ID" ] &&
-       HIDDEN_MARKS="$(tmux list-panes -t "$SW_HIDDEN_WINDOW_ID" -F "#{$MARKER_PANE}" 2>/dev/null)" &&
-       [ -z "${HIDDEN_MARKS//$'\n'/}" ]; then
-      tmux kill-window -t "$SW_HIDDEN_WINDOW_ID" 2>/dev/null || true
+    # The pane that this run made is closed when tmux says that it never got its
+    # marker, because no later command could find it. Only that pane, by the id that
+    # this run got from tmux: another pane in its window, or a blank pane that was
+    # there before, is not ours to close. An empty window closes with its last pane.
+    CLOSE_STATUS=1
+    if [ -n "$SW_LAST_SPLIT_PANE" ] &&
+       MADE_MARK="$(sw_get_pane_option "$SW_LAST_SPLIT_PANE" "$MARKER_PANE")" && [ -z "$MADE_MARK" ]; then
+      tmux kill-pane -t "$SW_LAST_SPLIT_PANE" 2>/dev/null && CLOSE_STATUS=0
     fi
-    sw_inst_commit "$(sw_inst_drop_worker "$AW_CHECKOUT" "$AW_ROLE" "$AW_LABEL")" 0 || true
+    if [ -z "$SW_LAUNCHED_PANE" ] || sw_gone_after_kill pane "$SW_LAUNCHED_PANE" "$CLOSE_STATUS" "$OWNER_SESSION_NAME"; then
+      sw_inst_commit "$(sw_inst_drop_worker "$AW_CHECKOUT" "$AW_ROLE" "$AW_LABEL")" 0 || true
+    else
+      WORKER_KEPT=1
+      echo "WARNING: the agent of $WORKER_NAME was launched in pane $SW_LAUNCHED_PANE, and tmux did not confirm that the pane is gone. The pane was left open and its worker record was kept. Check the pane, and close it if you do not need it: tmux kill-pane -t $SW_LAUNCHED_PANE" >&2
+    fi
   elif [ -n "$ADDED_COPY" ] && sw_session_observe "$COPY_SESSION_NAME" "$PROJECT_ID" && [ "$SW_SESSION_STATE" = absent ]; then
     sw_inst_commit "$(sw_read_instances "$PROJECT_ID" | jq -c --argjson n "$ADDED_COPY" '.orchestrators |= map(select(.index != $n))')" 0 || true
   fi
 fi
-if [ "$PEERS" -eq 1 ]; then sw_inst_cleanup; fi
+# The cleanup would drop a kept record whose pane has no marker.
+if [ "$PEERS" -eq 1 ] && [ "$WORKER_KEPT" -eq 0 ]; then sw_inst_cleanup; fi
 
 # Whether this run ends by attaching. A terminal is needed; the attach dry run
 # stands in for one.

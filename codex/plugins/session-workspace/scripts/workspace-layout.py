@@ -9,6 +9,11 @@ import sys
 ROLES = ("orchestrator", "executor", "reviewer")
 COORDINATION_STORES = ("messages", "scheduler", "contexts")
 ID = re.compile(r"[a-z0-9][a-z0-9-]*")
+PROVIDERS = ("claude", "codex")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/+@\[\]-]*")
+LISTS_EXAMPLE = ('{"models": {"claude": ["opus"], "codex": ["gpt-6.3-astra"]}, '
+                 '"efforts": {"orchestrator": ["xhigh"], "executor": ["medium"], "reviewer": ["xhigh"]}}')
 COMMON = {"repo", "session_id", "pane_name", "port", "idle_stop_minutes"}
 
 
@@ -179,9 +184,81 @@ def project_stores(settings, root, workdirs):
             "memory": {"mode": "shared", "root": ".agents/memory"}}
 
 
+def choice_lists(layout):
+    """Check models, efforts, workers and lead. Return the ones that are set, with
+    every list written out. The first entry of a list is its default."""
+    if {"models", "efforts"} & set(layout) and {"runtimes", "defaults"} & set(layout):
+        raise ValueError("models and efforts replace runtimes and defaults. Use one form, for example "
+                         + LISTS_EXAMPLE)
+
+    def entries(value, field, valid, expected):
+        values = [value] if isinstance(value, str) else value
+        if not isinstance(values, list) or not values:
+            raise ValueError(f"{field} must be a string or a nonempty list")
+        for entry in values:
+            if not isinstance(entry, str) or not valid(entry):
+                raise ValueError(f"{field} has an invalid entry {json.dumps(entry)}. Expected {expected}")
+            if values.count(entry) > 1:
+                raise ValueError(f"{field} lists {json.dumps(entry)} more than once")
+        return values
+
+    def mapping(field, keys):
+        value = layout[field]
+        if not isinstance(value, dict):
+            raise ValueError(f"{field} must be an object")
+        unknown = sorted(set(value) - set(keys))
+        if unknown:
+            raise ValueError(f"{field} has an unknown key {json.dumps(unknown[0])}. Use " + ", ".join(keys))
+        return value
+
+    def model(value):
+        return MODEL.fullmatch(value) and value not in ("null", "inherit")
+
+    out = {}
+    if "models" in layout:
+        models = mapping("models", PROVIDERS)
+        if not models:
+            raise ValueError("models must list at least one model for claude or codex")
+        out["models"] = {p: entries(v, f"models.{p}", model, "a model name, not inherit") for p, v in models.items()}
+        for name in out["models"].get("claude", []):
+            if name in out["models"].get("codex", []):
+                raise ValueError(f"models lists {json.dumps(name)} for both claude and codex")
+    if "efforts" in layout:
+        out["efforts"] = {r: entries(v, f"efforts.{r}", EFFORTS.__contains__, "one of " + ", ".join(EFFORTS))
+                          for r, v in mapping("efforts", ROLES).items()}
+    if "workers" in layout:
+        out["workers"] = workers = mapping("workers", ("show",))
+        if type(workers.get("show", False)) is not bool:
+            raise ValueError("workers.show must be true or false")
+    if "lead" in layout:
+        out["lead"] = lead = dict(mapping("lead", ("runtime", "model", "effort", "max_orchestrators", "max_agents")))
+        models = out.get("models")
+        if "runtime" in lead:
+            if lead["runtime"] not in PROVIDERS:
+                raise ValueError("lead.runtime must be claude or codex")
+            if models and lead["runtime"] not in models:
+                raise ValueError(f"lead.runtime {lead['runtime']} is not in models")
+        if "model" in lead:
+            if not isinstance(lead["model"], str) or not model(lead["model"]):
+                raise ValueError("lead.model must be a model name, not inherit")
+            if models:
+                provider = next((p for p, names in models.items() if lead["model"] in names), None)
+                if provider is None:
+                    raise ValueError(f"lead.model {json.dumps(lead['model'])} is not in models")
+                if lead.setdefault("runtime", provider) != provider:
+                    raise ValueError(f"lead.runtime is {lead['runtime']}, but models lists lead.model "
+                                     f"{json.dumps(lead['model'])} for {provider}")
+        if "effort" in lead and lead["effort"] not in EFFORTS:
+            raise ValueError("lead.effort must be one of " + ", ".join(EFFORTS))
+        for cap in ("max_orchestrators", "max_agents"):
+            if cap in lead and (type(lead[cap]) is not int or lead[cap] < 1):
+                raise ValueError(f"lead.{cap} must be a whole number of 1 or more")
+    return out
+
+
 def expand(layout, base):
     fields = ("project", "orchestrator", "repos", "runtimes", "defaults", "stores",
-              "services", "browser", "browsers", "reviewed_git")
+              "services", "browser", "browsers", "reviewed_git", "models", "efforts", "workers", "lead")
     if set(layout) - set(fields):
         raise ValueError("unsupported project field or mixed schemas. Use " + ", ".join(fields))
     project = layout.get("project")
@@ -203,6 +280,16 @@ def expand(layout, base):
         if (not isinstance(settings, dict) or set(settings) - {"model", "effort"}
                 or any(not isinstance(value, str) for value in settings.values())):
             raise ValueError(f"defaults.{role} accepts only model and effort strings")
+
+    lists = choice_lists(layout)
+    if "models" in lists:
+        # The first provider in the file is the default. A reviewer gets the other one.
+        first = next(iter(lists["models"]))
+        runtimes = dict.fromkeys(ROLES, first)
+        runtimes["reviewer"] = next((p for p in lists["models"] if p != first), first)
+        defaults = {r: {"model": lists["models"][runtimes[r]][0]} for r in ROLES}
+    for role, levels in lists.get("efforts", {}).items():
+        defaults[role] = {**defaults.get(role, {}), "effort": levels[0]}
 
     def directory(value):
         if not isinstance(value, str) or not value.strip() or any(ord(c) < 32 for c in value):
@@ -234,7 +321,7 @@ def expand(layout, base):
         ]}],
         "environments": [{"id": name, "cwd": cwd, "services": [], "executors": "many"}
                          for name, cwd in checkouts.items()],
-        "peers": {"session": "development", "advisory": True},
+        "peers": {"session": "development", "advisory": True, **lists},
         "behavior": {"default_start_target": "development", "stop_scope": "selected", "attach": "if_terminal"},
         "harness": {"enabled": False, "roles": {r: r for r in ROLES}},
     }

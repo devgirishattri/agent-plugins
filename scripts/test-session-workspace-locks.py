@@ -9,6 +9,7 @@ claim / in-place reclaim / rename-release protocol of the other plugins' locks.
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -112,7 +113,9 @@ done
             lock.parent.mkdir(parents=True)
             env = clean_env(directory, LOCK=str(lock))
             script = 'set -u\nsource "$1"\n' + body
+            # A shell starts background jobs with SIGINT ignored, and bash cannot trap that.
             result = subprocess.run(["bash", "-c", script, "case", str(LIBS[provider])], env=env,
+                                    preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -168,6 +171,79 @@ if _sw_reclaim_lock "$LOCK" "$dead"; then echo "took over a live holder's lock" 
 [ "$(cat "$LOCK/pid")" = "$live" ] || { kill "$live"; exit 2; }
 [ ! -e "$LOCK/reclaim" ] || { kill "$live"; exit 3; }
 kill "$live"
+''')
+
+    def test_a_process_takes_on_its_own_lock(self):
+        # workspace-restart keeps its lock through the exec of workspace-start.
+        for provider in LIBS:
+            with self.subTest(provider=provider):
+                self.run_case(provider, '''
+sw_lock_acquire example-app 2 || exit 1
+exec bash -c 'source "$1"
+  sw_lock_acquire example-app 0 || exit 2
+  [ "$(cat "$LOCK/pid")" = "$$" ] || exit 3
+  sw_lock_release
+  [ ! -e "$LOCK" ] || exit 4
+  # Controls: no lock, and the lock of another live process.
+  sw_lock_adopt example-app && exit 5
+  mkdir "$LOCK"; printf "%s\\n" "$PPID" > "$LOCK/pid"
+  sw_lock_adopt example-app && exit 6
+  sw_lock_acquire example-app 0 2>/dev/null && exit 7
+  exit 0' second "$1"
+''')
+
+    def test_a_signal_ends_a_process_with_an_adopted_lock(self):
+        for provider in LIBS:
+            with self.subTest(provider=provider):
+                self.run_case(provider, '''
+end() {
+  bash -c 'command mkdir "$LOCK"; printf "%s\\n" "$$" > "$LOCK/pid"
+    source "$1"; sw_lock_adopt example-app || exit 9
+    [ "$3" = held ] || sw_lock_release
+    kill "-$2" "$$"
+    [ "$3" = held ] && : > "$LOCK.went-on"
+    exit 0' adopted "$@"
+}
+for case in HUP:129 INT:130 TERM:143; do
+  end "$1" "${case%:*}" held; [ $? -eq "${case#*:}" ] || { echo "$case" >&2; exit 1; }
+  [ ! -e "$LOCK" ] && [ ! -e "$LOCK.went-on" ] || exit 2
+done
+# Control: after the release the handlers are those of a plain start.
+for signal in INT TERM; do end "$1" "$signal" released || exit 3; done
+end "$1" HUP released && exit 4
+[ ! -e "$LOCK" ]
+''')
+
+    def test_no_step_of_a_restart_lets_a_signal_return(self):
+        # TERM before each single command, until a run has no such step any more.
+        for provider in LIBS:
+            for path, before, taken in (
+                    ("first adoption", "own", "sw_lock_adopt example-app"),
+                    ("repeated adoption", "own; sw_lock_adopt example-app || exit 9", "sw_lock_acquire example-app 0"),
+                    ("restart", ":", "sw_lock_end_on_signals; sw_lock_acquire example-app 0")):
+                with self.subTest(provider=provider, path=path):
+                    self.run_case(provider, '''
+step=0
+while :; do
+  step=$((step + 1))
+  rm -rf "$LOCK" "$LOCK".*
+  STEP=$step bash -c 'source "$1"
+    own() { command mkdir "$LOCK"; printf "%s\\n" "$$" > "$LOCK/pid"; }
+    n=0
+    ''' + before + '''
+    set -T
+    trap '"'"'n=$((n + 1)); [ "$n" -ne "$STEP" ] || { : > "$LOCK.sent"; kill -TERM "$$"; }'"'"' DEBUG
+    ''' + taken + ''' || exit 8
+    trap - DEBUG
+    : > "$LOCK.went-on"
+    [ "$SW_LOCK_ACQUIRED" -eq 1 ] && [ "$(cat "$LOCK/pid")" = "$$" ] || exit 7' process "$1" 2>/dev/null
+  rc=$?
+  [ -e "$LOCK.sent" ] || break
+  [ "$rc" -eq 143 ] && [ ! -e "$LOCK.went-on" ] || { echo "step $step went on, exit $rc" >&2; exit 1; }
+done
+# Control: without the signal it goes on, holds the lock and releases it at the end.
+[ "$rc" -eq 0 ] && [ -e "$LOCK.went-on" ] && [ ! -e "$LOCK" ] && [ "$step" -gt 5 ] || { echo "control: exit $rc, step $step" >&2; exit 2; }
+echo "steps: $step"
 ''')
 
     def test_release_only_by_the_holder(self):

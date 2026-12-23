@@ -374,6 +374,8 @@ _sw_claim_pane() {
   runtime="$(printf '%s' "$pane_plan" | jq -r '.runtime.name')"
 
   _sw_launch_pane "$pane_id" "$pane_plan" || return 1
+  # From here on a failure leaves a running agent behind.
+  [ "$SW_LAUNCH_SUPPRESSED" -eq 1 ] || SW_LAUNCHED_PANE="$pane_id"
   sw_set_pane_name "$pane_id" "$pane_name" || return 1
   sw_set_pane_markers "$pane_id" "$PROJECT_ID" "$pane_name" "$role" "$runtime" || return 1
   # Only a launch that actually ran is recorded as launched: a pane whose
@@ -554,7 +556,6 @@ _sw_split_extra_pane() {
 # lives in (alone, detached, named after the pane) and size it BEFORE the agent
 # launches in it. Same contract as _sw_split_extra_pane: sets SW_LAST_SPLIT_PANE
 # on success or SW_LAST_SPLIT_ERROR on failure.
-SW_HIDDEN_WINDOW_ID=""
 _sw_hidden_window() {
   local session_name="$1" pane_name="$2" out win
   SW_LAST_SPLIT_PANE=""
@@ -570,10 +571,6 @@ _sw_hidden_window() {
   fi
   win="${out#* }"
   SW_LAST_SPLIT_PANE="${out% *}"
-  # The exact window this run made: a failed start closes only this id, never
-  # a window that merely has the same name.
-  # shellcheck disable=SC2034  # read by workspace-start.sh
-  SW_HIDDEN_WINDOW_ID="$win"
   sw_size_hidden_window "$win"
 }
 
@@ -839,7 +836,7 @@ _sw_process_session() {
   # preview — including the adoption-candidate block for an unmanaged
   # occupant — without ever mutating tmux. See workspace-reconcile.md, which
   # promises exactly this.
-  local i=0 pane_json pane_name pane_id optional slot_idx ours launched
+  local i=0 pane_json pane_name pane_id optional slot_idx ours launched dead
   while [ "$i" -lt "$pane_count" ]; do
     pane_json="$(printf '%s' "$panes_json" | jq -c ".[$i]")"
     pane_name="$(printf '%s' "$pane_json" | jq -r '.name')"
@@ -863,9 +860,20 @@ _sw_process_session() {
       fi
     fi
 
+    # 0 dead, 1 alive, 2 unknown. A pane that this run just made is not in the
+    # listing.
+    dead=1
+    if [ -n "$pane_id" ]; then
+      case "$(awk -F'\t' -v id="$pane_id" '$2"" == id"" {print $5; exit}' <<<"$pane_rows")" in
+        1) dead=0 ;;
+        0) ;;
+        *) dead=0; sw_pane_dead "$pane_id" || dead=$? ;;
+      esac
+    fi
+
     # An on-demand worker in a full start/reconcile: keep it when it is
     # running, otherwise leave it down (no slot was claimed or split for it).
-    if _sw_on_demand_left_down "$pane_json" && { [ -z "$pane_id" ] || sw_pane_dead "$pane_id"; }; then
+    if _sw_on_demand_left_down "$pane_json" && { [ -z "$pane_id" ] || [ "$dead" -eq 0 ]; }; then
       _sw_report "on-demand" "$session_name" "$pane_name" "$(_sw_on_demand_hint "$session_json" "$pane_name")"
       continue
     fi
@@ -891,18 +899,18 @@ _sw_process_session() {
       continue
     fi
 
-    # A live agent whose markers cannot be read must not be launched again.
+    # A live agent whose state cannot be read must not be launched again.
     ours=0
     launched=0
     sw_pane_is_managed "$pane_id" "$PROJECT_ID" "$pane_name" || ours=$?
     sw_pane_launched "$pane_id" || launched=$?
-    if [ "$ours" -eq 2 ] || [ "$launched" -eq 2 ]; then
-      _sw_report "$([ "$DRY_RUN" -eq 1 ] && echo would-fail || echo failed)" "$session_name" "$pane_name" "tmux did not answer the pane marker lookup; the pane was left as it is"
+    if [ "$ours" -eq 2 ] || [ "$launched" -eq 2 ] || [ "$dead" -eq 2 ]; then
+      _sw_report "$([ "$DRY_RUN" -eq 1 ] && echo would-fail || echo failed)" "$session_name" "$pane_name" "tmux did not answer the pane lookup; the pane was left as it is"
       SW_FAILED_SLOTS=$((SW_FAILED_SLOTS + 1))
       continue
     fi
 
-    if [ "$ours" -eq 0 ] && ! sw_pane_dead "$pane_id"; then
+    if [ "$ours" -eq 0 ] && [ "$dead" -ne 0 ]; then
       # Managed and alive, but its configured runtime was never actually
       # launched (claimed under --no-agents/--no-services). That is a
       # REPAIRABLE state, not a healthy one: reporting it "kept (already
@@ -937,7 +945,7 @@ _sw_process_session() {
       continue
     fi
 
-    if sw_pane_is_blank "$pane_id" || sw_pane_dead "$pane_id"; then
+    if [ "$dead" -eq 0 ] || sw_pane_is_blank "$pane_id"; then
       if [ "$DRY_RUN" -eq 1 ]; then
         _sw_report "would-start" "$session_name" "$pane_name" "$pane_id"
         continue
@@ -1008,6 +1016,8 @@ sw_process_plan() {
   SW_KEPT=0
   SW_LAUNCHED_AGENTS=""
   SW_CREATED_SESSIONS=""
+  # shellcheck disable=SC2034  # read by workspace-start.sh
+  SW_LAUNCHED_PANE=""
   local session_json
   while IFS= read -r session_json; do
     [ -z "$session_json" ] && continue

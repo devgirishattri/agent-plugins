@@ -19,6 +19,16 @@
       ]
     },
     "compactPort": {"type": "integer", "minimum": 1, "maximum": 65535},
+    "compactModel": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/+@\\[\\]-]*$", "not": {"enum": ["null", "inherit"]}},
+    "compactModels": {
+      "description": "One model name, or a list. The first entry is the default.",
+      "anyOf": [
+        {"$ref": "#/definitions/compactModel"},
+        {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/definitions/compactModel"}}
+      ]
+    },
+    "compactEffort": {"enum": ["low", "medium", "high", "xhigh", "max"]},
+    "compactCap": {"type": "integer", "minimum": 1},
     "compactIdle": {"type": "integer", "minimum": 1, "maximum": 1440},
     "compactBrowser": {
       "type": "object",
@@ -39,7 +49,11 @@
   "if": {"anyOf": [{"required": ["repos"]}, {"required": ["project"], "properties": {"project": {"type": "string"}}}]},
   "then": {
     "description": "Default project layout with advisory roles and optional managed services. Paths resolve from the project directory.",
-    "not": {"required": ["browser", "browsers"]},
+    "not": {"anyOf": [
+      {"required": ["browser", "browsers"]},
+      {"required": ["models", "runtimes"]}, {"required": ["models", "defaults"]},
+      {"required": ["efforts", "runtimes"]}, {"required": ["efforts", "defaults"]}
+    ]},
     "required": ["project"],
     "additionalProperties": false,
     "properties": {
@@ -124,6 +138,44 @@
       },
       "browser": {"$ref": "#/definitions/compactBrowser"},
       "browsers": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/compactBrowser"}},
+      "models": {
+        "type": "object",
+        "description": "Allowed models by provider. The first provider in the file is the default. Do not list one model under both.",
+        "minProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+          "claude": {"$ref": "#/definitions/compactModels"},
+          "codex": {"$ref": "#/definitions/compactModels"}
+        }
+      },
+      "efforts": {
+        "type": "object",
+        "description": "Allowed effort levels by role. The first entry is the default. A role that is left out accepts any level.",
+        "propertyNames": {"enum": ["orchestrator", "executor", "reviewer"]},
+        "additionalProperties": {
+          "anyOf": [
+            {"$ref": "#/definitions/compactEffort"},
+            {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/definitions/compactEffort"}}
+          ]
+        }
+      },
+      "workers": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {"show": {"type": "boolean", "default": false, "description": "Whether a new worker is shown in its orchestrator's window. --show and --hide override it."}}
+      },
+      "lead": {
+        "type": "object",
+        "description": "Checked settings and caps. This version does not start a lead.",
+        "additionalProperties": false,
+        "properties": {
+          "runtime": {"enum": ["claude", "codex"]},
+          "model": {"$ref": "#/definitions/compactModel"},
+          "effort": {"$ref": "#/definitions/compactEffort"},
+          "max_orchestrators": {"$ref": "#/definitions/compactCap"},
+          "max_agents": {"$ref": "#/definitions/compactCap"}
+        }
+      },
       "runtimes": {
         "type": "object",
         "propertyNames": {"enum": ["orchestrator", "executor", "reviewer"]},

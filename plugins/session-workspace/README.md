@@ -77,7 +77,8 @@ Reviewers should read wherever relevant and report findings without edits.
 Executors coordinate writes when they share a checkout. Roles are guidance
 in this format. Normal provider permissions remain in effect. All roles
 default to Codex in the launcher. For a mixed project add a top-level field such as
-`"runtimes": {"orchestrator":"codex","executor":"claude","reviewer":"codex"}`.
+`"runtimes": {"orchestrator":"codex","executor":"claude","reviewer":"codex"}`,
+or list the [allowed models and efforts](#allowed-models-and-efforts).
 A live project session belongs to the file that started it.
 Use the same path for subsequent commands.
 
@@ -136,6 +137,8 @@ as in agent tool calls, scripts and CI. It stays off with `--no-attach`,
   name, or `user`. `plan --json` shows it in the session's `instance`. A record
   without the field counts as `user`. A start that creates the copy's session
   again records the new starter. A start that keeps the session does not.
+- An orchestrator that was started with `--runtime`, `--model` or `--effort` has
+  its choice in `instance.selection`.
 - Workspace removes the record of a copy or worker only when tmux confirms that
   it is gone. A session whose own markers cannot be read, or contradict each
   other, keeps its records.
@@ -219,7 +222,9 @@ Schemas 1–6 require `stores.pin` and default `roles.<role>.grants` to `[]`.
 
 ## Model and effort
 
-Projects can set `defaults` for any role. Each field is optional.
+To give agents a list to choose from, use
+[`models` and `efforts`](#allowed-models-and-efforts). To set one value for each
+role, use `defaults`. Each field is optional.
 A project with no defaults continues to use each provider's own settings.
 Replace the synthetic model identifiers below with models available to the
 selected provider.
@@ -244,8 +249,8 @@ complexity and risk. If you leave the reviewer provider unspecified, Claude
 prefers a Codex reviewer and Codex prefers a Claude reviewer. The orchestrator
 reports any substitution and honors a required provider.
 
-This preference guides the orchestrator. Direct launches and `peers.defaults`
-in `workspace plan --json` still use Codex for every omitted runtime. You can
+Without `models`, this preference only guides the orchestrator. Direct launches and
+`peers.defaults` in `workspace plan --json` then use Codex for every omitted runtime. You can
 override launch settings for one worker.
 
 ```sh
@@ -272,7 +277,146 @@ workspace status --json
   worker. Stop and replace the old worker only when its work can be interrupted.
 - Changes to project defaults apply on the next launch. A running orchestrator
   keeps its session settings. Its plan and status show project configuration.
-  The worker flags apply to `start --checkout` calls in the default layout.
+  Workspace knows the provider that a running orchestrator uses, so a reviewer
+  avoids that one after you change the file. It has no record of a default
+  model. After you reorder the models of the same provider, it cannot tell which
+  one runs.
+  The flags work in the default layout, for `start --checkout` and for the
+  [start of an orchestrator](#launch-flags-of-orchestrators-and-workers).
+
+### Allowed models and efforts
+
+Set `models` and `efforts` to say what agents may choose. Set `workers` and
+`lead` for worker visibility and caps. Every field is optional. These fields
+belong to the default layout. Versioned files refuse them.
+
+```json
+{
+  "project": "x",
+  "models": {"claude": ["opus", "fable"], "codex": ["gpt-6.3-astra"]},
+  "efforts": {
+    "orchestrator": ["xhigh", "medium"],
+    "reviewer": ["xhigh", "high"],
+    "executor": ["medium", "high"]
+  },
+  "workers": {"show": false},
+  "lead": {"runtime": "claude", "model": "opus", "effort": "xhigh", "max_orchestrators": 2, "max_agents": 6}
+}
+```
+
+| Field | Meaning | When you leave it out |
+|---|---|---|
+| `models.claude`, `models.codex` | Allowed models. The first one is the provider's default. A provider that is not listed cannot start. | Any model. Each role defaults to Codex. |
+| `efforts.<role>` | Allowed levels for `orchestrator`, `executor` or `reviewer`, from `low`, `medium`, `high`, `xhigh` and `max`. The first one is the default. | Any level for that role. |
+| `workers.show` | `true` shows new workers in their orchestrator's window. | `false` |
+| `lead.runtime`, `lead.model`, `lead.effort` | Settings of a lead session. This version checks them and does not start a lead. | Not set |
+| `lead.max_orchestrators` | Most orchestrators that `<project>-lead` may have running. | No cap |
+| `lead.max_agents` | Most agent panes that the project may have running. | No cap |
+
+- A string in place of a list means one fixed value. An empty list, a repeated
+  entry, an unknown key, or a model listed for both providers is an error.
+- With `models`, the first provider in the file is the default for
+  orchestrators and executors. A reviewer gets the listed provider that its
+  own orchestrator does not use. With one listed provider, it gets that one.
+- `--model` selects the provider that lists the model. `--runtime` alone uses
+  that provider's first model.
+- Start refuses a provider, model or effort that is not listed. It names the
+  allowed values and records nothing. A field with a list also refuses
+  `inherit`. A field without one accepts it.
+- `workspace plan --json` shows the lists in `peers` and the resulting
+  defaults in `peers.defaults`. Its reviewer entry is the choice for the first
+  orchestrator.
+- `lead.runtime` and the provider of `lead.model` must agree. A `lead.model`
+  must be in `models` when you set that field. `lead.effort` does not have to be
+  in `efforts`.
+
+#### Launch flags of orchestrators and workers
+
+`--runtime`, `--model` and `--effort` also work when you start an orchestrator:
+
+```sh
+workspace start development --model fable
+workspace start development-2 --runtime codex --effort medium
+```
+
+- Workspace records the complete choice. `restart` uses it again, also for the
+  first orchestrator in `restart all`. If the choice is no longer allowed,
+  restart refuses before it stops anything.
+- A plain start of the first orchestrator after a stop uses the defaults. A
+  numbered copy keeps its choice until its record is removed.
+- A running orchestrator keeps its settings. A start with other settings is
+  refused. An orchestrator that was started with `--no-agents` has no agent yet,
+  so the start that launches it checks the lists. The same applies to a recorded
+  worker that `start SESSION --pane NAME` launches again.
+  In a terminal, `workspace start --model fable` opens a free
+  orchestrator only if it runs with these settings. Otherwise it takes the next number.
+- `--show` and `--hide` override `workers.show` for one new worker. A repeated
+  start with the same `--label` leaves a running worker where it is.
+
+#### Caps
+
+- `max_agents` counts live lead, orchestrator, executor and reviewer panes of
+  the project whose agent was launched, in any tmux session. This includes a
+  pane whose record was lost. Service and browser panes do not count, and
+  neither does a pane that was started with `--no-agents`. The start that
+  launches its agent adds one. `max_orchestrators` counts live orchestrators that
+  `<project>-lead` started, and limits only that caller.
+- Start, `restart` and `reconcile --apply` check the caps before they change
+  anything. A command that only keeps running panes passes. Restart does not
+  count the panes that it stops. It holds the project lock from this check until
+  the new agent is launched, so another start waits and cannot take its place.
+- Above `max_agents`, an agent is refused. An agent is any caller with a
+  workspace pane name, from any project. You can run the command in a terminal
+  of your own. It then prints a warning and continues.
+- When tmux does not answer, nobody can start, because the count is unknown.
+- The caps guard against accidents. They are not a security boundary. A program
+  can clear its pane name.
+
+#### What `doctor` checks
+
+`doctor` compares Codex models and efforts with Codex's local list,
+`$CODEX_HOME/models_cache.json`, and warns about an unknown one. If that file is
+missing or has another format, `doctor` says that it skipped the check. It always
+skips the check for Claude Code, which has no such list. It warns when
+`CLAUDE_CODE_EFFORT_LEVEL` is set in its own environment or in the tmux server's
+global environment, because that variable overrides `--effort`.
+
+#### Change from `runtimes` and `defaults`
+
+`runtimes` and `defaults` keep working, also together with `workers` and
+`lead`. You cannot combine them with `models` or `efforts`. To change a file,
+replace this:
+
+```json
+{
+  "project": "x",
+  "runtimes": {"orchestrator": "claude", "executor": "claude", "reviewer": "codex"},
+  "defaults": {
+    "orchestrator": {"model": "opus", "effort": "xhigh"},
+    "executor": {"model": "opus", "effort": "medium"},
+    "reviewer": {"model": "gpt-6.3-astra", "effort": "xhigh"}
+  }
+}
+```
+
+with this:
+
+```json
+{
+  "project": "x",
+  "models": {"claude": ["opus"], "codex": ["gpt-6.3-astra"]},
+  "efforts": {"orchestrator": ["xhigh"], "executor": ["medium"], "reviewer": ["xhigh"]}
+}
+```
+
+Then add the other values that agents may choose. Upgrade both providers to
+0.31.0 first. Check `workspace plan --json` before the next start. Running panes
+keep their settings.
+
+To downgrade to 0.30, change the file back to `runtimes` and `defaults` first.
+Version 0.30 refuses a file with the new fields. It ignores an orchestrator's
+recorded choice and drops it when it rewrites the state file. That orchestrator
+then starts with its role defaults. Worker records do not change.
 
 ## Managed services and Chrome DevTools
 
@@ -437,11 +581,11 @@ entry points check for compatibility.
 
 | Verb | Signature | Mutates tmux? | Purpose |
 |---|---|---|---|
-| `doctor` | `workspace-doctor [--config PATH] [--json]` | Never | Read-only health check: tooling versions, config validity, plugin dependency versions, pane cwds, secrets-file gates, state-dir writability, runtime resolution, coordination-base drift, session-chat helper resolution. |
+| `doctor` | `workspace-doctor [--config PATH] [--json]` | Never | Read-only health check: tooling versions, config validity, plugin dependency versions, pane cwds, secrets-file gates, state-dir writability, runtime resolution, coordination-base drift, session-chat helper resolution, and the [configured models and efforts](#what-doctor-checks). |
 | `plan` | `workspace-plan [TARGET\|all] [--config PATH] [--json] [--running]` | Never | Deterministic dry-run: resolves and prints exactly what `start` would do (sessions, panes, argv, env var *names*, grants) without touching tmux. `--running` adds a read-only `running` field per pane, the only form that reads tmux. It is [`null` when tmux is not installed or did not answer](#when-tmux-does-not-answer). |
-| `start` | `workspace-start [TARGET\|all] [--config PATH] [--no-agents] [--no-services] [--no-attach] [--adopt --confirmed]`<br>`workspace-start SESSION --pane NAME [--pane NAME...] [--config PATH] [--no-attach]`<br>`workspace-start SESSION-N [--no-attach]`<br>`workspace-start --checkout ID --role executor\|reviewer [--label L] [--show] [--owner PANE] [--config PATH] [--no-attach]` | Yes | Creates only what is missing and leaves healthy managed panes alone. In the default layout, each worker start without a label creates a new pane, and workers also accept [`--runtime`, `--model` and `--effort`](#model-and-effort). `--pane` starts only the named service panes or `launch: "on_demand"` workers (a full start leaves those down); see "Single service panes on demand" and "On-demand workers". Schema 6 with `peers`: `SESSION-N` (N 2-999, the user only) starts an extra orchestrator copy, and `--checkout` starts a worker owned by the calling orchestrator (`--owner` is for the user). In versioned files, `start` and `start all` never start copies. See "Peer orchestrators". In the default layout, a terminal start [numbers orchestrators](#orchestrator-sessions). |
+| `start` | `workspace-start [TARGET\|all] [--config PATH] [--no-agents] [--no-services] [--no-attach] [--adopt --confirmed]`<br>`workspace-start SESSION --pane NAME [--pane NAME...] [--config PATH] [--no-attach]`<br>`workspace-start SESSION-N [--no-attach]`<br>`workspace-start --checkout ID --role executor\|reviewer [--label L] [--show] [--owner PANE] [--config PATH] [--no-attach]` | Yes | Creates only what is missing and leaves healthy managed panes alone. In the default layout, each worker start without a label creates a new pane. Workers and orchestrators also accept [`--runtime`, `--model` and `--effort`](#model-and-effort), and workers accept `--hide`. With `lead`, start applies the [caps](#caps). `--pane` starts only the named service panes or `launch: "on_demand"` workers (a full start leaves those down); see "Single service panes on demand" and "On-demand workers". Schema 6 with `peers`: `SESSION-N` (N 2-999, the user only) starts an extra orchestrator copy, and `--checkout` starts a worker owned by the calling orchestrator (`--owner` is for the user). In versioned files, `start` and `start all` never start copies. See "Peer orchestrators". In the default layout, a terminal start [numbers orchestrators](#orchestrator-sessions). |
 | `status` | `workspace-status [TARGET\|all] [--config PATH] [--json] [--pane NAME...]` | Never | Reports session/pane/role/runtime/model/effort/cwd/process/health/running for every planned pane, one CDP health line per browser, and each idle-stop pane's watcher and last stop. A failed tmux listing gives [`unknown`](#uncertain-stop-and-status-results). |
-| `restart` | `workspace-restart [TARGET\|all] [--config PATH] [--no-save] [--no-agents] [--no-services] [--no-attach]` | Yes | Check the effective stop and start sets. With `behavior.stop_scope: all` a named restart can stop all project sessions and restart just the named one. |
+| `restart` | `workspace-restart [TARGET\|all] [--config PATH] [--no-save] [--no-agents] [--no-services] [--no-attach]` | Yes | Check the effective stop and start sets. With `behavior.stop_scope: all` a named restart can stop all project sessions and restart just the named one. In the default layout an orchestrator starts again with its [recorded choice](#launch-flags-of-orchestrators-and-workers). |
 | `reconcile` | `workspace-reconcile [TARGET\|all] [--config PATH] [--apply] [--adopt --confirmed]` | Only with `--apply` | Dry-run by default; `--apply` repairs missing/misnamed managed resources without respawning healthy panes. Use `--adopt --confirmed` to preview adoption, then add `--apply` to perform it; `start --adopt --confirmed` is the direct lifecycle alternative. |
 | `stop` | `workspace-stop [TARGET\|all] [--config PATH] [--no-save] --confirmed [--all]`<br>`workspace-stop SESSION --pane NAME [--pane NAME...] [--config PATH] --confirmed [--force]`<br>`workspace-stop --worker NAME [--config PATH] [--confirmed] [--force]` | Yes | Kills only tmux sessions carrying this project's managed marker. Requires `--confirmed` except for the default layout’s immediate `--worker NAME` stop. `--pane` closes only the named service panes or on-demand workers. Closing the last pane ends the tmux session. In versioned projects a busy worker stays running unless `--force` is given. `--worker NAME` closes one worker and removes its registry record. Stopping an orchestrator session ends its workers. An unconfirmed result is [`[unknown]`](#uncertain-stop-and-status-results), exit 1. |
 | `show` | `workspace-show NAME [--config PATH]` | Yes | Joins a running worker to its orchestrator’s window. In versioned schema 6 only the owner or user can do this. Idempotent. See "Peer orchestrators". |
@@ -490,8 +634,17 @@ Each refusal says that tmux did not answer. Run the command again when it does.
 - `start` and `reconcile --apply` do not touch or adopt a session whose markers
   they cannot read. They do not start, restart or take over a pane when its
   listing, markers or command cannot be read. They report the failure and exit 1.
-- A worker start that fails closes the new window only when tmux confirms that
-  its pane has no marker.
+- A worker start that fails closes the pane or window that it made only when
+  tmux confirms that the pane has no marker. If the agent was launched, the
+  worker record stays until tmux confirms that the pane is gone. Start then
+  prints the ID of the pane that it left open, and exits 1.
+- Under `peers`, `start`, `stop`, `restart`, `reconcile --apply`, `show` and
+  `hide` exit 1 and change nothing when they cannot read which pane runs them
+  (versioned schema 6). A pane without a marker is still the user.
+- `show` and `hide` print `[unknown]` and exit 1 when they cannot tell whether
+  the worker runs.
+- `label` exits 1 and keeps the label when tmux does not list the panes. That no
+  server runs is an answer.
 - `stop --pane` reports an on-demand worker as `[busy]` when its screen cannot be
   read: `tmux did not answer, so it is unknown whether a turn is running`. In
   versioned configs `stop --worker` does the same. `--force` still stops it.
@@ -686,6 +839,9 @@ workspace stop development --pane web-executor --confirmed
   while it changes tmux: the browser and agent readiness waits (up to
   `SESSION_WORKSPACE_AGENT_READY_TIMEOUT`, 120 s) run after release. A pane
   stopped during that wait is reported as not ready.
+  A default-layout `restart` holds one lock from its checks through the stop and
+  the start. If you interrupt it in that time, it releases the lock and ends.
+  The session can then be stopped. Start it again.
 
 ## Secrets
 

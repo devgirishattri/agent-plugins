@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-12-23 — Workspace 0.31.0
+
+- A default-layout project can list the allowed `models` for each provider and
+  `efforts` for each role. The first entry is the default. Start refuses any
+  other value before it records or launches anything. With `models`, a reviewer
+  gets the listed provider that its orchestrator does not use. `runtimes` and
+  `defaults` keep working, but not in the same file. See the
+  [fields, migration example and downgrade notes](plugins/session-workspace/README.md#allowed-models-and-efforts).
+- `--runtime`, `--model` and `--effort` also work when you start an orchestrator.
+  Restart uses the recorded choice again.
+- `workers.show` makes new workers visible. `--hide` hides one new worker.
+- `lead.max_agents` and `lead.max_orchestrators` cap the running agents. An agent
+  above a cap is refused. The user gets a warning for `max_agents`. This version
+  does not start a lead session.
+- In the default layout, restart holds the project lock until the new agent is
+  launched. Another start or stop waits, so it cannot take the restarted
+  orchestrator's place. An interrupted restart releases the lock and starts nothing.
+- `doctor` warns about a Codex model or effort that Codex's local list does not
+  have, and about `CLAUDE_CODE_EFFORT_LEVEL`, which overrides `--effort`.
+- More tmux lookups that fail no longer count as absent or as permission. `show`,
+  `hide`, `label` and `status` say so, and so does a caller that cannot be identified.
+- A failed worker start closes only the pane that it made, and only when tmux
+  confirms that the pane is unmarked. Other panes in that window stay. If an agent
+  was launched and the pane is not confirmed closed, the worker record stays and
+  the pane ID is printed.
+
 ## 2026-12-23 — Workspace 0.30.1, Knowledge 0.9.8, Chat 0.20.2, Scheduler 0.9.2 and Walkthrough 0.4.1
 
 - The reviewed deployment check no longer refuses every deployment after the

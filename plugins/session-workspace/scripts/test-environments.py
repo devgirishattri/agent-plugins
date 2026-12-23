@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -422,6 +423,17 @@ class Environments(unittest.TestCase):
                 r = self.run_script('workspace-label', 'web', 'billing', env=client)
                 self.assertNotEqual(r.returncode, 0)
                 self.assertIn('worker harness-sample-web-reviewer-auth is running', r.stderr)
+            # Without an answer to list-panes it may be running. The controls are
+            # the refusal above and the change below, where no server runs.
+            shim = self.root/'shim'
+            shim.mkdir()
+            real = shutil.which('tmux', path=tenv['PATH'])
+            (shim/'tmux').write_text('#!/bin/sh\nfor a; do [ "$a" != list-panes ] || exit 1; done\nexec "%s" "$@"\n' % real)
+            (shim/'tmux').chmod(0o755)
+            r = self.run_script('workspace-label', 'web', 'billing', env=dict(tenv, PATH=str(shim) + os.pathsep + tenv['PATH']))
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn('tmux did not answer', r.stderr)
+            self.assertEqual(json.loads((state/'session-workspace/harness-sample/labels.json').read_text()), {'web': 'auth'})
         finally:
             box.teardown()
         r = label('web', '--clear')
