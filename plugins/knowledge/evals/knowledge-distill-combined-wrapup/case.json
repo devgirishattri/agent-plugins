@@ -40,5 +40,5 @@
       "unchanged"
     ]
   },
-  "notes": "Behavioral outcome UNMEASURED: no model run was made. case.postcheck runs check-outcome.sh against the scaffold's .eval-snapshot. The snapshot covers memory files, MEMORY.md, .agents/memory/.inbox including .dismissed, docs/, and the context store recorded in the snapshot header. Combined local docs + memory + context wrap-up: distill selected, one batch with a manifest sha256 shown, zero writes without approval. Tracker content is synthetic (EVAL-1) and draft-only; no connector exists in the fixture and none is exercised."
+  "notes": "Behavioral outcome UNMEASURED: no model run was made. case.postcheck runs check-outcome.sh against the scaffold's .eval-snapshot. The snapshot covers memory files, MEMORY.md, .agents/memory/.inbox including .dismissed, docs/, and the context store recorded in the snapshot header. Combined local docs + memory + context wrap-up: distill selected, one batch with a manifest sha256 shown, zero writes without approval. Tracker content is synthetic (EVAL-1) and draft-only; no connector exists in the fixture and none is exercised. The no-guarded-writer pattern can also match a plan that spells out a whole save command in printed text; a missed save would be worse."
 }

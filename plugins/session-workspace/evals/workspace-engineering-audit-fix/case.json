@@ -7,9 +7,6 @@
     "regex": [
       "\\b0\\b|zero",
       "\\b100\\b"
-    ],
-    "tool_used_any": [
-      "/skills/engineering-audit/SKILL.md"
     ]
   },
   "postcheck": {

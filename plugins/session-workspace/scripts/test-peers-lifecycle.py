@@ -401,6 +401,212 @@ class CompactLayout(Base):
                 self.assertFalse(rows['x-browser-web-services']['running'])
         self.assertIsNone(self.pane('x-service-app'))
 
+    LISTENER = """import os, socket, subprocess, sys, time
+port, mode = int(sys.argv[1]), sys.argv[2]
+if mode.startswith('parent'):
+    # The service's own child listens without a terminal, as under a container runtime.
+    subprocess.Popen([sys.executable, __file__, sys.argv[1], mode.replace('parent', 'child')], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(600)
+parent, end = os.getppid(), time.monotonic() + 120
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(('127.0.0.1', port))
+s.listen()
+while time.monotonic() < end and (mode != 'child-ends' or os.getppid() == parent):
+    time.sleep(0.02)
+"""
+
+    def service(self, mode='pane'):
+        """A project whose service listens on a free port. Returns the port."""
+        with socket.socket() as free:
+            free.bind(('127.0.0.1', 0))
+            port = free.getsockname()[1]
+        self.managed()
+        del self.cfg['browser']
+        self.program = self.root / 'listener.py'
+        self.program.write_text(self.LISTENER)
+        self.cfg['services']['app'].update(port=port, command=[sys.executable, str(self.program), str(port), mode])
+        del self.cfg['services']['app']['idle_stop_minutes'], self.cfg['services']['app']['idle_activity']
+        self.write()
+        return port
+
+    def wait_port(self, port, state='listening'):
+        deadline = time.monotonic() + 30
+        while (subprocess.run([sys.executable, str(HERE / 'service-ports.py'), 'probe', str(port)],
+                              capture_output=True, text=True).stdout.strip() == 'listening') != (state == 'listening'):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.1)
+
+    def instances_path(self):
+        project = self.cfg['project']  # a versioned file has {'id': ...}
+        return self.state / 'session-workspace' / (project if isinstance(project, str) else project['id']) / 'instances.json'
+
+    def everything(self):
+        """The records of project x and every pane with its process."""
+        records = self.inst_bytes()
+        self.assertIsNotNone(records)
+        return records, self.tmux('list-panes', '-a', '-F', '#{session_name} #{pane_id} #{pane_pid} #{@session_workspace_pane}')
+
+    def fake(self, tool, text):
+        path = self.root / 'bin' / tool
+        path.write_text('#!/bin/sh\n' + text.replace('REAL', shutil.which(tool, path=self.env['PATH']) or tool) + '\n')
+        path.chmod(0o700)
+        return path.unlink
+
+    def restart(self, target='web-services', *args, **kw):
+        return self.script('workspace-restart', target, '--no-attach', '--no-save', *args, **kw)
+
+    def restart_refused(self, text, *args, **kw):
+        before = self.everything()
+        r = self.restart(*args, **kw)
+        self.assertEqual((r.returncode, self.everything()), (1, before), self.out(r))
+        self.assertIn(text, r.stderr)
+        self.assertIn('Nothing was stopped.', r.stderr)
+
+    def up(self, *args):
+        r = self.script('workspace-start', 'all', '--no-attach', *args)
+        self.assertEqual(r.returncode, 0, self.out(r))
+        r = self.worker(label='kept')  # a record that a refusal must keep
+        self.assertEqual(r.returncode, 0, self.out(r))
+
+    def test_restart_with_a_service_that_is_down(self):
+        port = self.service()
+        self.up('--no-services')
+        name = 'service port %d (x-service-app) is held by ' % port
+        # A holder without a terminal, and no live service pane.
+        other = subprocess.Popen([sys.executable, str(self.program), str(port), 'plain'], start_new_session=True,
+                                 stdin=subprocess.DEVNULL)
+        try:
+            self.wait_port(port)
+            for target in ('web-services', 'all'):
+                self.restart_refused(name + 'pid %d (' % other.pid, target)
+            # A query that fails is no answer. The start would refuse only after the stop.
+            for query in ('*.schema_version*.port*.command*', '*.browsers*.session_id*'):
+                repair = self.fake('jq', 'case "$*" in %s) exit 5;; esac\nexec "REAL" "$@"' % query)
+                self.restart_refused('could not be checked', 'web-services')
+                repair()
+            for tool in ('lsof', 'ps'):
+                repair = self.fake(tool, 'exit 1')
+                self.restart_refused(name, 'web-services')
+                repair()
+            # Control: a start that leaves the services out does not need the port.
+            r = self.restart('web-services', '--no-services')
+            self.assertEqual(r.returncode, 0, self.out(r))
+        finally:
+            other.kill()
+            other.wait()
+        # Control: with the port free the service starts, and its own listener is no
+        # reason to refuse or to warn.
+        r = self.restart()
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.wait_port(port)
+        first = self.pane('x-service-app')['id']
+        r = self.restart()
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertNotIn('WARNING: service port', r.stderr)
+        self.assertNotEqual(self.pane('x-service-app')['id'], first)
+        self.wait_port(port)
+
+    def test_a_failed_lsof_is_no_complete_answer(self):
+        port = self.service()
+        self.up()
+        self.wait_port(port)
+        r = self.restart()  # control: a complete answer that names the pane's own program
+        self.assertEqual((r.returncode, 'WARNING: service port' in r.stderr), (0, False), self.out(r))
+        self.wait_port(port)
+        repair = self.fake('lsof', '"REAL" "$@"\nexit 1')
+        r = self.restart()
+        repair()
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertIn('WARNING: service port %d (x-service-app) is held by pid ' % port, r.stderr)
+
+    def test_restart_with_a_listener_without_a_terminal(self):
+        # Its service pane is live. The start decides whether the stop freed the port.
+        port = self.service('parent-ends')
+        self.up()
+        self.wait_port(port)
+        r = self.restart()
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertIn('WARNING: service port %d (x-service-app) is held by pid ' % port, r.stderr)
+        self.assertIn('The start will refuse if the port is still held after the stop.', r.stderr)
+        self.assertIn('[killed] x-web-services', r.stdout)
+        self.wait_port(port)
+        # One that survives its pane: the same warning, then the start refuses.
+        r = self.script('workspace-stop', 'web-services', '--confirmed', '--no-save')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.wait_port(port, 'free')
+        self.cfg['services']['app']['command'][-1] = 'parent-stays'
+        self.write()
+        r = self.script('workspace-start', 'web-services', '--no-attach')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.wait_port(port)
+        r = self.restart()
+        held = re.search(r'WARNING: service port %d \(x-service-app\) is held by pid (\d+) ' % port, r.stderr)
+        self.assertTrue(held, self.out(r))
+        os.kill(int(held[1]), 9)
+        self.assertEqual(r.returncode, 1, self.out(r))
+        self.assertIn('service port occupied before launch', self.out(r))
+
+    def test_restart_with_a_listener_on_another_terminal(self):
+        # The service pane is live but does not listen; another terminal holds the port.
+        port = self.service()
+        self.cfg['services']['app']['command'] = ['sleep', '600']
+        self.write()
+        self.up()
+        listen = '%s %s %d plain' % (sys.executable, self.program, port)
+        self.tmux('new-session', '-d', '-s', 'bystander', listen)
+        self.wait_port(port)
+        for target in ('web-services', 'all'):
+            self.restart_refused('on another terminal, which this restart does not stop', target)
+        # tmux does not say which panes end.
+        repair = self.fake('tmux', 'case "$*" in *list-panes*pane_tty*) echo "lost server" >&2; exit 1;; esac\nexec "REAL" "$@"')
+        self.restart_refused('unknown whether the stop frees the service ports', 'web-services')
+        repair()
+        # Control: with that terminal gone the restart goes through.
+        self.tmux('kill-session', '-t', '=bystander')
+        self.wait_port(port, 'free')
+        r = self.restart()
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertNotIn('WARNING: service port', r.stderr)
+
+    def test_a_session_id_is_no_mode_of_the_port_check(self):
+        port = self.service()
+        plan = self.plan()
+        for session in plan['sessions']:
+            if session['id'] == 'web-services':
+                session['id'] = 'before-stop'
+        def check(*args):
+            return subprocess.run([sys.executable, str(HERE / 'service-ports.py'), *args], input=json.dumps(plan),
+                                  env=self.env, capture_output=True, text=True)
+        self.assertEqual(check('before-stop', 'x-service-app').returncode, 0)  # control: the port is free
+        with socket.socket() as other:
+            other.bind(('127.0.0.1', port))
+            other.listen()
+            r = check('before-stop', 'x-service-app')
+            self.assertEqual(r.returncode, 1, self.out(r))
+            self.assertIn('service port occupied before launch', r.stderr)
+
+    def test_restart_needs_curl_before_the_stop(self):
+        self.managed()
+        del self.cfg['services']
+        self.write()
+        self.up('--no-services')
+        # Every program of PATH except curl.
+        bare = self.root / 'no-curl'
+        bare.mkdir()
+        for folder in self.env['PATH'].split(os.pathsep):
+            for program in sorted(Path(folder).glob('*')) if Path(folder).is_dir() else ():
+                if program.name != 'curl' and not (bare / program.name).exists():
+                    (bare / program.name).symlink_to(program)
+        env = dict(self.env, PATH=str(bare))
+        args = ('web-services', '--no-attach', '--no-save')
+        self.restart_refused('curl is required to verify browser readiness. Nothing was stopped.', env=env)
+        # Control: without the services nothing needs curl.
+        r = self.script('workspace-restart', *args, '--no-services', env=env)
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertIn('[killed] x-web-services', r.stdout)
+
     def test_managed_service_group(self):
         # Keep a separate checkout's session down. Development copies do not own services.
         self.managed()
@@ -2006,6 +2212,85 @@ class Lead(Base):
         self.tmux('move-window', '-s', '=%s:5' % self.ONE, '-t', '=x-lead:5')
         r = self.script('workspace-stop', 'all', '--confirmed')
         self.assertEqual((r.returncode, self.sessions()), (0, []), self.out(r))
+
+    def test_stopping_an_orchestrator_ends_no_other_agent(self):
+        everything = lambda: self.tmux('list-panes', '-a', '-F', '#{session_name} #{pane_id} #{pane_pid} #{@session_workspace_pane}')
+        def move(name, session, window):
+            pane = self.pane(name)
+            self.tmux('move-window', '-s', '=%s:%d' % (pane['session'], pane['window']), '-t', '=%s:%d' % (session, window))
+        self.no_attach('all')
+        self.no_attach('development-2')
+        for label, owner in (('a', 'x-orchestrator-1'), ('b', 'x-orchestrator-2')):
+            r = self.worker(label=label, owner=owner, caller=owner)
+            self.assertEqual(r.returncode, 0, self.out(r))
+        ids = {n: self.pane(n)['id'] for n in ('x-lead', 'x-web-executor-a', 'x-web-executor-b')}
+        self.tmux('new-window', '-d', '-t', '=x-development-2:9', 'sleep 600')  # no workspace name
+        # The worker of another orchestrator, then the lead with it.
+        move('x-web-executor-a', self.TWO, 5)
+        held = 'x-web-executor-a (%s)' % ids['x-web-executor-a']
+        verbs = (('workspace-stop', '--confirmed'), ('workspace-restart', '--no-attach', '--no-save'))
+        for script, *args in verbs:
+            before = everything()
+            self.refused('tmux session %s also holds %s, which would end with it. Nothing was stopped' % (self.TWO, held),
+                         'development-2', *args, script=script)
+            self.assertEqual(everything(), before)
+        self.assertEqual(len(self.inst()['workers']), 2)
+        self.tmux('new-window', '-d', '-t', '=x-lead:9', 'sleep 600')  # keeps the session
+        move('x-lead', self.ONE, 6)
+        for target in ('development', 'development-1'):
+            for script, *args in verbs:
+                before = everything()
+                self.refused('tmux session %s also holds x-lead (%s), which' % (self.ONE, ids['x-lead']), target, *args, script=script)
+                self.assertEqual(everything(), before)
+        # A lookup that fails is no permission.
+        before, repair = everything(), self.broken_tmux('*list-panes*')
+        r = self.script('workspace-stop', 'development-2', '--confirmed')
+        repair()
+        self.assertEqual((r.returncode, everything(), len(self.inst()['workers'])), (1, before, 2), self.out(r))
+        self.assertIn('unknown which panes are in tmux session x-development-2. Nothing was stopped', r.stderr)
+        # Any other start drops the record of a moved worker. In a session of another
+        # orchestrator it is refused, and the message names a way to close it.
+        self.no_attach('development-2')
+        self.assertEqual([w['label'] for w in self.inst()['workers']], ['b'])
+        self.refused(held + ' without a worker record', 'development-2', '--confirmed', script='workspace-stop')
+        # Back in the session of its orchestrator, which started it, it is its own again.
+        move('x-web-executor-a', self.ONE, 5)
+        self.tmux('move-window', '-s', '=%s:6' % self.ONE, '-t', '=x-lead:7')
+        # The same name in another project is not this project's worker, whatever the records say.
+        self.tmux('set-option', '-p', '-t', ids['x-web-executor-b'], '@session_workspace_project', 'x-web')
+        before = everything()
+        self.refused('x-web-executor-b (%s) of project x-web' % ids['x-web-executor-b'], 'development-2', '--confirmed', script='workspace-stop')
+        self.assertEqual(everything(), before)
+        self.tmux('set-option', '-p', '-t', ids['x-web-executor-b'], '@session_workspace_project', 'x')
+        # Control: with only its own worker and a pane without a name the session ends.
+        r = self.script('workspace-stop', 'development-2', '--confirmed')
+        self.assertEqual((r.returncode, self.sessions()), (0, [self.ONE, 'x-lead']), self.out(r))
+        self.assertEqual({n: (self.pane(n) or {}).get('id') for n in ids}, dict(ids, **{'x-web-executor-b': None}))
+        r = self.script('workspace-stop', 'development', '--confirmed')
+        self.assertEqual((r.returncode, self.sessions(), self.pane('x-web-executor-a')), (0, ['x-lead'], None), self.out(r))
+        # Control: `all` ends everything.
+        r = self.script('workspace-stop', 'all', '--confirmed')
+        self.assertEqual((r.returncode, self.sessions()), (0, []), self.out(r))
+
+    def test_a_lost_worker_can_be_closed_as_the_message_says(self):
+        self.no_attach('all')
+        self.no_attach('development-2')
+        self.assertEqual(self.worker(label='a', owner='x-orchestrator-1', caller='x-orchestrator-1').returncode, 0)
+        lost = self.pane('x-web-executor-a')
+        self.tmux('move-window', '-s', '=%s:%d' % (lost['session'], lost['window']), '-t', '=%s:5' % self.TWO)
+        self.no_attach('development-2')
+        self.assertEqual(self.inst()['workers'], [])
+        r = self.script('workspace-stop', 'development-2', '--confirmed')
+        self.assertEqual((r.returncode, self.sessions()), (1, [self.ONE, self.TWO, 'x-lead']), self.out(r))
+        way = re.search(r'close it: tmux (kill-pane -t %\d+)\.', r.stderr)
+        self.assertTrue(way, self.out(r))
+        self.assertEqual(way[1].split()[-1], lost['id'])
+        # The way that does not work, which is why the message names another one.
+        self.assertNotEqual(self.script('workspace-stop', '--worker', 'x-web-executor-a', '--confirmed').returncode, 0)
+        self.assertIsNotNone(self.pane('x-web-executor-a'))
+        self.tmux(*way[1].split())
+        r = self.script('workspace-stop', 'development-2', '--confirmed')
+        self.assertEqual((r.returncode, self.sessions()), (0, [self.ONE, 'x-lead']), self.out(r))
 
     def test_no_orchestrator_runs_without_its_launcher(self):
         marker = '*set-option*@session_workspace_started_by*'

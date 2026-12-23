@@ -596,10 +596,39 @@ class OldSessionLookups(Faults):
         out = self.ok(self.stop('development'), 1)
         self.assertIn('[unknown] x-development ', out)
         self.assertNotIn('[skip]', out)
+        # Readable, a pane that carries another project's marker is refused by name.
+        self.inject()
+        r = self.script('workspace-stop', 'development', '--confirmed')
+        self.ok(r, 1)
+        self.assertRegex(r.stderr, r'tmux session x-development also holds \S+ \(%\d+\) of project other, .*Nothing was stopped')
+        self.assertEqual(((self.snapshot(), self.sessions()), self.calls('kill-session')), (before, 0))
+        self.tmux('set-option', '-p', '-t', '=x-development:', '@session_workspace_project', 'x')
         # control: readable, it is stopped and its record goes
         self.inject()
         self.assertIn('[killed] x-development\n', self.ok(self.stop('development')))
         self.assertEqual((self.sessions(), self.inst()['workers']), (['bystander'], []))
+
+    def test_an_unknown_old_session_stops_nothing_else(self):
+        """Both the old and the present session run, and one lookup of the old one fails."""
+        self.old_session()
+        self.tmux('rename-session', '-t', '=x-development', 'aside')
+        self.ok(self.script('workspace-start', 'development', '--no-attach'))
+        self.tmux('rename-session', '-t', '=aside', 'x-development')
+        records = self.inst()  # that start dropped the old worker's record
+        records['workers'] = [self.OLD_WORKER]
+        self.instances_path().write_text(json.dumps(records))
+        before = (self.snapshot(), self.sessions())
+        self.assertLessEqual({'x-development', 'x-development-1'}, set(before[1]))
+        for target in ('development', 'development-1'):
+            self.inject(lose=[['show-options', '=x-development: -qv @session_workspace_session']])
+            out = self.ok(self.stop(target), 1)
+            self.assertIn('  [unknown] x-development ', out)
+            self.assertIn('Nothing was stopped', out)
+            self.assertEqual(((self.snapshot(), self.sessions()), self.calls('kill-session')), (before, 0))
+        # control: readable, both end
+        self.inject()
+        self.ok(self.stop('development'))
+        self.assertEqual(self.sessions(), ['bystander'])
 
     def test_a_copy_start_or_stop_keeps_the_old_records(self):
         self.old_session()

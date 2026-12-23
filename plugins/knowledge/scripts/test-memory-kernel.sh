@@ -157,6 +157,14 @@ assert_contains() {
   esac
 }
 
+assert_not_contains() {
+  local label="$1" haystack="$2" needle="$3"
+  case "$haystack" in
+    *"$needle"*) fail "$label" "expected output without [$needle], got: $haystack" ;;
+    *) pass "$label" ;;
+  esac
+}
+
 assert_file_absent() {
   local label="$1" path="$2"
   if [ ! -e "$path" ] && [ ! -L "$path" ]; then
@@ -710,6 +718,30 @@ new_repo "$d"
 out=$(KNOWLEDGE_PANE_NAME=fleet-reviewer bash "$WRITER" bootstrap --store "$d/.agents/memory" 2>&1); rc=$?
 assert_rc "bootstrap_reviewer_refused_exit6" 6 "$rc"
 assert_contains "bootstrap_reviewer_message" "$out" "reviewer role: memory writes refused"
+
+# Outside a repository Git gives no answer, so only that is reported.
+mkdir -p "$TMP/boot_no_repo"
+out=$(bash "$WRITER" bootstrap --store "$TMP/boot_no_repo/memory" 2>&1); rc=$?
+assert_rc "bootstrap_no_repository_exit3" 3 "$rc"
+assert_contains "bootstrap_no_repository_message" "$out" "cannot find a git repository"
+assert_not_contains "bootstrap_no_repository_says_nothing_about_coverage" "$out" "is not covered"
+# control: inside one, an uncovered store is reported as not covered
+new_repo "$TMP/boot_uncovered"
+out=$(bash "$WRITER" bootstrap --store "$TMP/boot_uncovered/.agents/memory" 2>&1); rc=$?
+assert_rc "bootstrap_uncovered_exit3" 3 "$rc"
+assert_contains "bootstrap_uncovered_message" "$out" "is not covered by .gitignore"
+
+# The init plan says that Git failed. It still prints the entry and changes nothing.
+mkdir -p "$TMP/plan_git_bin"
+printf '#!/bin/sh\nexit 72\n' > "$TMP/plan_git_bin/git"; chmod 700 "$TMP/plan_git_bin/git"
+out=$(PATH="$TMP/plan_git_bin:$PATH" bash "$INIT" --store "$TMP/boot_uncovered/.agents/memory" 2>&1); rc=$?
+assert_rc "init_plan_git_failure_exit0" 0 "$rc"
+assert_contains "init_plan_git_failure_message" "$out" "Git did not run or failed (exit 72)"
+assert_contains "init_plan_git_failure_keeps_entry" "$out" "+.agents/memory/"
+out=$(bash "$INIT" --store "$TMP/boot_uncovered/.agents/memory" 2>&1); rc=$?
+assert_rc "init_plan_control_exit0" 0 "$rc"
+assert_contains "init_plan_control_entry" "$out" "+.agents/memory/"
+assert_not_contains "init_plan_control_no_git_failure" "$out" "Git did not run"
 
 d="$TMP/boot_unresolved_identity"
 new_repo "$d"

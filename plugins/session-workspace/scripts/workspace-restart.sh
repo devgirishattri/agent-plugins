@@ -18,6 +18,9 @@
 # process: it becomes the stop (--then-start) and then the start, and `exec` keeps
 # the PID that the lock records.
 #
+# Services: a port that a program on another terminal holds, and a missing curl for a
+# browser, are refused before the stop.
+#
 # Usage: workspace-restart.sh [TARGET|all] [--config PATH] [--no-save]
 #          [--no-agents] [--no-services] [--no-attach]
 set -uo pipefail
@@ -38,6 +41,7 @@ TARGET_GIVEN=0
 CONFIG_OVERRIDE=""
 NO_SAVE=0
 NO_AGENTS=0
+NO_SERVICES=0
 declare -a START_PASSTHRU=()
 
 while [ $# -gt 0 ]; do
@@ -46,6 +50,7 @@ while [ $# -gt 0 ]; do
     --no-save) NO_SAVE=1; shift ;;
     --no-agents|--no-services|--no-attach)
       [ "$1" != --no-agents ] || NO_AGENTS=1
+      [ "$1" != --no-services ] || NO_SERVICES=1
       START_PASSTHRU+=("$1"); shift ;;
     -h|--help) usage; exit 0 ;;
     all) TARGET="all"; TARGET_GIVEN=1; shift ;;
@@ -129,7 +134,63 @@ fi
 # Validate the target and configuration before stopping a healthy session.
 declare -a PLAN_ARGS=("$TARGET" --json)
 [ -n "$CONFIG_OVERRIDE" ] && PLAN_ARGS+=(--config "$CONFIG_OVERRIDE")
-bash "$HERE/workspace-plan.sh" "${PLAN_ARGS[@]}" >/dev/null || exit 1
+PLAN_JSON="$(bash "$HERE/workspace-plan.sh" "${PLAN_ARGS[@]}")" || exit 1
+
+# sw_restart_unknown — a query of the checks below failed, which is no answer.
+sw_restart_unknown() {
+  echo "ERROR: the services of this restart could not be checked. Nothing was stopped." >&2
+  exit 1
+}
+
+# sw_restart_port_check — look at the service ports before the stop: the start would
+# refuse one that is still held when everything is already stopped. The terminals of the
+# panes that will end tell their programs from others (before_stop, service-ports.py).
+sw_restart_port_check() {
+  local names name scope rc=0 tty dead
+  local -a ttys=()
+  PROJECT_ID="$(printf '%s' "$CONFIG_JSON" | jq -r '.project.id')" || sw_restart_unknown
+  scope="$(printf '%s' "$CONFIG_JSON" | jq -r '.behavior.stop_scope // "selected"')" || sw_restart_unknown
+  names="$(printf '%s' "$PLAN_JSON" | jq -r --arg t "$TARGET" '.sessions[] | select($t == "all" or .id == $t) | .name')" || sw_restart_unknown
+  if [ "$scope" = all ]; then
+    sw_list_sessions || rc=$?
+    names="$names"$'\n'"$(awk -F'\t' '{print $1}' <<<"$SW_LISTING")"
+  fi
+  while IFS= read -r name; do
+    [ -n "$name" ] && [ "$rc" -ne 2 ] || continue
+    sw_session_observe "$name" "$PROJECT_ID"
+    case "$SW_SESSION_STATE" in
+      absent|unmanaged) continue ;;
+      managed) rc=0; sw_tmux_listing list-panes -s -t "$SW_SESSION_ID" -F "$(printf '#{pane_tty}\t#{pane_dead}')" || rc=$? ;;
+      *) rc=2 ;;
+    esac
+    while IFS=$'\t' read -r tty dead; do
+      [ -n "$tty" ] && [ "$dead" = 0 ] && ttys+=("$tty")
+    done <<<"$SW_LISTING"
+  done <<<"$names"
+  if [ "$rc" -eq 2 ]; then
+    echo "ERROR: tmux did not answer, so it is unknown whether the stop frees the service ports. Nothing was stopped. Run the command again when tmux answers." >&2
+    return 1
+  fi
+  printf '%s' "$PLAN_JSON" | python3 "$HERE/service-ports.py" :before-stop "$TARGET" ${ttys[@]+"${ttys[@]}"}
+}
+
+# What the start refuses for services and can be known now (workspace-start.sh). The
+# start checks the ports only for these schema versions; a default layout has version 6.
+if [ "$NO_SERVICES" -eq 0 ]; then
+  CHECK_PORTS="$(printf '%s' "$PLAN_JSON" | jq --arg t "$TARGET" '(.schema_version == 5 or .schema_version == 6)
+    and any(.sessions[] | select($t == "all" or .id == $t) | .panes[]; (.browser | not) and .port != null and .command != null)')" || sw_restart_unknown
+  CHECK_CURL="$(printf '%s' "$PLAN_JSON" | jq --arg t "$TARGET" \
+    'any((.browsers // (if .browser != null then [.browser] else [] end))[]; $t == "all" or .session_id == $t)')" || sw_restart_unknown
+  case "$CHECK_PORTS$CHECK_CURL" in truetrue|truefalse|falsetrue|falsefalse) ;; *) sw_restart_unknown ;; esac
+  if [ "$CHECK_PORTS" = true ]; then
+    command -v python3 >/dev/null 2>&1 || { echo "ERROR: python3 is required to check the service ports. Nothing was stopped." >&2; exit 1; }
+    sw_restart_port_check || exit 1
+  fi
+  if [ "$CHECK_CURL" = true ] && ! command -v curl >/dev/null 2>&1; then
+    echo "ERROR: curl is required to verify browser readiness. Nothing was stopped." >&2
+    exit 1
+  fi
+fi
 
 declare -a STOP_ARGS=("$TARGET" --confirmed)
 [ -n "$CONFIG_OVERRIDE" ] && STOP_ARGS+=(--config "$CONFIG_OVERRIDE")

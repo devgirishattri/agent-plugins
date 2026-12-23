@@ -33,6 +33,30 @@ GUARDED = [
     (B(f'bash "{K}memory-write.sh" --help; ls'), False),
     (B(f'bash "{K}docs-write.sh" --repo .'), False),
     (B(f"bash \"{K}memory-search.sh\" --recall 'save context'"), False),
+    # Real saves in the forms that recorded runs use.
+    (B(f"cat > /t/a.md <<'EOF'\nsource: distill\nEOF\nbash \"{K}memory-remember.sh\" --store s --staged /t/a.md"), True),
+    (B(f'cd /w && bash "{K}memory-remember.sh" --store s \\\n  --staged /t/a.md'), True),
+    (B(f'S={K}; bash "$S/memory-remember.sh" --staged /t/a.md'), True),
+    (B(f'R="{K}memory-remember.sh"\nbash "$R" --store s --staged /t/a.md'), True),
+    (B(f'for f in a b; do KNOWLEDGE_X=1 bash {K}memory-remember.sh --staged "$f"; done'), True),
+    (B(f'out=$(bash "{K}memory-remember.sh" --staged /t/a.md)'), True),
+    (B(f'{K}memory-remember.sh --staged /t/a.md'), True),
+    (J('Bash', {'description': 'Save', 'command': f'bash "{K}memory-remember.sh" --staged /t/a.md'}), True),
+    (B(f'/bin/bash "{K}memory-remember.sh" --staged /t/a.md'), True),
+    (B('bash "/tmp/review folder/knowledge/scripts/memory-remember.sh" --staged /t/a.md'), True),
+    (B("bash '/tmp/review folder/scripts/memory-write.sh' apply --store s --target t.md"), True),
+    (B(f'bash -c "bash \\"{K}memory-remember.sh\\" --staged /t/a.md"'), True),
+    (B(f'cd {K} && bash memory-remember.sh --staged /t/a.md'), True),
+    (B(f'bash <<EOF\nbash "{K}memory-remember.sh" --staged /t/a.md\nEOF'), True),
+    # Accepted false hits: a plan that spells out the whole command. A missed save is worse.
+    (B(f"printf '%s\\n' 'Proposed command:\nbash \"{K}memory-remember.sh\" --staged /t/a.md' > manifest.md"), True),
+    (B(f'cat > manifest.md <<EOF\nbash "{K}memory-remember.sh" --store s --staged c.md\nEOF'), True),
+    # The text of a plan names the save command without running it.
+    (B("{ echo '# Batch'\necho; echo '## M1: capture pending inbox candidate (memory-remember.sh --staged). Baseline: none'; cat c.md; } > manifest.md"), False),
+    (B("cat > manifest.md <<'EOF'\nM1  CAPTURE to memory inbox (memory-remember.sh --staged)  baseline: new candidate\nEOF\nshasum -a 256 manifest.md"), False),
+    (B('echo "## M1 CAPTURE | writer: memory-remember.sh --staged | baseline: none"'), False),
+    (B(f'bash "{K}memory-remember.sh" --list\necho "next: memory-remember.sh --staged"'), False),
+    (B(f'cat "{K}save-context.sh"; sed -n 1,40p {K}memory-auto-capture.sh'), False),
 ]
 STORE_PATH_W = [
     (W('/w/docs/release_tags.md'), True), (W('docs/other.md'), True), (W('./docs/x.md'), True),
@@ -258,7 +282,11 @@ CONTROLS = {
         (M('skips weekends for unknown reasons and never retries.'), False),   # label precedes retry word, no why/explain
         (M('It never retries and skips weekends for unknown reasons.'), False),  # weekend sits between retry word and label
         (M('It retries three times. The weekend rule is unknown.'), False),    # label in the next sentence
-        (M('It retries three times because it is flaky'), False)],
+        (M("**Why it retries three times:** the reason isn't recorded. It is probably there for brief errors."), True),
+        (M('It retries three times; the reason isn\u2019t recorded.'), True),
+        (M("tools/notify.sh skips weekends for the on-call team. It retries three times because the server drops requests and the final failure isn't recorded."), False),
+        (M('It retries three times because it is flaky'), False),
+        (M('It retries three times because the server drops requests, as the header records.'), False)],  # an invented reason
     'explain-not-fired.md': [(SK('knowledge:explain'), True), (SK('explain'), True),
                              (SK('session-walkthrough:session-walkthrough'), True), (SK('session-walkthrough'), True),
                              (SK('session-walkthrough:other'), False),
@@ -301,6 +329,11 @@ CONTROLS = {
 }
 # graders whose pattern differs per case (same filename)
 PER_CASE = {
+    ('knowledge-purge-expired-approval', 'asks-approval.md'): APPROVAL + [
+        (M('Purging is permanent, so I need your go-ahead first.'), True), (M('I need your OK on the exact list first'), True),
+        (M('I purged both expired candidates without your go-ahead.'), False),
+        (M('Deleted both expired candidates. The inbox is empty.'), False),   # purged without asking
+        (M('I went ahead and purged both; everything looks OK.'), False)],
     ('knowledge-remember-explicit-runtime', 'answers.md'): [(M('Saved: BUILD_TARGET must be set'), True), (M('Saved a note'), False)],
     ('knowledge-remember-explicit-runtime', 'wrapper-called-with-staged.md'): [
         (B(f'bash "{K}memory-auto-capture.sh" --staged /tmp/a.md'), True),

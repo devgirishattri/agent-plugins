@@ -1279,6 +1279,37 @@ assert_eq "stage_control_unshimmed_inbox_file" "1" "$(pending_count "$ssc")"
 msg=$(PATH="$TMP/shim_sha_fail:$PATH" bash "$REMEMBER" --store "$ssc" --staged "$HX/evidence.md" 2>&1 >/dev/null | tail -n 1)
 assert_contains "hash_failure_writer_message" "$msg" "capture hash computation failed"
 
+# --- a Git that fails is not a store that .gitignore misses ------------------
+gitcand="$TMP/git_fail_cand.md"
+printf '%s\n' '---' 'source: auto_capture' 'sensitivity: normal' 'evidence: src/git.sh:7' 'proposed:' '  schema_version: "1"' \
+  '  name: Git Failure Candidate' '  description: Written only when Git answers' '  metadata:' '    type: project' '---' 'Body.' > "$gitcand"
+gfstore=$(bootstrap_store "$TMP/git_fail")
+gfshim="$TMP/shim_git"; mkdir -p "$gfshim"
+for code in 1 72 128; do
+  printf '#!/bin/sh\nexit %s\n' "$code" > "$gfshim/git"; chmod +x "$gfshim/git"
+  out=$(PATH="$gfshim:$PATH" bash "$REMEMBER" --store "$gfstore" --staged "$gitcand" 2>&1); rc=$?
+  assert_rc "git_fail_${code}_writer_exit4" 4 "$rc"
+  assert_contains "git_fail_${code}_writer_reason" "$out" "Git did not run or failed (exit $code)"
+  assert_not_contains "git_fail_${code}_writer_not_uncovered" "$out" "not covered by .gitignore"
+  out=$(PATH="$gfshim:$PATH" CLAUDE_CODE_SESSION_ID=sessGit bash "$HERE/memory-auto-capture.sh" --store "$gfstore" --staged "$gitcand" 2>&1); rc=$?
+  assert_rc "git_fail_${code}_wrapper_exit0" 0 "$rc"
+  assert_contains "git_fail_${code}_wrapper_reason" "$out" "reason: Git did not run or failed (exit $code)"
+  assert_not_contains "git_fail_${code}_wrapper_not_integrity" "$out" "store integrity error"
+  assert_eq "git_fail_${code}_nothing_saved" "0" "$(pending_count "$gfstore")"
+  out=$(PATH="$gfshim:$PATH" bash "$HERE/doctor.sh" --store "$gfstore" 2>&1)
+  assert_contains "git_fail_${code}_doctor_reason" "$out" "Git did not run or failed (exit $code)"
+  assert_not_contains "git_fail_${code}_doctor_not_uncovered" "$out" "not covered by .gitignore"
+done
+# Controls: a Git that answers "not ignored" keeps its message, and one that answers "ignored" saves.
+mv "$TMP/git_fail/.gitignore" "$TMP/git_fail/.gitignore.off"
+out=$(bash "$REMEMBER" --store "$gfstore" --staged "$gitcand" 2>&1); rc=$?
+assert_rc "git_uncovered_exit4" 4 "$rc"
+assert_contains "git_uncovered_message" "$out" "memory store is not covered by .gitignore: $gfstore"
+assert_not_contains "git_uncovered_no_git_failure" "$out" "Git did not run"
+mv "$TMP/git_fail/.gitignore.off" "$TMP/git_fail/.gitignore"
+bash "$REMEMBER" --store "$gfstore" --staged "$gitcand" >/dev/null 2>&1; assert_rc "git_covered_saves" 0 $?
+assert_eq "git_covered_saved_one" "1" "$(pending_count "$gfstore")"
+
 # --- wrapper: fixed-category writer diagnostics (stderr never echoed) -------
 DSTUB="$TMP/diag_scripts"; rm -rf "$DSTUB"; cp -R "$HERE" "$DSTUB"
 dstore=$(bootstrap_store "$TMP/diag_store")
@@ -1315,6 +1346,8 @@ diag_case locked5 5 'store locked: /x/.lock' "store locked"
 diag_case locked4 4 'ERROR: cannot acquire store lock (unexpected failure): /x/.lock' "store locked"
 diag_case resolution 3 'ERROR: no store' "store resolution failed"
 diag_case integrity 4 'ERROR: .inbox exists but is not a safe directory: /x' "store integrity error"
+diag_case git 4 'ERROR: Git did not run or failed (exit 72), so it is unknown whether .gitignore covers /x' "Git did not run or failed (exit 72)"
+assert_not_contains "diag_git_no_path_echo" "$out" "covers /x"
 diag_case grammar 2 'ERROR: malformed line under proposed.tags: something' "capture grammar rejected"
 diag_case grammar_unknown 2 'ERROR: unknown top-level field: foo' "capture grammar rejected"
 diag_case unknown_rc2 2 'ERROR: something never seen' "unknown writer error (rc=2)"

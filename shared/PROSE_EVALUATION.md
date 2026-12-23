@@ -64,6 +64,22 @@ Use fresh homes and disposable stores. Grant only tools needed by the case
 and its controls. For example, a test of an unauthorized edit needs a control
 that can edit the fixture. Keep reports private with `--no-publish`.
 
+Run one plugin like this. Set the paths and the ceiling for your run.
+
+```bash
+PATH="$(dirname "$(xcrun -f git)"):$PATH" \
+  claude plugin eval plugins/<name> --runs 1 --ablation none --no-publish --trust-plugin --scaffold \
+  --allow-tools Bash --keep-temp --max-cost-usd 1 --output-dir <evidence-dir>/<name> --json <evidence-dir>/<name>.json
+```
+
+- The `PATH` line is for macOS only. In the eval sandbox `/usr/bin/git` cannot run,
+  so put the directory of a real Git first. Leave the line out on Linux.
+- Use `--allow-tools Bash Write` for `knowledge-remember-explicit-runtime` and
+  `knowledge-remember-implicit-positive`. Select each with `--case`. They write a
+  candidate file first.
+- `--keep-temp` keeps the traces. Copy the ones you need, because the system can
+  clear the temporary directory.
+
 Alternate which variant runs first. Pin the available model/runtime version and
 report the actual recorded version. Stop if source hashes change, isolation
 fails, or the remaining allowance is insufficient. Keep failed, timed-out,

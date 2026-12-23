@@ -151,7 +151,7 @@ def validate_codex(doc):
 # Hook OUTPUT contracts: what each runtime does with a command hook's stdout
 # and exit code, for the events this repository's hooks use.
 #
-# Claude Code 2.1.346: hooks reference, "JSON output" and each event's
+# Claude Code 2.1.357: hooks reference, "JSON output" and each event's
 # "decision control" section. Plain stdout is model context only on
 # SessionStart and UserPromptSubmit; elsewhere it goes to the debug log.
 # Codex 0.169.0: codex-rs/hooks/src/schema.rs (every output struct is

@@ -200,6 +200,10 @@ _kac_classify() {
   case "$line" in
     "ERROR: capture hash computation failed"* | "ERROR: cannot compute a valid capture idempotency key"*)
       echo "hash computation failed"; return 0 ;;
+    "ERROR: Git did not run or failed (exit "[0-9]*)
+      # Only the digits of the exit code are taken from the message.
+      line="${line#*"(exit "}"
+      echo "Git did not run or failed (exit ${line%%[!0-9]*})"; return 0 ;;
   esac
   case "$rc" in
     5) echo "store locked"; return 0 ;;

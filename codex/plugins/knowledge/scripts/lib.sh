@@ -1497,20 +1497,25 @@ recovery_mutex() {
 # is appended so a directory-only gitignore pattern (".agents/memory/")
 # matches a target that does not exist on disk yet (git can otherwise only
 # infer "this is a directory" by statting it, which fails pre-creation).
+# Returns 0 when covered and 1 when not. Returns 2, with its own message, when
+# Git itself failed or there is no repository: Git gave no answer, so a caller
+# must refuse without saying that the path is not covered.
 km_verify_gitignored() {
-  local path="$1" repo query
-  if ! command -v git >/dev/null 2>&1; then
-    km_error "git is required to verify gitignore coverage"
-    return 1
-  fi
+  local path="$1" repo query rc=0
   repo=$(km_git_ancestor "$(dirname "$path")") || {
     km_error "cannot find a git repository to check gitignore coverage for: $path"
-    return 1
+    return 2
   }
   query="$path"
   case "$query" in
     */) : ;;
     *) query="${query}/" ;;
   esac
-  git -C "$repo" check-ignore -q "$query" 2>/dev/null
+  git -C "$repo" check-ignore -q "$query" 2>/dev/null || rc=$?
+  [ "$rc" -ne 0 ] || return 0
+  # 1 is the answer "not covered" only from a Git that runs: the Git stub of a Mac
+  # without its developer tools exits 1 too.
+  if [ "$rc" -eq 1 ] && git -C "$repo" rev-parse --git-dir >/dev/null 2>&1; then return 1; fi
+  km_error "Git did not run or failed (exit $rc), so it is unknown whether .gitignore covers $path"
+  return 2
 }

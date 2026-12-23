@@ -17,8 +17,8 @@ Every plugin below ships for both providers at the same version number.
 | `session-manager` | 2.0.1 | List local sessions and delete sessions with explicit confirmation. |
 | `session-chat` | 0.20.2 | Name tmux panes, send messages, and dispatch tasks between sessions |
 | `session-scheduler` | 0.9.2 | Track and assign tasks, retain decision notes, and route work to reviewers |
-| `knowledge` | 0.9.8 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.32.0 | Tmux projects with autonomous workers, managed applications, Chrome DevTools, engineering audits and optional reviewed Git |
+| `knowledge` | 0.9.9 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
+| `session-workspace` | 0.32.1 | Tmux projects with autonomous workers, managed applications, Chrome DevTools, engineering audits and optional reviewed Git |
 | `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.4.1 | Guide users through changed controls with a live, clickable tour in a running app |
 
@@ -495,7 +495,7 @@ uncertain transition. The contract engine and other helpers do not report them y
 
 ### session-workspace
 
-Workspace 0.32.0 uses [one project layout](plugins/session-workspace/README.md#quick-start).
+Workspace 0.32.1 uses [one project layout](plugins/session-workspace/README.md#quick-start).
 Start with `{"project":"x"}` in `.agent-workspace/workspace.json`. Choose a
 unique ID. The orchestrator and checkout `main` default to `.`. Set `orchestrator`
 and `repos` to choose other directories. No mode selection is needed.
@@ -1083,7 +1083,7 @@ These checks do not themselves enable repository merge protection.
   `scripts/test-hook-output-contracts.py`: model context, a notice for the
   user, continuing a Stop turn, checking a tool or skill shell command, or nothing. The test runs
   each hooks.json command in both trees, bare and in scenarios that make it
-  print, and checks the output against what Claude Code 2.1.346 and Codex
+  print, and checks the output against what Claude Code 2.1.357 and Codex
   0.169.0 accept for that event (`scripts/hook_contracts.py`) and against the
   declared intent. For example, a reminder meant for the user must be a
   `systemMessage`, and only a hook declared to continue the turn may print a
@@ -1106,7 +1106,7 @@ These checks do not themselves enable repository merge protection.
   paths, process cleanup, hooks and provider parity.
   `plugin-manifests` runs `claude plugin validate --strict` on every Claude
   plugin and on the marketplace, with Claude Code pinned in
-  `.github/tools/claude` (2.1.346) and run from its platform package with
+  `.github/tools/claude` (2.1.357) and run from its platform package with
   install scripts off. The `validate-release` check passes
   only when every shard succeeds, and `validate-release.sh` fails if a shard is
   missing from that gate. A new push to a pull request cancels the pull

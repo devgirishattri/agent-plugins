@@ -63,7 +63,9 @@ target=$(_km_init_target) || exit $?
 if [ "$apply" -eq 0 ]; then
   echo "target: $target"
 
-  if km_verify_gitignored "$target" 2>/dev/null; then
+  ignore_rc=0
+  ignore_error="$(km_verify_gitignored "$target" 2>&1)" || ignore_rc=$?
+  if [ "$ignore_rc" -eq 0 ]; then
     echo "(already covered by .gitignore — re-run with --apply)"
     exit 0
   fi
@@ -76,6 +78,10 @@ if [ "$apply" -eq 0 ]; then
   gi="$repo/.gitignore"
   gi_rel="${gi#"$repo"/}"
 
+  if [ "$ignore_rc" -eq 2 ]; then
+    echo "$ignore_error" >&2
+    echo "The entry below is needed only if .gitignore does not cover the store yet." >&2
+  fi
   echo "--- a/$gi_rel"
   echo "+++ b/$gi_rel"
   echo "@@"
@@ -85,10 +91,10 @@ fi
 
 # --apply: re-resolve (deterministic) and verify the gitignore diff was
 # actually applied before delegating creation to the single writer.
-if ! km_verify_gitignored "$target"; then
-  echo "ERROR: $target is not yet covered by .gitignore; apply the plan's diff first (run init.sh without --apply)" >&2
+km_verify_gitignored "$target" || {
+  [ $? -eq 2 ] || echo "ERROR: $target is not yet covered by .gitignore; apply the plan's diff first (run init.sh without --apply)" >&2
   exit 3
-fi
+}
 
 bash "$WRITER" bootstrap --store "$target"
 exit $?

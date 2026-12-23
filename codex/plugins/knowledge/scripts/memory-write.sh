@@ -1408,6 +1408,14 @@ _km_disposition_body() {
   echo "status: $operation"
 }
 
+# _km_require_gitignored <store> — refuse a write to a store that .gitignore does not
+# cover, or whose coverage is unknown because Git failed (lib.sh printed that reason).
+_km_require_gitignored() {
+  km_verify_gitignored "$1" && return 0
+  [ $? -eq 2 ] || km_error "memory store is not covered by .gitignore: $1"
+  return 1
+}
+
 cmd_disposition() {
   local operation="$1" store_arg="" candidate="" expected="" store rc
   shift
@@ -1426,7 +1434,7 @@ cmd_disposition() {
   fi
   km_require_non_reviewer "memory" || return 6
   store=$(km_resolve_store "$store_arg") || return $?
-  km_verify_gitignored "$store" || { km_error "memory store is not covered by .gitignore: $store"; return 4; }
+  _km_require_gitignored "$store" || return 4
   _km_lock_acquire "$store" || return $?
   _km_disposition_body "$store" "$operation" "$candidate" "$expected"
   rc=$?
@@ -1831,10 +1839,10 @@ cmd_bootstrap() {
     return 4
   fi
 
-  if ! km_verify_gitignored "$target"; then
-    km_error "$target is not covered by .gitignore; apply the init plan's diff first"
+  km_verify_gitignored "$target" || {
+    [ $? -eq 2 ] || km_error "$target is not covered by .gitignore; apply the init plan's diff first"
     return 3
-  fi
+  }
 
   if ! km_git_ancestor "$parent" >/dev/null 2>&1; then
     km_error "bootstrap target is not inside a git repository: $target"
@@ -1923,10 +1931,7 @@ cmd_capture() {
     return 2
   fi
 
-  if ! km_verify_gitignored "$store"; then
-    km_error "memory store is not covered by .gitignore: $store"
-    return 4
-  fi
+  _km_require_gitignored "$store" || return 4
 
   _km_lock_acquire "$store" || return $?
   _km_capture_body "$store" "$staged_file" "$idemp_key"

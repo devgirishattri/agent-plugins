@@ -743,6 +743,21 @@ Each refusal says that tmux did not answer. Run the command again when it does.
   `lead` block always needs it.
 - `restart` in the default layout exits 1 and stops nothing when tmux does not say
   which agents run.
+- `stop` and `restart` of an orchestrator session in the default layout refuse and
+  change nothing if that tmux session holds a named pane that is not its own. Its own
+  panes are this project's orchestrator, the workers recorded for it, and a worker
+  without a record that it started. The message names the other panes. Move each one
+  back. For a worker without a record it also gives a command that closes it.
+  `stop all` still ends everything.
+- `stop development` also stops nothing when tmux does not answer about the session
+  from before 0.30.0.
+- `restart` refuses before the stop if a browser needs `curl` and it is missing. In the
+  default layout and in schema versions 5 and 6 it also looks at each occupied service
+  port. A program on the terminal of a pane that will end is no reason to refuse. A
+  program on another terminal is. If the holder has no terminal or cannot be found out,
+  restart goes on with a warning when the service pane is live, and refuses when it is
+  not. A container runtime holds ports in this way. The start still refuses if the port
+  is held after the stop. Then the session stays down until the port is free.
 - `start` and `reconcile --apply` do not touch or adopt a session whose markers
   they cannot read. They do not start, restart or take over a pane when its
   listing, markers or command cannot be read. They report the failure and exit 1.

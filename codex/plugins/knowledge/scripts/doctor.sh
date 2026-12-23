@@ -564,9 +564,11 @@ section_memory() {
   # targets" and "keep owner-only permissions" as VALIDATION here, not
   # enforcement; km_resolve_store already fails closed on symlink/foreign-
   # owner/traversal, so this only adds gitignore + mode checks) ---
-  if km_verify_gitignored "$STORE" 2>/dev/null; then
-    :
-  else
+  local ignore_error ignore_rc=0
+  ignore_error="$(km_verify_gitignored "$STORE" 2>&1)" || ignore_rc=$?
+  if [ "$ignore_rc" -eq 2 ]; then
+    emit ERROR memory-hardening "${ignore_error#ERROR: }"
+  elif [ "$ignore_rc" -ne 0 ]; then
     emit ERROR memory-hardening "memory store is not covered by .gitignore: $STORE -- compliance-sensitive content could be committed"
   fi
 

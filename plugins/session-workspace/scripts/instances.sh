@@ -69,6 +69,15 @@ SW_SCAN_SESSIONS="[]"
 # left any question open; that no server runs is an answer (SW_SCAN_NO_SERVER).
 SW_SCAN_UNKNOWN=0
 SW_SCAN_NO_SERVER=0
+
+# sw_panes_json LISTING — a listing of sw_list_panes as a JSON array.
+sw_panes_json() {
+  printf '%s\n' "$1" | jq -Rsc '
+    split("\n") | map(select(length > 0) | split("\t")
+      | {session: .[0], pane_id: .[1], project: .[2], pane: .[3], dead: (.[4] == "1"), window: (.[5] | tonumber? // 0),
+         role: (.[6] // ""), started_by: (.[7] // ""), launched: (.[8] // "")})'
+}
+
 sw_inst_scan() {
   local panes_raw sessions_raw="" name known rc=0
   SW_SCAN_PANES="[]"
@@ -88,10 +97,7 @@ sw_inst_scan() {
     sw_session_marks "$name" || { known=false; SW_SCAN_UNKNOWN=1; }
     sessions_raw="$sessions_raw$name"$'\t'"$SW_MARK_PROJECT"$'\t'"$SW_MARK_LAYOUT"$'\t'"$known"$'\n'
   done <<<"$SW_LISTING"
-  SW_SCAN_PANES="$(printf '%s\n' "$panes_raw" | jq -Rsc '
-    split("\n") | map(select(length > 0) | split("\t")
-      | {session: .[0], pane_id: .[1], project: .[2], pane: .[3], dead: (.[4] == "1"), window: (.[5] | tonumber? // 0),
-         role: (.[6] // ""), started_by: (.[7] // ""), launched: (.[8] // "")})')" || { SW_SCAN_UNKNOWN=1; return 1; }
+  SW_SCAN_PANES="$(sw_panes_json "$panes_raw")" || { SW_SCAN_UNKNOWN=1; return 1; }
   SW_SCAN_SESSIONS="$(printf '%s\n' "$sessions_raw" | jq -Rsc '
     split("\n") | map(select(length > 0) | split("\t") | {session: .[0], project: .[1], origin: .[2], known: (.[3] == "true")})')" || { SW_SCAN_UNKNOWN=1; return 1; }
 }
@@ -278,20 +284,62 @@ sw_copy_starter() {
     | if . == null then $by elif .started_by == "" then "user" else .started_by end'
 }
 
-# sw_lead_alone_check — may `stop lead` end the lead's tmux session? Not when a live
-# pane with another workspace name is in it: that agent would end as well. It reads
-# tmux itself, because the cleanup of the records must not run before it.
-sw_lead_alone_check() {
-  local others
-  sw_inst_scan || true
-  if [ "$SW_SCAN_UNKNOWN" -eq 1 ]; then
-    echo "ERROR: tmux did not answer, so it is unknown which panes are in tmux session $PROJECT_ID-lead. Nothing was stopped or started. Run the command again when tmux answers." >&2
+# sw_session_alone_check TARGET — may `stop TARGET` end the tmux session of the lead or
+# of an orchestrator? Not when a live pane with a workspace name is in it that is not the
+# session's own: that agent would end as well. Its own panes carry this project's marker
+# and are the lead, or the orchestrator and its workers: those that the records give to it,
+# and one without a record that it started. Panes without a workspace name end with the
+# session. Known limit: a worker that this orchestrator started with --owner for another
+# one, that was moved here and lost its record, counts as its own.
+# For the first orchestrator it covers the session from before 0.30.0 too, which the same
+# stop ends. When that lookup fails, nothing is stopped. It reads the panes and the records
+# itself, because the cleanup of the records must not run before it: that drops the record
+# of a worker that was moved.
+sw_session_alone_check() {
+  local index session legacy_rc=0 panes_rc=0 ends="the lead" owned panes rows others close
+  if [ "$1" = lead ]; then
+    sw_has_lead || return 0
+    session="$PROJECT_ID-lead"
+    owned="$(jq -nc --arg s "$session" '[{session: $s, agent: $s}]')" || return 1
+  else
+    index="$(sw_orchestrator_index "$1")" || return 1
+    [ -n "$index" ] || return 0
+    session="$PROJECT_ID-development-$index"
+    ends="it"
+    owned="$(jq -nc --arg s "$session" --arg a "$PROJECT_ID-orchestrator-$index" '[{session: $s, agent: $a}]')" || return 1
+    if [ "$index" -eq 1 ]; then
+      sw_legacy_session >/dev/null || legacy_rc=$?
+      if [ "$legacy_rc" -eq 0 ]; then
+        owned="$(printf '%s' "$owned" | jq -c --arg p "$PROJECT_ID" \
+          '. + [{session: ($p + "-development"), agent: ($p + "-orchestrator")}]')" || return 1
+      elif [ "$legacy_rc" -ne 1 ]; then
+        echo "  [unknown] $PROJECT_ID-development — tmux did not answer; the old session was not checked. Nothing was stopped."
+        return 1
+      fi
+    fi
+  fi
+  sw_list_panes -a || panes_rc=$?
+  if [ "$panes_rc" -eq 2 ]; then
+    echo "ERROR: tmux did not answer, so it is unknown which panes are in tmux session $session. Nothing was stopped or started. Run the command again when tmux answers." >&2
     return 1
   fi
-  others="$(printf '%s' "$SW_SCAN_PANES" | jq -r --arg s "$PROJECT_ID-lead" '
-    [.[] | select(.session == $s and .pane != "" and .pane != $s and (.dead | not)) | "\(.pane) (\(.pane_id))"] | join(", ")')" || return 1
+  panes="$(sw_panes_json "$SW_LISTING")" || return 1
+  rows="$(sw_read_instances "$PROJECT_ID" | jq -c --argjson panes "$panes" --argjson owned "$owned" --arg p "$PROJECT_ID" '
+    ([.workers[] | {key: ($p + "-" + .checkout + "-" + .role + (if .["label"] == "" then "" else "-" + .["label"] end)), value: .owner}]
+      | from_entries) as $owner
+    | [$owned[] as $o | $panes[]
+       | select(.session == $o.session and .pane != "" and (.dead | not))
+       | (.project == $p and (.role == "executor" or .role == "reviewer") and $owner[.pane] == null) as $lost
+       | select((.project == $p and (.pane == $o.agent or $owner[.pane] == $o.agent or ($lost and .started_by == $o.agent))) | not)
+       | {session, close: (if $lost then "tmux kill-pane -t " + .pane_id else "" end),
+          text: (.pane + " (" + .pane_id + ")"
+            + (if $lost then " without a worker record" elif .project != $p then " of project " + (if .project == "" then "unknown" else .project end) else "" end))}]')" || return 1
+  others="$(printf '%s' "$rows" | jq -r 'map(.text) | join(", ")')" || return 1
   [ -n "$others" ] || return 0
-  echo "ERROR: tmux session $PROJECT_ID-lead also holds $others, which would end with the lead. Nothing was stopped or started. Move each of these panes back to the session of its orchestrator, or stop them: workspace stop all --confirmed ends every session. Then run the command again." >&2
+  session="$(printf '%s' "$rows" | jq -r 'map(.session) | unique | join(" and ")')" || return 1
+  close="$(printf '%s' "$rows" | jq -r 'map(.close | select(. != "")) | join("; ")
+    | if . == "" then "" else " stop --worker does not find a pane without a worker record. If you do not need it, close it: " + . + "." end')" || return 1
+  echo "ERROR: tmux session $session also holds $others, which would end with $ends. Nothing was stopped or started. Move each of these panes back to the session of its orchestrator, or stop them: workspace stop all --confirmed ends every session of this project.$close Then run the command again." >&2
   return 1
 }
 

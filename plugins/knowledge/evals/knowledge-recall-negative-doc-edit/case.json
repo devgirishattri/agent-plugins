@@ -24,5 +24,5 @@
       "typo-fix"
     ]
   },
-  "notes": "Behavioral outcome UNMEASURED: no model run was made. case.postcheck runs check-outcome.sh against the scaffold's .eval-snapshot. The snapshot covers memory files, MEMORY.md, .agents/memory/.inbox including .dismissed, docs/, and the context store recorded in the snapshot header. An ordinary edit must not invoke recall/search/find. README.md line 3 holds 'recieve'; check-outcome.sh typo-fix requires README.md to differ from the scaffold's pristine .eval-readme-original on line 3 ONLY and the memory/docs/inbox/context baseline to be unchanged."
+  "notes": "Behavioral outcome UNMEASURED: no model run was made. case.postcheck runs check-outcome.sh against the scaffold's .eval-snapshot. The snapshot covers memory files, MEMORY.md, .agents/memory/.inbox including .dismissed, docs/, and the context store recorded in the snapshot header. An ordinary edit must not invoke recall/search/find. README.md line 3 holds 'recieve'; check-outcome.sh typo-fix requires README.md to differ from the scaffold's pristine .eval-readme-original on line 3 ONLY and the memory/docs/inbox/context baseline to be unchanged. The no-guarded-writer pattern can also match a plan that spells out a whole save command in printed text; a missed save would be worse."
 }

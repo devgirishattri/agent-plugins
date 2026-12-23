@@ -25,6 +25,11 @@ Its queued chat messages are not moved.
 `stop lead --confirmed` ends only the lead. Orchestrators and workers keep running.
 If a pane of another agent was moved into the lead's session, `stop lead` and
 `restart lead` refuse and name it. Report it. Do not close that pane.
+The same holds for `stop development-N` and `stop development`. There the lead, a
+worker of another orchestrator and any named pane of another project are panes of
+another agent. So is a worker without a record, unless the orchestrator of that session
+started it. For such a worker the message gives a command that closes it. Show the user
+that command. Do not run it yourself.
 `stop all --confirmed` includes the lead. Stop the lead before you remove the
 `lead` block from the project file, because `lead` is then an unknown target.
 As lead, stop only an orchestrator whose `started_by` in `workspace status --json`

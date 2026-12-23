@@ -48,7 +48,7 @@
     {
       "name": "knowledge",
       "description": "Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and read-only health and evidence checks.",
-      "version": "0.9.8",
+      "version": "0.9.9",
       "author": {
         "name": "Girish Attri"
       },
@@ -105,7 +105,7 @@
     {
       "name": "session-workspace",
       "description": "Manage tmux projects, autonomous workers, application services and Chrome DevTools. Use advisory roles and optional reviewed Git workflows.",
-      "version": "0.32.0",
+      "version": "0.32.1",
       "author": {
         "name": "Girish Attri"
       },

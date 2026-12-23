@@ -25,7 +25,8 @@ The portable prompt and postcheck are in each `case.json`. From a case
 directory, use `bash scaffold.sh "$work"` with a fresh, empty directory.
 Run the task from that directory. Use the postcheck named by the case, for
 example `bash ../check-audit.sh unchanged "$work"` for a read-only case.
-The harness, fix and routine cases also include native Claude routing probes.
+The harness and routine cases also include native Claude routing probes. The
+fix case has none: a small, bounded fix does not need the audit skill.
 Native route and phrase matches alone cannot establish a successful task.
 
 Review the final response alongside completed commands, exits, file changes

@@ -56,6 +56,10 @@
 #   their workers keep running. An orchestrator may not stop any orchestrator
 #   session, `all`, or use --all.
 #
+# Project layouts: `stop development-N` and `stop lead` refuse, before anything
+# changes, while a live pane of another agent sits in that tmux session
+# (sw_session_alone_check, instances.sh). `stop all` ends everything.
+#
 # Usage: workspace-stop.sh [TARGET|all] [--config PATH] [--no-save] --confirmed [--all]
 #        workspace-stop.sh SESSION --pane NAME [--pane NAME...] [--config PATH] --confirmed [--force]
 #        workspace-stop.sh --worker NAME [--config PATH] [--confirmed] [--force]
@@ -195,8 +199,8 @@ fi
 if [ "$PEERS" -eq 1 ]; then
   [ "$THEN_START" -eq 1 ] || sw_lock_acquire "$PROJECT_ID" || exit 1
   LOCK_HELD=1
-  if [ "$TARGET" = lead ] && [ "$STOP_SCOPE" != all ] && [ -z "$WORKER_ARG" ] && [ "${#PANE_ARGS[@]}" -eq 0 ] && sw_has_lead; then
-    sw_lead_alone_check || exit 1
+  if sw_advisory && [ "$TARGET" != all ] && [ "$STOP_SCOPE" != all ] && [ -z "$WORKER_ARG" ] && [ "${#PANE_ARGS[@]}" -eq 0 ]; then
+    sw_session_alone_check "$TARGET" || exit 1
   fi
   sw_inst_begin
   STOP_SCOPE="$(printf '%s' "$CONFIG_JSON" | jq -r '.behavior.stop_scope // "selected"')"

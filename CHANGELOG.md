@@ -1,5 +1,32 @@
 # Changelog
 
+## 2026-12-23 — Workspace 0.32.1 and Knowledge 0.9.9
+
+- `stop` and `restart` of an orchestrator session refuse if a pane of another agent
+  was moved into it, for example a worker of another orchestrator or project, or the
+  lead. The message names the panes and nothing changes. `stop all` still ends everything.
+- `stop development` stops nothing when tmux does not answer about the session from
+  before 0.30.0. Before, it could still stop the present session.
+- `restart` finds a missing `curl` for a browser, and a service port that a program on
+  another terminal holds, before it stops anything. If it is not certain that the stop
+  frees a port, for example one that a container runtime holds, it gives a warning and
+  goes on while the service pane is live.
+- When Git itself fails, Knowledge says so and gives the exit code. Before, it said
+  that `.gitignore` does not cover the memory store. It still refuses the write.
+
+## 2026-12-23 — Workspace 0.32.0
+
+- A default-layout project with a `lead` block has a session named `lead`. A plain
+  `workspace start` opens it instead of an orchestrator. Use `workspace start
+  development` for an orchestrator. The lead starts orchestrators and gives them work,
+  but it cannot start executors or reviewers.
+- `defaults` can stand next to `models` and `efforts`.
+- `restart` finds out who runs it before it stops anything. `stop lead` and
+  `restart lead` refuse if a pane of another agent is in the lead's session.
+- An orchestrator whose window was moved is found and not started a second time.
+- Stop the lead before you remove its block. Before a downgrade to 0.31.0, stop the
+  lead and remove `defaults` from a file that also has `models` or `efforts`.
+
 ## 2026-12-23 — Workspace 0.31.0
 
 - A default-layout project can list the allowed `models` for each provider and

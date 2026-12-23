@@ -18,6 +18,13 @@ Subcommands (stdlib only, runs on the stock macOS python3 3.9):
                         already bound by something other than that pane's own
                         live managed launch, and name the holding PID
 
+  :before-stop TARGET [TTY...]
+                        look at the service ports of TARGET for a restart,
+                        before its stop. Each TTY is the terminal of a pane
+                        that will end. Refuse (exit 1) when the stop will not
+                        free a port, warn when that is not certain. No session
+                        ID can have this name
+
 Observations are never proof of ownership. A managed, live, launched pane is
 kept by the idempotent lifecycle, so the preflight skips it; anything else
 answering on the port is a conflict that would make the pane's command fail
@@ -306,7 +313,9 @@ def describe_holders(port):
     return ', '.join('pid %d (%s)' % (pid, comm or 'unknown') for pid, comm in held)
 
 
-def preflight(plan, target, selected=()):
+def occupied(plan, target, selected=()):
+    """(session, pane) of each service pane that a start would launch and whose
+    port is bound."""
     for session in plan['sessions']:
         if target not in ('all', session['id']):
             continue
@@ -315,23 +324,93 @@ def preflight(plan, target, selected=()):
                 continue
             if pane['browser'] or not pane['port'] or not pane['command'] or pane['skip_unresolved']:
                 continue
-            if not bound(pane['port']):
-                continue
-            # A managed live pane is kept by the idempotent lifecycle. This is
-            # only a conflict preflight, not proof it owns the listening socket.
-            proc = subprocess.run(tmux_argv('list-panes', '-t', '=' + session['name'], '-F', '#{@session_workspace_project}\t#{@session_workspace_pane}\t#{pane_dead}\t#{@session_workspace_launched}'), capture_output=True, text=True)
-            expected = [plan['project']['id'], pane['name'], '0', pane['runtime']['name']]
-            if not any(line.split('\t') == expected for line in proc.stdout.splitlines()):
-                print('ERROR: service port occupied before launch: %d (%s) is held by %s; nothing was started for it.'
-                      % (pane['port'], pane['name'], describe_holders(pane['port'])), file=sys.stderr)
-                print('       Stop that process or free the port, then start the pane again.', file=sys.stderr)
-                return 1
+            if bound(pane['port']):
+                yield session, pane
+
+
+def service_pane_runs(plan, session, pane, *scope):
+    """Whether tmux lists the pane as this project's live, launched service pane."""
+    proc = subprocess.run(tmux_argv('list-panes', *scope, '-t', '=' + session['name'], '-F', '#{@session_workspace_project}\t#{@session_workspace_pane}\t#{pane_dead}\t#{@session_workspace_launched}'), capture_output=True, text=True)
+    expected = [plan['project']['id'], pane['name'], '0', pane['runtime']['name']]
+    return any(line.split('\t') == expected for line in proc.stdout.splitlines())
+
+
+def _answer(argv):
+    """(stdout, whether the program succeeded)."""
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return '', False
+    return proc.stdout, proc.returncode == 0
+
+
+def holder_terminals(port):
+    """([(pid, command, terminal)], complete) for PORT. The terminal is '' for a
+    process without one and None when it is not known. The list is not complete
+    when a lookup failed, whatever it printed, or named no holder."""
+    lsof, held, complete = _lsof(), [], True
+    if lsof:
+        out, complete = _answer([lsof, '-nP', '-iTCP:%d' % port, '-sTCP:LISTEN', '-Fpc'])
+        for line in out.splitlines():
+            if line.startswith('p') and line[1:].isdigit():
+                held.append([int(line[1:]), ''])
+            elif line.startswith('c') and held:
+                held[-1][1] = line[1:]
+    else:
+        held = holders(port)
+    if not held:
+        return [], False
+    out, known = _answer(['ps', '-o', 'pid=,tty=', '-p', ','.join(str(pid) for pid, _ in held)])
+    rows = dict(line.split() for line in out.splitlines() if len(line.split()) == 2)
+    ttys = {pid: '' if tty.startswith('?') or tty == '-' else tty for pid, tty in rows.items()}
+    found = [(pid, comm, ttys.get(str(pid))) for pid, comm in held]
+    return found, complete and known and all(tty is not None for _, _, tty in found)
+
+
+def before_stop(plan, target, ending):
+    """Refuse a restart whose stop does not free a service port. Programs on the
+    terminal of a pane that will end stop with it; one on another terminal does
+    not. A holder without a terminal can be either: a container runtime frees the
+    port when the service in its pane ends, a detached program does not."""
+    ending = {tty[len('/dev/'):] if tty.startswith('/dev/') else tty for tty in ending}
+    for session, pane in occupied(plan, target):
+        port, (held, complete) = pane['port'], holder_terminals(pane['port'])
+        elsewhere = [row for row in held if row[2] and row[2] not in ending]
+        if complete and all(tty in ending for _, _, tty in held):
+            continue
+        if not bound(port):
+            continue  # it came free while this looked
+        names = ', '.join('pid %d (%s)' % (pid, comm or 'unknown') for pid, comm, _ in elsewhere or held)
+        if elsewhere:
+            print('ERROR: service port %d (%s) is held by %s on another terminal, which this restart does not stop. Nothing was stopped.'
+                  % (port, pane['name'], names), file=sys.stderr)
+        elif service_pane_runs(plan, session, pane, '-s'):
+            print('WARNING: service port %d (%s) is held by %s, and it is not certain that the stop frees it. The start will refuse if the port is still held after the stop.'
+                  % (port, pane['name'], names or 'a process that could not be found out'), file=sys.stderr)
+            continue
+        else:
+            print('ERROR: service port %d (%s) is held by %s, and its service pane is not running. Nothing was stopped.'
+                  % (port, pane['name'], names or 'a process that could not be found out (try: lsof -nP -iTCP:%d -sTCP:LISTEN)' % port), file=sys.stderr)
+        print('       Stop that process or free the port, then restart again.', file=sys.stderr)
+        return 1
+    return 0
+
+
+def preflight(plan, target, selected=()):
+    for session, pane in occupied(plan, target, selected):
+        # A managed live pane is kept by the idempotent lifecycle. This is
+        # only a conflict preflight, not proof it owns the listening socket.
+        if not service_pane_runs(plan, session, pane):
+            print('ERROR: service port occupied before launch: %d (%s) is held by %s; nothing was started for it.'
+                  % (pane['port'], pane['name'], describe_holders(pane['port'])), file=sys.stderr)
+            print('       Stop that process or free the port, then start the pane again.', file=sys.stderr)
+            return 1
     return 0
 
 
 def main(argv):
     if len(argv) < 2:
-        print('usage: service-ports.py probe|clients|activity|holders PORT | TARGET [PANE...]', file=sys.stderr)
+        print('usage: service-ports.py probe|clients|activity|holders PORT | :before-stop TARGET [TTY...] | TARGET [PANE...]', file=sys.stderr)
         return 2
     if argv[1] in ('probe', 'clients', 'activity', 'holders'):
         if len(argv) != 3 or not argv[2].isdigit() or not 0 < int(argv[2]) < 65536:
@@ -349,6 +428,8 @@ def main(argv):
             for pid, comm in holders(port):
                 print('%d\t%s' % (pid, comm))
         return 0
+    if argv[1] == ':before-stop' and len(argv) > 2:
+        return before_stop(json.load(sys.stdin), argv[2], argv[3:])
     return preflight(json.load(sys.stdin), argv[1], set(argv[2:]))
 
 

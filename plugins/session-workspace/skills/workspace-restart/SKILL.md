@@ -38,7 +38,15 @@ with `--runtime`, `--model` or `--effort` starts with that choice again.
 `restart lead` restarts only the lead. Orchestrators and workers keep running.
 `restart all` includes the lead. Restart refuses before the stop if the choice is no longer in `models` or
 `efforts`, or if a cap in `lead` is reached. Report the refusal. Another start
-waits until the restart is finished.
+waits until the restart is finished. It also refuses if a pane of another agent was
+moved into the session. Do not close that pane.
+
+Restart refuses before the stop if a browser needs a missing `curl`. In the default
+layout and in schema versions 5 and 6 it also checks the service ports. It refuses if a
+program on another terminal holds one, or if the port is held and the service pane is
+not running. Report the program that it names. Do not end that program yourself.
+A warning about a port means that the stop may not free it. If the start then refuses,
+the session is down. Report that.
 
 Under schema 6 with `peers`, restarting an orchestrator session (declared or
 `SESSION-N`) is the user's. It ends the session's workers and drops their

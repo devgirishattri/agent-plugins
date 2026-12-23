@@ -67,7 +67,14 @@ class AuditCases(unittest.TestCase):
                     self.check(mode, code=1)
 
     def test_native_routing_controls(self):
-        for name in ("harness", "fix", "routine"):
+        # A small, bounded fix does not need the audit skill, so that case expects no skill.
+        fix = EVALS / (PREFIX + "fix")
+        self.assertFalse((fix / "graders/routing.md").exists())
+        self.assertNotIn("engineering-audit/SKILL.md", (fix / "case.json").read_text())
+        self.assertIn("engineering-audit/SKILL.md", (EVALS / (PREFIX + "harness") / "case.json").read_text())
+        subject = (fix / "graders/subject.md").read_text()
+        self.assertIn(f"pattern: '{json.loads((fix / 'case.json').read_text())['expectations']['regex'][0]}'", subject)
+        for name in ("harness", "routine"):
             folder = EVALS / (PREFIX + name)
             case = json.loads((folder / "case.json").read_text())
             self.assertEqual((folder / "prompt.md").read_text().split("---\n")[-1].strip(), case["prompt"])
