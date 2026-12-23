@@ -597,7 +597,7 @@ while time.monotonic() < end and (mode != 'child-ends' or os.getppid() == parent
         bare.mkdir()
         for folder in self.env['PATH'].split(os.pathsep):
             for program in sorted(Path(folder).glob('*')) if Path(folder).is_dir() else ():
-                if program.name != 'curl' and not (bare / program.name).exists():
+                if program.name != 'curl' and program.exists() and not (bare / program.name).exists():
                     (bare / program.name).symlink_to(program)
         env = dict(self.env, PATH=str(bare))
         args = ('web-services', '--no-attach', '--no-save')
