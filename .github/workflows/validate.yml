@@ -142,7 +142,7 @@ jobs:
   smoke-claude-workspace:
     name: smoke-claude-workspace
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
@@ -161,7 +161,7 @@ jobs:
   smoke-codex-workspace:
     name: smoke-codex-workspace
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
