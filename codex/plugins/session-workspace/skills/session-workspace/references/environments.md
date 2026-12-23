@@ -86,7 +86,7 @@ fixture is `scripts/fixtures/valid/shared-root-orchestrators-v5.json`.
 ```
 
 Set both masters' `cwd` to `.`. `sessions[].panes[].runtime` overrides the role
-runtime with a declared runtime key or `shell` (v5 only); omission inherits the
+runtime with a declared runtime key or `shell` (v5 and v6); omission inherits the
 role. Mapped agent panes need agent runtimes. Browser panes need `shell`.
 Root-scoped coordinators share the project root and stores. Coordinate changes
 to shared files, service configuration and maintenance before acting.

@@ -1,6 +1,6 @@
 {
   "name": "session-walkthrough",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Guide the user through changed controls in a running app with a live, clickable tour. The user chooses when to interact or save.",
   "author": {
     "name": "Girish Attri"

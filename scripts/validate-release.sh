@@ -1203,6 +1203,7 @@ bash plugins/knowledge/scripts/test-runner-guard.sh
 bash codex/plugins/knowledge/scripts/test-runner-guard.sh
 python3 -B scripts/test-verification-evidence.py
 python3 -B scripts/test-pr-status.py
+python3 -B scripts/test-release-gate.py
 python3 -B scripts/test-task-contract.py
 python3 -B scripts/test-scheduler-state-model.py
 python3 -B scripts/test-compact-workflow.py

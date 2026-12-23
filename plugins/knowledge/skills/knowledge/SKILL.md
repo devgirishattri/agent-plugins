@@ -139,7 +139,7 @@ The explicit `/knowledge:recall <topic>` command (Claude) and `$knowledge:recall
 
 `doctor` verifies an `AGENTS.md` pointer section against the literal bytes shipped as `assets/recall-snippet.md`. It never edits the file. When the section is missing, duplicated, or diverges, `doctor` prints the exact snippet to paste.
 
-Claude also auto-recalls through `autoMemoryDirectory` when an accepted settings scope configures it: user settings, project settings, local settings, managed policy, or `--settings`. Codex has no equivalent auto-recall into the shared store of this plugin. The explicit `recall` command is therefore the one surface guaranteed on both providers. See `doctor`'s capability matrix for what each provider currently supports.
+Claude also auto-recalls through `autoMemoryDirectory` when an accepted settings scope configures it: user settings, project settings, local settings, managed policy, or `--settings`. Codex has no `autoMemoryDirectory` equivalent. Its automatic recall comes from this plugin's `KNOWLEDGE_AUTO_RECALL` hooks. The explicit `recall` command is the one surface that needs no opt-in on either provider. See `doctor`'s capability matrix for what each provider currently supports.
 
 ## Detailed workflows
 

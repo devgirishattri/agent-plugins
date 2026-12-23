@@ -70,8 +70,8 @@ Each finding is one tab-separated line: `<LEVEL>\t<section>\t<message>`.
 | `LEVEL` | Meaning |
 |---|---|
 | `INFO` | Informational: review-queue entries, capability-matrix rows, confirmations. |
-| `WARN` | An actionable defect: stale snapshot, dangling/convention-drift link, index drift, misconfiguration, orphaned lock/claim/journal/staged file, stale doc, provider capability mismatch. |
-| `ERROR` | A store-integrity violation: slug collision, unsafe permissions, a store that isn't gitignored, unparseable frontmatter. |
+| `WARN` | An actionable defect: stale snapshot, dangling/convention-drift link, index drift, misconfiguration, orphaned lock/claim/journal/staged file, unsafe file or directory mode, stale doc, provider capability mismatch. |
+| `ERROR` | A store-integrity violation: slug collision, a store that isn't gitignored, unparseable frontmatter. |
 
 `section` is a short identifier. Examples:
 - docs: `docs-taxonomy`, `docs-todos`, `docs-links`, `docs-freshness`

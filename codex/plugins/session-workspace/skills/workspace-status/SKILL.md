@@ -55,8 +55,9 @@ Each pane also reports `running=yes|no`, and a pane with `idle_stop_minutes`
 shows its watcher and its last stop with the reason. A session with a browser
 pane gets one CDP endpoint health line, such as `browser: browser
 http://127.0.0.1:9326 — up (Chrome/131.0)  cdp_clients=1`. Check it says `up`
-before a browser smoke; when it says `down`, start the pane with
-`workspace start SESSION --pane browser`.
+before a browser smoke; when it says `down` and prints a
+start command, run that command. If it says `down` without one, the pane is
+running or its state is unknown. Check again, then report it.
 
 An executor/reviewer marked `"launch": "on_demand"` adds a `launch: on demand`
 line. While it is down, that line names the `workspace start SESSION --pane

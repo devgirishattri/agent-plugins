@@ -25,6 +25,19 @@ while IFS= read -r doc; do
     continue  # Not tracked by git
   fi
 
+  # An uncommitted content edit is newer than the last commit, so use the file's
+  # date. Keep the commit date for a mode change ("0<tab>0") or when Git or date
+  # fails: an unknown state must not make a stale doc look fresh.
+  if changes=$(git diff --numstat HEAD -- "$doc" 2>/dev/null); then
+    case "$changes" in
+      ''|0$'\t'0$'\t'*) ;;
+      *)
+        edited=$(date -r "$doc" +%Y-%m-%d 2>/dev/null) || edited=""
+        if [[ "$edited" > "$doc_last_modified" ]]; then doc_last_modified=$edited; fi
+        ;;
+    esac
+  fi
+
   # Check if doc is older than threshold
   if [[ "$doc_last_modified" < "$threshold_date" ]]; then
     # Extract referenced file paths from the doc (backtick-wrapped paths containing / or .ts/.js/.py etc)

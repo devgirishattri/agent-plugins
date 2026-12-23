@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-23 — Workspace 0.30.1, Knowledge 0.9.8, Chat 0.20.2, Scheduler 0.9.2 and Walkthrough 0.4.1
+
+- The reviewed deployment check no longer refuses every deployment after the
+  first when `align_work_after_release` is false. Release may be ahead of work
+  if it holds only merge commits and exactly the files of the newest commit it
+  shares with work. Before the push, the merged release must match work exactly.
+  The check still stops when a hotfix on release was also copied to work. It can
+  stop when the same side branch was merged into both.
+- Every reviewed deployment stops when the checkout has Git replacement refs.
+- The docs freshness check uses the file date of a doc with uncommitted content
+  edits. A mode change or a failed lookup keeps the commit date.
+- Memory search and recall accept a query that contains an apostrophe.
+- Claude's scheduler commands pass names, notes and reasons as one quoted
+  argument. They state when to use `--generation`, `--force` and `--note-file`.
+- `whoami` does not rename a pane when the new name differs from its
+  `SESSION_CHAT_PANE_NAME`, because messaging would then refuse the pane.
+- `tasks-clean` also asks for confirmation when it finds only orphans.
+- A closed walkthrough stays closed. The agent no longer injects it again.
+
 ## 2026-12-22 — Workspace 0.30.0
 
 - In the default layout, a terminal `workspace start` now creates a new

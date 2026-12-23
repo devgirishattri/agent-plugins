@@ -195,8 +195,9 @@ When `orchestration.enabled` is true, use the `workspace-orchestrator` skill
   deliberately. The adoption-candidate details are always shown first, even in
   `reconcile`'s dry-run without `--apply`.
 - The engine refuses a same-name unmanaged session by default. Explicit confirmed adoption may claim it. The engine targets the exact tmux session name with `=NAME`.
-- `stop`/`restart` never run without confirmation. `stop` refuses outright
-  without `--confirmed`. `restart` implies it.
+- `stop` refuses to run without `--confirmed`. `restart` has no such check: it
+  passes `--confirmed` to the stop itself. Check the stop and start sets before
+  you run it.
 - `workspace-plan`, `workspace-status`, and `workspace-doctor` are
   mutation-free. Run them freely to check state.
 - A verb works on one tmux server from start to end: the one in `TMUX`, or

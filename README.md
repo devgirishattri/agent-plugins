@@ -15,12 +15,12 @@ Every plugin below ships for both providers at the same version number.
 | Plugin | Version | Purpose |
 |--------|---------|---------|
 | `session-manager` | 2.0.1 | List local sessions and delete sessions with explicit confirmation. |
-| `session-chat` | 0.20.1 | Name tmux panes, send messages, and dispatch tasks between sessions |
-| `session-scheduler` | 0.9.1 | Track and assign tasks, retain decision notes, and route work to reviewers |
-| `knowledge` | 0.9.7 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.30.0 | Tmux projects with autonomous workers, managed applications, Chrome DevTools, engineering audits and optional reviewed Git |
+| `session-chat` | 0.20.2 | Name tmux panes, send messages, and dispatch tasks between sessions |
+| `session-scheduler` | 0.9.2 | Track and assign tasks, retain decision notes, and route work to reviewers |
+| `knowledge` | 0.9.8 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
+| `session-workspace` | 0.30.1 | Tmux projects with autonomous workers, managed applications, Chrome DevTools, engineering audits and optional reviewed Git |
 | `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
-| `session-walkthrough` | 0.4.0 | Guide users through changed controls with a live, clickable tour in a running app |
+| `session-walkthrough` | 0.4.1 | Guide users through changed controls with a live, clickable tour in a running app |
 
 This table is the fifth version site, after the two plugin manifests and the two
 marketplace files. Bump all five together; `scripts/validate-release.sh` fails
@@ -495,7 +495,7 @@ uncertain transition. The contract engine and other helpers do not report them y
 
 ### session-workspace
 
-Workspace 0.30.0 uses [one project layout](plugins/session-workspace/README.md#quick-start).
+Workspace 0.30.1 uses [one project layout](plugins/session-workspace/README.md#quick-start).
 Start with `{"project":"x"}` in `.agent-workspace/workspace.json`. Choose a
 unique ID. The orchestrator and checkout `main` default to `.`. Set `orchestrator`
 and `repos` to choose other directories. No mode selection is needed.

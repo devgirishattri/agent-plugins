@@ -126,6 +126,49 @@ else
   fail "check_freshness_accepts_module_dir" "check-freshness errored on module dir"
 fi
 
+# An uncommitted edit makes a doc fresh. Control: the same doc is STALE before
+# the edit, so the pass below cannot come from a check that finds nothing.
+FRESH="$TMP/fresh-repo"
+fresh_git() { git -C "$FRESH" -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
+mkdir -p "$FRESH/docs" "$FRESH/src"
+printf 'x = 1\n' > "$FRESH/src/app.py"
+printf '# Guide\n\nSee `src/app.py`.\n' > "$FRESH/docs/guide.md"
+git init -q "$FRESH"
+fresh_git add .
+GIT_AUTHOR_DATE='2020-01-01T00:00:00' GIT_COMMITTER_DATE='2020-01-01T00:00:00' fresh_git commit -qm old
+printf 'x = 2\n' > "$FRESH/src/app.py"
+fresh_git commit -qam code
+if out=$(cd "$FRESH" && bash "$HERE/check-freshness.sh" docs 30 2>&1); then
+  fail "check_freshness_flags_committed_stale_doc" "$out"
+else
+  pass "check_freshness_flags_committed_stale_doc"
+fi
+chmod +x "$FRESH/docs/guide.md"
+if out=$(cd "$FRESH" && bash "$HERE/check-freshness.sh" docs 30 2>&1); then
+  fail "check_freshness_ignores_mode_change" "$out"
+else
+  pass "check_freshness_ignores_mode_change"
+fi
+chmod -x "$FRESH/docs/guide.md"
+printf '\nUpdated.\n' >> "$FRESH/docs/guide.md"
+# Each shim breaks one lookup. The edited doc must then keep its commit date.
+mkdir -p "$TMP/no-diff" "$TMP/no-date"
+printf '#!/bin/bash\n[ "$1" = diff ] && exit 128\nexec "%s" "$@"\n' "$(command -v git)" > "$TMP/no-diff/git"
+printf '#!/bin/bash\n[ "$1" = -r ] && exit 1\nexec "%s" "$@"\n' "$(command -v date)" > "$TMP/no-date/date"
+chmod +x "$TMP/no-diff/git" "$TMP/no-date/date"
+for broken in no-diff no-date; do
+  if out=$(cd "$FRESH" && PATH="$TMP/$broken:$PATH" bash "$HERE/check-freshness.sh" docs 30 2>&1); then
+    fail "check_freshness_keeps_commit_date_$broken" "$out"
+  else
+    pass "check_freshness_keeps_commit_date_$broken"
+  fi
+done
+if out=$(cd "$FRESH" && bash "$HERE/check-freshness.sh" docs 30 2>&1); then
+  pass "check_freshness_accepts_uncommitted_edit"
+else
+  fail "check_freshness_accepts_uncommitted_edit" "$out"
+fi
+
 # 6: contract — the user-invocable SKILL mandates an independent review after
 # every docs edit (so a direct skill invocation cannot bypass it), with a safe
 # no-Agent fallback and a repeat-after-fixes rule.

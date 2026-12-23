@@ -18,10 +18,10 @@ disable-model-invocation: true
 2. Read the skill instructions at `${CLAUDE_PLUGIN_ROOT}/skills/docs-create/SKILL.md` with the Read tool.
 3. Follow it to create or update the documentation.
 4. If the request below has no topic, ask the user what to document.
-5. After you write docs, run the validation scripts with Bash. Target the **parent directory of each doc you actually created or edited**. A doc can live at the project root, under `docs/`, or next to a module (for example `src/api/README.md`). Collect the unique parent directories of your changed docs. Run each validator **once per unique parent**. Use `docs/` only when the docs you touched actually live there. The scripts accept any directory argument (default `.`).
+5. After you write docs, run the marker and link validators with Bash. Target the **parent directory of each doc you actually created or edited**. A doc can live at the project root, under `docs/`, or next to a module (for example `src/api/README.md`). Collect the unique parent directories of your changed docs. Run each validator **once per unique parent**. Use `docs/` only when the docs you touched actually live there. The scripts accept any directory argument (default `.`).
 6. **Run an independent read-only accuracy review after every docs write or edit, including a single-file change.**
    - **Preferred:** delegate to the **doc-reviewer** subagent through the Agent tool (`subagent_type: knowledge:doc-reviewer`). It independently checks that every referenced path, symbol, and link exists. It re-runs the validators.
-   - **Safe fallback:** if the Agent tool is unavailable, perform the review inline yourself. Re-read each doc you touched. Verify that every referenced path, symbol, table, endpoint, and cross-link exists in the codebase. Re-run the three validation scripts.
+   - **Safe fallback:** if the Agent tool is unavailable, perform the review inline yourself. Re-read each doc you touched. Verify that every referenced path, symbol, table, endpoint, and cross-link exists in the codebase. Re-run both validators.
    - Follow the skill’s limit of one fix round and one fresh recheck. Partial coverage or an inline fallback leaves the independent review blocked.
 7. Report the validation and review results to the user. Lead with the state: `complete` (validation and the full independent review passed) or `blocked` (the preflight or the review stopped the work). For a blocked state, give the reason and the exact next action.
 
@@ -35,4 +35,7 @@ Resolve `<PLUGIN_ROOT>` from `${CLAUDE_PLUGIN_ROOT}` and `<DOCS_DIR>` from each 
 
 - `bash "<PLUGIN_ROOT>/scripts/check-todos.sh" "<DOCS_DIR>"`
 - `bash "<PLUGIN_ROOT>/scripts/validate-links.sh" "<DOCS_DIR>"`
+
+For periodic checks and requested documentation audits, also check freshness:
+
 - `bash "<PLUGIN_ROOT>/scripts/check-freshness.sh" "<DOCS_DIR>" 30`

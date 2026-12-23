@@ -1081,7 +1081,7 @@
                 "runtime": {
                   "type": "string",
                   "minLength": 1,
-                  "description": "Schema v5 only: a declared runtimes key or shell; overrides the role runtime. Harness panes cannot resolve to shell."
+                  "description": "Schemas v5 and v6: a declared runtimes key or shell; overrides the role runtime. Harness panes cannot resolve to shell."
                 },
                 "cwd": {
                   "type": "string"

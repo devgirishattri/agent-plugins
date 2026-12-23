@@ -26,9 +26,9 @@ Run every invocation below as exactly one Bash segment. Use no `export` beforeha
    ```
    Relay the dry-run output. The user must see the exact task files that deletion would remove.
 
-2. **If the dry-run lists zero candidates**, report that nothing matches and stop. Do not prompt.
+2. **If the dry-run lists no tasks and no orphans**, report that nothing matches and stop. Do not prompt.
 
-3. **If (and only if) `--apply` was in `$ARGUMENTS`** and there is at least one candidate, use **AskUserQuestion** to confirm. Offer the options **"No, cancel" (default)** and **"Yes, delete"**. State how many tasks (with their prompt, packet, and handoff files) and how many orphans the command will delete permanently.
+3. **If (and only if) `--apply` was in `$ARGUMENTS`** and the dry-run lists at least one task or orphan, use **AskUserQuestion** to confirm. Offer the options **"No, cancel" (default)** and **"Yes, delete"**. State how many tasks (with their prompt, packet, and handoff files) and how many orphans the command will delete permanently.
    - On **No/cancel** (or any non-Yes answer): report that deletion was cancelled. Do not run with `--apply`.
    - On **Yes**: re-run with the same filters plus the hash that the dry-run printed:
      ```

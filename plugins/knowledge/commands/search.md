@@ -20,7 +20,7 @@ Build the query from `$ARGUMENTS`:
 - Pass `--json` only if the user wants the raw JSON object instead of the default TSV rows.
 - Pass `--explain` when the user asks *why* something matched, or which field a term hit. It appends a sixth TSV column with the match provenance. With `--json`, the script accepts `--explain` and ignores it, because the JSON objects always carry the same data.
 - **Always wrap the query text itself in single quotes**, verbatim as the user typed it. Keep any `"quoted phrase"` syntax and any trailing `*` prefix wildcard. The script implements its own tiny query language. `"..."` is a phrase. A trailing `*` is a prefix. Whitespace-separated terms are an implicit AND. There is no OR or NOT. Single quotes around the whole query keep those literal characters intact. Without them, the outer shell consumes the characters.
-- If the query itself contains a single quote, tell the user that v1 does not support it. Do not guess at escaping.
+- If the query contains an apostrophe, keep the single quotes and replace each `'` inside it with `'\''` (close, escaped quote, reopen).
 
 Query grammar reference:
 - Tokenization is lowercase and splits on non-alphanumeric characters.

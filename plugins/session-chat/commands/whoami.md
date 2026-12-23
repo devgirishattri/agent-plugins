@@ -19,6 +19,7 @@ Lead with the result. Add text only for errors or the follow-ups below. Run the 
 
 3. If $ARGUMENTS is provided, set a new name:
    - Validate: only alphanumeric, hyphens, underscores allowed
+   - If `SESSION_CHAT_PANE_NAME` is set and differs from the new name, do not rename. Messaging and task updates refuse a pane whose tmux name differs from that value. Tell the user to change the name in the launch configuration and restart the pane.
    - Run: `bash -c 'source ${CLAUDE_PLUGIN_ROOT}/scripts/lib.sh && set_pane_name "$TMUX_PANE" "<name>"'`
    - Report: "Pane renamed to '**<name>**'."
    - If that command instead prints an `ERROR:` about the tmux socket being denied, surface the error verbatim with its retry hint. Do not claim the rename succeeded.

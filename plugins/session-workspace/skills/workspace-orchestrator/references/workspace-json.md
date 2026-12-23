@@ -53,10 +53,11 @@ The omitted project/runtimes/roles/stores/sessions fields remain required. In
 particular, `stores.pin` must include `messages` and `scheduler`.
 
 Each target id is unique. Its safe relative `cwd` must meet four conditions.
-It must exactly equal one configured executor pane cwd and its one matching
-reviewer cwd. It must resolve to an existing distinct child inside the project
-root. It must be unique after physical path resolution. Remote names cannot be URLs. Work/release refs are distinct,
-safe literal Git refs.
+Without `peers`, it must exactly equal one configured executor pane cwd and its
+one matching reviewer cwd. With `peers`, it must equal an environment `cwd`.
+It must resolve to an existing distinct child inside the project root. It must
+be unique after physical path resolution. Remote names cannot be URLs.
+Work/release refs are distinct, safe literal Git refs.
 
 The profile and deployment strategy are fixed enums. The alignment flag
 defaults to false and can authorize only a post-release fast-forward. There are

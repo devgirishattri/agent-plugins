@@ -19,7 +19,11 @@ Show the current pane name:
 bash "$PLUGIN_ROOT/scripts/get-my-name.sh"
 ```
 
-If the user provided a new name, validate that it only contains letters, numbers, hyphens, and underscores, then run:
+If `SESSION_CHAT_PANE_NAME` is set and differs from the new name, do not rename.
+Messaging and task updates refuse a pane whose tmux name differs from that value.
+Tell the user to change the name in the launch configuration and restart the pane.
+
+Otherwise, if the user provided a new name, validate that it only contains letters, numbers, hyphens, and underscores, then run:
 
 ```bash
 bash -lc 'source "$0/scripts/lib.sh" && set_pane_name "$TMUX_PANE" "$1"' "$PLUGIN_ROOT" "<name>"

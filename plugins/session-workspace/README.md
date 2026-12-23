@@ -823,7 +823,7 @@ approval → explicit user confirmation → scheduler-tracked executor assignmen
 independent audit → separately authorized commit → push → deploy. The
 [lifecycle reference](skills/workspace-orchestrator/references/lifecycle.md)
 defines the approval evidence, its expiry (`harness.gates`), the Git floor and
-the six-check deploy preflight. The orchestrator pane only coordinates: every
+the deploy preflight. The orchestrator pane only coordinates: every
 Git mutation runs in the target's executor pane under a fixed Git floor:
 fetch/status reads, commit on work, normal pushes of the configured work/release
 refs, the reviewed `--no-ff` work-to-release merge, and optional `--ff-only`
@@ -1246,7 +1246,7 @@ the identical `cwd`; every reviewer pane pairs with exactly one executor.
 | `orchestration.targets[].cwd` | safe relative path | yes | Must exactly equal one configured executor pane `cwd` (and thereby its paired reviewer), resolve to an existing child inside the project root, never `.`, no `..`, unique after physical resolution. |
 | `orchestration.targets[].remote` | `^[A-Za-z0-9][A-Za-z0-9._-]*$` | yes | Named Git remote only — a URL can never appear here. |
 | `orchestration.targets[].work_branch` / `.release_branch` | distinct safe literal refs | yes | No `..`, no trailing `/` or `.lock`. |
-| `orchestration.targets[].deploy.strategy` | const `merge-no-ff-v1` | yes | Reviewed `--no-ff` work→release merge with the six-check executor preflight. |
+| `orchestration.targets[].deploy.strategy` | const `merge-no-ff-v1` | yes | Reviewed `--no-ff` work→release merge with the executor preflight. |
 | `orchestration.targets[].deploy.align_work_after_release` | boolean | no (default `false`) | Authorizes only a post-release `--ff-only` fast-forward of work to the release merge commit; anything non-fast-forwardable stops and reports. |
 
 ### Argv-safety rules validated regardless of the above

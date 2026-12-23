@@ -1,6 +1,6 @@
 ---
 description: Move an assigned task to review; route its audit packet to the reviewer
-argument-hint: <id> [--force] <note>
+argument-hint: <id> [--force] <note> | <id> --generation <N> <note>
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/task-review.sh" *)
 ---
 
@@ -20,10 +20,10 @@ For a task with a verification contract (see the `task-contract` skill), pass `<
 
 `SESSION_SCHEDULER_HOME` must already be present in this session's environment. It is inherited when the agent process started. The pane/session launcher sets it. Never export or derive it here.
 
-Run the helper as exactly one Bash segment. Use no `export` beforehand and no `env` or variable-assignment prefix. Chain, pipe, redirect, or substitute no other command around it:
+Run the helper as exactly one Bash segment. Use no `export` beforehand and no `env` or variable-assignment prefix. Chain, pipe, redirect, or substitute no other command around it. Parse `$ARGUMENTS` as: first word = task id, then optional flags, rest = note. Pass the note as one quoted argument with its text unchanged. Inside the double quotes escape only `"`, `$`, backticks and backslashes. Leave apostrophes as they are. The only flag comes before the note: `--generation N` for a task with a verification contract, `--force` for any other task. Quote each flag value separately. If the note text itself starts with a flag name, stop and ask, because the helper would read it as the flag.
 
 ```
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/task-review.sh" $ARGUMENTS
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/task-review.sh" "<id>" [flags] "<note>"
 ```
 
 If the script reports that `SESSION_SCHEDULER_HOME` is not set, stop. Stop also if your inherited value differs from the ledger home stated in your assignment. Resume in a correctly launched pane. Do not derive another ledger.

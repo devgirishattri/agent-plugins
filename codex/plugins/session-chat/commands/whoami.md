@@ -15,7 +15,10 @@ argument-hint: "[name]"
    ```
 
 3. If a current name is shown and `$ARGUMENTS` is empty, report: `This pane is named **<name>**. Other sessions can reach you via $session-chat:send <name> <message>.`
-4. If `$ARGUMENTS` is provided, validate that it only contains letters, numbers, hyphens, and underscores, then run:
+4. If `SESSION_CHAT_PANE_NAME` is set and differs from the new name, do not rename.
+   Messaging and task updates refuse a pane whose tmux name differs from that value.
+   Tell the user to change the name in the launch configuration and restart the pane.
+   Otherwise, if `$ARGUMENTS` is provided, validate that it only contains letters, numbers, hyphens, and underscores, then run:
 
    ```bash
    bash -lc 'source "$0/scripts/lib.sh" && set_pane_name "$TMUX_PANE" "$1"' "$PLUGIN_ROOT" "<name>"

@@ -31,7 +31,7 @@ Evidence never authorizes a release.
 
 Contracted tasks show `CONTRACT:<state>` (admitted, closed-unadmitted, active, invalid) in the flags column; a bare `done` is not acceptance.
 
-If the output starts with a JSON object (single task), pretty-print it as-is. Then relay the trailing `Flags:` line (OVERDUE/STALE) and the `Dependencies:` list (dependency id and status), if present.
+If the output starts with a JSON object (single task), pretty-print it as-is. Then relay the `Verdict events` block with any verdict text, the `Flags:` line (OVERDUE/STALE) and the `Dependencies:` list (dependency id and status), if present.
 
 For `--by-stage`, relay the grouped output as-is. It has one `Stage: <name>` block per stage and `(none)` for unstaged tasks.
 

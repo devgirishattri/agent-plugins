@@ -49,6 +49,43 @@ bash "$VALIDATE_LINKS" "$TMP/docs" > "$TMP/links-pass.out"
 bash "$SCRIPT_DIR/check-todos.sh" "$TMP/docs" > "$TMP/todos-pass.out"
 (cd "$TMP" && bash "$SCRIPT_DIR/check-freshness.sh" docs 30) > "$TMP/freshness.out"
 
+# An uncommitted edit makes a doc fresh. Control: the same doc is STALE before
+# the edit, so the pass below cannot come from a check that finds nothing.
+FRESH="$TMP/fresh-repo"
+fresh_git() { git -C "$FRESH" -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
+mkdir -p "$FRESH/docs" "$FRESH/src"
+printf 'x = 1\n' > "$FRESH/src/app.py"
+printf '# Guide\n\nSee `src/app.py`.\n' > "$FRESH/docs/guide.md"
+git init -q "$FRESH"
+fresh_git add .
+GIT_AUTHOR_DATE='2020-01-01T00:00:00' GIT_COMMITTER_DATE='2020-01-01T00:00:00' fresh_git commit -qm old
+printf 'x = 2\n' > "$FRESH/src/app.py"
+fresh_git commit -qam code
+if (cd "$FRESH" && bash "$SCRIPT_DIR/check-freshness.sh" docs 30) > "$TMP/freshness-stale.out" 2>&1; then
+  fail "check-freshness missed a committed stale doc"
+fi
+ok
+chmod +x "$FRESH/docs/guide.md"
+if (cd "$FRESH" && bash "$SCRIPT_DIR/check-freshness.sh" docs 30) > "$TMP/freshness-mode.out" 2>&1; then
+  fail "check-freshness took a mode change for an edit"
+fi
+ok
+chmod -x "$FRESH/docs/guide.md"
+printf '\nUpdated.\n' >> "$FRESH/docs/guide.md"
+# Each shim breaks one lookup. The edited doc must then keep its commit date.
+mkdir -p "$TMP/no-diff" "$TMP/no-date"
+printf '#!/bin/bash\n[ "$1" = diff ] && exit 128\nexec "%s" "$@"\n' "$(command -v git)" > "$TMP/no-diff/git"
+printf '#!/bin/bash\n[ "$1" = -r ] && exit 1\nexec "%s" "$@"\n' "$(command -v date)" > "$TMP/no-date/date"
+chmod +x "$TMP/no-diff/git" "$TMP/no-date/date"
+for broken in no-diff no-date; do
+  if (cd "$FRESH" && PATH="$TMP/$broken:$PATH" bash "$SCRIPT_DIR/check-freshness.sh" docs 30) > "$TMP/freshness-$broken.out" 2>&1; then
+    fail "check-freshness hid a stale doc after a failed lookup ($broken)"
+  fi
+  ok
+done
+(cd "$FRESH" && bash "$SCRIPT_DIR/check-freshness.sh" docs 30) > "$TMP/freshness-edited.out" 2>&1 \
+  && ok || fail "check-freshness flagged a doc with an uncommitted edit"
+
 printf '# Broken\n\nSee [missing](MISSING.md).\n' > "$TMP/docs/BROKEN.md"
 if bash "$VALIDATE_LINKS" "$TMP/docs" > "$TMP/links-fail.out" 2>&1; then
   fail "validate-links accepted a missing target"

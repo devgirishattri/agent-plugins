@@ -24,7 +24,8 @@ Deployment retains the separate requirements below.
 
 - Before each mutation recheck plan, status, pane health, branch, dirty state,
   HEAD, local and remote divergence, work/release counts and active tasks.
-  Stop on unexpected changes, missing evidence or release ahead of work.
+  Stop on unexpected changes, missing evidence or a release branch that fails
+  gate 3 of [the deployment preflight](#deploy-with-merge-no-ff-v1).
   A changed plan or config requires a new plan review.
 - Before dispatch send a read-only `PLAN REVIEW` by file to the configured
   reviewer. Include target, outcome, plan, files, applicable instructions,
@@ -122,24 +123,30 @@ Require a separate explicit user request for deployment. Every command runs in t
 executor pane.
 
 The read-only executor preflight refreshes the configured remote and proves all
-six gates:
+seven gates:
 
 1. work and release branches exist locally and at the configured remote;
 2. release-to-work contains at least one commit to ship;
-3. work-to-release is empty (release is not ahead of work);
+3. work-to-release is empty, or passes [the release-ahead check](#release-ahead-of-work);
 4. local work exactly equals its remote ref;
 5. local release exactly equals its remote ref;
-6. the working tree is clean.
+6. the working tree is clean;
+7. `git replace --list` succeeds and prints nothing. A replacement ref makes Git
+   show content that the remote does not hold, so the other checks can pass wrongly.
 
 Show the exact commits and obtain final user confirmation. The executor may
 then take these steps. Push the work ref normally. Check out release without `-B`.
 Update release only by fast-forward. Merge work into release with `--no-ff`.
-Push release normally. The executor returns to work afterwards.
+Before pushing release, run
+`git rev-parse "refs/heads/<release_branch>^{tree}" "refs/heads/<work_branch>^{tree}"`.
+If the two IDs differ, stop and report without pushing release. Otherwise push
+release normally. The executor returns to work afterwards.
 
 When `align_work_after_release` is true, the executor may fast-forward work to
 the exact newly-created release merge commit and push work normally. It must use
 `--ff-only`; if that is impossible, stop and report without merge, rebase,
 reset, or force. When false, report the expected release-ahead-of-work state.
+Gate 3 accepts that state at the next deployment.
 
 The fixed Git floor permits only these operations: fetch/status/read checks,
 commit on work, normal pushes of the configured work/release refs, the reviewed
@@ -149,16 +156,36 @@ Include the Git rules in the executor packet. Coordinate each lane's branch
 with its owner and integrate work into the release branch in the main checkout.
 The workflow relies on participants following these rules.
 
-## Selftest and prompt preview
+### Release ahead of work
 
-Selftest checks the plan, workspace doctor, configured pane health and ledger
-readability. Verify the roles and current worker assignments against status.
-Keep the check read-only.
+A `--no-ff` deployment leaves its merge commit on release. Until work is aligned,
+release stays ahead by those merges. Release can also be ahead because it holds a
+change that work lacks.
 
-Prompt preview formats the selected workflow packet. The packet holds the target,
-required evidence, acceptance criteria, verification, reply contract, and
-prohibitions. Prompt preview labels the packet `UNSENT`. It performs no dispatch
-and no ledger write.
+When work-to-release is empty, gate 3 passes and needs no further check. Otherwise
+run these read-only commands after the refresh, in the target checkout, with the
+configured branch names. `<merge_base>` is the ID that the second command prints:
+
+```bash
+git rev-list --no-merges "refs/heads/<work_branch>..refs/heads/<release_branch>"
+git merge-base --all "refs/heads/<release_branch>" "refs/heads/<work_branch>"
+git rev-parse "refs/heads/<release_branch>^{tree}" "<merge_base>^{tree}"
+```
+
+Gate 3 then passes only when all three results hold:
+
+- The first command succeeds and prints nothing. Release has no commit of its own
+  except merges.
+- The second command succeeds and prints exactly one ID. This is the newest commit
+  that both branches contain.
+- The third command succeeds and prints the same ID twice. Release has exactly the
+  files of that commit, so it holds no change of its own.
+
+Otherwise stop and report the output with the commits in work-to-release. A command
+that fails is missing evidence, not a pass. A shallow clone can show an old merge as
+an ordinary commit, so fetch the full history first. Do not merge, revert or reset
+either branch to pass the gate. The user decides how to bring the release change
+into work.
 
 ## On-demand workers (versioned fixed panes only)
 

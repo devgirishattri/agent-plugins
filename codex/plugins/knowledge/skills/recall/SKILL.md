@@ -40,7 +40,7 @@ Preserve the user's explicit query. For implicit recall, choose terms from the c
 - Enclose the query in single quotes. Preserve the text verbatim.
   Keep any `"quoted phrase"` syntax or trailing `*` prefix wildcard.
   The query grammar matches `search`: implicit AND, quoted phrase, trailing-`*` prefix, no OR/NOT.
-  If the query contains a single quote, tell the user that v1 does not support it.
+  If the query contains an apostrophe, keep the single quotes and replace each `'` inside it with `'\''` (close, escaped quote, reopen).
 
 Exit codes:
 

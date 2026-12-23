@@ -224,7 +224,10 @@ the `SessionWalkthroughTour` global.
    agreed handback before changing the tab.
 3. Review both files. Put the tour in scratch space outside the app.
    Inject the overlay and tour with `evaluate_script`. Check `open` before
-   each call. Stop when the user takes over or closes the tour.
+   each call. Stop when the user takes over or closes the tour. Close removes
+   the `SessionWalkthroughTour` global, so a later call fails as undefined.
+   Treat that as closed, and do not re-inject the tour. After a page reload,
+   follow the reload procedure instead.
 4. Dry-run each step with `goTo(i)`. Do not trigger actions. Check the target,
    card, visible text, and navigation with the reported geometry or
    `getBoundingClientRect()`. Check `error`, `missing` and `overlaps`.

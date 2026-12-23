@@ -55,7 +55,7 @@ Build an explicit query from `$ARGUMENTS`, or a targeted implicit query from the
 - Pass `--store <path>` only if the user supplied one; otherwise omit it.
 - Pass `--limit <n>` only if the user asked for a specific result count (default 10, hard cap 50).
 - Recall never takes `--json` — do not add it. `--explain` is accepted but changes nothing: recall headings always carry the match provenance.
-- **Always wrap the query text itself in single quotes**, verbatim as typed. Keep any `"quoted phrase"` syntax and any trailing `*` prefix wildcard. The query grammar is the same as for `search`: implicit AND, quoted phrase, trailing-`*` prefix, no OR/NOT. If the query itself contains a single quote, tell the user that v1 does not support it.
+- **Always wrap the query text itself in single quotes**, verbatim as typed. Keep any `"quoted phrase"` syntax and any trailing `*` prefix wildcard. The query grammar is the same as for `search`: implicit AND, quoted phrase, trailing-`*` prefix, no OR/NOT. If the query contains an apostrophe, keep the single quotes and replace each `'` inside it with `'\''` (close, escaped quote, reopen).
 
 Exit codes:
 

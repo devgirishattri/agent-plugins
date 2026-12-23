@@ -43,7 +43,7 @@ For each item, give four things: the learning in one line, the evidence from thi
 
 | Route | What to write | Next action for the user |
 |---|---|---|
-| **memory candidate** | The learning as a candidate. | Capture it with `/knowledge:remember`. Review it through `/knowledge:consolidate`. Both are user-run. The memory writer still refuses in `*-reviewer` roles. |
+| **memory candidate** | The learning as a candidate. | Capture it with `/knowledge:remember` when the user asks. The user reviews it through `/knowledge:consolidate`. The memory writer still refuses in `*-reviewer` roles. |
 | **docs change** | The affected doc and the change. | Ask for the change. Apply it through `docs-create` only when the user asks. |
 | **instruction or policy change** | The proposed wording and the file, quoted. | Edit the file outside this skill. This skill never edits `AGENTS.md`, `CLAUDE.md`, skills, or policy documents. |
 | **tracker item** | A draft title, owner role, and acceptance criteria. | File the item manually. This skill never files tickets automatically. |

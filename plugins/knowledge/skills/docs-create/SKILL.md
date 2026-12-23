@@ -52,7 +52,7 @@ Tracker files keep their conventional uppercase names: `TODO.md`, `ISSUES.md`.
 
 Place docs where readers will find them:
 - `docs/` directory if the project has one (most common)
-- Alongside the code they describe (e.g., `src/auth/AUTH.md`) for module-specific docs
+- Alongside the code they describe (e.g., `src/auth/auth_overview.md`) for module-specific docs
 - Project root for high-level architecture docs
 - If unsure, ask the user
 
@@ -88,7 +88,7 @@ Keep examples short. Show the pattern, not the full implementation. Use referenc
 
 ## Validation Tools
 
-This skill bundles three scripts in `${CLAUDE_PLUGIN_ROOT}/scripts/` to verify doc health. Run them after you write or update docs.
+This skill bundles three scripts in `${CLAUDE_PLUGIN_ROOT}/scripts/` to verify doc health. Run `check-todos.sh` and `validate-links.sh` after you write or update docs. Run `check-freshness.sh` for periodic checks and requested documentation audits.
 
 **Target the actual location of the docs.** Use the project root, `docs/` or the module directory containing the document. Run once per unique parent directory. Replace `<PLUGIN_ROOT>` and `<DOCS_DIR>` with the fully resolved paths before invocation.
 

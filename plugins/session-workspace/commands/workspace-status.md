@@ -25,7 +25,7 @@ marker, which must equal the planned pane name.
 
 Each pane also reports `running=yes|no` (healthy and launched). A pane with `idle_stop_minutes` adds an `idle stop:` line (watcher state, what it observes such as `connections` or `connections+output`, current client count, time until it stops) and, once it has been stopped, a `last stop:` line with the time and reason. An executor/reviewer marked `"launch": "on_demand"` adds a `launch: on demand` line; while it is down that line names the `workspace start SESSION --pane NAME` command that starts it. A down on-demand worker is expected, not a fault.
 
-For a session with a browser pane, status prints one health line for the CDP endpoint, for example `browser: browser http://127.0.0.1:9326 — up (Chrome/131.0)  cdp_clients=1`. Before a browser smoke, check that line says `up`; when it says `down`, start the pane with `workspace start SESSION --pane browser`. `SESSION --pane NAME` restricts the report to those panes (service panes or on-demand workers).
+For a session with a browser pane, status prints one health line for the CDP endpoint, for example `browser: browser http://127.0.0.1:9326 — up (Chrome/131.0)  cdp_clients=1`. Before a browser smoke, check that line says `up`; when it says `down` and prints a start command, run that command. If it says `down` without one, the pane is running or its state is unknown. Check again, then report it. `SESSION --pane NAME` restricts the report to those panes (service panes or on-demand workers).
 
 Gap and adoption analysis belongs to `start` and `reconcile`.
 
