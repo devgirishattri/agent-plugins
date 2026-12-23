@@ -32,6 +32,9 @@ Real flags:
 - `--no-save`: skip layout/resurrect save during stop.
 - `--no-agents`, `--no-services`, `--no-attach`: pass through to start.
 
+In the default layout, `restart development` (or `development-1`) restarts that
+session. It never picks another orchestrator.
+
 Under schema 6 with `peers`, restarting an orchestrator session (declared or
 `SESSION-N`) is the user's. It ends the session's workers and drops their
 records. An orchestrator pane gets `orchestrator.peer_lifecycle`.

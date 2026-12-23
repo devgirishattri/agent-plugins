@@ -43,7 +43,7 @@ class DraftCases:
         def launch(cwd):
             config.write_text(json.dumps(dict(project="demo", orchestrator=cwd,
                                               runtimes={"orchestrator": self.provider})))
-            args = ["bash", str(adapter), "agent-argv", "--pane", "demo-orchestrator",
+            args = ["bash", str(adapter), "agent-argv", "--pane", "demo-orchestrator-1",
                     "--config", str(config)]
             cp = subprocess.run(args, env=ENV, text=True, capture_output=True, timeout=30)
             self.assertEqual(cp.returncode, 0, cp.stderr)

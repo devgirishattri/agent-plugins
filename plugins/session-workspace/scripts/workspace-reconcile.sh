@@ -81,6 +81,7 @@ if ! validate_workspace_config "$CONFIG_JSON" "$CONFIG_PATH"; then
   exit 1
 fi
 PROJECT_ID="$(printf '%s' "$CONFIG_JSON" | jq -r '.project.id')"
+TARGET="$(sw_canonical_target "$TARGET")"
 PEERS=0
 sw_inst_peers "$CONFIG_JSON" && PEERS=1
 # One state home for the lock and the registry (instances.sh).
@@ -88,7 +89,9 @@ sw_inst_peers "$CONFIG_JSON" && PEERS=1
 
 if [ "$PEERS" -eq 1 ] && [ "$DRY_RUN" -eq 0 ]; then
   sw_lock_acquire "$PROJECT_ID" || exit 1
-  sw_inst_begin
+  # Before the cleanup, so a refused run leaves the records as they are.
+  sw_legacy_guard "$TARGET"
+  sw_inst_begin creates
   sw_caller_check_session_verb "reconcile" "$TARGET_GIVEN" "$TARGET" 0 0 ""
 fi
 
@@ -109,7 +112,12 @@ PLAN_JSON="$(bash "$HERE/workspace-plan.sh" --config "$CONFIG_PATH" --json)" || 
 if [ "$PEERS" -eq 1 ] && [ "$TARGET" = "all" ]; then
   while IFS= read -r copy_json; do
     copy_name="$(printf '%s' "$copy_json" | jq -r '.name')"
-    if ! tmux has-session -t "=$copy_name" 2>/dev/null; then
+    sw_session_observe "$copy_name" "$PROJECT_ID"
+    if [ "$SW_SESSION_STATE" = unknown ]; then
+      echo "ERROR: tmux did not answer, so it is unknown whether session $copy_name is running. Nothing was changed. Run the command again when tmux answers." >&2
+      exit 1
+    fi
+    if [ "$SW_SESSION_STATE" = absent ]; then
       PLAN_JSON="$(printf '%s' "$PLAN_JSON" | jq -c --arg id "$(printf '%s' "$copy_json" | jq -r '.id')" '.sessions |= map(select(.id != $id))')"
     fi
   done < <(printf '%s' "$PLAN_JSON" | jq -c '.sessions[] | select((.instance.index // 1) > 1)')

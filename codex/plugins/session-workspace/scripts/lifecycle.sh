@@ -40,7 +40,10 @@
 #                   split_tree build and retain_layout save/restore are
 #                   skipped, because both describe the WHOLE session and a
 #                   partial window would overwrite or misapply them
-# Populates: SW_FAILED_SLOTS (count), SW_CHANGED (count of started/adopted)
+# Populates: SW_FAILED_SLOTS (count), SW_CHANGED (count of started/adopted),
+#   SW_LAUNCHED_AGENTS (one "PANE_ID NAME" line per agent this run launched),
+#   SW_CREATED_SESSIONS (one name per line, for each session that this run's own
+#   new-session made)
 set -uo pipefail
 
 # Resolve this library's own directory from ${BASH_SOURCE[0]}, never $0:
@@ -54,6 +57,8 @@ source "$HERE/tmux-lib.sh"
 SW_FAILED_SLOTS=0
 SW_CHANGED=0
 SW_KEPT=0
+SW_LAUNCHED_AGENTS=""
+SW_CREATED_SESSIONS=""
 SW_PANE_SUBSET="${SW_PANE_SUBSET:-0}"
 # The harness pane running this start/reconcile, when one is (a launched
 # pane's own identity is built separately in adapters.sh). A value outside the
@@ -377,15 +382,19 @@ _sw_claim_pane() {
   if [ "$SW_LAUNCH_SUPPRESSED" -eq 0 ]; then
     sw_set_pane_launched "$pane_id" "$runtime" || return 1
     sw_set_pane_started_by "$pane_id" "$SW_STARTED_BY"
+    if [ "$runtime" != "shell" ]; then
+      SW_LAUNCHED_AGENTS="${SW_LAUNCHED_AGENTS}${pane_id} ${pane_name}"$'\n'
+    fi
     _sw_arm_idle_watch "$pane_id" "$session_id" "$pane_plan"
   fi
 }
 
-# _sw_ensure_session SESSION_JSON -> prints the tmux session name on stdout
-# and returns 0 if the session is usable (exists+managed, freshly created, or
-# adopted under --adopt --confirmed); returns 1 (nothing on stdout) if the name
-# is occupied by an unmanaged/foreign session and adoption was not requested,
-# in which case it must never be touched.
+# _sw_ensure_session SESSION_JSON -> returns 0 if the session is usable
+# (exists+managed, freshly created, or adopted under --adopt --confirmed);
+# returns 1 if the name is occupied by an unmanaged/foreign session and adoption
+# was not requested, or if tmux did not say whose session it is, in which case
+# it must never be touched. Call it as a plain statement: a command substitution
+# would lose SW_CREATED_SESSIONS.
 #
 # SESSION-LEVEL adoption exists because every session predating this plugin is
 # unmarked: without it the FIRST `start` in a migrated project refused, and the
@@ -411,10 +420,7 @@ _sw_adoption_plan_report() {
     $pid project=${pproj:-<none>} pane=$ppane"
   done < <(tmux list-panes -t "=$session_name" -F '#{pane_id}' 2>/dev/null)
 
-  # Reported on STDERR on purpose: this function's caller captures
-  # _sw_ensure_session's STDOUT as the session name (see the dry-run note
-  # below), so stdout is not a reporting channel here. Callers redirect
-  # 2>&1 for the user, which preserves the plan-before-action ordering.
+  # Reported on STDERR, like every other session-level message here.
   echo "-- session adoption candidate --" >&2
   echo "  session:        $session_name" >&2
   echo "  window:         $window_index" >&2
@@ -427,15 +433,17 @@ _sw_adoption_plan_report() {
 }
 
 _sw_ensure_session() {
-  local session_json="$1" session_id session_name window_index
+  local session_json="$1" session_id session_name window_index managed=0
   session_id="$(printf '%s' "$session_json" | jq -r '.id')"
   session_name="$(printf '%s' "$session_json" | jq -r '.name')"
   window_index="$(printf '%s' "$session_json" | jq -r '.window_index // 0')"
 
   if tmux has-session -t "=$session_name" 2>/dev/null; then
-    if sw_session_is_managed "$session_name" "$PROJECT_ID"; then
-      printf '%s\n' "$session_name"
-      return 0
+    sw_session_is_managed "$session_name" "$PROJECT_ID" || managed=$?
+    [ "$managed" -ne 0 ] || return 0
+    if [ "$managed" -eq 2 ]; then
+      echo "ERROR: tmux did not answer, so it is unknown whether session \"$session_name\" belongs to project \"$PROJECT_ID\". It was not touched." >&2
+      return 1
     fi
 
     if [ "$ALLOW_ADOPT" -ne 1 ]; then
@@ -450,7 +458,6 @@ _sw_ensure_session() {
     _sw_adoption_plan_report "$session_name" "$window_index"
     if [ "$DRY_RUN" -eq 1 ]; then
       echo "  [would-adopt-session] $session_name — would be labelled managed by project \"$PROJECT_ID\"" >&2
-      printf '%s\n' "$session_name"
       return 0
     fi
     if ! sw_set_session_markers "$session_name" "$PROJECT_ID" "$session_id"; then
@@ -458,23 +465,11 @@ _sw_ensure_session() {
       return 1
     fi
     echo "  [adopted-session] $session_name — now managed by project \"$PROJECT_ID\"" >&2
-    printf '%s\n' "$session_name"
     return 0
   fi
 
-  if [ "$DRY_RUN" -eq 1 ]; then
-    # Stdout here is captured by the caller ("session_name=$(_sw_ensure_session
-    # ...)") and MUST contain exactly the session name and nothing else — any
-    # human-readable reporting belongs on stderr or is left to the caller
-    # (which already prints a "would-create" line per pane once it knows this
-    # is a fresh session). A prior version of this line called _sw_report,
-    # which prints to stdout: the caller's command substitution then captured
-    # BOTH lines, so session_name became a two-line string ("[would-create]
-    # ...\nSESSION_NAME") and every later `-t "=$session_name"` targeted a
-    # corrupted, multi-line value.
-    printf '%s\n' "$session_name"
-    return 0
-  fi
+  # The caller prints a "would-create" line per pane.
+  [ "$DRY_RUN" -eq 0 ] || return 0
 
   local start_dir
   start_dir="$(printf '%s' "$session_json" | jq -r '(.panes[0].cwd // empty)')"
@@ -484,6 +479,7 @@ _sw_ensure_session() {
     echo "ERROR: failed to create session \"$session_name\"" >&2
     return 1
   fi
+  SW_CREATED_SESSIONS="$SW_CREATED_SESSIONS$session_name"$'\n'
   # Marker failure is FATAL, never swallowed: without the session marker this
   # engine cannot recognize its own session on the next run, and would then
   # (correctly, but uselessly) refuse to touch it as "unmanaged" forever.
@@ -491,7 +487,6 @@ _sw_ensure_session() {
     echo "ERROR: created session \"$session_name\" but could not write its managed markers" >&2
     return 1
   fi
-  printf '%s\n' "$session_name"
 }
 
 # _sw_ensure_window SESSION_NAME WINDOW_INDEX -> prints window target
@@ -597,6 +592,16 @@ _sw_on_demand_hint() {
     "$(printf '%s' "$1" | jq -r '.id')" "$2"
 }
 
+# _sw_session_panes SESSION_NAME — list its panes into SW_LISTING (sw_list_panes).
+# Without that answer every pane would look missing and get a second copy, so the
+# failure is reported, counted, and returned as 1.
+_sw_session_panes() {
+  sw_list_panes -s -t "=$1" && return 0
+  echo "ERROR: tmux did not list the panes of session \"$1\", so it is unknown which ones run. No pane was started or changed in it." >&2
+  SW_FAILED_SLOTS=$((SW_FAILED_SLOTS + 1))
+  return 1
+}
+
 # _sw_process_session SESSION_JSON — the per-session slot-filling loop.
 _sw_process_session() {
   local session_json="$1"
@@ -625,7 +630,8 @@ _sw_process_session() {
     return 0
   fi
 
-  session_name="$(_sw_ensure_session "$session_json")" || { SW_FAILED_SLOTS=$((SW_FAILED_SLOTS + 1)); return 0; }
+  session_name="$(printf '%s' "$session_json" | jq -r '.name')"
+  _sw_ensure_session "$session_json" || { SW_FAILED_SLOTS=$((SW_FAILED_SLOTS + 1)); return 0; }
   if [ "$DRY_RUN" -eq 1 ] && ! tmux has-session -t "=$session_name" 2>/dev/null; then
     # Nothing more can be planned for a session that does not exist yet.
     local pane_json pn pskip
@@ -651,20 +657,24 @@ _sw_process_session() {
     _sw_pin_session_env "$session_name" "$session_json"
   fi
 
-  local window_target worker_owner owner_window=""
+  local window_target worker_owner owner_window="" pane_rows
   # A session that holds workers (peers) uses the window of the orchestrator
   # pane, found by its marker, so a renumbered window is neither recreated
   # nor missed when a shown worker is split into it.
   worker_owner="$(printf '%s' "$session_json" | jq -r '[(.panes // [])[] | select((.worker // null) != null) | .worker.owner][0] // empty')"
-  if [ "$DRY_RUN" -eq 0 ] && [ -n "$worker_owner" ] && tmux has-session -t "=$session_name" 2>/dev/null; then
-    owner_window="$(tmux list-panes -s -t "=$session_name" -F "$(printf '#{%s}\t#{window_index}' "$MARKER_PANE")" 2>/dev/null |
-      awk -F'\t' -v n="$worker_owner" '$1 == n {print $2; exit}')"
+  if [ "$DRY_RUN" -eq 0 ] && [ -n "$worker_owner" ]; then
+    _sw_session_panes "$session_name" || return 0
+    owner_window="$(awk -F'\t' -v n="$worker_owner" '$4"" == n"" {print $6; exit}' <<<"$SW_LISTING")"
   fi
   if [ -n "$owner_window" ]; then
     window_target="=$session_name:$owner_window"
+    window_index="$owner_window"
   else
     window_target="$(_sw_ensure_window "$session_name" "$window_index")"
   fi
+  # This one listing says which planned panes exist.
+  _sw_session_panes "$session_name" || return 0
+  pane_rows="$SW_LISTING"
 
   local panes_json pane_count
   panes_json="$(printf '%s' "$session_json" | jq -c '.panes')"
@@ -675,8 +685,7 @@ _sw_process_session() {
   # whatever panes already exist in the window.
   local -a SLOT_PANES=()
   local existing_count
-  existing_count="$(tmux list-panes -t "$window_target" -F '#{pane_id}' 2>/dev/null | wc -l | tr -d ' ')"
-  [ -z "$existing_count" ] && existing_count=0
+  existing_count="$(awk -F'\t' -v w="$window_index" '$6 == w {n++} END {print n + 0}' <<<"$pane_rows")"
 
   # "Fresh" means the window's one pane is the blank pane new-session made.
   # A sole pane that already carries a pane marker was claimed earlier (a
@@ -686,7 +695,7 @@ _sw_process_session() {
   # name. A --pane run never builds the tree: it is not the whole session.
   local sole_marked=""
   if [ "$existing_count" -eq 1 ]; then
-    sole_marked="$(tmux list-panes -t "$window_target" -F "$(printf '#{%s}' "$MARKER_PANE")" 2>/dev/null | head -n1)"
+    sole_marked="$(awk -F'\t' -v w="$window_index" '$6 == w {print $4; exit}' <<<"$pane_rows")"
   fi
   if [ "$layout_kind" = "split_tree" ] && [ "$only_fresh" = "true" ] && [ "$existing_count" -eq 1 ] && [ -z "$sole_marked" ] && [ "$SW_PANE_SUBSET" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
     local nodes_json pane_order_json order_id resolved_pane
@@ -730,23 +739,17 @@ _sw_process_session() {
     #            without --adopt --confirmed.
     #
     #   pass 3 — no candidate left: split one new pane (mutating runs only).
-    local i=0 pane_json pane_name found_pane pid pmark pproj
+    local i=0 pane_json pane_name found_pane pane_window pid
     while [ "$i" -lt "$pane_count" ]; do
       pane_json="$(printf '%s' "$panes_json" | jq -c ".[$i]")"
       pane_name="$(printf '%s' "$pane_json" | jq -r '.name')"
-      found_pane=""
       # A worker pane of a peers config may sit in a window of its own (hidden),
       # so its lookup covers the whole session; every other pane keeps the
       # window-scoped lookup.
-      local -a lp_scope=(-t "$window_target")
-      [ "$(printf '%s' "$pane_json" | jq -r 'if (.worker // null) != null then "yes" else "no" end')" = "yes" ] && lp_scope=(-s -t "=$session_name")
-      while IFS=$'\t' read -r pid pproj pmark; do
-        [ -z "$pid" ] && continue
-        if [ "$pproj" = "$PROJECT_ID" ] && [ "$pmark" = "$pane_name" ]; then
-          found_pane="$pid"
-          break
-        fi
-      done < <(tmux list-panes "${lp_scope[@]}" -F "$(printf '#{pane_id}\t#{%s}\t#{%s}' "$MARKER_PROJECT" "$MARKER_PANE")" 2>/dev/null)
+      pane_window="$window_index"
+      [ "$(printf '%s' "$pane_json" | jq -r 'if (.worker // null) != null then "yes" else "no" end')" = "yes" ] && pane_window=""
+      found_pane="$(awk -F'\t' -v w="$pane_window" -v p="$PROJECT_ID" -v n="$pane_name" \
+        '(w == "" || $6 == w) && $3"" == p"" && $4"" == n"" {print $2; exit}' <<<"$pane_rows")"
       SLOT_PANES+=("$found_pane")
       i=$((i + 1))
     done
@@ -775,7 +778,7 @@ _sw_process_session() {
       # A hidden worker never takes a pane of the orchestrator's window: it gets
       # a window of its own below.
       hidden_worker="$(printf '%s' "$pane_json" | jq -r 'if (.worker // null) != null and .worker.visible == false then "yes" else "no" end')"
-      while [ "$hidden_worker" != "yes" ] && IFS=$'\t' read -r pid pmark; do
+      while [ "$hidden_worker" != "yes" ] && IFS= read -r pid; do
         [ -z "$pid" ] && continue
         # Never steal a pane that already carries a pane-scope managed
         # marker. The discriminator MUST be MARKER_PANE, not MARKER_PROJECT:
@@ -786,7 +789,7 @@ _sw_process_session() {
         # pane scope, so it is the one honest per-pane signal here.
         # (`show-options -p -v` does NOT inherit — that is why
         # sw_pane_is_managed/sw_pane_is_blank stay correct.)
-        [ -n "$pmark" ] && continue
+        # The rows below are the panes without that marker.
         claimed=0
         j=0
         while [ "$j" -lt "$pane_count" ]; do
@@ -796,7 +799,7 @@ _sw_process_session() {
         [ "$claimed" -eq 1 ] && continue
         candidate="$pid"
         break
-      done < <(tmux list-panes -t "$window_target" -F "$(printf '#{pane_index}\t#{pane_id}\t#{%s}' "$MARKER_PANE")" 2>/dev/null | sort -n | cut -f2-)
+      done < <(awk -F'\t' -v w="$window_index" '$6 == w && $4 == "" {print $2}' <<<"$pane_rows")
       if [ -z "$candidate" ] && [ "$DRY_RUN" -eq 0 ]; then
         # Called as a plain statement, NOT `x="$(_sw_split_extra_pane ...)"`
         # — see the function's header comment for why a command substitution
@@ -836,7 +839,7 @@ _sw_process_session() {
   # preview — including the adoption-candidate block for an unmanaged
   # occupant — without ever mutating tmux. See workspace-reconcile.md, which
   # promises exactly this.
-  local i=0 pane_json pane_name pane_id optional slot_idx
+  local i=0 pane_json pane_name pane_id optional slot_idx ours launched
   while [ "$i" -lt "$pane_count" ]; do
     pane_json="$(printf '%s' "$panes_json" | jq -c ".[$i]")"
     pane_name="$(printf '%s' "$pane_json" | jq -r '.name')"
@@ -888,14 +891,25 @@ _sw_process_session() {
       continue
     fi
 
-    if sw_pane_is_managed "$pane_id" "$PROJECT_ID" "$pane_name" && ! sw_pane_dead "$pane_id"; then
+    # A live agent whose markers cannot be read must not be launched again.
+    ours=0
+    launched=0
+    sw_pane_is_managed "$pane_id" "$PROJECT_ID" "$pane_name" || ours=$?
+    sw_pane_launched "$pane_id" || launched=$?
+    if [ "$ours" -eq 2 ] || [ "$launched" -eq 2 ]; then
+      _sw_report "$([ "$DRY_RUN" -eq 1 ] && echo would-fail || echo failed)" "$session_name" "$pane_name" "tmux did not answer the pane marker lookup; the pane was left as it is"
+      SW_FAILED_SLOTS=$((SW_FAILED_SLOTS + 1))
+      continue
+    fi
+
+    if [ "$ours" -eq 0 ] && ! sw_pane_dead "$pane_id"; then
       # Managed and alive, but its configured runtime was never actually
       # launched (claimed under --no-agents/--no-services). That is a
       # REPAIRABLE state, not a healthy one: reporting it "kept (already
       # healthy)" would make --no-agents a one-way door in which the pane could
       # never later receive its agent. A plain start/reconcile --apply
       # finishes the job here.
-      if ! sw_pane_launched "$pane_id"; then
+      if [ "$launched" -ne 0 ]; then
         if _sw_launch_suppressed_for "$pane_json"; then
           _sw_report "skipped" "$session_name" "$pane_name" "claimed, runtime not launched (suppressed by --no-agents/--no-services); a later start without that flag launches it"
           continue
@@ -992,6 +1006,8 @@ sw_process_plan() {
   SW_FAILED_SLOTS=0
   SW_CHANGED=0
   SW_KEPT=0
+  SW_LAUNCHED_AGENTS=""
+  SW_CREATED_SESSIONS=""
   local session_json
   while IFS= read -r session_json; do
     [ -z "$session_json" ] && continue

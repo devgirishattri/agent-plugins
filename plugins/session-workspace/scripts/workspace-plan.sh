@@ -94,6 +94,8 @@ while IFS= read -r browser_sid; do
   BROWSER_PROFILES="$(printf '%s' "$BROWSER_PROFILES" | jq -c --arg sid "$browser_sid" --arg p "$profile" '. + {($sid):$p}')"
 done < <(printf '%s' "$CONFIG_JSON" | jq -r '.browsers[]?.session_id')
 
+TARGET="$(sw_canonical_target "$TARGET")"
+
 # Validate TARGET before computing the plan, so an unknown target fails fast.
 # Session filtering happens after normalization: schema-v4 orchestration is a
 # workspace-wide target map and still needs every configured executor/reviewer
@@ -158,11 +160,13 @@ if [ "$RUNNING_MODE" -eq 1 ]; then
   # managed pane; the project marker is read at pane scope by the same format
   # (tmux falls back to the session value, which a managed session carries).
   LIVE_JSON="null"
-  if [ -n "$(type -P tmux 2>/dev/null)" ]; then
-    LIVE_JSON="$(tmux list-panes -a -F '#{session_name}	#{@session_workspace_project}	#{@session_workspace_pane}	#{pane_dead}	#{@session_workspace_launched}' 2>/dev/null |
-      jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | select(.[2] != "")
+  if [ -n "$(type -P tmux 2>/dev/null)" ] && sw_tmux_resolve 2>/dev/null; then
+    live_rows="$(tmux list-panes -a -F '#{session_name}	#{@session_workspace_project}	#{@session_workspace_pane}	#{pane_dead}	#{@session_workspace_launched}' 2>/dev/null)"; live_status=$?
+    # Only an answer, or no server at all, says that a pane does not run.
+    if [ "$live_status" -eq 0 ] || [ "$(sw_tmux_server_state)" = absent ]; then
+      LIVE_JSON="$(printf '%s\n' "$live_rows" | jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | select(.[2] != "")
                  | {session: .[0], project: .[1], pane: .[2], live: (.[3] == "0" and .[4] != "")})')"
-    [ -n "$LIVE_JSON" ] || LIVE_JSON="[]"
+    fi
   fi
   PLAN_JSON="$(printf '%s' "$PLAN_JSON" | jq -c --argjson live "$LIVE_JSON" '
     .project.id as $pid
@@ -252,7 +256,7 @@ printf '%s\n' "$PLAN_JSON" | jq -c '.sessions[]' | while IFS= read -r session; d
     p_port="$(printf '%s' "$pane" | jq -r '.port // ""')"
     p_idle="$(printf '%s' "$pane" | jq -r '.idle_stop_minutes // ""')"
     p_idle_activity="$(printf '%s' "$pane" | jq -r '(.idle_activity // []) | join("+")')"
-    p_running="$(printf '%s' "$pane" | jq -r 'if has("running") then (if .running == null then "unknown (tmux not installed)" elif .running then "yes" else "no" end) else "" end')"
+    p_running="$(printf '%s' "$pane" | jq -r 'if has("running") then (if .running == null then "unknown (tmux is not installed or did not answer)" elif .running then "yes" else "no" end) else "" end')"
 
     printf '  pane: %s' "$p_name"
     [ "$p_optional" = "true" ] && printf ' (optional)'

@@ -184,5 +184,6 @@ plan session that holds the pane.
    after each authorized step it ran. Leave a worker running when its next
    step follows right away.
 5. `[busy] ... left running` (exit 1) names why: a task still `assigned` to
-   it, a task it reviews in `review`, unread messages, or a running turn.
+   it, a task it reviews in `review`, unread messages, a running turn, or
+   a screen that tmux could not read.
    Leave it and check again later. Reserve `--force` for a user-directed override.

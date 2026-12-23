@@ -21,6 +21,7 @@ marker, which must equal the planned pane name.
 | `dead` | Marked and owned, but the process died. |
 | `unmanaged-occupant` | A pane carries the planned name's marker but fails the full project/pane ownership check. Example: another project's or an orphaned session's leftover marker. |
 | `missing` | No pane carries the planned marker. An ordinary unmarked pane in the planned positional slot also reports `missing`. |
+| `unknown` | A tmux listing failed. The exit code stays 0. Do not report the pane as not running. |
 
 Each pane also reports `running=yes|no` (healthy and launched). A pane with `idle_stop_minutes` adds an `idle stop:` line (watcher state, what it observes such as `connections` or `connections+output`, current client count, time until it stops) and, once it has been stopped, a `last stop:` line with the time and reason. An executor/reviewer marked `"launch": "on_demand"` adds a `launch: on demand` line; while it is down that line names the `workspace start SESSION --pane NAME` command that starts it. A down on-demand worker is expected, not a fault.
 

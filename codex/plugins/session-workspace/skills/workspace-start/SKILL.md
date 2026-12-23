@@ -13,6 +13,31 @@ Add `--show` for visibility or `--label L` to address a stable worker.
 No owner flag or worker quota applies. Report the returned name and check
 `workspace status --json` before retrying an uncertain launch.
 
+In that layout the first orchestrator has pane `<project>-orchestrator-1` in
+tmux session `<project>-development-1`. `development-1` means `development`.
+When a user runs `workspace start` or `workspace start development` in a
+terminal, start picks or creates a numbered orchestrator:
+
+- Outside tmux: the lowest-numbered one that is not running or has no client.
+  Otherwise a new one.
+- Inside tmux: `development` if it is not running. Otherwise a new one.
+
+This default creates a new orchestrator, with its own model usage, each time
+every existing one is in use. To reattach, name it: `workspace start development-N`.
+
+Your tool call has no terminal, so it never numbers. It starts or keeps exactly
+the session you name, or `development`. A start of `development` or
+`development-N` then waits for each agent pane it launched. On `[not ready]`
+it exits 1 and leaves the pane running.
+
+If start says that tmux did not answer, it left the session or pane that it names
+as it was. Report it. Run the command again when tmux answers.
+
+If start refuses because the old `<project>-development` session is running,
+relay the printed steps. Do not stop that session without authorization. Never
+stop it if it holds your own pane. The upgrade steps are in the
+[session-workspace guide](../session-workspace/SKILL.md#project-setup).
+
 Managed apps and Chrome DevTools start separately. Check `workspace plan --json`
 for session and pane names. Start one with `workspace start SESSION --pane NAME
 --no-attach` or a repo group with `workspace start --environment ID --services`.

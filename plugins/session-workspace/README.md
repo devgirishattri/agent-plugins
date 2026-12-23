@@ -66,7 +66,12 @@ The orchestrator chooses staffing and when to stop workers. The plugin sets
 no worker count, owner or busy-state limit. A targeted stop takes effect
 immediately, even if a task is assigned or a turn is active. It leaves the
 task record in place. Use `workspace stop development --confirmed` only
-when you intend to end the entire session and its workers.
+when you intend to end the first orchestrator's session and its workers.
+
+The `workspace start --no-attach` line above waits for the orchestrator to
+show its input line. In a new directory the agent can ask for folder trust
+first. Start then reports `[not ready]`. Run `workspace start development` in
+a terminal to attach and answer.
 
 Reviewers should read wherever relevant and report findings without edits.
 Executors coordinate writes when they share a checkout. Roles are guidance
@@ -75,6 +80,101 @@ default to Codex in the launcher. For a mixed project add a top-level field such
 `"runtimes": {"orchestrator":"codex","executor":"claude","reviewer":"codex"}`.
 A live project session belongs to the file that started it.
 Use the same path for subsequent commands.
+
+### Orchestrator sessions
+
+The default layout numbers its orchestrators. The first is tmux session
+`x-development-1` with pane `x-orchestrator-1`. The second is `x-development-2`
+with pane `x-orchestrator-2`. The first keeps the session ID `development`.
+`start`, `plan`, `status`, `stop`, `restart` and `reconcile` also accept
+`development-1` for it.
+
+Run `workspace start` or `workspace start development` in a terminal. No flag
+or number is needed. Start picks the orchestrator and attaches to it.
+
+| Where you run it | Orchestrator that start opens |
+|---|---|
+| Outside tmux | The lowest-numbered one that is not running or has no client attached. If there is none, a new one with the lowest free number from 2. |
+| Inside tmux | `development` if it is not running. Otherwise a new one with the lowest free number. |
+
+**Model usage.** This is new default behaviour. A terminal start now creates a
+new orchestrator each time every existing one is in use. Each orchestrator runs
+its own model session. Inside tmux, start never picks a detached orchestrator,
+because switching to it would detach your current session. It therefore creates
+a new one whenever `development` is running. Two terminals that start at the
+same time get different sessions. Start reserves the session until its client
+connects. If it cannot reserve the session that it picked, it does not attach.
+It leaves the session running, prints the command that attaches by name and
+exits 1. If tmux does not say which orchestrators are in use, start exits 1
+and creates nothing.
+
+To reattach to a particular orchestrator, name it, for example
+`workspace start development-2`. A typed `development-1` or `development-N`
+starts or keeps exactly that session. If start cannot reserve it, start prints
+a warning and attaches.
+
+Automatic numbering also stays off when standard output is not a terminal, such
+as in agent tool calls, scripts and CI. It stays off with `--no-attach`,
+`--no-agents`, `--adopt` or `--pane`. A start without a target then means
+`development`. `restart development` restarts that session and picks no other.
+
+- `workspace stop development-2 --confirmed` ends one orchestrator and its
+  workers. `workspace stop development --confirmed` ends the first one and its
+  workers. A stop without a target ends every configured session, including
+  the numbered orchestrators and services.
+- From a plain terminal, a worker start belongs to `x-orchestrator-1`. Add
+  `--owner x-orchestrator-2` to give the worker to another orchestrator.
+- A start of `development` or `development-N` that does not attach waits for
+  each agent pane that it launched to show its input line. It prints `[ready]`
+  or `[not ready]`, as a worker start does, with the same
+  `SESSION_WORKSPACE_AGENT_READY_TIMEOUT` (default 120 seconds). On
+  `[not ready]` it exits 1 and leaves the pane running. It does not wait for a
+  pane that was already running.
+- A start that attaches does not wait. You can then answer a first-run
+  question, such as folder trust.
+- Workspace records `started_by` for each numbered copy: the starting pane's
+  name, or `user`. `plan --json` shows it in the session's `instance`. A record
+  without the field counts as `user`. A start that creates the copy's session
+  again records the new starter. A start that keeps the session does not.
+- Workspace removes the record of a copy or worker only when tmux confirms that
+  it is gone. A session whose own markers cannot be read, or contradict each
+  other, keeps its records.
+
+### Upgrade from 0.29 and earlier
+
+Versions before 0.30.0 named the first orchestrator's session `x-development`
+and its pane `x-orchestrator`. Upgrade both providers together.
+
+While this project's `x-development` session is running, start exits 1 and
+changes nothing for any request that would create or use the first
+orchestrator. This covers `development`, `development-1`, `all`, automatic
+numbering and a worker start that the first orchestrator would own. `restart`
+and `reconcile --apply` refuse the same targets. A session of that name that
+belongs to another project does not count. Starts of `development-2` and
+higher, and of their workers, still work. The same requests are refused when
+tmux does not answer whether the old session is running. `stop development`
+then prints `[unknown]` and exits 1. The worker records are kept. Migrate as
+follows:
+
+1. Finish or hand off the old session's work, including its workers.
+2. Run `workspace stop development --confirmed`. It ends the old session and
+   the workers inside it. `workspace stop all --confirmed` also ends it, with
+   every other configured session.
+3. Run `workspace start development`.
+
+- Chat messages queued for `x-orchestrator` stay under that name and are not
+  moved. Address later messages to `x-orchestrator-1`.
+- While the old session runs, `status` and `doctor` name it and warn that its
+  workers are not listed. They also say so when tmux does not answer whether it
+  runs. With `--json` the warning goes to stderr and the
+  JSON fields do not change. `stop --worker` does not find those workers.
+  They end with the old session. Workspace keeps the worker records. After
+  the session ends, the usual stale-record cleanup removes them. Workspace
+  never moves a worker record to the new name.
+
+To downgrade, first run `workspace stop --confirmed` with 0.30.0. It ends every
+configured session. An older version does not know the `-1` names. It also
+drops `started_by` when it rewrites the state file.
 
 ## Coordination stores
 
@@ -206,8 +306,8 @@ as the [shared-root template](templates/workspace-shared-root.json).
 }
 ```
 
-`workspace start` opens development. Services run in separate sessions
-shared by all orchestrators. Use the plan to choose a session or pane.
+`workspace start` opens an [orchestrator](#orchestrator-sessions). Services run
+in separate sessions shared by all orchestrators. Use the plan to choose a session or pane.
 
 ```sh
 workspace plan --environment web --services --json
@@ -338,12 +438,12 @@ entry points check for compatibility.
 | Verb | Signature | Mutates tmux? | Purpose |
 |---|---|---|---|
 | `doctor` | `workspace-doctor [--config PATH] [--json]` | Never | Read-only health check: tooling versions, config validity, plugin dependency versions, pane cwds, secrets-file gates, state-dir writability, runtime resolution, coordination-base drift, session-chat helper resolution. |
-| `plan` | `workspace-plan [TARGET\|all] [--config PATH] [--json] [--running]` | Never | Deterministic dry-run: resolves and prints exactly what `start` would do (sessions, panes, argv, env var *names*, grants) without touching tmux. `--running` adds a read-only `running` field per pane, the only form that reads tmux. |
-| `start` | `workspace-start [TARGET\|all] [--config PATH] [--no-agents] [--no-services] [--no-attach] [--adopt --confirmed]`<br>`workspace-start SESSION --pane NAME [--pane NAME...] [--config PATH] [--no-attach]`<br>`workspace-start SESSION-N [--no-attach]`<br>`workspace-start --checkout ID --role executor\|reviewer [--label L] [--show] [--owner PANE] [--config PATH] [--no-attach]` | Yes | Creates only what is missing and leaves healthy managed panes alone. In the default layout, each worker start without a label creates a new pane, and workers also accept [`--runtime`, `--model` and `--effort`](#model-and-effort). `--pane` starts only the named service panes or `launch: "on_demand"` workers (a full start leaves those down); see "Single service panes on demand" and "On-demand workers". Schema 6 with `peers`: `SESSION-N` (N 2-999, the user only) starts an extra orchestrator copy, and `--checkout` starts a worker owned by the calling orchestrator (`--owner` is for the user). `start` and `start all` never start copies. See "Peer orchestrators". |
-| `status` | `workspace-status [TARGET\|all] [--config PATH] [--json] [--pane NAME...]` | Never | Reports session/pane/role/runtime/model/effort/cwd/process/health/running for every planned pane, one CDP health line per browser, and each idle-stop pane's watcher and last stop. |
+| `plan` | `workspace-plan [TARGET\|all] [--config PATH] [--json] [--running]` | Never | Deterministic dry-run: resolves and prints exactly what `start` would do (sessions, panes, argv, env var *names*, grants) without touching tmux. `--running` adds a read-only `running` field per pane, the only form that reads tmux. It is [`null` when tmux is not installed or did not answer](#when-tmux-does-not-answer). |
+| `start` | `workspace-start [TARGET\|all] [--config PATH] [--no-agents] [--no-services] [--no-attach] [--adopt --confirmed]`<br>`workspace-start SESSION --pane NAME [--pane NAME...] [--config PATH] [--no-attach]`<br>`workspace-start SESSION-N [--no-attach]`<br>`workspace-start --checkout ID --role executor\|reviewer [--label L] [--show] [--owner PANE] [--config PATH] [--no-attach]` | Yes | Creates only what is missing and leaves healthy managed panes alone. In the default layout, each worker start without a label creates a new pane, and workers also accept [`--runtime`, `--model` and `--effort`](#model-and-effort). `--pane` starts only the named service panes or `launch: "on_demand"` workers (a full start leaves those down); see "Single service panes on demand" and "On-demand workers". Schema 6 with `peers`: `SESSION-N` (N 2-999, the user only) starts an extra orchestrator copy, and `--checkout` starts a worker owned by the calling orchestrator (`--owner` is for the user). In versioned files, `start` and `start all` never start copies. See "Peer orchestrators". In the default layout, a terminal start [numbers orchestrators](#orchestrator-sessions). |
+| `status` | `workspace-status [TARGET\|all] [--config PATH] [--json] [--pane NAME...]` | Never | Reports session/pane/role/runtime/model/effort/cwd/process/health/running for every planned pane, one CDP health line per browser, and each idle-stop pane's watcher and last stop. A failed tmux listing gives [`unknown`](#uncertain-stop-and-status-results). |
 | `restart` | `workspace-restart [TARGET\|all] [--config PATH] [--no-save] [--no-agents] [--no-services] [--no-attach]` | Yes | Check the effective stop and start sets. With `behavior.stop_scope: all` a named restart can stop all project sessions and restart just the named one. |
 | `reconcile` | `workspace-reconcile [TARGET\|all] [--config PATH] [--apply] [--adopt --confirmed]` | Only with `--apply` | Dry-run by default; `--apply` repairs missing/misnamed managed resources without respawning healthy panes. Use `--adopt --confirmed` to preview adoption, then add `--apply` to perform it; `start --adopt --confirmed` is the direct lifecycle alternative. |
-| `stop` | `workspace-stop [TARGET\|all] [--config PATH] [--no-save] --confirmed [--all]`<br>`workspace-stop SESSION --pane NAME [--pane NAME...] [--config PATH] --confirmed [--force]`<br>`workspace-stop --worker NAME [--config PATH] [--confirmed] [--force]` | Yes | Kills only tmux sessions carrying this project's managed marker. Requires `--confirmed` except for the default layout’s immediate `--worker NAME` stop. `--pane` closes only the named service panes or on-demand workers. Closing the last pane ends the tmux session. In versioned projects a busy worker stays running unless `--force` is given. `--worker NAME` closes one worker and removes its registry record. Stopping an orchestrator session ends its workers. |
+| `stop` | `workspace-stop [TARGET\|all] [--config PATH] [--no-save] --confirmed [--all]`<br>`workspace-stop SESSION --pane NAME [--pane NAME...] [--config PATH] --confirmed [--force]`<br>`workspace-stop --worker NAME [--config PATH] [--confirmed] [--force]` | Yes | Kills only tmux sessions carrying this project's managed marker. Requires `--confirmed` except for the default layout’s immediate `--worker NAME` stop. `--pane` closes only the named service panes or on-demand workers. Closing the last pane ends the tmux session. In versioned projects a busy worker stays running unless `--force` is given. `--worker NAME` closes one worker and removes its registry record. Stopping an orchestrator session ends its workers. An unconfirmed result is [`[unknown]`](#uncertain-stop-and-status-results), exit 1. |
 | `show` | `workspace-show NAME [--config PATH]` | Yes | Joins a running worker to its orchestrator’s window. In versioned schema 6 only the owner or user can do this. Idempotent. See "Peer orchestrators". |
 | `hide` | `workspace-hide NAME [--config PATH]` | Yes | Default layouts and versioned peers. Moves a worker pane out into a window of its own in the owner's tmux session, sized by `SESSION_WORKSPACE_HIDDEN_SIZE`. Idempotent. |
 | `install` | `workspace-install [--target PATH] [--dry-run]` | Never (no tmux, no config) | Installs `templates/workspace-dispatcher.sh` to `~/.local/bin/workspace` so `workspace <verb>` works machine-wide. Idempotent, so it also refreshes that copy: an identical executable target reports `already current`, and an identical non-executable one is chmod-repaired. Backs up a differing target to `<target>.bak` before replacing it, verifies that the result answers `--contract`, reports PATH membership, and prints (never writes) the `alias ws=workspace` line. |
@@ -357,6 +457,47 @@ computation as the human-readable form, so the two can never disagree.
 `stop` also sends `Ctrl-C` to every managed, non-idle pane and waits
 `SESSION_WORKSPACE_STOP_GRACE_SECONDS` (default `5`) before force-killing the
 session, so an in-flight agent/service gets a chance to shut down cleanly.
+
+### Uncertain stop and status results
+
+These rules apply to every layout.
+
+- `stop` prints `[stopped]` or `[killed]` only after tmux confirms that the pane
+  or session is gone.
+- `stop` prints `[absent]` only when tmux answered without the pane or session,
+  or reported that no server is running.
+- After a failed kill, only a listing of the whole tmux server can confirm that
+  a pane is gone, because the pane can move to another session.
+- Otherwise `stop` prints `[unknown]` with the reason and exits 1. It keeps the
+  worker records. It never retries a kill. Run `workspace status` against the
+  same tmux server before you decide to retry.
+- `status` reports `health: "unknown"` for rows whose tmux listing failed, in
+  text and JSON. It still exits 0. Do not read `unknown` as not running.
+
+### When tmux does not answer
+
+A lookup that fails is not an answer. Workspace does not read it as absent, free
+or not running. These rules apply to every layout unless a line says otherwise.
+Each refusal says that tmux did not answer. Run the command again when it does.
+
+- `start` and `reconcile --apply` exit 1 and change nothing when tmux does not
+  say which sessions belong to the project (default layout and schema 6 with
+  `peers`).
+- `reconcile` exits 1 when it cannot tell whether a numbered copy runs (same
+  layouts).
+- A default-layout start exits 1 and starts nothing when it cannot read which
+  pane runs it. Set `--owner` to start a worker without that lookup.
+- `start` and `reconcile --apply` do not touch or adopt a session whose markers
+  they cannot read. They do not start, restart or take over a pane when its
+  listing, markers or command cannot be read. They report the failure and exit 1.
+- A worker start that fails closes the new window only when tmux confirms that
+  its pane has no marker.
+- `stop --pane` reports an on-demand worker as `[busy]` when its screen cannot be
+  read: `tmux did not answer, so it is unknown whether a turn is running`. In
+  versioned configs `stop --worker` does the same. `--force` still stops it.
+- `plan --running` gives `running: null` when tmux is not installed or did not
+  answer. `false` means that tmux answered without the running pane, or that no
+  server runs.
 
 ### Single service panes on demand (`--pane`)
 
@@ -468,7 +609,8 @@ workspace stop development --pane web-executor --confirmed
   <reasons>` and exits 1 when a scheduler task assigned to it is still
   `assigned`, a task it reviews is in `review`, its session-chat inbox queue
   holds unread messages (the plan's messages store and both providers' default
-  inboxes), or its screen shows a running turn (`esc to interrupt`). Reserve
+  inboxes), its screen shows a running turn (`esc to interrupt`), or tmux does
+  not answer whether one is running. Reserve
   `--force` for a user-directed override. After a pane stops, the session's
   standard layout is applied again.
 - **Where it applies.** Only the mapped executor and reviewer roles, and never
@@ -1125,6 +1267,9 @@ These rules explain why some values are rejected:
   entries are validated as references to existing role names.
 
 ## Peer orchestrators (schema 6)
+
+This section describes versioned files. For the default layout, see
+[Orchestrator sessions](#orchestrator-sessions).
 
 Schema 6 with `peers` runs several orchestrators in parallel on the same
 checkouts. The config declares one orchestrator session and the checkouts. The

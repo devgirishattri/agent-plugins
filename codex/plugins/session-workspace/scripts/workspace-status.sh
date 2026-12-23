@@ -13,6 +13,9 @@
 # smoke. `--pane NAME` (repeatable, with a session TARGET) narrows the report
 # to those service panes.
 #
+# A tmux listing that fails is not "not running": the affected rows report
+# health "unknown" (exit 0; the other fields keep their empty or false values).
+#
 # Peer orchestrators (schema v6 with `peers`): a worker pane may sit in a window
 # of its own (hidden), so its lookup covers the whole session, and its row
 # gains `worker: {name, role, checkout, owner, visible, running}`. `visible` is
@@ -27,6 +30,7 @@ source "$HERE/lib.sh"
 source "$HERE/config.sh"
 source "$HERE/validate-config.sh"
 source "$HERE/tmux-lib.sh"
+source "$HERE/instances.sh"
 
 usage() { echo "Usage: workspace-status.sh [TARGET|all] [--config PATH] [--json] [--pane NAME...]" >&2; }
 
@@ -63,6 +67,7 @@ if ! validate_workspace_config "$CONFIG_JSON" "$CONFIG_PATH"; then
   exit 1
 fi
 PROJECT_ID="$(printf '%s' "$CONFIG_JSON" | jq -r '.project.id')"
+TARGET="$(sw_canonical_target "$TARGET")"
 
 if [ "$TARGET" != "all" ]; then
   if ! printf '%s' "$CONFIG_JSON" | jq -e --arg t "$TARGET" '[(.sessions // [])[].id] | index($t) != null' >/dev/null; then
@@ -78,6 +83,8 @@ if [ "${#PANE_ARGS[@]}" -gt 0 ] && [ "$TARGET" = "all" ]; then
 fi
 
 PLAN_JSON="$(bash "$HERE/workspace-plan.sh" --config "$CONFIG_PATH" --json)" || exit 1
+# On stderr, so --json output keeps its shape.
+if OLD_SESSION_NOTICE="$(sw_legacy_notice)"; then echo "WARNING: $OLD_SESSION_NOTICE" >&2; fi
 
 SELECTED_JSON="null"
 if [ "${#PANE_ARGS[@]}" -gt 0 ]; then
@@ -109,12 +116,14 @@ _sw_browser_endpoint() {
     '{url: $url, up: $up, browser: (if $browser == "" then null else $browser end), cdp_clients: $clients}'
 }
 
-# _sw_pane_run_record PANE_NAME FOUND_PANE RUNNING -> JSON {idle, last_stop}
+# _sw_pane_run_record PANE_NAME FOUND_PANE RUNNING UNKNOWN -> JSON {idle, last_stop}
 # from the pane's run record (see lib.sh sw_pane_record_path). The record
 # describes the live pane only when its pane_id is the live pane's id; a
-# record for an earlier incarnation contributes only its stop.
+# record for an earlier incarnation contributes only its stop. When the pane
+# could not be observed (UNKNOWN "true"), a recorded stop is not shown as the
+# last stop, because nothing says the pane is gone.
 _sw_pane_run_record() {
-  local pane_name="$1" found_pane="$2" running="$3" record watcher_alive="false" pid
+  local pane_name="$1" found_pane="$2" running="$3" unknown="$4" record watcher_alive="false" pid
   record="$(jq -cs 'if length == 1 and (.[0] | type) == "object" then .[0] else {} end' \
     "$(sw_pane_record_path "$PROJECT_ID" "$pane_name")" 2>/dev/null)" || record='{}'
   pid="$(printf '%s' "$record" | jq -r '.watcher_pid // empty')"
@@ -125,7 +134,7 @@ _sw_pane_run_record() {
          watcher_alive="true"
        fi ;;
   esac
-  printf '%s' "$record" | jq -c --arg found "$found_pane" --argjson running "$running" --argjson alive "$watcher_alive" '
+  printf '%s' "$record" | jq -c --arg found "$found_pane" --argjson running "$running" --argjson alive "$watcher_alive" --argjson unknown "$unknown" '
     (($found != "") and (.pane_id // "") == $found) as $current
     | {
         idle: (if $running and $current and (.idle_stop_minutes != null) then {
@@ -141,7 +150,7 @@ _sw_pane_run_record() {
                  observation: (.observation // null),
                  stop_error: (.stop_error // null)
                } else null end),
-        last_stop: (if (($current and $running) | not) and .stopped_at then {at: .stopped_at, reason: (.stop_reason // "")}
+        last_stop: (if ($unknown | not) and (($current and $running) | not) and .stopped_at then {at: .stopped_at, reason: (.stop_reason // "")}
                     elif .last_stop then .last_stop
                     else null end)
       }'
@@ -149,6 +158,9 @@ _sw_pane_run_record() {
 
 ROWS="[]"
 BROWSERS="[]"
+# Session name -> "listing" (tmux did not answer) or "markers" (listed, but its
+# markers could not be read). For the human report only.
+UNKNOWN_SESSIONS="{}"
 while IFS= read -r session_json; do
   s_id="$(printf '%s' "$session_json" | jq -r '.id')"
   s_name="$(printf '%s' "$session_json" | jq -r '.name')"
@@ -157,9 +169,17 @@ while IFS= read -r session_json; do
 
   session_exists=0
   session_managed=0
-  if tmux has-session -t "=$s_name" 2>/dev/null; then
-    session_exists=1
-    sw_session_is_managed "$s_name" "$PROJECT_ID" && session_managed=1
+  session_unknown=""
+  sw_session_observe "$s_name" "$PROJECT_ID"
+  case "$SW_SESSION_STATE" in
+    managed) session_exists=1; session_managed=1 ;;
+    unmanaged) session_exists=1 ;;
+    unverified) session_exists=1; session_unknown=markers ;;
+    absent) ;;
+    *) session_unknown=listing ;;
+  esac
+  if [ -n "$session_unknown" ]; then
+    UNKNOWN_SESSIONS="$(printf '%s' "$UNKNOWN_SESSIONS" | jq -c --arg s "$s_name" --arg why "$session_unknown" '.[$s] = $why')"
   fi
 
   while IFS= read -r pane_json; do
@@ -174,40 +194,47 @@ while IFS= read -r session_json; do
     p_browser="$(printf '%s' "$pane_json" | jq -r '.browser // false')"
     p_port="$(printf '%s' "$pane_json" | jq -r '.port // empty')"
 
-    found_pane="" cur_cmd="" started_by="" managed=0 dead=0 launched=0 found_win=""
-    pane_scope=(-t "=$s_name:$s_win")
+    found_pane="" cur_cmd="" started_by="" managed=0 dead=0 launched=0 found_win="" unknown=false
+    marks=0
+    pane_window="$s_win"
+    [ -z "$session_unknown" ] || unknown=true
     worker_json="$(printf '%s' "$pane_json" | jq -c '.worker // null')"
     p_win="$s_win"
     if [ "$worker_json" != "null" ]; then
-      pane_scope=(-s -t "=$s_name")
+      pane_window=""
       # The owner's window is found by its orchestrator pane's marker, so a
       # renumbered window still counts; the configured index is the fallback.
       [ "$session_exists" -eq 1 ] && p_win="$(sw_owner_window_index "$s_name" "$(printf '%s' "$worker_json" | jq -r '.owner')" "$s_win")"
     fi
     if [ "$session_exists" -eq 1 ]; then
-      # Scoped to THIS session's window, never `-a` (server-wide): a stale
-      # same-named marker left on a pane in some OTHER session (an old
-      # orphaned session, a different project's leftover pane) must never be
-      # able to false-report this slot as healthy.
-      while IFS=$'\t' read -r pid pmark pwin; do
-        [ -z "$pid" ] && continue
-        if [ "$pmark" = "$p_name" ]; then
-          found_pane="$pid"
-          found_win="$pwin"
-          break
-        fi
-      done < <(tmux list-panes "${pane_scope[@]}" -F "$(printf '#{pane_id}\t#{%s}\t#{window_index}' "$MARKER_PANE")" 2>/dev/null)
+      # Scoped to THIS session's window, never server-wide: a stale same-named
+      # marker left on a pane in some OTHER session (an old orphaned session,
+      # a different project's leftover pane) must never be able to
+      # false-report this slot as healthy.
+      pane_project=""
+      if pane_rows="$(sw_pane_rows "$s_name" "$pane_window" "$p_name")"; then
+        IFS=$'\t' read -r found_pane found_win pane_project <<<"$pane_rows"
+      else
+        unknown=true
+      fi
       if [ -n "$found_pane" ]; then
-        sw_pane_is_managed "$found_pane" "$PROJECT_ID" "$p_name" && managed=1
+        if sw_pane_is_managed "$found_pane" "$PROJECT_ID" "$p_name"; then
+          managed=1
+        elif [ "$pane_project" = "$PROJECT_ID" ]; then
+          unknown=true
+        fi
         sw_pane_dead "$found_pane" && dead=1
-        sw_pane_launched "$found_pane" && launched=1
+        sw_pane_launched "$found_pane" || marks=$?
+        case "$marks" in 0) launched=1 ;; 2) unknown=true ;; esac
         cur_cmd="$(sw_pane_current_command "$found_pane")"
         started_by="$(sw_pane_started_by "$found_pane")"
       fi
     fi
 
     health="missing"
-    if [ -n "$found_pane" ]; then
+    if [ "$unknown" = true ]; then
+      health="unknown"
+    elif [ -n "$found_pane" ]; then
       if [ "$dead" -eq 1 ]; then health="dead"
       elif [ "$managed" -eq 1 ]; then health="healthy"
       else health="unmanaged-occupant"
@@ -229,10 +256,10 @@ while IFS= read -r session_json; do
         null) readiness="unknown-curl-missing" ;;
         *) readiness="not-ready" ;;
       esac
-      BROWSERS="$(printf '%s' "$BROWSERS" | jq -c --arg pane "$p_name" --arg sid "$s_id" --argjson e "$endpoint" --argjson running "$running" \
-        '. + [$e + {pane: $pane, session: $sid, running: $running}]')"
+      BROWSERS="$(printf '%s' "$BROWSERS" | jq -c --arg pane "$p_name" --arg sid "$s_id" --argjson e "$endpoint" --argjson running "$running" --argjson unknown "$unknown" \
+        '. + [$e + {pane: $pane, session: $sid, running: $running, unknown: $unknown}]')"
     fi
-    run_record="$(_sw_pane_run_record "$p_name" "$found_pane" "$running")"
+    run_record="$(_sw_pane_run_record "$p_name" "$found_pane" "$running" "$unknown")"
     if [ "$worker_json" != "null" ]; then
       worker_visible="$(printf '%s' "$worker_json" | jq -r '.visible')"
       [ "$running" = "true" ] && { [ "$found_win" = "$p_win" ] && worker_visible=true || worker_visible=false; }
@@ -269,19 +296,20 @@ printf '%s\n' "$BROWSERS" | jq -r '
   .[] | "browser: \(.pane) \(.url) — " +
     (if .up == true then "up (\(.browser))"
      elif .up == null then "unknown (curl is not installed)"
+     elif .unknown then "down (pane state unknown)"
      elif .running then "down (pane running, but /json/version does not answer yet)"
      else "down (pane not running; start it with: workspace start \(.session) --pane \(.pane))" end) +
     (if .cdp_clients == null then "" else "  cdp_clients=\(.cdp_clients)" end)
 '
-printf '%s\n' "$ROWS" | jq -r '
+printf '%s\n' "$ROWS" | jq -r --argjson unknown "$UNKNOWN_SESSIONS" '
   def dur: if . == null then "?" else (. / 60 | floor | tostring) + "m" + (. % 60 | tostring) + "s" end;
   group_by(.session_name)[] |
-  "== session: \(.[0].session_name) == (exists=\(.[0].session_exists) managed=\(.[0].session_managed))",
-  (.[] | "  pane: \(.pane)  role=\(.role) runtime=\(.runtime) model=\(.model) effort=\(.effort)\n    cwd=\(.cwd)\n    pane_id=\(.pane_id // "(none)")  process=\(.process // "(n/a)")  health=\(.health)  running=\(if .running then "yes" else "no" end)  readiness=\(.readiness)",
+  "== session: \(.[0].session_name) == (exists=\(if $unknown[.[0].session_name] == "listing" then "unknown" else .[0].session_exists end) managed=\(if $unknown[.[0].session_name] != null then "unknown" else .[0].session_managed end))",
+  (.[] | "  pane: \(.pane)  role=\(.role) runtime=\(.runtime) model=\(.model) effort=\(.effort)\n    cwd=\(.cwd)\n    pane_id=\(.pane_id // "(none)")  process=\(.process // "(n/a)")  health=\(.health)  running=\(if .health == "unknown" then "unknown" elif .running then "yes" else "no" end)  readiness=\(.readiness)",
     (if .started_by != null then "    started by: \(.started_by)" else empty end),
     (if .worker != null then "    worker: checkout \(.worker.checkout), role \(.worker.role), owner \(.worker.owner), \(if .worker.visible then "shown" else "hidden" end)" else empty end),
     (if .launch == "on_demand" then
-       "    launch: on demand" + (if .running then "" else " — not running; start it with: workspace start \(.session) --pane \(.pane)" end)
+       "    launch: on demand" + (if .running or .health == "unknown" then "" else " — not running; start it with: workspace start \(.session) --pane \(.pane)" end)
      else empty end),
     (if .idle != null then
        "    idle stop: \(.idle.minutes) min — watcher \(.idle.watcher), observing \(.idle.observing // "nothing yet"), "
@@ -292,7 +320,7 @@ printf '%s\n' "$ROWS" | jq -r '
        + (if .idle.observation then " (" + .idle.observation + ")" else "" end)
        + (if .idle.stop_error then " (last stop attempt failed: " + .idle.stop_error + ")" else "" end)
      elif .idle_stop_minutes != null then
-       "    idle stop: \(.idle_stop_minutes) min" + (if .idle_activity != null then " on \(.idle_activity | join("+"))" else "" end) + " (armed when the pane starts)"
+       "    idle stop: \(.idle_stop_minutes) min" + (if .idle_activity != null then " on \(.idle_activity | join("+"))" else "" end) + (if .health == "unknown" then " (pane state unknown)" else " (armed when the pane starts)" end)
      else empty end),
     (if .last_stop != null then "    last stop: \(.last_stop.at) — \(.last_stop.reason)" else empty end))
 '

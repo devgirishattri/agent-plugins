@@ -225,7 +225,7 @@ class Compact(unittest.TestCase):
         return prompt + "\n" + json.loads(raw)["hookSpecificOutput"]["additionalContext"]
 
     def launch(self, runtime, other):
-        owner, worker, reviewer = "x-orchestrator", "x-web-executor-a", "x-web-reviewer-b"
+        owner, worker, reviewer = "x-orchestrator-1", "x-web-executor-a", "x-web-reviewer-b"
         self.runtimes = {owner: runtime, worker: runtime, reviewer: other}
         config = dict(project="x", repos={"web": "web"},
                       runtimes=dict(orchestrator=runtime, executor=runtime, reviewer=other),

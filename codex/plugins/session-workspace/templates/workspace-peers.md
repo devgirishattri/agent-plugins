@@ -9,7 +9,8 @@ repositories.
 
 Start the declared orchestrator with `workspace start development`. Only the
 user starts and stops orchestrators. Start a second one with
-`workspace start development-2`. `workspace start` never starts copies.
+`workspace start development-2`. `workspace start` never starts copies. This
+rule is for versioned files. The default layout numbers orchestrators itself.
 `peers.limits.orchestrators` is 4 and `peers.limits.workers_per_orchestrator`
 is 6. Remove `limits` for no limit.
 

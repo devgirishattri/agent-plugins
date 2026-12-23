@@ -1,5 +1,38 @@
 # Changelog
 
+## 2026-12-22 — Workspace 0.30.0
+
+- In the default layout, a terminal `workspace start` now creates a new
+  orchestrator each time every existing one is in use. This costs model usage.
+  Reattach to a particular one with `workspace start development-N`.
+  Non-terminal starts and versioned configs do not number automatically.
+- The default layout's first orchestrator is now tmux session
+  `<project>-development-1`, pane `<project>-orchestrator-1`. Before you start
+  it, stop a running `<project>-development` session. Follow the
+  [upgrade steps](plugins/session-workspace/README.md#upgrade-from-029-and-earlier).
+  Queued chat messages and worker records do not move to the new name.
+- A default-layout start of an orchestrator that does not attach waits for the
+  agent's input line and exits 1 when it does not appear.
+- A terminal start that cannot reserve the session it picked does not attach.
+  It prints the command that attaches by name and exits 1.
+- Start, restart and `reconcile --apply` also refuse the first orchestrator when
+  tmux does not say whether the old session is running.
+- A tmux lookup that fails no longer counts as absent or as permission. See
+  [when tmux does not answer](plugins/session-workspace/README.md#when-tmux-does-not-answer).
+  - `start` and `reconcile` exit 1 when tmux does not say which sessions or
+    panes run, whose they are, or (default layout) which pane runs the start.
+    They no longer adopt, restart or duplicate such a session or pane.
+  - `stop --pane` reports an on-demand worker as `[busy]` when its screen cannot
+    be read. The reason is new: `tmux did not answer, so it is unknown whether a
+    turn is running`. `--force` still stops it.
+  - `plan --running` gives `running: null` when tmux is not installed or did not
+    answer. A failed listing gave `false` before.
+- The records of a live numbered copy and its workers no longer disappear when
+  the active pane of its session carries another project's marker.
+- Numbered copies record `started_by`. Older versions drop the field.
+- In every layout, `stop` reports `[unknown]` and exits 1 when tmux cannot
+  confirm a removal. `status` reports `unknown` health for a failed listing.
+
 ## 2026-12-17 — Workspace 0.29.2
 
 - Managed panes no longer connect Claude Code to VS Code automatically. A

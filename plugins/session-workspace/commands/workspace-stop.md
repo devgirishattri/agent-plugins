@@ -14,4 +14,5 @@ verify authorization for that scope, before using `--confirmed`.
 
 Requested arguments: `$ARGUMENTS`
 
-Report the result, including any skipped or failed operations.
+Report the result, including any skipped, failed or `[unknown]` operations. Do
+not report an `[unknown]` target as stopped.

@@ -13,7 +13,9 @@
 #     who is calling. Nothing here runs for a config without `peers`.
 #   * A record is removed only when tmux ANSWERED the scan. A scan that failed
 #     (no server, a permission error, a timeout) proves nothing, so it never
-#     removes a record and never rewrites the file.
+#     removes a record and never rewrites the file. A session whose markers
+#     cannot be read, or contradict each other, keeps its records too. A verb
+#     that creates sessions or panes stops when the scan has such a gap.
 #   * The file is written only while this process holds the project lock, by
 #     temp file and rename, and only after the config still validates with the
 #     candidate records (generated names must not collide with declared ones).
@@ -62,18 +64,33 @@ SW_SCAN_SESSIONS="[]"
 # sw_inst_scan — read every pane and session of the tmux server into
 # SW_SCAN_PANES / SW_SCAN_SESSIONS. Returns 1 when tmux failed to answer for
 # any reason; the caller must then change nothing. The exit status is taken
-# from tmux itself, never from a pipeline or a process substitution.
+# from tmux itself, never from a pipeline or a process substitution. A session
+# whose markers could not be read has known false. SW_SCAN_UNKNOWN is 1 when tmux
+# left any question open; that no server runs is an answer.
+SW_SCAN_UNKNOWN=0
 sw_inst_scan() {
-  local panes_raw sessions_raw
+  local panes_raw sessions_raw="" name known rc=0
   SW_SCAN_PANES="[]"
   SW_SCAN_SESSIONS="[]"
-  panes_raw="$(tmux list-panes -a -F "#{session_name}	#{pane_id}	#{$MARKER_PROJECT}	#{$MARKER_PANE}	#{pane_dead}	#{window_index}" 2>/dev/null)" || return 1
-  sessions_raw="$(tmux list-sessions -F "#{session_name}	#{$MARKER_PROJECT}	#{$MARKER_LAYOUT}" 2>/dev/null)" || return 1
+  SW_SCAN_UNKNOWN=0
+  sw_list_panes -a || rc=$?
+  panes_raw="$SW_LISTING"
+  [ "$rc" -ne 0 ] || sw_list_sessions || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    [ "$rc" -eq 1 ] || SW_SCAN_UNKNOWN=1
+    return 1
+  fi
+  while IFS=$'\t' read -r name _; do
+    [ -n "$name" ] || continue
+    known=true
+    sw_session_marks "$name" || { known=false; SW_SCAN_UNKNOWN=1; }
+    sessions_raw="$sessions_raw$name"$'\t'"$SW_MARK_PROJECT"$'\t'"$SW_MARK_LAYOUT"$'\t'"$known"$'\n'
+  done <<<"$SW_LISTING"
   SW_SCAN_PANES="$(printf '%s\n' "$panes_raw" | jq -Rsc '
     split("\n") | map(select(length > 0) | split("\t")
       | {session: .[0], pane_id: .[1], project: .[2], pane: .[3], dead: (.[4] == "1"), window: (.[5] | tonumber? // 0)})')" || return 1
   SW_SCAN_SESSIONS="$(printf '%s\n' "$sessions_raw" | jq -Rsc '
-    split("\n") | map(select(length > 0) | split("\t") | {session: .[0], project: (.[1] // ""), origin: (.[2] // "")})')" || return 1
+    split("\n") | map(select(length > 0) | split("\t") | {session: .[0], project: .[1], origin: .[2], known: (.[3] == "true")})')" || return 1
 }
 
 # --- state file ---------------------------------------------------------------
@@ -124,40 +141,55 @@ sw_inst_commit() {
 # judged against CONFIG_JSON and the last scan. A worker is live when a
 # non-dead pane carrying this project's marker and its name exists in its
 # owner's tmux session (any window). An orchestrator copy is live when its tmux
-# session exists and carries this project's marker; the workers it owns follow
-# it.
+# session exists and carries this project's marker, and counts as live when the
+# markers cannot be read or only the config path is ours; the workers it owns
+# follow it. While a session from before 0.30.0 runs, the workers that the old
+# orchestrator name owns are live too: they are in that session.
 sw_inst_stale_filter() {
-  jq -nc --argjson inst "$1" --argjson cfg "$CONFIG_JSON" \
+  local legacy="" legacy_rc=0 origin
+  origin="$(sw_layout_origin)" || return 1
+  sw_legacy_session >/dev/null || legacy_rc=$?
+  # 2 is "tmux did not answer", which proves nothing: keep the records.
+  if [ "$legacy_rc" -ne 1 ] && sw_advisory; then legacy="$PROJECT_ID-orchestrator"; fi
+  jq -nc --arg legacy "$legacy" --arg origin "$origin" --argjson inst "$1" --argjson cfg "$CONFIG_JSON" \
     --argjson panes "$SW_SCAN_PANES" --argjson sess "$SW_SCAN_SESSIONS" --arg pid "$PROJECT_ID" '
     ($cfg.sessions // []) as $S
     | ($cfg.harness.roles.orchestrator // "") as $orole
     | [$S[] | select((.instance.index // 1) > 1)
-        | select(.name as $n | any($sess[]; .session == $n and .project == $pid))
+        | select(.name as $n | any($sess[]; .session == $n
+            and ((.known | not) or .project == $pid or ($origin != "" and .origin == $origin))))
         | .instance.index] as $live_copies
     | [$S[] | select((.instance.index // 1) == 1 or ((.instance.index // 0) as $i | $live_copies | index($i) != null))
         | .name as $sname | (.panes // [])[] | select(.role == $orole) | {key: .name, value: $sname}] | from_entries as $owners
     | ([$S[] | .name as $sname | (.panes // [])[] | select(.worker != null) | {pane: .name, session: $sname, worker: .worker}]) as $wpanes
     | {version: 1,
-       orchestrators: [($inst.orchestrators // [])[] | select(.index as $i | $live_copies | index($i) != null) | {index}],
+       orchestrators: [($inst.orchestrators // [])[] | select(.index as $i | $live_copies | index($i) != null)],
        workers: [($inst.workers // [])[] | . as $w
          | ($wpanes | map(select(.worker.checkout == $w.checkout and .worker.role == $w.role and .worker["label"] == $w["label"] and .worker.owner == $w.owner))[0]) as $p
-         | select($p != null and ($owners[$w.owner] // null) == $p.session
-             and any($panes[]; .session == $p.session and .project == $pid and .pane == $p.pane and (.dead | not)))]}'
+         | select(($legacy != "" and $w.owner == $legacy)
+             or ($p != null and ($owners[$w.owner] // null) == $p.session
+                 and any($panes[]; .session == $p.session and .project == $pid and .pane == $p.pane and (.dead | not))))]}'
 }
 
-# sw_inst_cleanup — remove stale records (see the header). Skipped, with the
-# file untouched, when the config has no `peers` or the tmux scan failed. A
-# rewrite reloads CONFIG_JSON.
+# sw_inst_cleanup [creates] — remove stale records (see the header). Skipped,
+# with the file untouched, when the config has no `peers` or the tmux scan
+# failed. A rewrite reloads CONFIG_JSON. With `creates` a scan that leaves a
+# question open is an error, because the check below could not be made.
 sw_inst_cleanup() {
-  local stored fresh
+  local stored fresh scanned=0
   sw_inst_peers "$CONFIG_JSON" || return 0
-  sw_inst_scan || return 0
+  sw_inst_scan || scanned=$?
+  if [ "${1:-}" = creates ] && [ "$SW_SCAN_UNKNOWN" -eq 1 ]; then
+    echo "ERROR: tmux did not answer, so it is unknown which sessions belong to project $PROJECT_ID. Nothing was changed. Run the command again when tmux answers." >&2
+    return 1
+  fi
+  [ "$scanned" -eq 0 ] || return 0
   # Do this before pruning. The per-project registry is also shared by
   # same-ID configs, even when their checkout maps or role names differ.
   local origin
   origin="$(sw_layout_origin)" || return 1
   if printf '%s' "$SW_SCAN_SESSIONS" | jq -e --arg id "$PROJECT_ID" --arg origin "$origin" '
-      any(.[]; .project == $id and .origin != $origin)' >/dev/null; then
+      any(.[]; .known and .project == $id and .origin != $origin)' >/dev/null; then
     echo "ERROR: project ID $PROJECT_ID is live under another workspace configuration. Use that file or a distinct project ID." >&2
     return 1
   fi
@@ -171,9 +203,47 @@ sw_inst_cleanup() {
 
 # --- record edits (all under the lock; callers pass the result to commit) -------
 
+# sw_caller_pane — the pane name of the caller: SESSION_WORKSPACE_PANE_NAME, or
+# the marker of $TMUX_PANE. Empty for a plain terminal. Fails when tmux did not
+# answer: a guess would give a copy or a worker to the wrong orchestrator.
+sw_caller_pane() {
+  local name="${SESSION_WORKSPACE_PANE_NAME:-}"
+  if [ -z "$name" ] && [ -n "${TMUX_PANE:-}" ]; then
+    if ! name="$(sw_get_pane_option "$TMUX_PANE" "$MARKER_PANE")"; then
+      echo "ERROR: tmux did not answer, so it is unknown which pane runs this command. Nothing was started. Run the command again when tmux answers." >&2
+      return 1
+    fi
+  fi
+  printf '%s' "$name"
+}
+
+# sw_starter_name — who runs this start: the caller's pane name, else `user`.
+sw_starter_name() {
+  local name LC_ALL=C
+  name="$(sw_caller_pane)" || return 1
+  [[ "$name" =~ ^[A-Za-z0-9._-]{1,128}$ ]] || name="user"
+  printf '%s' "$name"
+}
+
+# sw_inst_with_orchestrator INDEX STARTER — a project layout records who started
+# the copy (started_by); STARTER is empty for a versioned one.
 sw_inst_with_orchestrator() {
-  sw_read_instances "$PROJECT_ID" | jq -c --argjson n "$1" '
-    if any(.orchestrators[]; .index == $n) then . else .orchestrators += [{index: $n}] end'
+  sw_read_instances "$PROJECT_ID" | jq -c --argjson n "$1" --arg by "$2" '
+    if any(.orchestrators[]; .index == $n) then .
+    else .orchestrators += [{index: $n} + (if $by == "" then {} else {started_by: $by} end)] end'
+}
+
+# sw_inst_refresh_starters STARTER — name STARTER in the record of every copy
+# whose session this run created (SW_CREATED_SESSIONS, lifecycle.sh). A copy that
+# was kept keeps the stored one.
+sw_inst_refresh_starters() {
+  local stored fresh
+  [ -n "$SW_CREATED_SESSIONS" ] && sw_advisory || return 0
+  stored="$(sw_read_instances "$PROJECT_ID")"
+  fresh="$(jq -nc --argjson inst "$stored" --argjson cfg "$CONFIG_JSON" --arg created "$SW_CREATED_SESSIONS" --arg by "$1" '
+    [$cfg.sessions[] | select(.name as $n | $created | split("\n") | index($n) != null) | .instance.index] as $new
+    | $inst | .orchestrators |= map(if .index as $i | $new | index($i) != null then .started_by = $by else . end)')" || return 1
+  [ "$fresh" = "$(printf '%s' "$stored" | jq -c .)" ] || sw_inst_commit "$fresh" 0
 }
 
 # Resolve under the project lock. A labeled retry checks explicit options
@@ -291,11 +361,91 @@ sw_advisory() {
   printf '%s' "$CONFIG_JSON" | jq -e '.peers.advisory == true' >/dev/null
 }
 
-sw_default_owner() {
-  local caller="${SESSION_WORKSPACE_PANE_NAME:-}"
-  if [ -z "$caller" ] && [ -n "${TMUX_PANE:-}" ]; then
-    caller="$(sw_get_pane_option "$TMUX_PANE" "$MARKER_PANE")"
+# sw_legacy_session — before 0.30.0 the first orchestrator session of a
+# project layout was named <project>-development. Print that name and return 0
+# while such a session of this project and config is live. Return 1 when tmux
+# answered and there is none (or no server runs, or its markers name another
+# project or config), and 2 when tmux did not answer.
+sw_legacy_session() {
+  local name="$PROJECT_ID-development" id
+  sw_advisory || return 1
+  sw_list_sessions || return $?
+  [ -n "$(sw_listed_session "$name")" ] || return 1
+  sw_session_is_managed "$name" "$PROJECT_ID" || return $?
+  id="$(sw_get_session_option "$name" "$MARKER_SESSION")" || return 2
+  [ "$id" = development ] || return 1
+  printf '%s\n' "$name"
+}
+
+# --- upgrade guard --------------------------------------------------------------
+# While sw_legacy_session finds the old session, or cannot tell, nothing may
+# create or use the first orchestrator: two would then act as the first one. Each
+# check runs before anything changes, so also before the stale-record cleanup.
+
+# sw_legacy_notice — one sentence for the read-only verbs while the old session
+# runs, or while that is unknown. Prints nothing and returns 1 otherwise.
+sw_legacy_notice() {
+  local old rc=0
+  old="$(sw_legacy_session)" || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    printf 'tmux did not answer, so it is unknown whether session %s from before 0.30.0 is still running\n' "$PROJECT_ID-development"
+    return 0
   fi
+  [ "$rc" -eq 0 ] || return 1
+  printf 'Session %s from before 0.30.0 is still running, and plan and status do not list its workers; hand off its work, then run: workspace stop development --confirmed\n' "$old"
+}
+
+# sw_legacy_refuse OLD_SESSION — print how to move over and exit 1. An empty
+# OLD_SESSION means that tmux did not answer.
+sw_legacy_refuse() {
+  if [ -z "$1" ]; then
+    echo "ERROR: tmux did not answer, so it is unknown whether session $PROJECT_ID-development from before 0.30.0 is still running. Nothing was changed. Run the command again when tmux answers." >&2
+    exit 1
+  fi
+  cat >&2 <<EOF
+ERROR: session $1 from before 0.30.0 is still running. Nothing was changed.
+       The first orchestrator is now $PROJECT_ID-orchestrator-1, in session $PROJECT_ID-development-1. To move to it:
+         1. Finish or hand off the work in $1, including its workers.
+         2. workspace stop development --confirmed   (ends the old session and the workers inside it)
+         3. workspace start development
+       Chat messages queued for $PROJECT_ID-orchestrator stay under that name and are not moved.
+EOF
+  exit 1
+}
+
+# sw_legacy_guard TARGET — for a verb that creates or repairs whole sessions.
+sw_legacy_guard() {
+  local old rc=0
+  old="$(sw_legacy_session)" || rc=$?
+  [ "$rc" -ne 1 ] || return 0
+  [ "$1" = "all" ] || [ "$1" = "$(printf '%s' "$CONFIG_JSON" | jq -r '.peers.session // ""')" ] || return 0
+  sw_legacy_refuse "$old"
+}
+
+# sw_legacy_guard_worker CHECKOUT ROLE LABEL OWNER — the same for one worker.
+# Its owner is the one the start would use: the owner of the record that has
+# this label and survives cleanup, else --owner, else the caller's default.
+sw_legacy_guard_worker() {
+  local old stored records owner="" first rc=0
+  old="$(sw_legacy_session)" || rc=$?
+  [ "$rc" -ne 1 ] || return 0
+  sw_inst_reload || exit 1
+  stored="$(sw_read_instances "$PROJECT_ID")"
+  records="$stored"
+  if sw_inst_scan; then records="$(sw_inst_stale_filter "$stored")" || records="$stored"; fi
+  if [ -n "$3" ]; then
+    owner="$(printf '%s' "$records" | jq -r --arg c "$1" --arg r "$2" --arg l "$3" '
+      [.workers[] | select(.checkout == $c and .role == $r and .["label"] == $l) | .owner][0] // ""')"
+  fi
+  [ -n "$owner" ] || owner="${4:-$(sw_default_owner)}" || exit 1
+  first="$(printf '%s' "$CONFIG_JSON" | jq -r '.peers.session as $ps | [.sessions[] | select(.id == $ps) | .panes[0].name][0] // ""')"
+  [ "$owner" = "$first" ] || [ "$owner" = "$PROJECT_ID-orchestrator" ] || return 0
+  sw_legacy_refuse "$old"
+}
+
+sw_default_owner() {
+  local caller
+  caller="$(sw_caller_pane)" || return 1
   printf '%s' "$CONFIG_JSON" | jq -r --arg caller "$caller" '
     [.sessions[].panes[]] as $panes |
     ([$panes[] | select(.name == $caller) | (.worker.owner // .name)][0] // $panes[0].name)'
@@ -438,14 +588,15 @@ sw_caller_require_owner() {
 # sw_inst_begin — the preamble: reload the config under the lock, remove stale
 # records, reload again if any were removed, then resolve the caller. Every
 # mutating verb calls it right after taking the project lock, for a peers
-# config only.
+# config only. A verb that creates sessions or panes passes `creates`
+# (sw_inst_cleanup).
 sw_inst_begin() {
   sw_inst_reload || exit 1
   # An identity that is no pane is refused before the cleanup writes anything;
   # the second resolve judges it again against the cleaned config (a worker
   # whose record the cleanup removed is no pane any more).
   sw_caller_resolve
-  sw_inst_cleanup || exit 1
+  sw_inst_cleanup "$@" || exit 1
   sw_caller_resolve
 }
 

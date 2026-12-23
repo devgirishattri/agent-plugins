@@ -39,6 +39,9 @@ MARKER_RUNTIME="@session_workspace_runtime"
 #     exec chain (bash -> runtime), so a `start` run moments after another
 #     could see "bash" and needlessly respawn a perfectly healthy pane.
 MARKER_LAUNCHED="@session_workspace_launched"
+# The tmux session option holding the PID of a start that is about to attach.
+# Until its client connects, the session shows no client.
+MARKER_ATTACHING="@session_workspace_attaching"
 # MARKER_STARTED_BY names the harness pane whose `start`/`reconcile` launched
 # this pane (its SESSION_WORKSPACE_PANE_NAME), so `status` can say which
 # environment brought a shared service up. Unset when the run came from
@@ -58,14 +61,16 @@ sw_session_option_target() {
   printf '=%s:' "$1"
 }
 
+# With -q an option that is not set, or a target that has ended, reads as empty
+# with exit 0. Any other exit status means that tmux did not answer.
 sw_get_session_option() {
   local session="$1" opt="$2"
-  tmux show-options -t "$(sw_session_option_target "$session")" -v "$opt" 2>/dev/null
+  tmux show-options -t "$(sw_session_option_target "$session")" -qv "$opt" 2>/dev/null
 }
 
 sw_get_pane_option() {
   local pane_id="$1" opt="$2"
-  tmux show-options -p -t "$pane_id" -v "$opt" 2>/dev/null
+  tmux show-options -p -t "$pane_id" -qv "$opt" 2>/dev/null
 }
 
 # Compact and versioned workspaces can share a short ID. Only the
@@ -91,12 +96,24 @@ sw_set_session_markers() {
   fi
 }
 
+# sw_session_marks NAME — read the session's own project and layout markers into
+# SW_MARK_PROJECT and SW_MARK_LAYOUT. Returns 1 when tmux did not answer. Never
+# take them from a list-sessions format: it shows the active pane's marker.
+SW_MARK_PROJECT=""
+SW_MARK_LAYOUT=""
+sw_session_marks() {
+  SW_MARK_LAYOUT=""
+  SW_MARK_PROJECT="$(sw_get_session_option "$1" "$MARKER_PROJECT")" || return 1
+  SW_MARK_LAYOUT="$(sw_get_session_option "$1" "$MARKER_LAYOUT")"
+}
+
+# sw_session_is_managed NAME PROJECT_ID — whose session is it? 0 ours, 1 not
+# ours, 2 unknown.
 sw_session_is_managed() {
-  local session="$1" project_id="$2"
-  [ "$(sw_get_session_option "$session" "$MARKER_PROJECT")" = "$project_id" ] || return 1
   local origin
-  origin="$(sw_layout_origin)" || return 1
-  [ "$(sw_get_session_option "$session" "$MARKER_LAYOUT" || true)" = "$origin" ]
+  origin="$(sw_layout_origin)" || return 2
+  sw_session_marks "$1" || return 2
+  [ "$SW_MARK_PROJECT" = "$2" ] && [ "$SW_MARK_LAYOUT" = "$origin" ]
 }
 
 sw_set_pane_markers() {
@@ -107,10 +124,12 @@ sw_set_pane_markers() {
   tmux set-option -p -t "$pane_id" "$MARKER_RUNTIME" "$runtime" || return 1
 }
 
+# sw_pane_is_managed PANE_ID PROJECT_ID PANE_NAME — 0 ours, 1 not ours, 2 unknown.
 sw_pane_is_managed() {
-  local pane_id="$1" project_id="$2" pane_name="$3"
-  [ "$(sw_get_pane_option "$pane_id" "$MARKER_PROJECT")" = "$project_id" ] &&
-    [ "$(sw_get_pane_option "$pane_id" "$MARKER_PANE")" = "$pane_name" ]
+  local project pane
+  project="$(sw_get_pane_option "$1" "$MARKER_PROJECT")" || return 2
+  pane="$(sw_get_pane_option "$1" "$MARKER_PANE")" || return 2
+  [ "$project" = "$2" ] && [ "$pane" = "$3" ]
 }
 
 # sw_set_pane_launched PANE_ID RUNTIME — record a successful launch.
@@ -134,9 +153,11 @@ sw_pane_started_by() {
 
 # sw_pane_launched PANE_ID — true if this pane's runtime was really launched
 # by a previous (or this) run. A managed pane that is NOT launched is
-# repairable, never healthy.
+# repairable, never healthy. Returns 2 when tmux did not answer.
 sw_pane_launched() {
-  [ -n "$(sw_get_pane_option "$1" "$MARKER_LAUNCHED")" ]
+  local launched
+  launched="$(sw_get_pane_option "$1" "$MARKER_LAUNCHED")" || return 2
+  [ -n "$launched" ]
 }
 
 sw_pane_dead() {
@@ -148,14 +169,118 @@ sw_pane_current_command() {
   tmux display-message -p -t "$1" '#{pane_current_command}' 2>/dev/null
 }
 
+# --- observations that can fail ----------------------------------------------
+# A tmux call that did not answer proves nothing. These helpers keep "tmux
+# answered without it" apart from "tmux did not answer".
+
+# sw_tmux_listing TMUX_ARGS... — run one listing into SW_LISTING. Returns 0
+# when tmux answered, 1 when tmux says no server is running (the
+# classification of sw_tmux_server_state, lib.sh), 2 for any other failure.
+SW_LISTING=""
+sw_tmux_listing() {
+  SW_LISTING=""
+  SW_LISTING="$(tmux "$@" 2>/dev/null)" && return 0
+  SW_LISTING=""
+  [ "$(sw_tmux_server_state)" = absent ] && return 1
+  return 2
+}
+
+# One listing format for sessions and one for panes. The tmux id is column 2 of
+# both. The session listing has no markers (sw_session_marks reads them).
+sw_list_sessions() {
+  sw_tmux_listing list-sessions -F "$(printf '#{session_name}\t#{session_id}')"
+}
+# sw_listed_session NAME — the id of NAME in that listing; nothing when the
+# session is not listed. In awk, `$1 == n` compares 1 and 01 as equal numbers:
+# every awk comparison of a name appends "" to compare strings.
+sw_listed_session() {
+  awk -F'\t' -v n="$1" '$1"" == n"" {print $2; exit}' <<<"$SW_LISTING"
+}
+# sw_list_panes SCOPE_ARGS... — SCOPE_ARGS is `-a` or `-s -t =SESSION`.
+sw_list_panes() {
+  sw_tmux_listing list-panes "$@" -F "$(printf '#{session_name}\t#{pane_id}\t#{%s}\t#{%s}\t#{pane_dead}\t#{window_index}' "$MARKER_PROJECT" "$MARKER_PANE")"
+}
+
+# sw_session_observe NAME PROJECT_ID — set SW_SESSION_ID to tmux's own id of the
+# session, which a rename does not change, and SW_SESSION_STATE to one of:
+#   absent      tmux answered without the session, or no server is running
+#   managed     the session is this project's (sw_session_is_managed)
+#   unmanaged   the session exists and its markers are not this project's
+#   unverified  the session is listed, but its markers could not be read
+#   unknown     tmux did not answer the listing
+SW_SESSION_STATE=""
+SW_SESSION_ID=""
+# shellcheck disable=SC2034  # read by workspace-stop and workspace-status
+sw_session_observe() {
+  local rc=0
+  SW_SESSION_STATE=unknown
+  SW_SESSION_ID=""
+  sw_list_sessions || rc=$?
+  case "$rc" in
+    0) ;;
+    1) SW_SESSION_STATE=absent; return 0 ;;
+    *) return 0 ;;
+  esac
+  SW_SESSION_ID="$(sw_listed_session "$1")"
+  if [ -z "$SW_SESSION_ID" ]; then SW_SESSION_STATE=absent; return 0; fi
+  sw_session_is_managed "$1" "$2" || rc=$?
+  case "$rc" in
+    0) SW_SESSION_STATE=managed ;;
+    1) SW_SESSION_STATE=unmanaged ;;
+    *) SW_SESSION_STATE=unverified ;;
+  esac
+}
+
+# sw_pane_rows SESSION WINDOW_INDEX PANE_NAME — print "pane_id window project"
+# (tab-separated) for every pane of SESSION whose pane marker is PANE_NAME. An
+# empty WINDOW_INDEX covers the whole session. The session is listed first; if
+# that fails (it may have ended), a server-wide listing answers instead. Returns
+# 2 when tmux answered neither; no server is an answer with no rows.
+sw_pane_rows() {
+  local rc=0
+  sw_list_panes -s -t "=$1" || { rc=0; sw_list_panes -a || rc=$?; }
+  [ "$rc" -ne 2 ] || return 2
+  awk -F'\t' -v s="$1" -v w="$2" -v n="$3" \
+    '$1"" == s"" && (w == "" || $6 == w) && $4"" == n"" {print $2 "\t" $6 "\t" $3}' <<<"$SW_LISTING"
+}
+
+# sw_gone_after_kill pane|session ID KILL_STATUS [SESSION] — was it removed? Only
+# for a tmux pane or session id that this run has already seen on the bound
+# server, before any Ctrl-C or kill. Returns 0 when removed: a server-wide
+# listing answered without ID, or no server is running now (Ctrl-C or the kill
+# ended the last pane, and the server with it). Returns 1 when ID is still
+# listed, 2 when nothing can be confirmed. When the server-wide pane listing
+# fails, the listing of the pane's SESSION answers only after a successful kill:
+# a pane that a failed kill left alive may have moved to another session.
+sw_gone_after_kill() {
+  local kind="$1" id="$2" kill_status="$3" session="${4:-}" rc=0
+  if [ "$kind" = pane ]; then
+    sw_list_panes -a || rc=$?
+    if [ "$rc" -eq 2 ] && [ "$kill_status" -eq 0 ]; then
+      rc=0
+      sw_list_panes -s -t "=$session" || rc=$?
+    fi
+  else
+    sw_list_sessions || rc=$?
+  fi
+  case "$rc" in
+    0) awk -F'\t' -v id="$id" '$2 == id {found = 1} END {exit found}' <<<"$SW_LISTING" ;;
+    1) return 0 ;;
+    *) return 2 ;;
+  esac
+}
+
 # sw_pane_is_blank PANE_ID — true if the pane carries no session-workspace
 # markers at all AND its foreground process is an idle interactive shell
 # (freshly split / never repurposed by anything). Used to tell "our own
-# brand-new split" apart from "an unmanaged pane someone is using".
+# brand-new split" apart from "an unmanaged pane someone is using". A pane that
+# cannot be read is not blank.
 sw_pane_is_blank() {
-  local pane_id="$1"
-  [ -z "$(sw_get_pane_option "$pane_id" "$MARKER_PROJECT")" ] || return 1
-  case "$(sw_pane_current_command "$pane_id")" in
+  local pane_id="$1" project command
+  project="$(sw_get_pane_option "$pane_id" "$MARKER_PROJECT")" || return 1
+  command="$(sw_pane_current_command "$pane_id")" || return 1
+  [ -z "$project" ] || return 1
+  case "$command" in
     bash|sh|zsh|fish|ksh|dash|"") return 0 ;;
     *) return 1 ;;
   esac
@@ -176,7 +301,7 @@ SW_LOCK_ACQUIRED=0
 sw_owner_window_index() {
   local idx
   idx="$(tmux list-panes -s -t "=$1" -F "$(printf '#{%s}\t#{window_index}' "$MARKER_PANE")" 2>/dev/null |
-    awk -F'\t' -v n="$2" '$1 == n {print $2; exit}')"
+    awk -F'\t' -v n="$2" '$1"" == n"" {print $2; exit}')"
   printf '%s\n' "${idx:-$3}"
 }
 
@@ -431,6 +556,21 @@ _sw_node_pane() {
   return 1
 }
 
+# sw_release_attaching SESSION PID — take back the mark of the start PID
+# (MARKER_ATTACHING). tmux compares and unsets in one step, so the mark of
+# another start is never removed. sw_release_attaching_command puts that tmux
+# command into SW_RELEASE_COMMAND, for a caller that adds it to its own.
+SW_RELEASE_COMMAND=()
+sw_release_attaching_command() {
+  local target
+  target="$(sw_session_option_target "$1")"
+  SW_RELEASE_COMMAND=(if-shell -F -t "$target" "#{==:#{$MARKER_ATTACHING},$2}" "set-option -u -t \"$target\" $MARKER_ATTACHING")
+}
+sw_release_attaching() {
+  sw_release_attaching_command "$1" "$2"
+  tmux "${SW_RELEASE_COMMAND[@]}"
+}
+
 # ============================================================================
 # Interactive attach — behavior.attach, honoured by workspace-start.sh.
 #
@@ -447,7 +587,12 @@ _sw_node_pane() {
 # during an automated run.
 # ============================================================================
 sw_attach_session() {
-  local mode="$1" name="$2"
+  local mode="$1" name="$2" holder="${3:-}"
+  local release=()
+  if [ -n "$holder" ]; then
+    sw_release_attaching_command "$name" "$holder"
+    release=(';' "${SW_RELEASE_COMMAND[@]}")
+  fi
 
   if [ "$mode" = "never" ]; then
     echo "attach: disabled by behavior.attach=never"
@@ -480,7 +625,7 @@ sw_attach_session() {
   fi
 
   if [ -n "${TMUX:-}" ]; then
-    if tmux switch-client -t "=$name" 2>/dev/null; then
+    if tmux switch-client -t "=$name" ${release[@]+"${release[@]}"} 2>/dev/null; then
       echo "attach: switched the current client to \"$name\""
     else
       echo "attach: could not switch the current client to \"$name\""
@@ -488,7 +633,7 @@ sw_attach_session() {
     return 0
   fi
   echo "attach: attaching to \"$name\""
-  tmux attach-session -t "=$name" || echo "attach: attach-session failed for \"$name\""
+  tmux attach-session -t "=$name" ${release[@]+"${release[@]}"} || echo "attach: attach-session failed for \"$name\""
 }
 
 # ============================================================================

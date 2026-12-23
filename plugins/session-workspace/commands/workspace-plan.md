@@ -18,7 +18,7 @@ values or secrets.
 
 - `TARGET` restricts the plan to one `sessions[].id`. An unknown target fails with the list of known ids.
 - `--json` emits the resolved plan that other workspace commands consume.
-- `--running` adds a read-only `running` field to each pane (true when the managed pane is alive and launched, `null` when tmux is absent). Only this flag reads tmux. Local paths and worker labels from `labels.json` can affect the plan on each machine.
+- `--running` adds a read-only `running` field to each pane (true when the managed pane is alive and launched, `null` when tmux is not installed or did not answer). Only this flag reads tmux. Local paths and worker labels from `labels.json` can affect the plan on each machine.
 
 The plan marks an optional pane whose declared `cwd` does not resolve on disk (an un-cloned child repo) as `[SKIPPED: cwd unavailable — will not be launched]`. This is expected, not a config error.
 

@@ -12,6 +12,8 @@ argument-hint: "[TARGET|all] [--config PATH] [--json] [--pane NAME...]"
    adds an `idle stop:` line (watcher state, what it observes such as
    `connections` or `connections+output`, client count, time until it stops)
    and, after a stop, a `last stop:` line with the time and reason.
+5. `unknown` health means that a tmux listing failed. Do not report such a pane
+   as not running.
 
 ## User Request
 

@@ -10,13 +10,17 @@ and HOME. The engine scripts run as subprocesses. Synthetic data only; no paid c
 import json
 import os
 from pathlib import Path
+import pty
+import re
 import runpy
 import shutil
+import signal
 import socket
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -409,19 +413,19 @@ class CompactLayout(Base):
         self.write()
         r = self.script('workspace', 'start', '--no-attach')
         self.assertEqual(r.returncode, 0, self.out(r))
-        self.assertEqual(self.sessions(), ['x-development'])
+        self.assertEqual(self.sessions(), ['x-development-1'])
         flags = ('--environment', 'web', '--services')
         r = self.script('workspace', 'start', *flags)
         self.assertEqual(r.returncode, 0, self.out(r))
-        self.assertEqual(self.sessions(), ['x-development', 'x-web-services'])
+        self.assertEqual(self.sessions(), ['x-development-1', 'x-web-services'])
         self.start_copy()
         r = self.script('workspace', 'stop', 'development-2', '--confirmed')
         self.assertEqual(r.returncode, 0, self.out(r))
         self.assertEqual({p['name'] for p in self.panes()},
-                         {'x-orchestrator', 'x-service-web', 'x-service-second'})
+                         {'x-orchestrator-1', 'x-service-web', 'x-service-second'})
         r = self.script('workspace', 'stop', *flags, '--confirmed')
         self.assertEqual(r.returncode, 0, self.out(r))
-        self.assertEqual(self.sessions(), ['x-development'])
+        self.assertEqual(self.sessions(), ['x-development-1'])
 
     def test_managed_devtools(self):
         self.managed()
@@ -474,7 +478,7 @@ HTTPServer(('127.0.0.1', port), SimpleHTTPRequestHandler).serve_forever()
                                 'executor': {'model': 'build-v1', 'effort': 'medium'},
                                 'reviewer': {'model': 'review-v1', 'effort': 'high'}}
         self.write()
-        master = 'x-orchestrator'
+        master = 'x-orchestrator-1'
 
         def run(*args, ok=True):
             r = self.script('workspace', *args, caller=master)
@@ -565,7 +569,7 @@ HTTPServer(('127.0.0.1', port), SimpleHTTPRequestHandler).serve_forever()
             self.assertNotEqual(r.returncode, 0, (flag, value))
             self.assertIn(message, r.stderr)
         self.assertEqual(self.plan()['workers'], [])
-        self.assertEqual([p['name'] for p in self.panes()], ['x-orchestrator'])
+        self.assertEqual([p['name'] for p in self.panes()], ['x-orchestrator-1'])
         r = self.script('workspace-stop', 'development', '--confirmed')
         self.assertEqual(r.returncode, 0, self.out(r))
 
@@ -589,7 +593,7 @@ HTTPServer(('127.0.0.1', port), SimpleHTTPRequestHandler).serve_forever()
 
         def launch(model):
             gate.wait(timeout=10)
-            return self.script(*start, '--model', model, caller='x-orchestrator')
+            return self.script(*start, '--model', model, caller='x-orchestrator-1')
 
         models = ['build-a', 'build-b']
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -600,14 +604,14 @@ HTTPServer(('127.0.0.1', port), SimpleHTTPRequestHandler).serve_forever()
         worker, = self.plan()['workers']
         self.assertEqual(worker['model'], models[winner])
         original = self.pane(worker['name'])['id']
-        r = self.script(*start, '--model', models[winner], caller='x-orchestrator')
+        r = self.script(*start, '--model', models[winner], caller='x-orchestrator-1')
         self.assertEqual(r.returncode, 0, self.out(r))
         self.assertEqual(self.pane(worker['name'])['id'], original)
 
     def test_selection_record_validation(self):
         state = self.state / 'session-workspace/x/instances.json'
         state.parent.mkdir(parents=True, exist_ok=True)
-        worker = dict(checkout='web', role='reviewer', label='a', owner='x-orchestrator', visible=False)
+        worker = dict(checkout='web', role='reviewer', label='a', owner='x-orchestrator-1', visible=False)
         def write_record(**extra):
             state.write_text(json.dumps({'workers': [dict(worker, **extra)]}))
 
@@ -637,7 +641,7 @@ HTTPServer(('127.0.0.1', port), SimpleHTTPRequestHandler).serve_forever()
                      '> "$XDG_STATE_HOME/$SESSION_WORKSPACE_PANE_NAME.probe"\n')
             stub.write_text(AGENT.replace('printf ', probe + 'printf ').replace('›', '❯' if provider == 'claude' else '›'))
             stub.chmod(0o700)
-        master = 'x-orchestrator'
+        master = 'x-orchestrator-1'
         r = self.script('workspace', 'start', '--no-attach')
         self.assertEqual(r.returncode, 0, self.out(r))
         self.assertIsNotNone(self.pane(master))
@@ -691,7 +695,7 @@ HTTPServer(('127.0.0.1', port), SimpleHTTPRequestHandler).serve_forever()
         r = self.script('workspace', 'stop', '--worker', name, env=e)
         self.assertEqual(r.returncode, 0, self.out(r))
         self.assertIsNone(self.pane(name))
-        self.assertIsNotNone(self.pane('x-orchestrator'))
+        self.assertIsNotNone(self.pane('x-orchestrator-1'))
 
     def test_distinct_projects_and_versions(self):
         r = self.script('workspace-start', '--no-attach')
@@ -746,14 +750,739 @@ HTTPServer(('127.0.0.1', port), SimpleHTTPRequestHandler).serve_forever()
         for target in ('development', 'development-2'):
             r = self.script('workspace-start', target, '--no-attach')
             self.assertEqual(r.returncode, 0, self.out(r))
-        for caller in ('x-orchestrator-2', 'x-orchestrator'):
+        for caller in ('x-orchestrator-2', 'x-orchestrator-1'):
             r = self.worker(label='fixed', caller=caller)
             self.assertEqual(r.returncode, 0, self.out(r))
         workers = self.plan()['workers']
         self.assertEqual([(w['name'], w['owner']) for w in workers], [('x-web-executor-fixed', 'x-orchestrator-2')])
-        r = self.script('workspace-stop', '--worker', 'x-web-executor-fixed', caller='x-orchestrator')
+        r = self.script('workspace-stop', '--worker', 'x-web-executor-fixed', caller='x-orchestrator-1')
         self.assertEqual(r.returncode, 0, self.out(r))
         self.assertEqual(self.plan()['workers'], [])
+
+
+class Terminal:
+    """One command on a pseudo-terminal of its own, so stdout is a terminal and
+    `tmux attach-session` has a client to connect."""
+
+    def __init__(self, argv, env):
+        master, slave = pty.openpty()
+        self.proc = subprocess.Popen(argv, env=dict(env, TERM='xterm-256color'), stdin=slave, stdout=slave,
+                                     stderr=slave, start_new_session=True)
+        os.close(slave)
+        self.master = master
+        self.chunks = []
+        self.reader = threading.Thread(target=self.drain, daemon=True)
+        self.reader.start()
+
+    def drain(self):
+        try:
+            while True:
+                chunk = os.read(self.master, 4096)
+                if not chunk:
+                    return
+                self.chunks.append(chunk)
+        except OSError:
+            pass
+
+    def text(self):
+        return b''.join(self.chunks).decode('utf-8', 'replace')
+
+    def finish(self, timeout=60):
+        code = self.proc.wait(timeout=timeout)
+        self.reader.join(timeout=5)
+        return code
+
+    def close(self):
+        if self.proc.poll() is None:
+            try:
+                os.killpg(self.proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            self.proc.wait(timeout=10)
+        self.reader.join(timeout=5)
+        try:
+            os.close(self.master)
+        except OSError:
+            pass
+
+
+class CompactNames(Base):
+    """Project layouts: -1 names, automatic numbering, started_by, the upgrade
+    guard and the readiness wait."""
+
+    ONE, TWO, THREE = ('x-development-1', 'x-development-2', 'x-development-3')
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = {'project': 'x', 'repos': {'web': 'component-a'}}
+        self.write()
+
+    def instances_path(self):
+        return self.state / 'session-workspace/x/instances.json'
+
+    # -- helpers -------------------------------------------------------------
+    def terminal(self, *args, env=None, script='workspace-start'):
+        argv = ['bash', str(HERE / (script + '.sh')), *args, '--config', str(self.path)]
+        term = Terminal(argv, env or self.env)
+        self.addCleanup(term.close)
+        return term
+
+    def clients(self):
+        rows = self.tmux('list-sessions', '-F', '#{session_attached} #{session_name}', check=False).splitlines()
+        return {name: int(count) for count, name in (row.split(' ', 1) for row in rows)}
+
+    def wait_clients(self, expected, *terms):
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            if self.clients() == expected:
+                return
+            time.sleep(0.1)
+        self.fail('clients %r, expected %r\n%s' % (self.clients(), expected, '\n'.join(t.text() for t in terms)))
+
+    def no_attach(self, *args, **kw):
+        r = self.script('workspace-start', *args, '--no-attach', **kw)
+        self.assertEqual(r.returncode, 0, self.out(r))
+        return r
+
+    def names(self):
+        return sorted(p['name'] for p in self.panes())
+
+    def copies(self):
+        return {s['instance']['index']: s['instance'].get('started_by')
+                for s in self.plan()['sessions'] if s.get('instance', {}).get('index', 1) > 1}
+
+    def write_instances(self, orchestrators=(), workers=()):
+        self.instances_path().parent.mkdir(parents=True, exist_ok=True)
+        self.instances_path().write_text(json.dumps(
+            {'version': 1, 'orchestrators': list(orchestrators), 'workers': list(workers)}))
+
+    def inside_tmux(self):
+        """The environment of a command typed in a pane. The attach is a dry
+        run: there is no client of this process to switch."""
+        return dict(self.env, TMUX='%s,1,0' % self.sandbox.socket, SESSION_WORKSPACE_ATTACH_DRY_RUN='1')
+
+    def opened(self, env):
+        """The session an interactive `start development` chose."""
+        term = self.terminal('development', env=env)
+        self.assertEqual(term.finish(), 0, term.text())
+        match = re.search(r'would (?:attach|switch the current client) to "([^"]+)"', term.text())
+        self.assertIsNotNone(match, term.text())
+        return match.group(1)
+
+    def dry_run(self):
+        return dict(self.env, SESSION_WORKSPACE_ATTACH_DRY_RUN='1')
+
+    def gated_tmux(self):
+        """Put a tmux first on PATH that lets no client attach until the returned
+        file exists, and that fails the calls chosen with break_tmux."""
+        self.gate, self.broken = self.root / 'attach-gate', self.root / 'broken'
+        pinned = shutil.which('tmux', path=self.env['PATH'])
+        fake = self.root / 'bin/tmux'
+        fake.write_text("""#!/bin/sh
+verb=
+for arg do
+  case "$arg" in attach-session|new-session|set-option|show-options|list-sessions) verb=${verb:-$arg} ;; esac
+done
+if [ "$verb" = new-session ] && [ -e "%(broken)s.later" ]; then
+  "%(pinned)s" "$@" && mv "%(broken)s.later" "%(broken)s"
+  exit
+fi
+if [ -e "%(broken)s" ] && [ "$verb" = "$(sed -n 1p "%(broken)s")" ]; then
+  case "$*" in *"$(sed -n 2p "%(broken)s")"*) echo 'lost server' >&2; exit 1 ;; esac
+fi
+if [ "$verb" = attach-session ]; then
+  : > "%(gate)s.$PPID"
+  while [ ! -e "%(gate)s" ]; do sleep 0.1; done
+fi
+exec "%(pinned)s" "$@"
+""" % dict(gate=self.gate, broken=self.broken, pinned=pinned))
+        fake.chmod(0o700)
+        return self.gate
+
+    def break_tmux(self, verb=None, part='', later=False):
+        """Fail every VERB call whose arguments contain PART, or only those after
+        the next new-session; no VERB repairs it."""
+        if verb is None:
+            self.broken.unlink()
+        else:
+            Path('%s%s' % (self.broken, '.later' if later else '')).write_text('%s\n%s\n' % (verb, part))
+
+    def waiting(self, term):
+        deadline = time.monotonic() + 120
+        while not Path('%s.%d' % (self.gate, term.proc.pid)).exists():
+            self.assertLess(time.monotonic(), deadline, term.text())
+            time.sleep(0.05)
+
+    def held(self, name):
+        return self.tmux('show-options', '-t', '=%s:' % name, '-qv', '@session_workspace_attaching').strip()
+
+    # -- names ---------------------------------------------------------------
+    def test_names_and_alias(self):
+        self.no_attach('development')
+        self.assertEqual((self.sessions(), self.names()), ([self.ONE], ['x-orchestrator-1']))
+        pane = self.pane('x-orchestrator-1')['id']
+        self.no_attach('development-1')
+        self.assertEqual(self.pane('x-orchestrator-1')['id'], pane)
+        self.start_copy()
+        self.start_copy(3)
+        self.assertEqual(self.sessions(), [self.ONE, self.TWO, self.THREE])
+        self.assertEqual(self.names(), ['x-orchestrator-1', 'x-orchestrator-2', 'x-orchestrator-3'])
+        self.assertEqual([s['id'] for s in self.plan('development-1')['sessions']], ['development'])
+        r = self.script('workspace-reconcile', 'development-1')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertIn('[would-keep] x-development-1 / x-orchestrator-1', r.stdout)
+        r = self.script('workspace-restart', 'development-1', '--no-attach')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertNotEqual(self.pane('x-orchestrator-1')['id'], pane)
+        self.assertEqual(self.sessions(), [self.ONE, self.TWO, self.THREE])
+        r = self.script('workspace-status', 'development-1', '--json')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertEqual([row['pane'] for row in json.loads(r.stdout)], ['x-orchestrator-1'])
+        r = self.script('workspace-stop', 'development-1', '--confirmed')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertEqual(self.sessions(), [self.TWO, self.THREE])
+
+    def test_versioned_names_unchanged(self):
+        self.cfg = peers_config()
+        self.write()
+        self.no_attach('development')
+        self.start_copy()
+        self.assertEqual(self.sessions(), ['sample-development', 'sample-development-2'])
+        self.assertEqual(self.names(), ['sample-master', 'sample-master-2'])
+        for script in ('workspace-start', 'workspace-plan'):
+            r = self.script(script, 'development-1')
+            self.assertEqual(r.returncode, 1, self.out(r))
+            self.assertIn('unknown session target "development-1"', r.stderr)
+
+    # -- automatic numbering -------------------------------------------------
+    def test_each_terminal_gets_an_orchestrator(self):
+        one = self.terminal('development')
+        self.wait_clients({self.ONE: 1}, one)
+        two = self.terminal()  # a bare start is `start development`
+        self.wait_clients({self.ONE: 1, self.TWO: 1}, one, two)
+        three = self.terminal('development')
+        self.wait_clients({self.ONE: 1, self.TWO: 1, self.THREE: 1}, three)
+        self.assertEqual(self.copies(), {2: 'user', 3: 'user'})
+        # A detached orchestrator is opened again, with its pane.
+        pane = self.pane('x-orchestrator-2')['id']
+        self.tmux('detach-client', '-s', '=' + self.TWO)
+        self.assertEqual(two.finish(), 0, two.text())
+        four = self.terminal('development')
+        self.wait_clients({self.ONE: 1, self.TWO: 1, self.THREE: 1}, four)
+        self.assertEqual(self.pane('x-orchestrator-2')['id'], pane)
+        # A closed number is used again.
+        self.tmux('kill-session', '-t', '=' + self.TWO)
+        five = self.terminal('development')
+        self.wait_clients({self.ONE: 1, self.TWO: 1, self.THREE: 1}, five)
+        self.assertNotEqual(self.pane('x-orchestrator-2')['id'], pane)
+        # The first number too.
+        self.tmux('kill-session', '-t', '=' + self.ONE)
+        six = self.terminal('development')
+        self.wait_clients({self.ONE: 1, self.TWO: 1, self.THREE: 1}, six)
+
+    def test_three_starts_at_once(self):
+        terms = [self.terminal('development') for _ in range(3)]
+        self.wait_clients({self.ONE: 1, self.TWO: 1, self.THREE: 1}, *terms)
+        self.assertEqual(self.names(), ['x-orchestrator-1', 'x-orchestrator-2', 'x-orchestrator-3'])
+
+    def test_a_start_that_is_still_attaching_holds_its_session(self):
+        # Every later start sees sessions without a client.
+        gate, waiting, held = self.gated_tmux(), self.waiting, self.held
+        one = self.terminal('development')
+        waiting(one)
+        two = self.terminal('development')
+        waiting(two)
+        self.assertEqual(self.clients(), {self.ONE: 0, self.TWO: 0})
+        self.assertEqual((held(self.ONE), held(self.TWO)), (str(one.proc.pid), str(two.proc.pid)))
+        # A start that ends before it attached holds nothing.
+        one.close()
+        three = self.terminal('development')
+        waiting(three)
+        self.assertEqual(self.clients(), {self.ONE: 0, self.TWO: 0})
+        self.assertEqual(held(self.ONE), str(three.proc.pid))
+        gate.touch()
+        self.wait_clients({self.ONE: 1, self.TWO: 1}, two, three)
+        # The mark goes when the client is connected.
+        self.assertEqual((held(self.TWO), held(self.ONE)), ('', ''))
+
+    def test_a_start_leaves_the_mark_of_another_start(self):
+        gate = self.gated_tmux()
+        one = self.terminal('development')
+        self.waiting(one)
+        self.tmux('set-option', '-t', '=%s:' % self.ONE, '@session_workspace_attaching', '999999')
+        gate.touch()
+        self.wait_clients({self.ONE: 1}, one)
+        self.assertEqual(self.held(self.ONE), '999999')
+        self.tmux('detach-client', '-s', '=' + self.ONE)
+        self.assertEqual(one.finish(), 0, one.text())
+        self.assertEqual(self.held(self.ONE), '999999')
+
+    def test_no_automatic_attach_without_a_reservation(self):
+        self.gated_tmux().touch()
+        self.break_tmux('set-option', '@session_workspace_attaching')
+        terms = [self.terminal('development') for _ in range(2)]
+        for term in terms:
+            self.assertEqual(term.finish(), 1, term.text())
+            self.assertIn('Did not attach. The session is left running.', term.text())
+            self.assertIn('workspace start development-1 --config %s' % self.path, term.text())
+        self.assertEqual((self.clients(), self.names()), ({self.ONE: 0}, ['x-orchestrator-1']))
+        # By name it attaches, with a warning.
+        named = self.terminal('development-1')
+        self.wait_clients({self.ONE: 1}, named)
+        self.assertIn('WARNING: could not reserve ' + self.ONE, named.text())
+        # Control: with a reservation the second terminal gets its own session.
+        self.break_tmux()
+        two = self.terminal('development')
+        self.wait_clients({self.ONE: 1, self.TWO: 1}, two)
+        self.assertNotIn('could not reserve', two.text())
+        # An attach that fails leaves no mark.
+        self.break_tmux('attach-session', '')
+        three = self.terminal('development')
+        self.assertEqual(three.finish(), 0, three.text())
+        self.assertIn('attach-session failed', three.text())
+        self.assertEqual(self.held(self.THREE), '')
+
+    def test_an_unreadable_reservation_counts_as_held(self):
+        gate = self.gated_tmux()
+        one = self.terminal('development')
+        self.waiting(one)
+        self.break_tmux('show-options', '@session_workspace_attaching')
+        two = self.terminal('development')
+        self.waiting(two)
+        self.assertEqual(self.clients(), {self.ONE: 0, self.TWO: 0})
+        # A start by name leaves a mark that it cannot read.
+        named = self.terminal('development-1')
+        self.waiting(named)
+        self.break_tmux()
+        self.assertEqual(self.held(self.ONE), str(one.proc.pid))
+        # Without the listing nothing is picked.
+        self.break_tmux('list-sessions', '#{session_id}')
+        lost = self.terminal('development')
+        self.assertEqual(lost.finish(), 1, lost.text())
+        self.assertIn('tmux did not answer, so it is unknown wh', lost.text())
+        self.assertEqual(self.sessions(), [self.ONE, self.TWO])
+        # Control: a readable option that is not set is free.
+        self.break_tmux()
+        for term in (one, two, named):
+            term.close()
+        for name in (self.ONE, self.TWO):
+            self.tmux('set-option', '-u', '-t', '=%s:' % name, '@session_workspace_attaching')
+        gate.touch()
+        three = self.terminal('development')
+        self.wait_clients({self.ONE: 1, self.TWO: 0}, three)
+
+    def test_a_live_holder_that_ps_cannot_name_counts_as_held(self):
+        gate, ps = self.gated_tmux(), self.root / 'bin/ps'
+        one = self.terminal('development')
+        self.waiting(one)
+        later = []
+        for status in (1, 0):  # ps fails, ps says nothing
+            ps.write_text('#!/bin/sh\nexit %d\n' % status)
+            ps.chmod(0o700)
+            later.append(self.terminal('development'))
+            self.waiting(later[-1])
+        self.assertEqual(self.held(self.ONE), str(one.proc.pid))
+        self.assertEqual(self.sessions(), [self.ONE, self.TWO, self.THREE])
+        # Control: a holder that has ended is free, also without ps.
+        one.close()
+        again = self.terminal('development')
+        self.waiting(again)
+        self.assertEqual(self.held(self.ONE), str(again.proc.pid))
+        gate.touch()
+        self.wait_clients({self.ONE: 1, self.TWO: 1, self.THREE: 1}, again, *later)
+
+    def test_markers_of_a_pane_do_not_free_a_session(self):
+        one = self.terminal('development')
+        self.wait_clients({self.ONE: 1}, one)
+        self.tmux('set-option', '-p', '-t', '=%s:' % self.ONE, '@session_workspace_layout', '/other/workspace.json')
+        two = self.terminal('development')
+        self.wait_clients({self.ONE: 1, self.TWO: 1}, two)
+        # Control: a session that is another config's is not taken over.
+        self.tmux('kill-session', '-t', '=' + self.ONE)
+        self.tmux('new-session', '-d', '-s', self.ONE, 'sleep 600')
+        three = self.terminal('development')
+        self.assertEqual(three.finish(), 1, three.text())
+        self.assertIn('not managed by session-workspace', three.text())
+
+    def test_switching_away_frees_the_session(self):
+        one = self.terminal('development')
+        self.wait_clients({self.ONE: 1}, one)
+        self.no_attach('development-2')
+        client = self.tmux('list-clients', '-F', '#{client_name}').strip()
+        self.tmux('switch-client', '-c', client, '-t', '=' + self.TWO)
+        self.wait_clients({self.ONE: 0, self.TWO: 1}, one)
+        self.assertIsNone(one.proc.poll())  # the start that attached still runs
+        self.assertEqual(self.held(self.ONE), '')
+        self.assertEqual(self.opened(self.dry_run()), self.ONE)
+        self.assertEqual(self.sessions(), [self.ONE, self.TWO])
+
+    def test_a_switch_inside_tmux_leaves_no_mark(self):
+        one = self.terminal('development')
+        self.wait_clients({self.ONE: 1}, one)
+        inside = dict(self.env, TMUX='%s,1,0' % self.sandbox.socket, TMUX_PANE=self.pane('x-orchestrator-1')['id'])
+        two = self.terminal('development', env=inside)
+        self.assertEqual(two.finish(), 0, two.text())
+        self.assertIn('switched the current client to "%s"' % self.TWO, two.text())
+        self.assertEqual(self.clients(), {self.ONE: 0, self.TWO: 1})
+        self.assertEqual((self.held(self.ONE), self.held(self.TWO)), ('', ''))
+
+    def test_inside_tmux(self):
+        inside = self.inside_tmux()
+        self.assertEqual(self.opened(inside), self.ONE)
+        # A detached session is not picked from inside tmux ...
+        self.assertEqual(self.opened(inside), self.TWO)
+        self.assertEqual(self.opened(inside), self.THREE)
+        # ... and is from outside.
+        self.assertEqual(self.opened(self.dry_run()), self.ONE)
+        self.tmux('kill-session', '-t', '=' + self.TWO)
+        self.assertEqual(self.opened(inside), self.TWO)
+        self.tmux('kill-session', '-t', '=' + self.ONE)
+        self.assertEqual(self.opened(inside), self.ONE)
+
+    def test_lead_copy_is_skipped(self):
+        outside = self.dry_run()
+        self.no_attach('development')
+        self.no_attach('development-2', caller='x-lead')
+        one = self.terminal('development')
+        self.wait_clients({self.ONE: 1, self.TWO: 0}, one)
+        self.assertEqual(self.opened(outside), self.THREE)
+        self.assertEqual(self.copies(), {2: 'x-lead', 3: 'user'})
+        # By name it starts like any copy.
+        two = self.terminal('development-2')
+        self.wait_clients({self.ONE: 1, self.TWO: 1, self.THREE: 0}, two)
+        # Control: a copy that anyone else started is opened.
+        self.tmux('kill-session', '-t', '=' + self.TWO)
+        self.tmux('kill-session', '-t', '=' + self.THREE)
+        self.no_attach('development-2', caller='x-other')
+        self.assertEqual(self.opened(outside), self.TWO)
+
+    def test_no_numbering_without_a_terminal_or_an_attach(self):
+        one = self.terminal('development')
+        self.wait_clients({self.ONE: 1}, one)
+        r = self.script('workspace-start', 'development')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        r = self.script('workspace-start', 'development', env=self.dry_run())
+        self.assertIn('would attach to "x-development-1"', r.stdout, self.out(r))
+        for args in (('development', '--no-attach'), ('development', '--no-agents', '--no-attach'),
+                     ('development', '--adopt', '--confirmed', '--no-attach')):
+            term = self.terminal(*args)
+            self.assertEqual(term.finish(), 0, term.text())
+            self.assertEqual(self.sessions(), [self.ONE], (args, term.text()))
+        # --no-agents alone still attaches, and a typed -1 names one session.
+        extra = [self.terminal('development', '--no-agents'), self.terminal('development-1')]
+        self.wait_clients({self.ONE: 3}, *extra)
+        # Control: the plain word in a terminal does number.
+        two = self.terminal('development')
+        self.wait_clients({self.ONE: 3, self.TWO: 1}, two)
+
+    def test_restart_keeps_the_session(self):
+        one = self.terminal('development')
+        self.wait_clients({self.ONE: 1}, one)
+        two = self.terminal('development')
+        self.wait_clients({self.ONE: 1, self.TWO: 1}, two)
+        pane = self.pane('x-orchestrator-1')['id']
+        again = self.terminal('development', script='workspace-restart')
+        # The restart ends the session the first terminal was attached to.
+        self.assertEqual(one.finish(), 0, one.text())
+        self.wait_clients({self.ONE: 1, self.TWO: 1}, again)
+        self.assertNotEqual(self.pane('x-orchestrator-1')['id'], pane)
+        self.assertEqual(self.sessions(), [self.ONE, self.TWO])
+
+    def test_restart_keeps_its_target_when_another_terminal_is_faster(self):
+        # Hold the restart between its stop and its start.
+        gate = self.root / 'start-gate'
+        shell = self.root / 'bin/bash'
+        shell.write_text('#!/bin/sh\ncase "$1" in *workspace-start.sh)\n  if [ -n "$HOLD_START" ]; then\n'
+                         '    : > "%s.waiting"\n    while [ ! -e "%s" ]; do sleep 0.1; done\n  fi ;;\nesac\n'
+                         'exec "%s" "$@"\n' % (gate, gate, shutil.which('bash', path=self.env['PATH'])))
+        shell.chmod(0o700)
+        self.no_attach('development')
+        restart = self.terminal('development', script='workspace-restart', env=dict(self.env, HOLD_START='1'))
+        deadline = time.monotonic() + 60
+        while not Path('%s.waiting' % gate).exists():
+            self.assertLess(time.monotonic(), deadline, restart.text())
+            time.sleep(0.05)
+        self.assertEqual(self.sessions(), [])
+        other = self.terminal('development')
+        self.wait_clients({self.ONE: 1}, other)
+        gate.touch()
+        self.wait_clients({self.ONE: 2}, restart, other)
+
+    # -- started_by ------------------------------------------------------------
+    def test_started_by(self):
+        self.no_attach('development')
+        self.no_attach('development-2')
+        self.no_attach('development-3', caller='x-orchestrator-2')
+        # A harness pane without the variable is known by its marker.
+        self.no_attach('development-4', tmux_pane=self.pane('x-orchestrator-3')['id'])
+        self.no_attach('development-5', caller='not a name')
+        expected = {2: 'user', 3: 'x-orchestrator-2', 4: 'x-orchestrator-3', 5: 'user'}
+        self.assertEqual({r['index']: r['started_by'] for r in self.inst()['orchestrators']}, expected)
+        self.assertEqual(self.copies(), expected)
+        # A rewrite of the file keeps the field.
+        self.tmux('kill-session', '-t', '=x-development-5')
+        self.no_attach('development')
+        del expected[5]
+        self.assertEqual({r['index']: r['started_by'] for r in self.inst()['orchestrators']}, expected)
+
+    def test_started_by_of_a_copy_that_is_created_again(self):
+        self.gated_tmux().touch()
+        self.no_attach('development-2', caller='x-lead')
+        # Control: a start that keeps the session keeps the starter.
+        self.no_attach('development-2')
+        self.assertEqual(self.copies(), {2: 'x-lead'})
+        # The last session ends the server, so the record stays.
+        self.tmux('kill-session', '-t', '=' + self.TWO)
+        self.no_attach('development-2')
+        self.assertEqual(self.copies(), {2: 'user'})
+        one = self.terminal('development')
+        self.wait_clients({self.ONE: 1, self.TWO: 0}, one)
+        # Without a listing it is unknown who runs what: nothing changes.
+        self.break_tmux('list-sessions', '-F')
+        r = self.script('workspace-start', 'development-2', '--no-attach', caller='x-lead')
+        self.break_tmux()
+        self.assertEqual(r.returncode, 1, self.out(r))
+        self.assertIn('Nothing was changed.', r.stderr)
+        self.assertEqual(self.copies(), {2: 'user'})
+
+    def test_started_by_reading(self):
+        for value, read in (('x-lead', 'x-lead'), ('a.b_c-9', 'a.b_c-9'), ('x' * 128, 'x' * 128),
+                            ('x' * 129, 'user'), ('', 'user'), ('a b', 'user'), ('lead\n', 'user'),
+                            (7, 'user'), (None, 'user'), ({'name': 'x'}, 'user')):
+            self.write_instances([{'index': 2, 'started_by': value}])
+            self.assertEqual(self.copies(), {2: read}, value)
+        # A record from an older engine has no field.
+        self.write_instances([{'index': 2}])
+        self.assertEqual(self.copies(), {2: 'user'})
+        self.assertNotIn('started_by', self.plan()['sessions'][0]['instance'])
+        # Versioned peers keep their plan shape.
+        self.cfg = peers_config()
+        self.write()
+        sample = self.state / 'session-workspace/sample/instances.json'
+        sample.parent.mkdir(parents=True)
+        sample.write_text(json.dumps({'orchestrators': [{'index': 2, 'started_by': 'x-lead'}]}))
+        self.assertEqual([s['instance'] for s in self.plan()['sessions'] if 'instance' in s],
+                         [{'of': 'development', 'index': 1}, {'of': 'development', 'index': 2}])
+
+    def test_a_creation_replaces_a_stale_starter(self):
+        # The session is gone but its record is not: the server ended with it.
+        self.gated_tmux().touch()
+        self.no_attach('development-2')
+        self.tmux('kill-session', '-t', '=' + self.TWO)
+        self.break_tmux('list-sessions', '-F', later=True)
+        self.no_attach('development-2', caller='x-lead')
+        self.break_tmux()
+        self.assertEqual(self.copies(), {2: 'x-lead'})
+        one = self.terminal('development')
+        self.wait_clients({self.ONE: 1, self.TWO: 0}, one)
+        self.assertEqual(self.opened(self.dry_run()), self.THREE)
+        # Control: a copy that the user created is opened.
+        self.tmux('kill-session', '-t', '=' + self.TWO)
+        self.no_attach('development-2')
+        self.assertEqual(self.opened(self.dry_run()), self.TWO)
+
+    # -- whose session is it -----------------------------------------------------
+    def option(self, name, value, pane=False):
+        self.tmux('set-option', *(['-p'] if pane else []), '-t', '=%s:' % self.TWO, '@session_workspace_' + name, value)
+
+    def test_records_of_a_copy_whose_active_pane_is_foreign(self):
+        self.no_attach('development-2', caller='x-lead')
+        self.no_attach('--checkout', 'web', '--role', 'executor', '--label', 'w', '--owner', 'x-orchestrator-2')
+        records = self.inst()
+        self.assertEqual((len(records['orchestrators']), len(records['workers'])), (1, 1))
+        self.tmux('new-window', '-t', '=%s:' % self.TWO, 'sleep 600')
+        self.option('project', 'other', pane=True)
+        self.no_attach('development')
+        self.assertEqual(self.inst(), records)
+        # Markers that contradict each other keep the records too.
+        self.option('project', 'other')
+        self.no_attach('development')
+        self.assertEqual(self.inst(), records)
+        # Control: another project's session does not keep the record.
+        self.option('layout', '/other/workspace.json')
+        self.no_attach('development')
+        self.assertEqual(self.inst(), {'version': 1, 'orchestrators': [], 'workers': []})
+
+    def test_stop_all_finds_a_session_whose_active_pane_is_foreign(self):
+        self.no_attach('development-2')
+        self.instances_path().unlink()
+        self.option('project', 'other', pane=True)
+        # Control: another project's session stays, whatever its active pane says.
+        self.tmux('new-session', '-d', '-s', 'elsewhere', 'sleep 600')
+        self.tmux('set-option', '-p', '-t', '=elsewhere:', '@session_workspace_project', 'x')
+        r = self.script('workspace-stop', '--all', '--confirmed')
+        self.assertEqual((r.returncode, self.sessions()), (0, ['elsewhere']), self.out(r))
+        self.assertIn('[killed] ' + self.TWO, r.stdout)
+
+    def test_another_configuration_is_found_by_the_session(self):
+        self.tmux('new-session', '-d', '-s', 'elsewhere', 'sleep 600')
+        def mark(project, pane):
+            for flags, value in (((), project), (('-p',), pane)):
+                self.tmux('set-option', *flags, '-t', '=elsewhere:', '@session_workspace_project', value)
+        self.tmux('set-option', '-t', '=elsewhere:', '@session_workspace_layout', '/other/workspace.json')
+        mark('x', 'other')
+        r = self.script('workspace-start', 'development', '--no-attach')
+        self.assertEqual(r.returncode, 1, self.out(r))
+        self.assertIn('live under another workspace configuration', r.stderr)
+        self.assertEqual(self.sessions(), ['elsewhere'])
+        # Control: a pane of ours in another project's session is no conflict.
+        mark('other', 'x')
+        self.no_attach('development')
+
+    # -- upgrade guard ---------------------------------------------------------
+    def legacy_session(self, marked=True):
+        """A session as 0.29 left it: x-development with pane x-orchestrator and
+        one worker."""
+        self.tmux('new-session', '-d', '-s', 'x-development', '-x', '160', '-y', '48', 'sleep 600')
+        self.tmux('split-window', '-d', '-t', '=x-development:', 'sleep 600')
+        if not marked:
+            return
+        for option, value in (('project', 'x'), ('session', 'development'), ('layout', str(self.path))):
+            self.tmux('set-option', '-t', '=x-development:', '@session_workspace_' + option, value)
+        ids = self.tmux('list-panes', '-t', '=x-development:', '-F', '#{pane_id}').split()
+        for pane, name in zip(ids, ('x-orchestrator', 'x-web-executor-old')):
+            self.tmux('set-option', '-p', '-t', pane, '@session_workspace_project', 'x')
+            self.tmux('set-option', '-p', '-t', pane, '@session_workspace_pane', name)
+
+    OLD_WORKER = {'checkout': 'web', 'role': 'executor', 'label': 'old', 'owner': 'x-orchestrator', 'visible': True}
+
+    def everything(self):
+        return (self.snapshot(), self.sessions())
+
+    def test_upgrade_guard(self):
+        self.legacy_session()
+        # Record 3 is stale: the cleanup of an allowed start would rewrite the file.
+        self.write_instances([{'index': 3}], [self.OLD_WORKER])
+        before = self.everything()
+        worker = ('--checkout', 'web', '--role', 'executor', '--no-attach')
+        refused = [('workspace-start', ['development', '--no-attach']),
+                   ('workspace-start', ['development-1', '--no-attach']),
+                   ('workspace-start', ['all', '--no-attach']),
+                   ('workspace-start', ['--no-attach']),
+                   ('workspace-start', ['development', '--pane', 'x-orchestrator-1']),
+                   ('workspace-start', [*worker]),
+                   ('workspace-start', [*worker, '--owner', 'x-orchestrator-1']),
+                   ('workspace-start', [*worker, '--owner', 'x-orchestrator']),
+                   ('workspace-start', [*worker, '--label', 'old', '--owner', 'x-orchestrator-2']),
+                   ('workspace-restart', ['development', '--no-attach']),
+                   ('workspace-restart', ['development-1', '--no-attach']),
+                   ('workspace-restart', ['all', '--no-attach']),
+                   ('workspace-reconcile', ['--apply']),
+                   ('workspace-reconcile', ['development', '--apply'])]
+        for script, args in refused:
+            r = self.script(script, *args)
+            self.assertEqual(r.returncode, 1, (script, args, self.out(r)))
+            self.assertIn('session x-development from before 0.30.0 is still running', r.stderr, (script, args))
+            for step in ('Finish or hand off', 'workspace stop development --confirmed',
+                         '3. workspace start development\n', 'queued for x-orchestrator stay under that name'):
+                self.assertIn(step, r.stderr)
+            self.assertEqual(self.everything(), before, (script, args))
+        term = self.terminal('development')  # automatic numbering
+        self.assertEqual(term.finish(), 1, term.text())
+        self.assertIn('from before 0.30.0', term.text())
+        self.assertEqual(self.everything(), before)
+        # Control: copies and their workers keep working.
+        self.no_attach('development-2')
+        r = self.script('workspace-start', *worker, '--label', 'new', '--owner', 'x-orchestrator-2')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        r = self.script('workspace-start', *worker, '--label', 'own', caller='x-orchestrator-2')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        # The old worker's record is kept, under its old owner.
+        self.assertEqual({w['label']: w['owner'] for w in self.inst()['workers']},
+                         {'old': 'x-orchestrator', 'new': 'x-orchestrator-2', 'own': 'x-orchestrator-2'})
+        self.assertEqual([r['index'] for r in self.inst()['orchestrators']], [2])
+        # Once the old session has ended, its record is stale like any other.
+        self.tmux('kill-session', '-t', '=x-development')
+        self.no_attach('development')
+        self.assertEqual({w['label'] for w in self.inst()['workers']}, {'new', 'own'})
+        self.assertEqual(self.sessions(), [self.ONE, self.TWO])
+
+    def test_guard_ignores_another_session_of_that_name(self):
+        self.legacy_session(marked=False)
+        self.no_attach('development')
+        self.assertEqual(self.sessions(), ['x-development', self.ONE])
+
+    def test_doctor_warns_about_the_old_session(self):
+        notice = 'Session x-development from before 0.30.0 is still running'
+        # A session of that name that is not ours is no old session.
+        self.legacy_session(marked=False)
+        text, report = self.script('workspace-doctor'), self.script('workspace-doctor', '--json')
+        self.assertNotIn('before 0.30.0', self.out(text) + self.out(report))
+        self.tmux('kill-session', '-t', '=x-development')
+        self.legacy_session()
+        warned, warned_report = self.script('workspace-doctor'), self.script('workspace-doctor', '--json')
+        line, = [l for l in warned.stdout.splitlines() if notice in l]
+        self.assertRegex(line, r'^\[WARN \] peers\.old_session ')
+        self.assertIn('plan and status do not list its workers', line)
+        self.assertIn('workspace stop development --confirmed', line)
+        self.assertEqual(warned.returncode, text.returncode)
+        self.assertEqual(warned_report.returncode, report.returncode)
+        self.assertEqual(json.loads(warned_report.stdout), json.loads(report.stdout))
+        self.assertIn('WARNING: ' + notice, warned_report.stderr)
+
+    def test_status_warns_about_the_old_session(self):
+        notice = 'WARNING: Session x-development from before 0.30.0 is still running'
+        self.legacy_session(marked=False)
+        text, report = self.script('workspace-status'), self.script('workspace-status', '--json')
+        self.assertNotIn('before 0.30.0', self.out(text) + self.out(report))
+        self.tmux('kill-session', '-t', '=x-development')
+        self.legacy_session()
+        for args, before in (((), text), (('--json',), report)):
+            r = self.script('workspace-status', *args)
+            self.assertEqual((r.returncode, r.stdout), (0, before.stdout), args)
+            self.assertIn(notice, r.stderr)
+
+    def test_a_reused_pid_holds_nothing(self):
+        # A closed terminal leaves its mark, and the PID may name another process.
+        self.no_attach('development')
+        other = subprocess.Popen(['sleep', '600'])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        self.tmux('set-option', '-t', '=x-development-1:', '@session_workspace_attaching', str(other.pid))
+        self.assertEqual(self.opened(self.dry_run()), self.ONE)
+        self.assertEqual(self.sessions(), [self.ONE])
+
+    # -- readiness -------------------------------------------------------------
+    def silent_agent(self):
+        agent = self.root / 'bin/codex'
+        agent.write_text('#!/bin/sh\nexec sleep 600\n')
+        agent.chmod(0o700)
+
+    def test_start_waits_for_the_agent(self):
+        r = self.no_attach('development')
+        self.assertIn('  [ready] x-development-1 / x-orchestrator-1 — agent input line on screen', r.stdout)
+        r = self.start_copy()
+        self.assertIn('  [ready] x-development-2 / x-orchestrator-2 — agent input line on screen', r.stdout)
+        # Without a terminal there is no attach, with or without the flag.
+        r = self.script('workspace-start', 'development-3')
+        self.assertIn('  [ready] x-development-3 / x-orchestrator-3 ', r.stdout)
+        # A pane that was already running is not waited for.
+        self.silent_agent()
+        r = self.no_attach('development')
+        self.assertNotIn('ready]', self.out(r))
+        self.assertIn('[kept] x-development-1 / x-orchestrator-1', r.stdout)
+
+    def test_start_reports_an_agent_that_is_not_ready(self):
+        self.silent_agent()
+        env = dict(self.env, SESSION_WORKSPACE_AGENT_READY_TIMEOUT='2')
+        for target, number in (('development', '1'), ('development-2', '2')):
+            r = self.script('workspace-start', target, '--no-attach', env=env)
+            self.assertEqual(r.returncode, 1, self.out(r))
+            self.assertIn('  [not ready] x-development-%s / x-orchestrator-%s — ' % (number, number), r.stderr)
+            self.assertIn('the pane is left running', r.stderr)
+            pane = self.pane('x-orchestrator-' + number)
+            self.assertFalse(pane['dead'])
+        self.assertEqual([r['index'] for r in self.inst()['orchestrators']], [2])
+
+    def test_attached_start_does_not_wait(self):
+        self.silent_agent()
+        env = dict(self.env, SESSION_WORKSPACE_AGENT_READY_TIMEOUT='300')
+        term = self.terminal('development', env=env)
+        self.wait_clients({self.ONE: 1}, term)
+        self.assertNotIn('ready]', term.text())
+        self.tmux('detach-client', '-s', '=' + self.ONE)
+        self.assertEqual(term.finish(), 0, term.text())
+        self.assertNotIn('ready]', term.text())
 
 
 class Copies(Base):

@@ -258,8 +258,21 @@ sw_instances_path() {
   printf '%s/session-workspace/%s/instances.json\n' "$(sw_state_home)" "$1"
 }
 
+# A starter recorded in instances.json: the pane name of whoever started an
+# orchestrator copy, or `user`.
+SW_STARTER_RE='\A[A-Za-z0-9._-]{1,128}\z'
+
+# sw_canonical_target TARGET — print the session id that TARGET stands for. In a
+# project layout `development-1` is another way to write `development`, the
+# first orchestrator. Every verb that takes a session asks here (CONFIG_JSON).
+sw_canonical_target() {
+  printf '%s' "$CONFIG_JSON" | jq -r --arg t "$1" '
+    (try (.peers | if .advisory == true then .session else null end) catch null) as $ps
+    | if $ps != null and $t == $ps + "-1" then $ps else $t end'
+}
+
 # sw_read_instances PROJECT_ID — the shape-valid records of instances.json as
-# {"version":1,"orchestrators":[{index}],"workers":[{checkout,role,label,owner,visible,selection?}]}.
+# {"version":1,"orchestrators":[{index,started_by?}],"workers":[{checkout,role,label,owner,visible,selection?}]}.
 # Only a project layout can apply the optional runtime, model and effort.
 # A missing, symlinked, unreadable or malformed file gives the empty form, and
 # a record keeps only its known keys, so nothing else passes through.
@@ -273,12 +286,12 @@ sw_read_instances() {
     printf '%s' "$empty"
     return 0
   fi
-  jq -c --arg re "$SW_WORKER_LABEL_RE" '
+  jq -c --arg re "$SW_WORKER_LABEL_RE" --arg starter "$SW_STARTER_RE" '
     if type == "object" then
       {version: 1,
        orchestrators: [((.orchestrators // []) | arrays | .[])
          | select(type == "object" and (.index | type) == "number" and .index == (.index | floor) and .index >= 2 and .index <= 999)
-         | {index}],
+         | {index} + (if (.started_by | type) == "string" and (.started_by | test($starter)) then {started_by} else {} end)],
        workers: [((.workers // []) | arrays | .[])
          | select(type == "object"
              and (.checkout | type) == "string" and (.owner | type) == "string"
@@ -293,14 +306,15 @@ sw_read_instances() {
 
 # sw_apply_instances CONFIG_JSON INSTANCES_JSON — expand a schema-v6 peers
 # config: the declared peers session becomes instance 1, each recorded
-# orchestrator index gets a copy of it (id, name and pane names suffixed -N),
+# orchestrator index gets a copy of it (id, name and pane names suffixed -N;
+# a project layout names the first one -1, which a copy replaces with -N),
 # and each recorded worker becomes an on-demand pane in its owner's session.
 # A record of the wrong shape (the same rules as sw_read_instances, so a
 # candidate passed by the engine is judged as the stored file is), or one that
 # names an unknown checkout or owner, or repeats a worker, is skipped
 # silently. Any other config is returned unchanged.
 sw_apply_instances() {
-  printf '%s' "$1" | jq -L "$SW_CONFIG_LIB_DIR" -c --argjson inst "${2:-"{}"}" --arg re "$SW_WORKER_LABEL_RE" '
+  printf '%s' "$1" | jq -L "$SW_CONFIG_LIB_DIR" -c --argjson inst "${2:-"{}"}" --arg re "$SW_WORKER_LABEL_RE" --arg starter "$SW_STARTER_RE" '
     include "runtime";
     . as $original
     | if (try .peers.advisory catch null) == true then
@@ -325,9 +339,13 @@ sw_apply_instances() {
             (. + {instance: {of: $ps, index: 1}}),
             ($indexes[] as $n | $decl
               | .id = (.id + "-" + ($n | tostring))
-              | .name = (.name + "-" + ($n | tostring))
-              | .panes |= map(.name = (.name + "-" + ($n | tostring)))
-              | .instance = {of: $ps, index: $n})
+              | .name |= ((if $original.peers.advisory == true then rtrimstr("-1") else . end) + "-" + ($n | tostring))
+              | .panes |= map(.name |= ((if $original.peers.advisory == true then rtrimstr("-1") else . end) + "-" + ($n | tostring)))
+              | .instance = {of: $ps, index: $n}
+                  + (if $original.peers.advisory == true then
+                       {started_by: ([($inst.orchestrators // [])[]? | objects | select(.index == $n) | .started_by
+                                      | strings | select(test($starter))][0] // "user")}
+                     else {} end))
           else . end]
         | ([.sessions[] | select(type == "object") | .id as $sid | (.panes // [])[] | select(.role == $roles.orchestrator) | {key: .name, value: $sid}] | from_entries) as $owners
         | (reduce (($inst.workers // [])[]? | select(type == "object")) as $w ({seen: [], sessions: .sessions};

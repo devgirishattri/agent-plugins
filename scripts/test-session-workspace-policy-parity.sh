@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory() as tmp:
     registry = root / ".local/state/session-workspace/demo/instances.json"
     registry.parent.mkdir(parents=True)
     registry.write_text(json.dumps({"version": 1, "workers": [
-        {"role": role, "checkout": "main", "owner": "demo-orchestrator", "label": "", "visible": False}
+        {"role": role, "checkout": "main", "owner": "demo-orchestrator-1", "label": "", "visible": False}
         for role in ("executor", "reviewer")
     ]}))
     pins = {"messages": "SESSION_CHAT_TARGET_MESSAGES_DIR", "scheduler": "SESSION_SCHEDULER_HOME",

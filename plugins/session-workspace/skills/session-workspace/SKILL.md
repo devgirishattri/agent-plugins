@@ -52,6 +52,13 @@ Inspect `workspace status --json`, then `workspace show NAME`, `workspace hide N
 or `workspace stop --worker NAME`. Worker stop is immediate, even when busy.
 Reviewers should read anywhere relevant and report findings without editing.
 Roles guide the agents. Each model uses its provider's permissions for reads and commands.
+
+A terminal `workspace start` numbers orchestrators: `x-development-1` with pane
+`x-orchestrator-1`, then `-2` and higher. It creates a new orchestrator when
+every existing one is in use, which costs model usage. Read
+[orchestrator sessions](../../README.md#orchestrator-sessions) and the
+[upgrade steps](../../README.md#upgrade-from-029-and-earlier).
+
 To manage apps or Chrome DevTools, see [the managed example](../../templates/workspace-managed.json).
 `services` maps app IDs to command arrays with an optional `repo` (defaults to
 the ID). Set `browser.repo` to group Chrome with that repository. Without it,

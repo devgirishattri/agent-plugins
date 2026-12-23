@@ -17,6 +17,16 @@ their workers. Verify authorization for that scope before using `--confirmed`.
 As orchestrator, never stop the session holding your own pane.
 Never widen a missing worker or pane to a session stop.
 
+In that layout, `development` and `development-1` name the first orchestrator.
+`stop development --confirmed` and `stop all --confirmed` also end a running
+`<project>-development` session from before 0.30.0, with the workers inside it.
+Its queued chat messages are not moved.
+
+`[stopped]` and `[killed]` mean that tmux confirmed the removal. `[unknown]`
+means that the result is not confirmed. The command exits 1 and keeps the
+records. Report it. Check `workspace status --json` before any retry. Do not
+report the target as stopped.
+
 Resolve `PLUGIN_ROOT` from this selected skill's installed source path: it
 is the directory two levels above this `SKILL.md`. Use that absolute path;
 never infer it from cwd or hardcode a marketplace cache version.
@@ -51,8 +61,8 @@ Real flags:
 
 By default, a versioned worker stays running if busy. A worker with a task
 still `assigned` to it, a task it reviews in `review`, unread session-chat
-messages, or a running turn on screen is reported `[busy] ... left running:
-<reasons>`, and the command exits 1. Relay the reasons.
+messages, a running turn on screen, or a screen that tmux could not read is
+reported `[busy] ... left running: <reasons>`, and the command exits 1. Relay the reasons.
 
 Stop is destructive. It validates config, takes the project lock, and targets
 tmux sessions by exact name. It kills only sessions carrying this project's

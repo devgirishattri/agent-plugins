@@ -18,7 +18,7 @@ Every plugin below ships for both providers at the same version number.
 | `session-chat` | 0.20.1 | Name tmux panes, send messages, and dispatch tasks between sessions |
 | `session-scheduler` | 0.9.1 | Track and assign tasks, retain decision notes, and route work to reviewers |
 | `knowledge` | 0.9.7 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.29.2 | Tmux projects with autonomous workers, managed applications, Chrome DevTools, engineering audits and optional reviewed Git |
+| `session-workspace` | 0.30.0 | Tmux projects with autonomous workers, managed applications, Chrome DevTools, engineering audits and optional reviewed Git |
 | `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.4.0 | Guide users through changed controls with a live, clickable tour in a running app |
 
@@ -495,7 +495,7 @@ uncertain transition. The contract engine and other helpers do not report them y
 
 ### session-workspace
 
-Workspace 0.29.2 uses [one project layout](plugins/session-workspace/README.md#quick-start).
+Workspace 0.30.0 uses [one project layout](plugins/session-workspace/README.md#quick-start).
 Start with `{"project":"x"}` in `.agent-workspace/workspace.json`. Choose a
 unique ID. The orchestrator and checkout `main` default to `.`. Set `orchestrator`
 and `repos` to choose other directories. No mode selection is needed.
@@ -509,7 +509,14 @@ Reviewer read-only behavior is guidance. Add [managed apps and Chrome DevTools](
 and [optional reviewed Git](plugins/session-workspace/README.md#optional-reviewed-git)
 without selecting a permission mode. See the
 [upgrade notes for existing projects](plugins/session-workspace/README.md#migrating-a-project)
-and restart old panes. See the [layout template](plugins/session-workspace/templates/workspace-layout.json)
+and restart old panes.
+
+A terminal `workspace start` now [numbers orchestrators](plugins/session-workspace/README.md#orchestrator-sessions).
+It creates a new one, with its own model usage, when every existing one is in
+use. Before you start after an upgrade from 0.29, follow the
+[upgrade steps](plugins/session-workspace/README.md#upgrade-from-029-and-earlier).
+
+See the [layout template](plugins/session-workspace/templates/workspace-layout.json)
 and use `workspace plan --json` to check the resolved paths. Prepare the
 [coordination directories](#coordination-directories) before the first launch.
 Choosing a worker model does not change which account pays for that provider.
@@ -708,7 +715,10 @@ session ID to select one. `--all` or `behavior.stop_scope: all` widens the stop
 to every session marked for this project. `/workspace-restart` is destructive:
 it confirms its own stop phase and has no separate `--confirmed` flag. With
 `behavior.stop_scope: all`, a targeted restart can stop other project-marked
-sessions and start only the named one.
+sessions and start only the named one. A stop that tmux cannot confirm reports
+[`[unknown]` and exits 1](plugins/session-workspace/README.md#uncertain-stop-and-status-results).
+Start, reconcile and `stop --pane` also leave things as they are
+[when tmux does not answer](plugins/session-workspace/README.md#when-tmux-does-not-answer).
 
 In compact projects the orchestrator owns the objective through verification
 and delivery. Use trusted project instructions in effect before the task.
@@ -1171,7 +1181,7 @@ These checks do not themselves enable repository merge protection.
 Several orchestrators can share checkouts; each owns the workers it starts.
 Enable role mapping and set `peers.session` to the declared root orchestrator
 session. Read `workspace plan --running --json` for worker names, owners and
-checkouts. A schema 6 config without `peers` retains schema 5 behavior. For
+checkouts. `running: null` means that tmux is not installed or did not answer. A schema 6 config without `peers` retains schema 5 behavior. For
 migration and rollback, stop the current sessions under their current config
 before changing it. See the
 [example config](codex/plugins/session-workspace/templates/workspace-peers.json) and

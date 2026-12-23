@@ -58,6 +58,8 @@
 #                       hidden worker's window is sized with resize-window).
 #                       Reads the file only: the doctor never writes it and never
 #                       cleans up a stale record.
+#   peers.old_session   (project layouts) WARN while a session from before 0.30.0
+#                       is still running; with --json it is a line on stderr.
 #
 # Usage: workspace-doctor.sh [--config PATH] [--json]
 # Exit status: non-zero if any check is ERROR. WARN alone exits 0.
@@ -685,6 +687,24 @@ WARN the loader drops $((raw_orch - cfg_orch)) orchestrator and $((raw_work - cf
   fi
 }
 
+# A session from before 0.30.0 that is still running (instances.sh). The JSON
+# report keeps its checks as they are, so there the notice goes to stderr.
+check_old_session() {
+  [ "$CONFIG_VALID" -eq 1 ] || return 0
+  [ -n "$(type -P tmux 2>/dev/null)" ] || return 0
+  source "$HERE/instances.sh"
+  sw_tmux_resolve 2>/dev/null || return 0
+  local PROJECT_ID notice
+  # shellcheck disable=SC2034  # read by sw_legacy_session
+  PROJECT_ID="$(printf '%s' "$CONFIG_JSON" | jq -r '.project.id')"
+  notice="$(sw_legacy_notice)" || return 0
+  if [ "$JSON_MODE" -eq 1 ]; then
+    echo "WARNING: $notice" >&2
+  else
+    add_check "peers.old_session" "old session" "WARN" "$notice"
+  fi
+}
+
 # ============================================================================
 # 7. Runtime capability — PATH resolution only, via `command -v`. NEVER
 #    executes the resolved program (no `--version`, no probe of any kind):
@@ -926,6 +946,7 @@ check_pane_cwds
 check_secrets
 check_state_dir
 check_peers_state
+check_old_session
 check_runtimes
 check_stores_drift
 check_session_chat_helper

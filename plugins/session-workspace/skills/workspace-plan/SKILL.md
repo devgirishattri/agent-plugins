@@ -15,7 +15,10 @@ choice to the provider. Use `environments[].id` for checkout IDs. Inspect
 
 For managed apps and DevTools, check `environments[].services`, `browsers`
 and each service pane's command, port and idle settings. The default start
-opens only the development session. A global browser has its own session.
+opens only one orchestrator session. A global browser has its own session.
+The first orchestrator has session ID `development`, also written
+`development-1`, and tmux session `<project>-development-1`. A numbered copy's
+`instance` includes `started_by`: a pane name, or `user`.
 
 When this skill is invoked, run the script below and report its result,
 leading with the outcome.
@@ -35,7 +38,8 @@ Real flags:
 - `--config PATH`: use a specific workspace config instead of discovery.
 - `--json`: emit the resolved plan as JSON.
 - `--running`: add a read-only `running` field to each pane (true when the
-  managed pane is alive and launched, `null` without tmux).
+  managed pane is alive and launched, `null` when tmux is
+  not installed or did not answer).
 
 Under schema 6 with `peers`, `--json` adds top-level `peers` (`session`,
 `limits`) and `workers: [{name, role, checkout, owner, visible, running,

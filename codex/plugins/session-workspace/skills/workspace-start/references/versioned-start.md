@@ -17,7 +17,8 @@ Use the launcher and plugin root identified by `workspace-start`.
 - `--adopt --confirmed`: allow occupied unmanaged panes to be claimed.
 - `SESSION-N [--no-attach]`: schema 6 with `peers`, the user only. Starts the
   orchestrator copy `SESSION-N` (N 2-999) of the declared orchestrator session
-  without a config edit. `start` and `start all` never start copies. An
+  without a config edit. In a versioned project, `start` and `start all` never
+  start copies. An
   orchestrator pane may not run it (`orchestrator.peer_lifecycle`).
 - `--checkout ID --role executor|reviewer [--label L] [--show] [--owner PANE]`:
   in versioned schema 6 with `peers`. Starts a worker owned by the calling orchestrator on

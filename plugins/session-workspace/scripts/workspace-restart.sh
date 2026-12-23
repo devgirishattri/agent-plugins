@@ -51,6 +51,8 @@ sw_tmux_bind
 RESTART_CONFIG_PATH="$(resolve_project_config_path "$CONFIG_OVERRIDE")" || exit 1
 CONFIG_PATH="$RESTART_CONFIG_PATH"
 CONFIG_JSON="$(load_workspace_config_raw "$CONFIG_PATH")" || exit 1
+TARGET="$(sw_canonical_target "$TARGET")"
+START_TARGET="$TARGET"
 if sw_inst_peers "$CONFIG_JSON"; then
   # shellcheck disable=SC2034  # read by sw_caller_resolve (instances.sh)
   PROJECT_ID="$(printf '%s' "$CONFIG_JSON" | jq -r '.project.id')"
@@ -58,6 +60,13 @@ if sw_inst_peers "$CONFIG_JSON"; then
   sw_inst_normalize_state_home
   sw_caller_resolve
   sw_caller_check_session_verb "restart" "$TARGET_GIVEN" "$TARGET" 0 0 ""
+  # A restart is a start: refuse before the stop (upgrade guard, instances.sh).
+  sw_legacy_guard "$TARGET"
+  # `start development` in a terminal picks an orchestrator by itself. Written
+  # as development-1 it starts exactly the session that was stopped.
+  if sw_advisory && [ "$TARGET" = "$(printf '%s' "$CONFIG_JSON" | jq -r '.peers.session')" ]; then
+    START_TARGET="$TARGET-1"
+  fi
 fi
 
 # Validate the target and configuration before stopping a healthy session.
@@ -71,7 +80,7 @@ declare -a STOP_ARGS=("$TARGET" --confirmed)
 
 bash "$HERE/workspace-stop.sh" "${STOP_ARGS[@]}" || exit 1
 
-declare -a START_ARGS=("$TARGET")
+declare -a START_ARGS=("$START_TARGET")
 [ "${#START_PASSTHRU[@]}" -gt 0 ] && START_ARGS+=("${START_PASSTHRU[@]}")
 
 exec bash "$HERE/workspace-start.sh" "${START_ARGS[@]}"

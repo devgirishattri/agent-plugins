@@ -13,6 +13,16 @@
 #
 # A compact --worker stop is immediate, including busy workers. The
 # session-wide confirmation rules above never apply to that form.
+#
+# A stop reports only what tmux confirmed (every schema). A pane or session this
+# run saw is removed when a later listing answers without it, or no server is
+# running any more. After a failed kill only a server-wide listing counts, because
+# the pane may have moved. Sessions are followed by tmux id. It is absent when
+# a listing answers without it, or no server is running. Anything else prints
+# `[unknown]` with the reason, keeps the records, and exits 1. A kill is never
+# retried. A compact project's `stop development` and `stop all` also end a live
+# session still named <project>-development (sw_legacy_session, instances.sh).
+#
 # `--pane NAME` (repeatable) stops only the named service panes, or
 # executor/reviewer panes marked launch "on_demand", of ONE session (a NAME is
 # the full pane name or the part after "<project.id>-"). An on-demand worker
@@ -148,6 +158,7 @@ if ! validate_workspace_config "$CONFIG_JSON" "$CONFIG_PATH"; then
   exit 1
 fi
 PROJECT_ID="$(printf '%s' "$CONFIG_JSON" | jq -r '.project.id')"
+TARGET="$(sw_canonical_target "$TARGET")"
 
 STOP_SCOPE="$(printf '%s' "$CONFIG_JSON" | jq -r '.behavior.stop_scope // "selected"')"
 [ "$WIDEN_ALL" -eq 1 ] && STOP_SCOPE="all"
@@ -266,34 +277,55 @@ if [ "${#PANE_ARGS[@]}" -gt 0 ]; then
   NOT_RUNNING=0
   SKIPPED=0
   BUSY=0
-  if ! tmux has-session -t "=$SESSION_NAME" 2>/dev/null; then
+  UNKNOWN=0
+  sw_session_observe "$SESSION_NAME" "$PROJECT_ID"
+  SESSION_STATE="$SW_SESSION_STATE"
+  if [ "$SESSION_STATE" = absent ]; then
     while IFS= read -r pane_name; do
       [ -n "$pane_name" ] || continue
       echo "  [absent] $SESSION_NAME / $pane_name — session is not running"
       NOT_RUNNING=$((NOT_RUNNING + 1))
     done <<<"$SELECTED_LIST"
-  elif ! sw_session_is_managed "$SESSION_NAME" "$PROJECT_ID"; then
+  elif [ "$SESSION_STATE" = unmanaged ]; then
     echo "  [skip]   $SESSION_NAME — exists but is NOT managed by this project; left untouched"
     SKIPPED=1
+  elif [ "$SESSION_STATE" != managed ]; then
+    while IFS= read -r pane_name; do
+      [ -n "$pane_name" ] || continue
+      echo "  [unknown] $SESSION_NAME / $pane_name — tmux did not answer the session lookup; nothing was stopped"
+      UNKNOWN=$((UNKNOWN + 1))
+    done <<<"$SELECTED_LIST"
   else
     while IFS= read -r pane_name; do
       [ -n "$pane_name" ] || continue
       found=""
       # A worker of a peers config may sit in a window of its own (hidden): its
       # lookup covers the whole session. Every other pane keeps the window scope.
-      pane_scope=(-t "=$SESSION_NAME:$WINDOW_INDEX")
+      pane_window="$WINDOW_INDEX"
       is_worker_pane=0
       if [ "$PEERS" -eq 1 ] && [ -n "$(printf '%s' "$PLAN_JSON" | jq -r --arg n "$pane_name" '[.sessions[].panes[] | select(.name == $n and .worker != null) | .name][0] // empty')" ]; then
-        pane_scope=(-s -t "=$SESSION_NAME")
+        pane_window=""
         is_worker_pane=1
       fi
-      while IFS=$'\t' read -r pid pmark; do
+      if ! pane_rows="$(sw_pane_rows "$SESSION_NAME" "$pane_window" "$pane_name")"; then
+        echo "  [unknown] $SESSION_NAME / $pane_name — tmux did not answer list-panes; nothing was stopped"
+        UNKNOWN=$((UNKNOWN + 1))
+        continue
+      fi
+      unverified=0
+      while IFS=$'\t' read -r pid _ pproject; do
         [ -n "$pid" ] || continue
-        if [ "$pmark" = "$pane_name" ] && sw_pane_is_managed "$pid" "$PROJECT_ID" "$pane_name"; then
+        if sw_pane_is_managed "$pid" "$PROJECT_ID" "$pane_name"; then
           found="$pid"
           break
         fi
-      done < <(tmux list-panes "${pane_scope[@]}" -F "$(printf '#{pane_id}\t#{%s}' "$MARKER_PANE")" 2>/dev/null)
+        [ "$pproject" = "$PROJECT_ID" ] && unverified=1
+      done <<<"$pane_rows"
+      if [ -z "$found" ] && [ "$unverified" -eq 1 ]; then
+        echo "  [unknown] $SESSION_NAME / $pane_name — tmux did not answer the pane marker lookup; nothing was stopped"
+        UNKNOWN=$((UNKNOWN + 1))
+        continue
+      fi
       if [ -z "$found" ]; then
         echo "  [absent] $SESSION_NAME / $pane_name — not running"
         NOT_RUNNING=$((NOT_RUNNING + 1))
@@ -329,21 +361,39 @@ if [ "${#PANE_ARGS[@]}" -gt 0 ]; then
         *) tmux send-keys -t "$found" C-c 2>/dev/null || true
            _sw_wait_pane_idle "$found" ;;
       esac
-      # C-c can close a pane before kill-pane. If tmux refused the kill
-      # and the exact worker is still there, a retry must remain possible.
-      if ! tmux kill-pane -t "$found" 2>/dev/null && [ "$is_worker_pane" -eq 1 ] &&
-         [ "$(tmux display-message -p -t "$found" '#{pane_id}' 2>/dev/null)" = "$found" ]; then
-        echo "ERROR: $SESSION_NAME / $pane_name is still running. Kept its worker record." >&2
-        exit 1
+      # C-c can close a pane before kill-pane (and with the last pane, the
+      # server), so a failed kill alone does not mean that the pane is there.
+      kill_status=0
+      tmux kill-pane -t "$found" 2>/dev/null || kill_status=$?
+      gone=0
+      sw_gone_after_kill pane "$found" "$kill_status" "$SESSION_NAME" || gone=$?
+      if [ "$gone" -ne 0 ]; then
+        # A refused kill of a worker that is still there ends the run at once.
+        if [ "$gone" -eq 1 ] && [ "$kill_status" -ne 0 ] && [ "$is_worker_pane" -eq 1 ]; then
+          echo "ERROR: $SESSION_NAME / $pane_name is still running. Kept its worker record." >&2
+          exit 1
+        fi
+        if [ "$gone" -eq 1 ]; then
+          why="the pane is still listed after kill-pane"
+        elif [ "$kill_status" -eq 0 ]; then
+          why="kill-pane was sent, but tmux did not answer list-panes"
+        else
+          why="kill-pane failed and tmux did not confirm the pane is gone"
+        fi
+        [ "$is_worker_pane" -eq 1 ] && why="$why; kept its worker record"
+        echo "  [unknown] $SESSION_NAME / $pane_name — $why"
+        UNKNOWN=$((UNKNOWN + 1))
+        continue
       fi
       echo "  [stopped] $SESSION_NAME / $pane_name — $STOP_REASON"
       STOPPED=$((STOPPED + 1))
-      # The record goes once the pane is gone for sure. A pane that is somehow
-      # still there keeps its record; the next cleanup settles it.
-      if [ "$is_worker_pane" -eq 1 ] && ! tmux display-message -p -t "$found" '#{pane_id}' >/dev/null 2>&1; then
-        worker_triple="$(printf '%s' "$PLAN_JSON" | jq -r --arg n "$pane_name" '[.sessions[].panes[] | select(.name == $n and .worker != null) | .worker | [.checkout, .role, .["label"]] | join("\u0001")][0] // empty')"
-        IFS=$'\001' read -r dw_checkout dw_role dw_label <<<"$worker_triple"
-        sw_inst_commit "$(sw_inst_drop_worker "$dw_checkout" "$dw_role" "${dw_label:-}")" 0 || echo "WARNING: could not remove the record of $pane_name" >&2
+      if [ "$is_worker_pane" -eq 1 ]; then
+        # One field per line: Bash 3.2 cannot split on a control-A IFS, and a
+        # label may be empty.
+        { IFS= read -r dw_checkout; IFS= read -r dw_role; IFS= read -r dw_label; } < <(
+          printf '%s' "$PLAN_JSON" | jq -r --arg n "$pane_name" \
+            '[.sessions[].panes[] | select(.name == $n and .worker != null) | .worker][0] | .checkout, .role, (.["label"] // "")')
+        sw_inst_commit "$(sw_inst_drop_worker "$dw_checkout" "$dw_role" "$dw_label")" 0 || echo "WARNING: could not remove the record of $pane_name" >&2
       fi
       while IFS= read -r browser_port; do
         [ -n "$browser_port" ] && sw_browser_release_port "$PROJECT_ID" "$browser_port"
@@ -360,11 +410,14 @@ if [ "${#PANE_ARGS[@]}" -gt 0 ]; then
     tmux select-layout -t "=$SESSION_NAME:$WINDOW_INDEX" \
       "$(printf '%s' "$PLAN_JSON" | jq -r --arg t "$TARGET" '.sessions[] | select(.id == $t) | .layout.name // "tiled"')" 2>/dev/null || true
   fi
-  if [ "$PEERS" -eq 1 ]; then sw_inst_cleanup; fi
+  # An uncertain stop keeps every record, so no cleanup runs after one.
+  if [ "$PEERS" -eq 1 ] && [ "$UNKNOWN" -eq 0 ]; then sw_inst_cleanup; fi
   echo
-  echo "stopped: $STOPPED  not running: $NOT_RUNNING  skipped: $SKIPPED  busy: $BUSY"
+  summary="stopped: $STOPPED  not running: $NOT_RUNNING  skipped: $SKIPPED  busy: $BUSY"
+  [ "$UNKNOWN" -eq 0 ] || summary="$summary  unknown: $UNKNOWN"
+  echo "$summary"
   sw_lock_release
-  [ "$BUSY" -eq 0 ] || exit 1
+  [ "$BUSY" -eq 0 ] && [ "$UNKNOWN" -eq 0 ] || exit 1
   exit 0
 fi
 
@@ -387,10 +440,42 @@ while IFS= read -r s; do
   CANDIDATE_NAMES+=("$sname")
 done < <(printf '%s' "$CONFIG_JSON" | jq -c '.sessions[]')
 
+KILLED=0
+SKIPPED_UNMANAGED=0
+MISSING=0
+UNKNOWN=0
+
+# A compact project may still run its first session under the old name. It is
+# never listed twice: before a rename it is the configured name itself.
+if sw_advisory && { [ "$TARGET" = "all" ] || [ "$TARGET" = "development" ]; }; then
+  legacy_status=0
+  legacy_name="$(sw_legacy_session)" || legacy_status=$?
+  [ "$legacy_status" -eq 0 ] || legacy_name="$PROJECT_ID-development"
+  for existing in "${CANDIDATE_NAMES[@]:-}"; do
+    [ "$existing" = "$legacy_name" ] && legacy_name=""
+  done
+  if [ -n "$legacy_name" ]; then
+    if [ "$legacy_status" -eq 0 ]; then
+      CANDIDATE_IDS+=("(legacy)")
+      CANDIDATE_NAMES+=("$legacy_name")
+    elif [ "$legacy_status" -eq 2 ]; then
+      echo "  [unknown] $legacy_name — tmux did not answer; the old session was not checked"
+      UNKNOWN=$((UNKNOWN + 1))
+    fi
+  fi
+fi
+
 if [ "$STOP_SCOPE" = "all" ]; then
-  while IFS=$'\t' read -r sname pval; do
+  list_status=0
+  sw_list_sessions || list_status=$?
+  if [ "$list_status" -eq 2 ]; then
+    echo "  [unknown] other sessions of this project — tmux did not answer list-sessions; they were not stopped"
+    UNKNOWN=$((UNKNOWN + 1))
+  fi
+  while IFS=$'\t' read -r sname _; do
     [ -z "$sname" ] && continue
-    [ "$pval" = "$PROJECT_ID" ] || continue
+    # One that cannot be read is a candidate, which the loop below reports.
+    if sw_session_marks "$sname" && [ "$SW_MARK_PROJECT" != "$PROJECT_ID" ]; then continue; fi
     already=0
     for existing in "${CANDIDATE_NAMES[@]:-}"; do
       [ "$existing" = "$sname" ] && already=1
@@ -398,12 +483,8 @@ if [ "$STOP_SCOPE" = "all" ]; then
     [ "$already" -eq 1 ] && continue
     CANDIDATE_IDS+=("(unlisted)")
     CANDIDATE_NAMES+=("$sname")
-  done < <(tmux list-sessions -F "$(printf '#{session_name}\t#{%s}' "$MARKER_PROJECT")" 2>/dev/null)
+  done <<<"$SW_LISTING"
 fi
-
-KILLED=0
-SKIPPED_UNMANAGED=0
-MISSING=0
 
 n="${#CANDIDATE_NAMES[@]}"
 i=0
@@ -412,13 +493,21 @@ while [ "$i" -lt "$n" ]; do
   sname="${CANDIDATE_NAMES[$i]}"
   i=$((i + 1))
 
-  if ! tmux has-session -t "=$sname" 2>/dev/null; then
+  sw_session_observe "$sname" "$PROJECT_ID"
+  state="$SW_SESSION_STATE"
+  session_id="$SW_SESSION_ID"
+  if [ "$state" = absent ]; then
     echo "  [absent] $sname — nothing to stop"
     MISSING=$((MISSING + 1))
     continue
   fi
+  if [ "$state" = unknown ] || [ "$state" = unverified ] || [ -z "$session_id" ]; then
+    echo "  [unknown] $sname — tmux did not answer the session lookup; nothing was stopped"
+    UNKNOWN=$((UNKNOWN + 1))
+    continue
+  fi
 
-  if ! sw_session_is_managed "$sname" "$PROJECT_ID"; then
+  if [ "$state" != managed ]; then
     echo "  [skip]   $sname — exists but is NOT managed by this project; left untouched"
     echo "           (to bring it under management first: workspace-reconcile ${sid} --adopt --confirmed, then --apply --adopt --confirmed)"
     SKIPPED_UNMANAGED=$((SKIPPED_UNMANAGED + 1))
@@ -426,7 +515,7 @@ while [ "$i" -lt "$n" ]; do
   fi
 
   window_target="=$sname:0"
-  if [ "$SAVE_BEFORE_STOP" = "true" ] && [ "$sid" != "(unlisted)" ]; then
+  if [ "$SAVE_BEFORE_STOP" = "true" ] && [ "$sid" != "(unlisted)" ] && [ "$sid" != "(legacy)" ]; then
     retain="$(printf '%s' "$CONFIG_JSON" | jq -r --arg id "$sid" '(.sessions[] | select(.id == $id) | .retain_layout) // false')"
     if [ "$retain" = "true" ]; then
       sw_save_layout "$PROJECT_ID" "$sid" "$window_target" 2>/dev/null || true
@@ -459,23 +548,44 @@ while [ "$i" -lt "$n" ]; do
     sleep "$GRACE_SECONDS"
   fi
 
-  tmux kill-session -t "=$sname" 2>/dev/null || true
+  kill_status=0
+  tmux kill-session -t "$session_id" 2>/dev/null || kill_status=$?
+  gone=0
+  sw_gone_after_kill session "$session_id" "$kill_status" || gone=$?
+  if [ "$gone" -ne 0 ]; then
+    if [ "$gone" -eq 1 ]; then
+      why="the session is still listed after kill-session"
+    elif [ "$kill_status" -eq 0 ]; then
+      why="kill-session was sent, but tmux did not answer list-sessions"
+    else
+      why="kill-session failed and tmux did not confirm the session is gone"
+    fi
+    echo "  [unknown] $sname — $why"
+    UNKNOWN=$((UNKNOWN + 1))
+    continue
+  fi
   echo "  [killed] $sname"
   # A copy's record and the records of the workers its orchestrator owned go
   # with the session (the workers lived in it). Only this session's own records:
   # the other orchestrators and their workers keep running.
-  if [ "$PEERS" -eq 1 ] && [ "$sid" != "(unlisted)" ] && ! tmux has-session -t "=$sname" 2>/dev/null; then
+  # The old-named session's records follow the normal stale-record rule: its
+  # id is now another session's.
+  if [ "$PEERS" -eq 1 ] && [ "$sid" != "(unlisted)" ] && [ "$sid" != "(legacy)" ]; then
     sw_inst_commit "$(sw_inst_drop_session "$sid")" 0 || echo "WARNING: could not remove the records of $sname" >&2
   fi
   while IFS= read -r browser_port; do
     sw_browser_release_port "$PROJECT_ID" "$browser_port"
-  done < <(printf '%s' "$CONFIG_JSON" | jq -r --arg sid "$sid" '[.browser?, .browsers[]?][] | select(. != null and .session_id == $sid) | .port')
+  done < <(port_sid="$sid"; [ "$sid" != "(legacy)" ] || port_sid=development
+    printf '%s' "$CONFIG_JSON" | jq -r --arg sid "$port_sid" '[.browser?, .browsers[]?][] | select(. != null and .session_id == $sid) | .port')
   KILLED=$((KILLED + 1))
 done
 
-if [ "$PEERS" -eq 1 ]; then sw_inst_cleanup; fi
+if [ "$PEERS" -eq 1 ] && [ "$UNKNOWN" -eq 0 ]; then sw_inst_cleanup; fi
 echo
-echo "killed: $KILLED  skipped (unmanaged): $SKIPPED_UNMANAGED  absent: $MISSING"
+summary="killed: $KILLED  skipped (unmanaged): $SKIPPED_UNMANAGED  absent: $MISSING"
+[ "$UNKNOWN" -eq 0 ] || summary="$summary  unknown: $UNKNOWN"
+echo "$summary"
 
 sw_lock_release
+[ "$UNKNOWN" -eq 0 ] || exit 1
 exit 0

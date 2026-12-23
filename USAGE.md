@@ -86,7 +86,13 @@ If the paths and role settings look right, run the launcher.
 workspace start
 ```
 
-Start opens the orchestrator. Give it an outcome, for example:
+In a terminal, start opens an orchestrator. It creates a new one, with its own
+model usage, when every existing one is in use. To reattach to a particular
+one, run `workspace start development-N`. See
+[orchestrator sessions](plugins/session-workspace/README.md#orchestrator-sessions).
+After an upgrade from 0.29, follow the
+[upgrade steps](plugins/session-workspace/README.md#upgrade-from-029-and-earlier).
+Give the orchestrator an outcome, for example:
 
 > Update the checkout form and its API. Decide how many workers are useful.
 > Coordinate edits in shared checkouts, request an independent review and
@@ -115,7 +121,9 @@ workspace status --json
 - Use `workspace show NAME` or `workspace hide NAME` to change visibility.
   `workspace stop --worker NAME` immediately interrupts even a busy worker.
   Its task remains on the board. `workspace stop development --confirmed`
-  ends the whole session. Restart is a session operation.
+  ends the first orchestrator's whole session. Restart is a session operation.
+- A stop that tmux cannot confirm reports `[unknown]` and exits 1. Check
+  status before you retry.
 
 ### Start an app or a managed browser
 

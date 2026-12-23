@@ -26,7 +26,8 @@ busy --pane-id ID --pane NAME [--tasks-dir DIR] [--queue FILE]...
     Print one line per reason the worker is busy and exit 1, or exit 0:
     a scheduler task assigned to it that is still `assigned`, a task it
     reviews that is in `review`, unread rows in its session-chat inbox
-    queue, or a turn running on its screen ("esc to interrupt").
+    queue, a turn running on its screen ("esc to interrupt"), or no answer
+    from tmux about that screen.
 
 leftover --pane NAME --owner OWNER [--tasks-dir DIR] [--queue FILE]...
     Print one line per piece of unfinished work under NAME that another
@@ -69,9 +70,11 @@ def tmux(*args):
 
 
 def pane_state(pane_id):
-    """'live', 'dead' or 'gone'."""
+    """'live', 'dead', 'gone' or, when tmux did not answer, 'unknown'."""
     out = tmux("display-message", "-p", "-t", pane_id, "#{pane_id}\t#{pane_dead}")
-    if out is None or not out.strip():
+    if out is None:
+        return "unknown"
+    if not out.strip():
         return "gone"
     parts = out.strip().split("\t")
     if parts[0] != pane_id:
@@ -188,7 +191,11 @@ def cmd_busy(opts):
             continue
         if rows:
             reasons.append("%d unread message(s) in %s" % (len(rows), path))
-    if pane_state(opts.pane_id) == "live" and TURN_RE.search(screen(opts.pane_id)):
+    state = pane_state(opts.pane_id)
+    shown = tmux("capture-pane", "-p", "-t", opts.pane_id) if state == "live" else ""
+    if state == "unknown" or shown is None:
+        reasons.append("tmux did not answer, so it is unknown whether a turn is running")
+    elif TURN_RE.search(shown):
         reasons.append("a turn is running (its screen shows \"esc to interrupt\")")
     for reason in reasons:
         print(reason)

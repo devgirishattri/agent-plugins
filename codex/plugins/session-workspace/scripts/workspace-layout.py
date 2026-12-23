@@ -228,8 +228,8 @@ def expand(layout, base):
         "roles": roles,
         "env": {"groups": {"dev": {"values": {}, "pin_to_session": True}}},
         "stores": stores,
-        "sessions": [{"id": "development", "name": project + "-development", "panes": [
-            {"name": project + "-orchestrator", "role": "orchestrator",
+        "sessions": [{"id": "development", "name": project + "-development-1", "panes": [
+            {"name": project + "-orchestrator-1", "role": "orchestrator",
              "cwd": orchestrator}
         ]}],
         "environments": [{"id": name, "cwd": cwd, "services": [], "executors": "many"}

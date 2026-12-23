@@ -5647,6 +5647,12 @@ else
   fail "schema v6 peer orchestrators: orchestrator copies, workers, show/hide and ownership on a private tmux server" "see unittest output"
 fi
 
+if python3 -B "$HERE/test-stop-outcomes.py"; then
+  pass "stop and status report only what tmux confirmed"
+else
+  fail "stop and status report only what tmux confirmed" "see unittest output"
+fi
+
 echo "session-workspace tests: $PASS passed, $FAIL failed"
 if [ "$FAIL" -ne 0 ]; then
   echo

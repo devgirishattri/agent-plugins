@@ -132,7 +132,7 @@ sw_lock_acquire "$PROJECT_ID" || exit 1
 
 # Every current worker of this environment must be stopped.
 if [ -n "$(type -P tmux 2>/dev/null)" ]; then
-  running="$(tmux list-panes -a -F "#{$MARKER_PROJECT}	#{$MARKER_PANE}" 2>/dev/null | awk -F '\t' -v p="$PROJECT_ID" '$1 == p { print $2 }')"
+  running="$(tmux list-panes -a -F "#{$MARKER_PROJECT}	#{$MARKER_PANE}" 2>/dev/null | awk -F '\t' -v p="$PROJECT_ID" '$1"" == p"" { print $2 }')"
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     if printf '%s\n' "$running" | grep -Fxq -- "$name"; then

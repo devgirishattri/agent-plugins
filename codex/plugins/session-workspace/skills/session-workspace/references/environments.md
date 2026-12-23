@@ -244,6 +244,9 @@ orchestrators.
 
 ### Orchestrator copies (the user only)
 
+These rules are for versioned files. The default layout numbers orchestrators
+itself; see the [session-workspace guide](../SKILL.md#project-setup).
+
 The user starts an extra orchestrator by name. No config edit is needed:
 
 ```text
@@ -400,7 +403,7 @@ Consumers read fields. They never parse pane names.
 - `workspace plan --json` has top-level `peers` (`session`, `limits`; `limits` is
   `{}` when absent) and `workers: [{name, role, checkout, owner, visible, running, session}]`.
   `role` is `executor` or `reviewer`. `running` is `null` unless you pass
-  `--running`. A TARGET filters `workers[]` to that session. A worker's pane row
+  `--running`, and also when tmux is not installed or did not answer. A TARGET filters `workers[]` to that session. A worker's pane row
   also carries `worker: {checkout, role, label, owner, visible}`, and a session row
   carries `instance`.
 - `workspace status --json` gives a worker's row

@@ -43,6 +43,12 @@
 #   another orchestrator holds the worker or its checkout, or left work under
 #   that name; exit 1 with `[limit]` at a configured limit.
 #
+# Project layouts (peers.advisory). `start development` (or a bare start) typed
+# in a terminal picks the orchestrator itself; see _sw_pick_orchestrator. A start
+# of an orchestrator that does not attach waits for the agents it launched. While
+# a session from before 0.30.0 runs, the first orchestrator is refused
+# (instances.sh, upgrade guard).
+#
 # Usage: workspace-start.sh [TARGET|all] [--config PATH]
 #          [--no-agents] [--no-services] [--no-attach] [--adopt --confirmed]
 #        workspace-start.sh SESSION --pane NAME [--pane NAME...] [--config PATH] [--no-attach]
@@ -71,6 +77,94 @@ Usage: workspace-start.sh [TARGET|all] [--config PATH]
          [--owner PANE] [--config PATH] [--no-attach]
          Compact workers: [--runtime codex|claude] [--model MODEL] [--effort LEVEL]
 EOF
+}
+
+# _sw_start_alive PID — true while PID is a running start. A closed terminal can
+# leave the mark behind and PIDs are reused, so the live process must also be a
+# start. -ww keeps a long script path whole. When ps does not say what the process
+# is, a PID that is still alive counts as a start.
+_sw_start_alive() {
+  local command
+  [[ "$1" =~ ^[1-9][0-9]*$ ]] && kill -0 "$1" 2>/dev/null || return 1
+  if command="$(ps -ww -o command= -p "$1" 2>/dev/null)" && [ -n "$command" ]; then
+    [[ "$command" == *workspace-start* ]]
+  else
+    kill -0 "$1" 2>/dev/null
+  fi
+}
+
+# _sw_start_holds SESSION — true while the start that marked SESSION is alive. A
+# mark that cannot be read counts as held; one that is not set does not.
+_sw_start_holds() {
+  local pid
+  pid="$(sw_get_session_option "$1" "$MARKER_ATTACHING")" || return 0
+  _sw_start_alive "$pid"
+}
+
+# _sw_in_use SESSION — true while a start holds SESSION or a client shows it. The
+# mark is read first: a start gives it up only after its client has connected. A
+# lookup that fails counts as in use.
+_sw_in_use() {
+  _sw_start_holds "$1" ||
+    [ "$(tmux display-message -p -t "$(sw_session_option_target "$1")" '#{session_attached}' 2>/dev/null)" != 0 ]
+}
+
+# _sw_pick_orchestrator SESSION_ID — print the session that an interactive
+# `start development` opens. The caller holds the project lock and has removed
+# stale records, and keeps the lock until the session is created and marked.
+#   outside tmux: the lowest orchestrator that is not running, or that has no
+#     client and no start attaching to it; else the lowest free number.
+#   inside tmux: `development` when it is not running, else the lowest free
+#     number. Switching to a detached session would detach the current one, and
+#     the command would then bounce between the two.
+# A copy that <project.id>-lead started is never opened; its number stays used.
+# Which sessions run, and whose they are, comes from the scan of sw_inst_begin,
+# which has no gaps here (`creates`).
+_sw_pick_orchestrator() {
+  local ps="$1" lead="$PROJECT_ID-lead" rows names used=" " n name by state first="" origin
+  origin="$(sw_layout_origin)" || return 1
+  names="$(printf '%s' "$SW_SCAN_SESSIONS" | jq -r '.[].session')" || return 1
+  rows="$(printf '%s' "$CONFIG_JSON" | jq -r --argjson sess "$SW_SCAN_SESSIONS" --arg origin "$origin" '
+    .project.id as $pid | .sessions[] | select(.instance != null) | . as $s
+    | ([$sess[] | select(.session == $s.name)][0]) as $live
+    | [.instance.index, .name, .instance.started_by // "user",
+       (if $live == null then "absent" elif $live.project == $pid and $live.origin == $origin then "ours" else "other" end)] | @tsv')" || return 1
+  while IFS=$'\t' read -r n name by state; do
+    used="$used$n "
+    [ "$n" -ne 1 ] || first="$name"
+    [ "$by" != "$lead" ] || continue
+    case "$state" in
+      absent) ;;
+      ours) if [ -n "${TMUX:-}" ] || _sw_in_use "$name"; then continue; fi ;;
+      # Someone else's session under our first name: the start below explains it.
+      *) [ "$n" -eq 1 ] || continue ;;
+    esac
+    if [ "$n" -eq 1 ]; then printf '%s\n' "$ps"; else printf '%s-%s\n' "$ps" "$n"; fi
+    return 0
+  done <<<"$rows"
+  n=2
+  while [ "$n" -le 999 ]; do
+    if [[ "$used" != *" $n "* ]] && ! grep -Fxq -- "${first%-1}-$n" <<<"$names"; then
+      printf '%s-%s\n' "$ps" "$n"
+      return 0
+    fi
+    n=$((n + 1))
+  done
+  echo "ERROR: no free orchestrator number from 2 to 999" >&2
+  return 1
+}
+
+# _sw_wait_agent SESSION_NAME PANE_NAME PANE_ID — wait until the agent keeps an
+# input line on screen. A pane that does not get there is reported, left running
+# and counted as a failure.
+_sw_wait_agent() {
+  local ready_out
+  if ready_out="$(python3 "$HERE/agent-pane.py" ready --pane-id "$3" 2>&1)"; then
+    echo "  [ready] $1 / $2 — agent input line on screen"
+  else
+    echo "  [not ready] $1 / $2 — ${ready_out:-agent did not become ready}; the pane is left running" >&2
+    SW_FAILED_SLOTS=$((SW_FAILED_SLOTS + 1))
+  fi
 }
 
 # Empty until the argv loop or behavior.default_start_target sets it, so
@@ -233,6 +327,17 @@ fi
 
 ATTACH_MODE="$(printf '%s' "$CONFIG_JSON" | jq -r '.behavior.attach // "if_terminal"')"
 
+# Automatic numbering is for the word `development` itself, typed or by default,
+# from a terminal that will be attached. `development-1` names one session.
+AUTO_NUMBER=0
+if [ "$PEERS" -eq 1 ] && [ "$WORKER_FORM" -eq 0 ] && [ -t 1 ] && [ "$NO_ATTACH" -eq 0 ] &&
+   [ "$ATTACH_MODE" != "never" ] && [ "$ADOPT_FLAG" -eq 0 ] && [ "$NO_AGENTS" -eq 0 ] &&
+   [ "${#PANE_ARGS[@]}" -eq 0 ] && sw_advisory &&
+   [ "$TARGET" = "$(printf '%s' "$CONFIG_JSON" | jq -r '.peers.session')" ]; then
+  AUTO_NUMBER=1
+fi
+TARGET="$(sw_canonical_target "$TARGET")"
+
 # A peers config also accepts <peers.session>-N (N 2..999) for a copy that is
 # not recorded. Whether the id is recorded, new, an orchestrator session the
 # caller may not touch, or unknown is decided under the lock after the stale
@@ -253,15 +358,26 @@ sw_lock_acquire "$PROJECT_ID" || exit 1
 ADDED_WORKER=""      # "checkout<TAB>role<TAB>label" of a record this run added
 ADDED_COPY=""        # index of a copy this run recorded
 COPY_SESSION_NAME="" # its tmux session name (the target id is not a tmux name)
+STARTER=""           # who runs this start (sw_starter_name), project layouts only
 if [ "$PEERS" -eq 1 ]; then
-  sw_inst_begin
+  # Upgrade guard, before the cleanup can rewrite anything (instances.sh).
+  if [ "$WORKER_FORM" -eq 1 ]; then
+    sw_legacy_guard_worker "$CHECKOUT_ARG" "$ROLE_ARG" "$LABEL_ARG" "$OWNER_ARG"
+  else
+    sw_legacy_guard "$TARGET"
+  fi
+  sw_inst_begin creates
   check_worker_options
+  if [ "$WORKER_FORM" -eq 0 ] && sw_advisory; then STARTER="$(sw_starter_name)" || exit 1; fi
   if [ "$WORKER_FORM" -eq 1 ]; then
     sw_caller_check_worker_verb "start a worker" 0 "$OWNER_ARG"
   elif [ "${#PANE_ARGS[@]}" -gt 0 ]; then
     sw_caller_check_worker_verb "start panes" 0 ""
   else
     sw_caller_check_session_verb start "$TARGET_GIVEN" "$TARGET" 0 0 "$OWNER_ARG"
+    if [ "$AUTO_NUMBER" -eq 1 ]; then
+      TARGET="$(_sw_pick_orchestrator "$TARGET")" || exit 1
+    fi
     if [ "$TARGET" != "all" ] && ! printf '%s' "$CONFIG_JSON" | jq -e --arg t "$TARGET" '[(.sessions // [])[].id] | index($t) != null' >/dev/null; then
       COPY_PS="$(printf '%s' "$CONFIG_JSON" | jq -r '.peers.session // ""')"
       if [[ "$TARGET" =~ ^${COPY_PS}-([2-9]|[1-9][0-9]|[1-9][0-9][0-9])$ ]]; then
@@ -284,7 +400,7 @@ if [ "$COPY_NEW" -ne 0 ]; then
       echo "  [limit] $TARGET — peers.limits.orchestrators is $LIMIT_ORCH and $HAVE_ORCH orchestrator session(s) are recorded"
       exit 1
     fi
-    sw_inst_commit "$(sw_inst_with_orchestrator "$COPY_INDEX")" || exit 1
+    sw_inst_commit "$(sw_inst_with_orchestrator "$COPY_INDEX" "$STARTER")" || exit 1
     if ! printf '%s' "$CONFIG_JSON" | jq -e --arg t "$TARGET" 'any((.sessions // [])[]; .id == $t)' >/dev/null; then
       echo "ERROR: could not record orchestrator session \"$TARGET\"" >&2
       exit 1
@@ -297,7 +413,7 @@ fi
 # --- peers: one worker for an orchestrator -------------------------------------
 if [ "$WORKER_FORM" -eq 1 ]; then
   if sw_advisory; then
-    WORKER_OWNER="${OWNER_ARG:-$(sw_default_owner)}"
+    WORKER_OWNER="${OWNER_ARG:-$(sw_default_owner)}" || exit 1
     if [ -z "$LABEL_ARG" ]; then
       LABEL_ARG="$(sw_random_worker_label "$CHECKOUT_ARG" "$ROLE_ARG")" || exit 1
     fi
@@ -479,25 +595,58 @@ if [ "$WORKER_FORM" -eq 1 ]; then
     "$(printf '%s' "$CONFIG_JSON" | jq -r --arg n "$WORKER_NAME" 'if any((.sessions // [])[].panes[]?; .name == $n and .worker.visible == true) then "shown" else "hidden" end')"
 fi
 sw_process_plan "$PLAN_JSON" "$TARGET"
+if [ "$PEERS" -eq 1 ]; then
+  sw_inst_refresh_starters "$STARTER" || echo "WARNING: could not record who started this orchestrator copy" >&2
+fi
 
 # A record this run added is taken back when its pane or session did not come
 # up, so a failed start leaves no claim on the name.
 if [ "$SW_FAILED_SLOTS" -gt 0 ] && [ "$PEERS" -eq 1 ]; then
   if [ -n "$ADDED_WORKER" ]; then
     IFS=$'\t' read -r AW_CHECKOUT AW_ROLE AW_LABEL <<<"$ADDED_WORKER"
-    # The window this run made for the pane is closed with it when the pane
-    # never got its marker. Only that window id: a window of the user's with
+    # The window this run made for the pane is closed with it when tmux says that
+    # the pane never got its marker. Only that window id: a window of the user's with
     # the same name is not ours.
     if [ -n "$SW_HIDDEN_WINDOW_ID" ] &&
-       [ -z "$(tmux list-panes -t "$SW_HIDDEN_WINDOW_ID" -F "#{$MARKER_PANE}" 2>/dev/null | tr -d '\n')" ]; then
+       HIDDEN_MARKS="$(tmux list-panes -t "$SW_HIDDEN_WINDOW_ID" -F "#{$MARKER_PANE}" 2>/dev/null)" &&
+       [ -z "${HIDDEN_MARKS//$'\n'/}" ]; then
       tmux kill-window -t "$SW_HIDDEN_WINDOW_ID" 2>/dev/null || true
     fi
     sw_inst_commit "$(sw_inst_drop_worker "$AW_CHECKOUT" "$AW_ROLE" "$AW_LABEL")" 0 || true
-  elif [ -n "$ADDED_COPY" ] && ! tmux has-session -t "=$COPY_SESSION_NAME" 2>/dev/null; then
+  elif [ -n "$ADDED_COPY" ] && sw_session_observe "$COPY_SESSION_NAME" "$PROJECT_ID" && [ "$SW_SESSION_STATE" = absent ]; then
     sw_inst_commit "$(sw_read_instances "$PROJECT_ID" | jq -c --argjson n "$ADDED_COPY" '.orchestrators |= map(select(.index != $n))')" 0 || true
   fi
 fi
 if [ "$PEERS" -eq 1 ]; then sw_inst_cleanup; fi
+
+# Whether this run ends by attaching. A terminal is needed; the attach dry run
+# stands in for one.
+WILL_ATTACH=0
+if [ "$NO_ATTACH" -eq 0 ] && [ "$SW_PANE_SUBSET" -eq 0 ] && [ "$ATTACH_MODE" != "never" ] &&
+   { [ -t 1 ] || [ "${SESSION_WORKSPACE_ATTACH_DRY_RUN:-0}" = "1" ]; }; then
+  WILL_ATTACH=1
+fi
+# The attach target is the explicit or default TARGET; for "all" it is the first
+# session in the plan, matching the order `workspace-plan` displays.
+if [ "$TARGET" != "all" ]; then
+  ATTACH_SESSION="$(printf '%s' "$PLAN_JSON" | jq -r --arg t "$TARGET" 'first(.sessions[] | select(.id == $t) | .name) // ""')"
+else
+  ATTACH_SESSION="$(printf '%s' "$PLAN_JSON" | jq -r '(.sessions[0].name) // ""')"
+fi
+# Mark the session while the lock is still held, so that a second terminal
+# cannot pick it before this client connects. A session that automatic numbering
+# picked is free (checked under this lock); one that the user named can be held
+# by another start, whose mark stays.
+HOLDING=0
+RESERVE_FAILED=0
+if [ "$WILL_ATTACH" -eq 1 ] && [ "$SW_FAILED_SLOTS" -eq 0 ] && [ "$PEERS" -eq 1 ] && sw_advisory &&
+   { [ "$AUTO_NUMBER" -eq 1 ] || ! _sw_start_holds "$ATTACH_SESSION"; }; then
+  if tmux set-option -t "$(sw_session_option_target "$ATTACH_SESSION")" "$MARKER_ATTACHING" "$$" 2>/dev/null; then
+    HOLDING=1
+  else
+    RESERVE_FAILED=1
+  fi
+fi
 
 # The project lock covers the tmux changes above, not the readiness waits
 # below: an agent can take up to SESSION_WORKSPACE_AGENT_READY_TIMEOUT (120 s)
@@ -538,18 +687,31 @@ if [ "$SW_PANE_SUBSET" -eq 1 ] && [ "$SW_FAILED_SLOTS" -eq 0 ]; then
           ready_scope=(-s -t "=$SEL_SESSION_NAME")
         fi
         agent_pane_id="$(tmux list-panes "${ready_scope[@]}" -F "$(printf '#{pane_id}\t#{%s}' "$MARKER_PANE")" 2>/dev/null |
-          awk -F'\t' -v n="$agent_pane" '$2 == n {print $1; exit}')"
+          awk -F'\t' -v n="$agent_pane" '$2"" == n"" {print $1; exit}')"
         if [ -z "$agent_pane_id" ]; then
           echo "  [not ready] $SEL_SESSION_NAME / $agent_pane — no pane carries its marker" >&2
           SW_FAILED_SLOTS=$((SW_FAILED_SLOTS + 1))
-        elif ready_out="$(python3 "$HERE/agent-pane.py" ready --pane-id "$agent_pane_id" 2>&1)"; then
-          echo "  [ready] $SEL_SESSION_NAME / $agent_pane — agent input line on screen"
         else
-          echo "  [not ready] $SEL_SESSION_NAME / $agent_pane — ${ready_out:-agent did not become ready}; the pane is left running" >&2
-          SW_FAILED_SLOTS=$((SW_FAILED_SLOTS + 1))
+          _sw_wait_agent "$SEL_SESSION_NAME" "$agent_pane" "$agent_pane_id"
         fi
       done <<<"$AGENT_SELECTED"
     fi
+  fi
+fi
+
+# A project-layout orchestrator that nobody attaches to is waited for as well, so
+# that a message sent right after this command lands. An attached start is not:
+# the user must reach the pane to answer a first-run question such as folder trust.
+if [ "$PEERS" -eq 1 ] && [ "$SW_PANE_SUBSET" -eq 0 ] && [ "$WILL_ATTACH" -eq 0 ] && [ "$SW_FAILED_SLOTS" -eq 0 ] &&
+   [ -n "$SW_LAUNCHED_AGENTS" ] && sw_advisory && sw_caller_is_orchestrator_target "$TARGET"; then
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "ERROR: python3 is required to wait for the orchestrator's agent to be ready" >&2
+    SW_FAILED_SLOTS=$((SW_FAILED_SLOTS + 1))
+  else
+    while read -r agent_pane_id agent_pane; do
+      [ -n "$agent_pane" ] || continue
+      _sw_wait_agent "$ATTACH_SESSION" "$agent_pane" "$agent_pane_id"
+    done <<<"$SW_LAUNCHED_AGENTS"
   fi
 fi
 
@@ -560,20 +722,31 @@ if [ "$SW_FAILED_SLOTS" -gt 0 ]; then
   exit 1
 fi
 
-# Attach (behavior.attach), only after a fully successful start. The session
-# is the explicit/default TARGET when that names one; for "all" it is the
-# first session in the plan, matching the order `workspace-plan` displays.
+if [ "$RESERVE_FAILED" -eq 1 ] && [ "$AUTO_NUMBER" -eq 1 ]; then
+  ATTACH_COMMAND="workspace start $TARGET"
+  [ "$TARGET" != "$(printf '%s' "$CONFIG_JSON" | jq -r '.peers.session')" ] || ATTACH_COMMAND="$ATTACH_COMMAND-1"
+  [ -z "$CONFIG_OVERRIDE" ] || ATTACH_COMMAND="$ATTACH_COMMAND --config $(printf '%q' "$CONFIG_OVERRIDE")"
+  echo "ERROR: could not reserve $ATTACH_SESSION for this terminal, so another terminal could open it too. Did not attach. The session is left running. To attach to it, run:" >&2
+  echo "         $ATTACH_COMMAND" >&2
+  exit 1
+elif [ "$RESERVE_FAILED" -eq 1 ]; then
+  echo "WARNING: could not reserve $ATTACH_SESSION for this terminal; another terminal could open it too" >&2
+fi
+
+# Attach (behavior.attach), only after a fully successful start.
 if [ "$NO_ATTACH" -eq 1 ]; then
   echo "attach: suppressed by --no-attach"
 elif [ "$SW_PANE_SUBSET" -eq 1 ]; then
   echo "attach: skipped (--pane starts panes in the background)"
 else
-  if [ "$TARGET" != "all" ]; then
-    ATTACH_SESSION="$(printf '%s' "$PLAN_JSON" | jq -r --arg t "$TARGET" 'first(.sessions[] | select(.id == $t) | .name) // ""')"
+  if [ "$HOLDING" -eq 1 ]; then
+    sw_attach_session "$ATTACH_MODE" "$ATTACH_SESSION" "$$"
+    # The attach gives up the mark once the client is connected. This is for an
+    # attach that failed or did not happen.
+    sw_release_attaching "$ATTACH_SESSION" "$$" 2>/dev/null || true
   else
-    ATTACH_SESSION="$(printf '%s' "$PLAN_JSON" | jq -r '(.sessions[0].name) // ""')"
+    sw_attach_session "$ATTACH_MODE" "$ATTACH_SESSION"
   fi
-  sw_attach_session "$ATTACH_MODE" "$ATTACH_SESSION"
 fi
 
 exit 0

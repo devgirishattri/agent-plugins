@@ -29,8 +29,18 @@ Status is read-only. It validates config and reads tmux state, but does not
 create sessions, write state files, repair panes, or kill anything. For each
 planned pane it reports session existence/managed status, pane id, role,
 runtime, configured model and effort, cwd, foreground process, and health (`missing`,
-`dead`, `healthy`, or `unmanaged-occupant`). An unknown target fails with
+`dead`, `healthy`, `unmanaged-occupant`, or `unknown`). An unknown target fails with
 an error that lists the known session ids.
+
+`health: "unknown"` means that a tmux listing failed. The exit code stays 0.
+Do not report such a row as not running.
+
+In the default layout, the first orchestrator has pane
+`<project>-orchestrator-1` in tmux session `<project>-development-1`.
+`development-1` means `development`. A line on stderr reports a running
+`<project>-development` session from before 0.30.0. Its workers are not listed.
+Relay the line. The upgrade steps are in the
+[session-workspace guide](../session-workspace/SKILL.md#project-setup).
 
 Worker settings are recorded at launch. `inherit` means the provider
 chooses. For the orchestrator, status shows project settings. In-session
