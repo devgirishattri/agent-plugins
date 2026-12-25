@@ -21,12 +21,16 @@ __pycache__/
 # Local dev-workspace config (machine-specific; not part of the marketplace)
 .agent-workspace/
 
-# Local agent instruction files (machine/user-specific)
+# Agent instruction files are local, except the shared guide at the root
 CLAUDE.md
 AGENTS.md
+!/CLAUDE.md
+!/AGENTS.md
 
-# Local design and implementation plans
-docs/
+# Local design and implementation plans, except the two general guides
+/docs/*
+!/docs/session_workspace_plugin_manual.md
+!/docs/dual_harness_fleet.md
 .tmp/
 .agents/memory/
 
