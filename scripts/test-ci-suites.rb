@@ -28,13 +28,28 @@ def launches(body, directory = ".")
   end
 end
 
+# These run once, from the Claude tree. Only an identical twin may rely on that.
+MIRRORED = %r{\Acodex/(plugins/session-workspace/scripts/.+)\z}
+SHARDS = "scripts/test-workspace-shard.py"
+WORKSPACE = "plugins/session-workspace/scripts/test-session-workspace.sh"
+
+# The Python files of the Workspace suite, which its shell part does not run.
+def workspace_python(body, directory)
+  launches(body[/^run_python_files\(\) \{\n.*?^\}/m].to_s, directory)
+end
+
 def uncovered(files, jobs, read = File.method(:read))
   pending = []
   jobs.each_value do |job|
     next if job.key?("if") || job["continue-on-error"]
     job.fetch("steps").each do |step|
       next if step.key?("if") || step["continue-on-error"]
-      pending.concat(launches(step["run"])) if step["run"]
+      next unless step["run"]
+      shell_only = step["run"].include?("SESSION_WORKSPACE_TEST_PART=shell")
+      launches(step["run"]).each do |path, args|
+        args = "part=shell" if shell_only && path.end_with?(WORKSPACE)
+        pending << [path, args]
+      end
     end
   end
   seen = Set.new
@@ -42,10 +57,15 @@ def uncovered(files, jobs, read = File.method(:read))
     path, args = pending.shift
     next unless files.include?(path) || path == "scripts/validate-release.sh"
     next unless seen.add?([path, args])
+    if path == SHARDS
+      pending.concat(workspace_python(read.call(WORKSPACE), File.dirname(WORKSPACE)))
+    end
     next unless path.end_with?(".sh")
     body = read.call(path)
     directory = File.dirname(path)
-    pending.concat(launches(body, directory))
+    calls = launches(body, directory)
+    calls -= workspace_python(body, directory) if args == "part=shell"
+    pending.concat(calls)
 
     # A privacy-only call must not cover any module. Follow the runner's
     # module_script_for table, restricted to the requested suite, if any.
@@ -67,7 +87,11 @@ def uncovered(files, jobs, read = File.method(:read))
       seen << ["#{directory}/tour/tests/overlay.test.js", ""]
     end
   end
-  files - seen.map(&:first)
+  reached = seen.map(&:first)
+  (files - reached).reject do |path|
+    twin = path[MIRRORED, 1]
+    twin && reached.include?(twin) && read.call(twin) == read.call(path)
+  end
 end
 
 Dir.chdir(ROOT)
@@ -96,6 +120,23 @@ end
 selection["ci"]["steps"] << {"run" => "python3 -B scripts/ci-smoke.py bash #{runner} --suite memory-kernel"}
 unless uncovered([runner, kernel], selection).empty?
   abort "CI test inventory missed the selected Knowledge module"
+end
+
+# The shell part alone must not cover the Python files, the shards must, and a
+# Codex twin counts only while its bytes match.
+python = "plugins/session-workspace/scripts/test-stop-outcomes.py"
+workspace = [WORKSPACE, python, "codex/#{python}", SHARDS]
+suite = {"ci" => {"steps" => [{"run" => "env SESSION_WORKSPACE_TEST_PART=shell \\\n  bash #{WORKSPACE}"}]}}
+unless uncovered(workspace, suite) == [python, "codex/#{python}", SHARDS]
+  abort "CI test inventory credited Workspace Python tests to the shell part"
+end
+suite["ci"]["steps"] << {"run" => "python3 -B #{SHARDS} 1/2"}
+unless uncovered(workspace, suite).empty?
+  abort "CI test inventory missed the Workspace shards"
+end
+changed = ->(path) { path.start_with?("codex/") ? "changed" : File.read(path) }
+unless uncovered(workspace, suite, changed) == ["codex/#{python}"]
+  abort "CI test inventory credited a Codex test that differs from its twin"
 end
 
 missing = uncovered(files, workflow.fetch("jobs"))

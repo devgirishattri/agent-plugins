@@ -1100,9 +1100,11 @@ These checks do not themselves enable repository merge protection.
   pull requests.
 - CI splits those suites across parallel shard jobs (`release-checks`,
   `codex-catalog`, `plugin-manifests`, `smoke-claude-scheduler`, `smoke-claude-workspace`,
-  `smoke-codex-workspace`, `smoke-plugins`, `knowledge-writes`, `knowledge-evals`,
-  `macos-regressions`, `commit-trailers`). Both Workspace lifecycle suites use
-  isolated tmux servers. The macOS job checks system Bash 3.2, temporary
+  `smoke-workspace-python`, `smoke-codex-workspace`, `smoke-plugins`, `knowledge-writes`, `knowledge-evals`,
+  `macos-regressions`, `commit-trailers`). The Workspace Python tests
+  run in five shards from the Claude tree. The Codex scripts are byte-identical, so
+  its job runs only the shell part, the configuration tests and Codex chat delivery.
+  All of them use isolated tmux servers. The macOS job checks system Bash 3.2, temporary
   paths, process cleanup, hooks and provider parity.
   `plugin-manifests` runs `claude plugin validate --strict` on every Claude
   plugin and on the marketplace, with Claude Code pinned in

@@ -15,9 +15,9 @@ concurrency:
   group: validate-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# validate-release runs as parallel shards, one runner each. Every suite still
-# runs on every pull request and every push to main; the shards only split the
-# list. The validate-release job below passes only when every shard
+# validate-release runs as parallel shards, one runner each, on every pull
+# request and every push to main. Session-workspace tests that would repeat on
+# byte-identical Codex files run once, from the Claude tree. The validate-release job below passes only when every shard
 # succeeded, so it remains the single check that gates a merge. The slowest
 # shard (the Claude session-scheduler suite) sets the wall time. The gate also
 # needs the commit-trailers job, so a Co-Authored-By or Claude-Session line in
@@ -139,10 +139,12 @@ jobs:
             TMUX_TMPDIR="$RUNNER_TEMP/claude-session-scheduler" \
             python3 scripts/ci-smoke.py bash plugins/session-scheduler/scripts/test-session-scheduler.sh
 
+  # The Workspace suite runs in parts. This job runs the shell checks, and
+  # smoke-workspace-python splits the Python tests over several runners.
   smoke-claude-workspace:
     name: smoke-claude-workspace
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
@@ -151,17 +153,21 @@ jobs:
       - name: Install test dependencies
         run: sudo apt-get update && sudo apt-get install -y jq tmux ripgrep ruby
 
-      - name: Run Claude session-workspace smoke tests
+      - name: Run the shell part of the Claude session-workspace suite
         run: |
           mkdir -p "$RUNNER_TEMP/claude-session-workspace"
-          env -u TMUX -u TMUX_PANE \
+          env -u TMUX -u TMUX_PANE SESSION_WORKSPACE_TEST_PART=shell \
             TMUX_TMPDIR="$RUNNER_TEMP/claude-session-workspace" \
             python3 scripts/ci-smoke.py bash plugins/session-workspace/scripts/test-session-workspace.sh
 
-  smoke-codex-workspace:
-    name: smoke-codex-workspace
+  smoke-workspace-python:
+    name: smoke-workspace-python (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/5, 2/5, 3/5, 4/5, 5/5]
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
@@ -170,12 +176,39 @@ jobs:
       - name: Install test dependencies
         run: sudo apt-get update && sudo apt-get install -y jq tmux ripgrep ruby
 
-      - name: Run Codex session-workspace smoke tests
+      - name: Run one shard of the session-workspace Python tests
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/workspace-python"
+          env -u TMUX -u TMUX_PANE \
+            TMUX_TMPDIR="$RUNNER_TEMP/workspace-python" \
+            python3 scripts/ci-smoke.py python3 -B scripts/test-workspace-shard.py "$SHARD"
+
+  # The scripts and templates of both providers are byte-identical, which
+  # release-checks enforces. So this job runs only what reads other Codex files:
+  # the shell part, the configuration tests and delivery through Codex chat.
+  smoke-codex-workspace:
+    name: smoke-codex-workspace
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install test dependencies
+        run: sudo apt-get update && sudo apt-get install -y jq tmux ripgrep ruby
+
+      - name: Run the Codex parts of the session-workspace suite
         run: |
           mkdir -p "$RUNNER_TEMP/codex-session-workspace"
-          env -u TMUX -u TMUX_PANE \
-            TMUX_TMPDIR="$RUNNER_TEMP/codex-session-workspace" \
-            python3 scripts/ci-smoke.py bash codex/plugins/session-workspace/scripts/test-session-workspace.sh
+          export TMUX_TMPDIR="$RUNNER_TEMP/codex-session-workspace"
+          unset TMUX TMUX_PANE
+          python3 scripts/ci-smoke.py python3 -B codex/plugins/session-workspace/scripts/test-peers.py
+          python3 scripts/ci-smoke.py python3 -B codex/plugins/session-workspace/scripts/test-peers-lifecycle.py Workers.test_10b_session_chat_delivery
+          export SESSION_WORKSPACE_TEST_PART=shell
+          python3 scripts/ci-smoke.py bash codex/plugins/session-workspace/scripts/test-session-workspace.sh
 
   smoke-plugins:
     name: smoke-plugins
@@ -368,6 +401,7 @@ jobs:
       - plugin-manifests
       - smoke-claude-scheduler
       - smoke-claude-workspace
+      - smoke-workspace-python
       - smoke-codex-workspace
       - smoke-plugins
       - knowledge-writes
