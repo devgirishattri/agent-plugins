@@ -753,7 +753,9 @@ workspace stop --environment web --services --confirmed
 
 Omit `mcp_port` to keep stdio. To opt in, add a separate loopback port to
 each browser. Keep every browser session, profile and server name distinct.
-Use an exact package version that requires `pageId` for page tools.
+Pin `chrome-devtools-mcp` to an exact version, 1.8.0 or later, for
+[`--page-id-routing` and `--redact-network-headers`](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/chrome-devtools-mcp-v1.8.0/README.md#configuration).
+The shared launcher rejects older pins and never retries without redaction.
 
 ```json
 {
@@ -775,6 +777,12 @@ Streamable HTTP and local header commands. Check
 and [Claude MCP trust and header settings](https://code.claude.com/docs/en/mcp).
 Only enable this for agents trusted to share the same browser data and tools.
 Tab targeting does not isolate cookies, storage or the ability to access other tabs.
+
+Workspace 0.34.1 enables header redaction during discovery and browser use.
+DevTools masks selected sensitive network headers in results sent to clients.
+Response bodies, URLs, console data and shared cookies can still expose secrets.
+**Restart each running shared browser backend after upgrading.** For the
+first example, run `workspace restart first --no-attach` and list pages again.
 
 1. Preview each registration with `workspace browser-config --browser first --json`.
    Back up the project files. Check existing registrations and any standalone

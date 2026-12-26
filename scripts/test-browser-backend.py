@@ -28,6 +28,8 @@ def log(value):
 
 log(dict(argv=sys.argv[1:], cwd=os.getcwd(), home=os.getenv("HOME"),
          secret=os.getenv("TEST_PRIVATE"), pid=os.getpid(), pgid=os.getpgrp()))
+if case == "reject_flag" and "--redact-network-headers" in sys.argv:
+    sys.exit(1)
 if case == "orphan":
     # Prove we can shut down a descendant even after its group leader exits.
     if os.fork():
@@ -100,7 +102,8 @@ class Cases:
             self.assertEqual(startup["pid"], startup["pgid"])
             self.assertNotEqual(startup["pgid"], os.getpgrp())
             self.assertEqual(startup["argv"], ["-y", PACKAGE, "--browser-url=http://127.0.0.1:9123",
-                                               "--page-id-routing", "--no-usage-statistics", "--no-performance-crux"])
+                                               "--page-id-routing", "--no-usage-statistics", "--no-performance-crux",
+                                               "--redact-network-headers"])
             self.assertEqual(startup["cwd"], startup["home"])
             self.assertTrue(Path(startup["cwd"]).is_dir())
             self.assertIsNone(startup["secret"])
@@ -127,11 +130,24 @@ class Cases:
         for package in ("chrome-devtools-mcp@latest", "other@1.2.3"):
             with self.assertRaises(ValueError):
                 self.module.Backend(package, 9123)
+        for version in ("0.20.0", "1.7.0", "1.8.0-rc.1"):
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "1[.]8[.]0"):
+                self.module.Backend("chrome-devtools-mcp@" + version, 9123)
+        newer = "chrome-devtools-mcp@1.10.0"
+        self.assertEqual(self.module.Backend(newer, 9123).argv[2], newer)
         self.mode("fallback")
         with self.assertRaisesRegex(RuntimeError, "pageId"):
             with self.module.Backend(PACKAGE, 9123):
                 self.fail("a package without explicit tab routing must fail startup")
         self.assertEqual(self.wire()[-1]["method"], "tools/list")
+
+    def test_no_retry_without_redaction(self):
+        self.mode("reject_flag")
+        with self.assertRaises(RuntimeError):
+            with self.module.Backend(PACKAGE, 9123):
+                self.fail("startup succeeded without redaction")
+        startup, = self.wire()
+        self.assertEqual(startup["argv"].count("--redact-network-headers"), 1)
 
     def test_loss_never_replays(self):
         self.module.MAX_RESPONSE = 1024

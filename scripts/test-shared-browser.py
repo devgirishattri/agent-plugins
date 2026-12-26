@@ -102,11 +102,26 @@ class Cases:
         self.assertEqual(run.returncode != 0, reject, run.stdout + run.stderr)
         return run.stdout
 
+    def launches(self, count):
+        rows = self.starts.read_text().splitlines()
+        self.assertEqual(len(rows), count)
+        port = self.layout["browser"]["port"]
+        pids = []
+        for row in rows:
+            pid, *args = json.loads(row)
+            self.assertEqual(args, ["-y", PACKAGE, f"--browser-url=http://127.0.0.1:{port}",
+                                    "--page-id-routing", "--no-usage-statistics", "--no-performance-crux",
+                                    "--redact-network-headers"])
+            pids.append(pid)
+        return pids
+
     def test_default_and_opt_in(self):
         preview = json.loads(self.cli("browser-config", "--json"))
         self.assertEqual(preview["claude"]["entry"], {
             "type": "stdio", "command": "npx", "args": ["-y", PACKAGE, "--browser-url=http://127.0.0.1:9324"]})
         self.assertIn('command = "npx"', preview["codex"]["block"])
+        self.assertIn(f'args = ["-y", "{PACKAGE}", "--browser-url=http://127.0.0.1:9324"]',
+                      preview["codex"]["block"])
         self.layout["browser"]["mcp_port"] = 9931
         self.check_http(9931)
         self.assertFalse(self.starts.exists())
@@ -141,8 +156,7 @@ class Cases:
         # The v1 plan has only .browser. A launcher reading .browsers[]
         # alone would launch Chrome successfully and silently omit DevTools.
         self.cli("start", "browser", "--no-attach")
-        self.assertTrue(self.starts.is_file())
-        self.assertEqual(len(self.starts.read_text().splitlines()), 1)
+        self.launches(1)
         self.cli("stop", "browser", "--confirmed", "--no-save")
         self.layout["browser"]["mcp_port"] = self.layout["browser"]["port"]
         self.cli("plan", "--json", reject=True)
@@ -219,17 +233,21 @@ class Cases:
         servers = json.loads((self.root / ".mcp.json").read_text())["mcpServers"]
         self.assertEqual(servers["other"], unrelated["other"])
         self.assertIn(f"http://127.0.0.1:{mcp}/mcp", (self.root / ".codex/config.toml").read_text())
-        starts = self.starts.read_text()
+        discovery, = self.launches(1)
         self.cli("start", "development", "--no-attach")
-        self.assertEqual(self.starts.read_text(), starts)
+        self.assertEqual(self.launches(1), [discovery])
         server = servers["chrome-devtools"]
-        helper = subprocess.run(["bash", "-c", server["headersHelper"]], env=self.env, cwd=self.root,
-                                capture_output=True, check=True, text=True, timeout=5)
         public = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
-        self.headers = {**public, **json.loads(helper.stdout)}
-        init = self.rpc("initialize", protocolVersion="2025-11-25", capabilities={},
-                        clientInfo={"name": "test", "version": "1"})
-        self.assertIn("tools", init["result"]["capabilities"])
+
+        def initialize(client):
+            helper = subprocess.run(["bash", "-c", server["headersHelper"]], env=self.env, cwd=self.root,
+                                    capture_output=True, check=True, text=True, timeout=5)
+            self.headers = {**public, **json.loads(helper.stdout)}
+            init = self.rpc("initialize", protocolVersion="2025-11-25", capabilities={},
+                            clientInfo={"name": client, "version": "1"})
+            self.assertIn("tools", init["result"]["capabilities"])
+
+        initialize("first")
         self.assertEqual(self.rpc("tools/list")["result"]["tools"][0]["name"], "navigate_page")
         self.rpc("tools/list", reject_headers=public)
         self.rpc("tools/list", reject_headers={**self.headers, "Origin": "https://example.invalid"})
@@ -249,19 +267,15 @@ class Cases:
         self.assertEqual(row["readiness"], "ready")
         self.assertTrue(row["endpoint"]["mcp_ready"])
         self.assertEqual(row["endpoint"]["mcp_port"], mcp)
-        backend = self.starts.read_text()
-        self.assertEqual(len(backend.splitlines()), len(starts.splitlines()) + 1)
-        pid, *args = json.loads(backend.splitlines()[-1])
-        self.assertIn(f"--browser-url=http://127.0.0.1:{cdp}", args)
+        _, pid = self.launches(2)
         self.assertEqual(navigate(8)["result"]["content"][0]["text"], f"{pid}/8")
         self.cli("start", "development-2", "--no-attach")
+        initialize("second")
         self.cli("start", "browser", "--no-attach")
-        self.assertEqual(self.starts.read_text(), backend)
         self.assertEqual(navigate(5)["result"]["content"][0]["text"], f"{pid}/5")
+        self.assertEqual(self.launches(2), [discovery, pid])
         self.cli("restart", "browser", "--no-save", "--no-attach")
-        replacement = self.starts.read_text().splitlines()
-        self.assertEqual(len(replacement), len(backend.splitlines()) + 1)
-        new_pid = json.loads(replacement[-1])[0]
+        _, _, new_pid = self.launches(3)
         self.assertNotEqual(new_pid, pid)
         self.assertEqual(navigate(8)["result"]["content"][0]["text"], f"{new_pid}/8")
         self.cli("stop", "browser", "--confirmed", "--no-save")
@@ -275,6 +289,7 @@ class Cases:
             else:
                 self.fail("DevTools process still alive after stop")
         offline()
+        self.assertEqual(self.launches(3), [discovery, pid, new_pid])
 
 
 class Claude(Cases, unittest.TestCase):

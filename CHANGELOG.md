@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased — Workspace 0.34.0, Scheduler 0.10.0, Knowledge 0.10.0 and Chat 0.22.0
+## Unreleased — Workspace 0.34.1, Scheduler 0.10.0, Knowledge 0.10.0 and Chat 0.22.0
 
+- Workspace 0.34.1 enables `--redact-network-headers` for [shared DevTools](plugins/session-workspace/README.md#shared-devtools)
+  discovery and browser sessions on both providers. Pin `chrome-devtools-mcp`
+  to 1.8.0 or later and restart the shared browser backend after upgrading.
+  Redaction covers selected sensitive headers only. Keep response bodies,
+  URLs, console data and shared cookies private. Stdio launches are unchanged.
 - Compact workspaces can configure [optional Chat updates](plugins/session-workspace/README.md#optional-chat-updates).
   The task update helper suppresses repeated evidence for one recipient and
   assignment. Ordinary delivery and required lifecycle messages are unchanged.

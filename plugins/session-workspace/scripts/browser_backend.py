@@ -51,12 +51,18 @@ class Backend:
     """Serialize calls over one pipe. An interrupted exchange is never replayed."""
 
     def __init__(self, package, port):
-        if not re.fullmatch(r"chrome-devtools-mcp@[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?", package):
+        pin = re.fullmatch(r"chrome-devtools-mcp@([0-9]+\.[0-9]+\.[0-9]+)([-.][A-Za-z0-9.]+)?", package)
+        if not pin:
             raise ValueError("DevTools needs an exact package version")
+        version = tuple(map(int, pin[1].split(".")))
+        if version < (1, 8, 0) or (version == (1, 8, 0) and pin[2]):
+            raise ValueError("Shared DevTools requires chrome-devtools-mcp 1.8.0 or later "
+                             "for page routing and header redaction")
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError("Invalid browser port")
         self.argv = ["npx", "-y", package, f"--browser-url=http://127.0.0.1:{port}",
-                     "--page-id-routing", "--no-usage-statistics", "--no-performance-crux"]
+                     "--page-id-routing", "--no-usage-statistics", "--no-performance-crux",
+                     "--redact-network-headers"]
         self._serial = threading.Lock()
         self._closing = threading.Lock()
         self._process = None
