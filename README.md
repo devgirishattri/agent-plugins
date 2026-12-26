@@ -1081,8 +1081,10 @@ scripts/
                                 # tests for both providers, and shellcheck
 ```
 
-`docs/` is gitignored. It holds machine-local design notes and plans and is
-never published with the marketplace.
+Git tracks two public guides in `docs/`, the [Workspace manual](docs/session_workspace_plugin_manual.md)
+and the [dual-harness fleet guide](docs/dual_harness_fleet.md). Keep private
+details out of both. Git ignores the local design notes, plans, trackers and
+evidence in the rest of that directory.
 
 ## Provider Discovery
 

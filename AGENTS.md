@@ -1,6 +1,6 @@
 # AGENTS.md — agent-plugins (root) — canonical operating guide
 
-**Last verified**: 2026-12-25
+**Last verified**: 2026-12-27
 **Status**: Active — single source of truth
 **Scope**: Applies to this repository and every session that works in it.
 

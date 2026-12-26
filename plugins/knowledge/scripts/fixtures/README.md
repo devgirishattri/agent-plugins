@@ -70,20 +70,30 @@ neighbour, an inbound-only link, an explicit previous-model request, a
 superseded neighbour, an exploratory question, a link sentence that merely
 mentions a prompt word, and negatives.
 
-Known limitation, measured (single repeat, hook modes). Tuning set:
-`hook-selective` recall@5 0.958 and returned precision 0.630, against 0.958
-and 0.526 for the unfiltered `hook-on` — every noise expansion on a positive
-case is gone, c26 is kept, and the negative c28 still gains its neighbour
-because "promotion" appears verbatim in the link sentence. Held-out set:
-`hook-selective` equals `hook-off` (recall@5 0.958, returned precision 0.535)
-while `hook-on` reaches recall 1.000 at returned precision 0.486. Selective
-drops every held-out expansion, including the one relevant one, h01, whose
-link sentence overlaps the prompt only as `ship`/`Shipping`, which the
-exact-or-six-letter-prefix rule cannot match. This says nothing about unseen
-data in general, only about these 14 cases.
-The rule is deliberately not loosened: a stem match that joins those two
-also joins `shipped`/`shipping` in a negative held-out case and re-admits
-noise. Run both corpora when changing the graph tier.
+To reproduce the hook comparison, run the command above once per corpus.
+Use `--modes hook-off hook-on hook-selective --repeats 1 --warmup 0`.
+For the held-out run, change the corpus filename to `retrieval-eval-holdout.json`
+and choose a separate output file. Both providers reproduced the following
+metrics on 26 December 2026.
+
+| Corpus | Mode | Recall@5 | Returned precision@5 |
+|---|---|---:|---:|
+| Tuning | `hook-off` | 0.938 | 0.623 |
+| Tuning | `hook-on` | 0.958 | 0.526 |
+| Tuning | `hook-selective` | 0.958 | 0.630 |
+| Held-out | `hook-off` | 0.958 | 0.535 |
+| Held-out | `hook-on` | 1.000 | 0.486 |
+| Held-out | `hook-selective` | 0.958 | 0.535 |
+
+On the tuning set, selective expansion keeps c26 and removes all irrelevant
+expansions from positive cases. Negative case c28 still gains its neighbour
+because the link sentence contains "promotion".
+
+On the 14 held-out cases, selective mode drops every expansion, including
+the relevant one in h01. The exact match or six-letter prefix rule misses
+`ship` and `Shipping`. Stemming would also match `shipped` and `shipping` in a
+negative case. These results apply only to these fixtures. Run both corpora
+when changing the graph tier.
 
 ## Categories in the baseline
 

@@ -422,8 +422,11 @@ for gp in sorted(HERE.glob('*/graders/*.md')):
     else:
         fail(f'{case}/{gp.name}: unknown grader type {g["type"]}')
 
-# traces: the live distill transcript (if present) must not trip any no-store/guarded grader
-trace = HERE.parents[2] / '.tmp/distill-live-validation/behavior-assessment.json'
+# Prefer a fresh Distill transcript, then check the saved local copy if present.
+assessment = Path('distill-live-validation/behavior-assessment.json')
+trace = HERE.parents[2] / '.tmp' / assessment
+if not trace.is_file():
+    trace = HERE.parents[2] / 'docs/evidence' / assessment
 if trace.is_file():
     calls = json.load(open(trace)).get('tool_calls', [])
     for gp in sorted((HERE / 'knowledge-distill-no-approval/graders').glob('no-*.md')):
