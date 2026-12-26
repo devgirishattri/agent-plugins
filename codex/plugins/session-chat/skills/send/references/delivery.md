@@ -33,6 +33,8 @@ Session-chat uses umask `077`, enforces directories `0700` and files `0600`, and
 
 Before a live paste, the sender writes `notices/<id>-<recipient>` in the recipient's message directory. It holds one SHA-256 digest of the recipient name and the exact line, never the text. `KNOWLEDGE_RECALL_ON_AGENT_MESSAGES=false` uses it once to recognize a genuine delivery. A failed paste withdraws it. Later sends delete expired notices and no other files. A notice that cannot be written never delays or fails a delivery.
 
+`send-update.sh` keeps one file per optional update in `updates/`. The file name is a digest of the sender, recipient, task, assignment, event and evidence. It holds the message ID and the sending process ID, never the text. Only the sent log or the recipient's archive proves a result. A queue row or the sender's own archive row shows that a durable copy was accepted, so the update stays unconfirmed. An unsafe or damaged record proves nothing. A file expires after the archive retention only if its name and whole content are generated. After that, the same update can be sent again. Scheduler files are only read.
+
 ## Tunables
 
 - `SESSION_CHAT_VERIFY_TIMEOUT_MS`: marker verification timeout in milliseconds. Default: `4000`.
@@ -50,6 +52,7 @@ Before a live paste, the sender writes `notices/<id>-<recipient>` in the recipie
 - `SESSION_CHAT_RECENT_ID_TTL_MS`: how long surfaced message ids suppress duplicate live arrivals. Default: `600000`.
 - `SESSION_CHAT_REPLY_SCAN_BYTES`: maximum dispatch prefix bytes for reply correlation. Default: `4096`; an undecided envelope records nothing.
 - `SESSION_CHAT_DISPATCH_INLINE_MAX`: maximum trusted dispatch-body characters shown inline. Default: `6000`; total hook context remains capped at `10000`.
+- `SESSION_CHAT_NOTIFICATIONS`: JSON object of optional update events to booleans, read only by `send-update.sh`. Only `false` mutes an event. Default: unset, so every update is sent.
 - `SESSION_CHAT_TARGET_MESSAGES_DIR`: overrides the local mailbox and every target mailbox. Export the same absolute directory in all participating panes before starting their agents; otherwise senders and receivers can resolve different queues.
 
 ## Common Failures

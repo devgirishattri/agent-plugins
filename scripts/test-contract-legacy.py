@@ -23,6 +23,9 @@ class Cases:
         self.base=Path(self.temp.name).resolve();self.scripts=self.base/'scripts';self.scripts.mkdir()
         source=Path(os.environ.get('CONTRACT_LEGACY_'+self.provider.upper()+'_SCRIPTS',str(ROOT/self.tree/'session-scheduler/scripts')))
         for path in source.glob('*.sh'): shutil.copy(path,self.scripts/path.name)
+        # Both cleanup paths use this reader. Older source overrides predate it.
+        if (source/'resource_state.py').is_file():
+            shutil.copy(source/'resource_state.py', self.scripts/'resource_state.py')
         if self.provider == 'codex' and (source/'cleanup').is_dir():
             shutil.copytree(source/'cleanup', self.scripts/'cleanup')
         self.home=self.base/'store';self.states=self.base/'states';self.states.mkdir()

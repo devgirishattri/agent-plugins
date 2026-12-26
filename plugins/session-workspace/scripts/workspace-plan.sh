@@ -201,6 +201,7 @@ printf '%s\n' "$PLAN_JSON" | jq -r -L "$HERE" '
   (if .peers.advisory then
      "project: advisory roles, independent workers",
      "  knowledge: " + (.peers.knowledge | knowledge_summary),
+     "  notifications: " + (.peers.notifications | notification_summary),
      (.peers.defaults | to_entries[] | "  default \(.key): runtime=\(.value.runtime) model=\(.value.model) effort=\(.value.effort)"),
      (.peers.models // {} | to_entries[] | "  models \(.key): " + (.value | join(", "))),
      (.peers.efforts // {} | to_entries[] | "  efforts \(.key): " + (.value | join(", "))),

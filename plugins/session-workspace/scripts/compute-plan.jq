@@ -22,7 +22,7 @@ include "secret-policy";
 ## Environment variable NAMES ONLY are ever computed here — never a value.
 ## Shown names are the union of: the role's env_group value keys, configured
 ## pane_name_aliases, the engine-always identity and harness vars, compact
-## agent recall variables, and — when the role's
+## agent recall and notification variables, and — when the role's
 ## env_group has pin_to_session=true — the coordination HOME var name for
 ## each store in stores.pin.
 ##
@@ -254,7 +254,7 @@ def coordination_var_name(store):
                 + $aliases
                 + $engine_always
                 + (if $cfg.peers.advisory and $p.role != "service"
-                   then ["KNOWLEDGE_AUTO_RECALL", "KNOWLEDGE_RECALL_ON_AGENT_MESSAGES"] else [] end)
+                   then ["KNOWLEDGE_AUTO_RECALL", "KNOWLEDGE_RECALL_ON_AGENT_MESSAGES", "SESSION_CHAT_NOTIFICATIONS"] else [] end)
                 + (if $peers then ["XDG_STATE_HOME"] else [] end)
                 + (if $pin_to_session then [$pin[] | coordination_var_name(.)] else [] end)
                 | unique
@@ -281,6 +281,7 @@ def coordination_var_name(store):
   peers: ({session: $cfg.peers.session, limits: ($cfg.peers.limits // {}),
           scheduler_store: (if ($pin | index("scheduler")) != null then store_path($store_base; $store_overrides; "scheduler") else null end)} + (if $cfg.peers.advisory then
             ($cfg.peers | {advisory, knowledge: ($cfg | compact_knowledge("both")),
+              notifications: ($cfg | compact_notifications),
               defaults: ([$cfg.sessions[] | select(.id == $cfg.peers.session) | pane_runtime($cfg; .panes[0])][0] as $first
               | $cfg.roles | del(.service) | with_entries(.value = role_choice($cfg; .key; $first)))}
               + with_entries(select(.key | IN("models", "efforts", "workers", "lead"))))

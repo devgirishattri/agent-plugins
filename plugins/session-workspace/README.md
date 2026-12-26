@@ -575,11 +575,108 @@ can cause an extra lookup. The check cannot distinguish an identical copy
 submitted first in the same pane while its notice is pending. It conveys
 no authority or approval.
 
-Upgrade both trees to Workspace 0.33.0, Knowledge 0.10.0 and Chat 0.21.0.
+Use at least Workspace 0.33.0, Knowledge 0.10.0 and Chat 0.21.0 on both providers.
 Inspect `peers.knowledge` in `workspace plan --json` and `workspace doctor`.
 Relaunch affected agents. Running panes retain their launch environment.
 For rollback, remove the object before downgrading and relaunch. No memory,
 queue or Scheduler store migration is required.
+
+## Optional Chat updates
+
+Use Workspace 0.34.0 and Chat 0.22.0 on the sending side. A compact project
+can turn off routine copies and courtesy acknowledgements with this layout.
+
+```json
+{
+  "project": "sample",
+  "notifications": {"routine": false, "acknowledgement": false}
+}
+```
+
+All seven keys are optional JSON booleans. Each defaults to `true`.
+The example keeps `milestone`, `decision`, `blocker`, `handover` and `completion`.
+Check `peers.notifications` with `workspace plan --json` or `workspace doctor`.
+Unknown keys and non-booleans fail validation.
+
+New Claude and Codex leads, orchestrators, executors and reviewers receive the
+configured object as `SESSION_CHAT_NOTIFICATIONS`. The launcher sends `{}` when
+the setting is absent, so an unrelated tmux setting cannot mute updates.
+The preferences stay local to each agent. Versioned workspaces can supply a
+JSON string through the existing `env.groups.<group>.values` setting.
+Relaunch affected agents after a change. To roll back, remove the object
+before downgrading and relaunch. No existing store needs conversion.
+
+Follow the [optional Chat update instructions](../session-chat/references/optional-updates.md).
+For example, with the absolute Chat plugin directory in `CHAT_ROOT`, send
+one milestone to an authorized recipient.
+
+```sh
+bash "$CHAT_ROOT/scripts/send-update.sh" --event milestone --task task-1700000000-aabbccdd --evidence a10bc34 --change "Parser checks passed" --next "Review the changed files" --fallback "Check the parser only. Leave fixtures unchanged." worker
+```
+
+Use a new evidence revision when the evidence changes. The same sender,
+recipient, assignment, event and evidence identify a repeat. Use the
+original task ID. Add a short, authorized fallback when the recipient's
+access is missing or uncertain. The helper cannot determine that access.
+Without a readable assignment the update can still go through without
+duplicate detection. A queued message is already accepted by the transport.
+If delivery is uncertain or staged, check the receipt before any further action.
+
+Only discretionary copies use this route. Send actionable blockers,
+assignments, approval requests, reviews, required receipts, delivery failures
+and safety reports on their ordinary routes. A Chat handover cannot transfer
+resource ownership. Use [Scheduler reservations](../session-scheduler/skills/task-resource/SKILL.md)
+for a shared resource. Resolve existing claims before reverting Scheduler.
+
+## Workspace usage
+
+`workspace usage` reads existing project records on demand. It writes no
+ledger, dashboard, transcript or report. No migration or restart is necessary.
+
+```sh
+workspace usage
+workspace usage --task task-1700000000-aabbccdd --json
+workspace usage --session codex executor task-1700000000-aabbccdd ./executor.jsonl \
+  --session claude reviewer task-1700000000-aabbccdd ./reviewer.jsonl
+```
+
+Use `--config PATH` to select a workspace. The default reads only granted,
+pinned Chat and Scheduler stores inside the project root. A managed agent
+also needs the matching inherited paths. The report skips missing or unsafe
+stores. It uses bounded reads and marks incomplete or malformed ledgers.
+The text report shows up to 12 task rows. Use `--json` for all rows.
+
+The report never searches provider homes. To include provider counters,
+choose a dedicated local JSONL file for each session and pass
+`--session PROVIDER ROLE TASK FILE`. The provider is `codex` or `claude`.
+The role is `lead`, `orchestrator`, `executor` or `reviewer`.
+Use `-` for an unknown role or task, including a session spanning several
+tasks. Labels come from the caller. The report checks the task ID against
+the ledger and the session directory against the project root. It cannot
+verify the role or split one provider session between tasks.
+
+| Measure | Interpretation |
+|---|---|
+| Requests and verdicts | Each transition into review counts once. A subsequent completion or block closes that review. Replayed delivery and verdict artifacts do not add another review. These counts confer no approval. |
+| Messages | Count unique outbound IDs in the retained Chat log. Live, queued and unsubmitted are initial transport states. A task column or exact review dispatch ID links a message. Older rows can lack an association. |
+| Task time | Elapsed runs from first assignment to completion. An uninterrupted verification operation in a v1 contract counts as active. A block until reassignment counts as waiting. The remainder stays unknown. |
+| Session time | Union recorded turn intervals. Do not add concurrent turns or add turn time to task time. The current readers cannot separate model processing from waits inside a turn. |
+| Tokens | Use the latest measured [Codex cumulative usage](https://github.com/openai/codex/blob/main/codex-rs/tui/src/token_usage.rs) or distinct Claude request records. [Claude cache reads and writes](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) join uncached input once. Input already includes the reported cache portions. |
+| Calls | Count distinct recorded tool calls. Agent launches have a separate count. An independently metered retry counts once. Aggregate parent results and ambiguous child histories are excluded. |
+| Repeated context | Count UTF-8 bytes after the first identical structured Codex developer block or Claude hook context block, using digests in memory. Compute each row and the combined total independently. These are observed bytes, with no token conversion. |
+
+`?` in text and `null` in JSON mark unknown fields. A star marks a counter
+seen in only some selected sessions. Inspect `coverage`, `partial_sessions`
+and `sessions_with_counter` before comparing subtotals. `counts` covers the
+task table and `observed` covers the selected sessions. Chat trims older
+rows. Missing records and provider format changes can limit coverage.
+The report cannot measure cost or attribute unrecorded work.
+
+Select at most 64 files, each at most 64 MiB with 4 MiB per line and 100,000
+lines. The combined limit is 250,000 records, aliases and context blocks
+before deduplication. Use a single stable snapshot per session. Conflicting labels, mixed
+projects, ambiguous paths and symlinks are refused. A checkout outside the
+project root needs a separate report. Stop using the command to roll back.
 
 ## Managed services and Chrome DevTools
 

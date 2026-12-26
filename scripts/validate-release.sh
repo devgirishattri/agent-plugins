@@ -102,8 +102,8 @@ end
 # Check every Claude entry point, including paired command and skill files.
 explicit = {
   "knowledge" => %w[knowledge consolidate init],
-  "session-scheduler" => %w[task-contract],
-  "session-workspace" => %w[session-workspace workspace-install workspace-browser-config]
+  "session-scheduler" => %w[task-contract task-resource],
+  "session-workspace" => %w[session-workspace workspace-install workspace-browser-config workspace-usage]
 }
 explicit.each do |plugin, names|
   names.each do |name|
@@ -1214,6 +1214,10 @@ python3 scripts/package-shared-helpers.py
 python3 -B scripts/test-knowledge-routing.py
 python3 -B scripts/test-browser-backend.py
 python3 -B scripts/test-shared-browser.py
+python3 -B scripts/test-chat-updates.py
+python3 -B scripts/test-usage-records.py
+python3 -B scripts/test-workspace-usage.py
+python3 -B scripts/test-task-resource.py
 if [ -f plugins/session-chat/scripts/test-auto-name-pane.sh ]; then
   bash plugins/session-chat/scripts/test-auto-name-pane.sh
 fi

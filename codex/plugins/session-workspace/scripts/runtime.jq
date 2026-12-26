@@ -10,6 +10,13 @@ def compact_knowledge($default_mode):
 def knowledge_summary:
   "auto_recall=\(.auto_recall) recall_on_agent_messages=\(.recall_on_agent_messages)";
 
+def compact_notifications:
+  {routine: true, acknowledgement: true, milestone: true, decision: true,
+   blocker: true, handover: true, completion: true} + (.peers.notifications // {});
+
+def notification_summary:
+  "optional Chat updates " + (to_entries | map("\(.key)=\(.value)") | join(" "));
+
 # A compact worker stores a complete choice, including provider defaults.
 # The stored agent object replaces both role fields even after a config edit.
 def compact_choice(role; pane):

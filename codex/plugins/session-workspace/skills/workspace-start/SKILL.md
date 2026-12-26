@@ -16,6 +16,7 @@ No owner flag applies. Only the caps in `lead` limit the number of workers. Repo
 `workspace status --json` before retrying an uncertain launch.
 
 New agents use the [project recall settings](../session-workspace/SKILL.md#project-setup) in `peers.knowledge`.
+The same launch applies the optional Chat preferences in `peers.notifications`.
 Reattaching keeps the original settings. Restart affected sessions and relaunch workers to pick up changes.
 
 In that layout the first orchestrator has pane `<project>-orchestrator-1` in

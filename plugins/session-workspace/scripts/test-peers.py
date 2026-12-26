@@ -697,6 +697,48 @@ class Knowledge(Base):
             del target['knowledge']
 
 
+class Notifications(Base):
+    def test_optional_updates(self):
+        self.env['SESSION_CHAT_NOTIFICATIONS'] = '{"decision":false}'
+        names = ('routine', 'acknowledgement', 'milestone', 'decision', 'blocker', 'handover', 'completion')
+        for prefs in (None, {}, {'routine': False, 'acknowledgement': False}, dict.fromkeys(names, False)):
+            with self.subTest(prefs=prefs):
+                self.cfg = {'project': 'x', 'services': {'main': {'command': ['sleep', '10']}}}
+                if prefs is not None:
+                    self.cfg['notifications'] = prefs
+                self.write()
+                plan = self.plan()
+                self.assertEqual(plan['peers']['notifications'], {**dict.fromkeys(names, True), **(prefs or {})})
+                agent, service = [s['panes'][0] for s in plan['sessions']]
+                self.assertIn('SESSION_CHAT_NOTIFICATIONS', agent['env_names'])
+                self.assertNotIn('SESSION_CHAT_NOTIFICATIONS', service['env_names'])
+                self.assertNotIn('SESSION_CHAT_NOTIFICATIONS', self.exports(service['name']))
+                self.assertNotIn('SESSION_CHAT_NOTIFICATIONS', plan['sessions'][0]['pinned_session_env'])
+                self.assertIn('export SESSION_CHAT_NOTIFICATIONS=', self.exports(agent['name']))
+                self.assertEqual(agent['secret_keys'], [])
+                self.assertEqual({g['store'] for g in agent['grants']}, {'messages', 'scheduler', 'contexts', 'memory'})
+        for script in ('workspace-plan', 'workspace-doctor'):
+            self.assertIn('routine=false', self.run_script(script).stdout)
+
+    def test_only_optional_events(self):
+        self.assertNotIn('notifications', self.plan()['peers'])
+        self.assertNotIn('SESSION_CHAT_NOTIFICATIONS', self.exports('sample-master'))
+        self.cfg['peers']['notifications'] = {'routine': False}
+        self.write()
+        self.assertNotEqual(self.validate()[0], 0)
+        self.cfg = {'project': 'x', 'notifications': {'decision': True}}
+        self.write()
+        self.assert_valid()
+        for value in ([], None, True, 'off', {'safety': False}, {'approval': False}, {'review': False},
+                      {'receipt': False}, {'failure': False}, {'blocker': None}, {'routine': 0}, {'routine': 'false'}):
+            with self.subTest(value=value):
+                self.cfg['notifications'] = value
+                self.write()
+                code, output = self.validate()
+                self.assertNotEqual(code, 0)
+                self.assertIn('notifications', output)
+
+
 class Lists(Base):
     """models, efforts, workers and lead of a project layout: checks, defaults and
     the choice of one start. No tmux and no agent."""

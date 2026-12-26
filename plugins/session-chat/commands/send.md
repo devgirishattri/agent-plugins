@@ -26,3 +26,5 @@ If the recipient is busy, the helper can queue the message. Internally that retu
 6. If the target is not found, run `/panes` to show available targets.
 7. If the error mentions duplicate names, ask the user to rename one pane via `/whoami`.
 8. A busy recipient yields a "Queued to ..." result. That result is durable success, so **do not retry it**. It arrives on the recipient's next turn, and resending duplicates it. Raising `SESSION_CHAT_VERIFY_TIMEOUT_MS` only makes more sends land *live*. It does not affect delivery. Retry only a hard failure (no name, unknown or ambiguous target), and only after fixing the named cause.
+
+For a copy that the recipient can do without, such as routine progress or a courtesy acknowledgement, see [optional task updates](../references/optional-updates.md). Its separate helper can mute and deduplicate. This command does not grant access to that helper.

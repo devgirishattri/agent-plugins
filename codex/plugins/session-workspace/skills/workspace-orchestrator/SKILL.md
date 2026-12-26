@@ -23,6 +23,10 @@ Keep separate safeguards for deployments, destructive operations, force
 pushes, credential changes and other sensitive work.
 
 Use Chat for coordination and Scheduler for tracked assignments and verdicts.
+Use Chat's optional update helper for discretionary progress and courtesy replies.
+Reference the Scheduler task, changed evidence and next action. Add a short authorized summary if the recipient cannot read the task.
+Keep required messages on their normal routes, including approvals, delivery failures, receipts and safety reports.
+A queued copy needs no repeat. Only a verified reservation grant permits a reserved resource handover.
 Initiate reviews, investigate findings, request corrections and verify the
 result. Choose additional reviews as useful. Honor required reviews.
 For `reviewed_git`, use the [target and evidence rules](references/reviewed-git.md).

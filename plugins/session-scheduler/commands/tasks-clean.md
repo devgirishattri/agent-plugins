@@ -9,6 +9,8 @@ allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/tasks-clean.sh" *)
 Lead with the result. Add text only for errors or the follow-ups below. This command is destructive. Deletion needs an explicit user confirmation. The default is a dry-run with `--older-than 7`. The unit is **days**. A bare integer is days on both providers.
 
 The command always retains tasks with a verification contract (see the `task-contract` skill), whatever their age or status.
+Cleanup retains tasks that hold or await a resource and all their direct and indirect prerequisites.
+If it cannot verify a reservation or its dependencies, cleanup stops.
 
 One task's cleanup removes these items by exact name, never an `<id>-*` glob: `tasks/<id>.json`, `prompts/<id>.md`, `prompts/<id>-review.md`, `prompts/<id>-ack-{done,blocked,review}.md`, the verdict artifacts and notices named by the task's recorded verdict events (`prompts/<id>-verdict-<event>.md` and `-notice.md`), the whole `handoffs/<id>/` directory, and a leftover `locks/<id>.lock/`.
 

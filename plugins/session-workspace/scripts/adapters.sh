@@ -347,6 +347,7 @@ _env_pin_mark() {
 #   ENV_PANE_NAME           the pane's name (identity + alias value)
 #   ENV_RECALL_MODE         compact agent recall mode, empty otherwise
 #   ENV_RECALL_MESSAGES     compact agent message gate, empty otherwise
+#   ENV_NOTIFICATIONS       compact optional update preferences, empty otherwise
 #   ENV_GROUP_VALUE_NAMES   array — env.groups.<g>.values keys
 #   ENV_GROUP_VALUE_VALUES  array — env.groups.<g>.values values (parallel)
 #   ENV_PANE_NAME_ALIASES   array — env.pane_name_aliases
@@ -381,6 +382,8 @@ _env_build_map() {
   if [ -n "${ENV_RECALL_MODE:-}" ]; then
     _env_set "KNOWLEDGE_AUTO_RECALL" "$ENV_RECALL_MODE"
     _env_set "KNOWLEDGE_RECALL_ON_AGENT_MESSAGES" "$ENV_RECALL_MESSAGES"
+    # Explicit {} protects an unconfigured project from a stale tmux override.
+    _env_set "SESSION_CHAT_NOTIFICATIONS" "$ENV_NOTIFICATIONS"
   fi
 
   # A VS Code window accepts one Claude Code session at a time, so panes that
@@ -727,14 +730,15 @@ _env_prepare_inputs() {
 
   _load_plan_and_pane "$config_override" "$pane_name" || return 1
 
-  # Resolve both fields even when the caller or tmux server has its own values.
-  local recall
-  recall="$(printf '%s' "$CONFIG_JSON" | jq -r -L "$HERE" --arg role "$ROLE_NAME" '
+  # Resolve agent preferences even when the caller or tmux server has its own.
+  local settings
+  settings="$(printf '%s' "$CONFIG_JSON" | jq -r -L "$HERE" --arg role "$ROLE_NAME" '
     include "runtime";
     select(.peers.advisory and $role != "service")
-    | compact_knowledge("1") | [.auto_recall, .recall_on_agent_messages] | @tsv
+    | compact_knowledge("1") as $knowledge
+    | [$knowledge.auto_recall, $knowledge.recall_on_agent_messages, ((.peers.notifications // {}) | tojson)] | @tsv
   ')" || return 1
-  IFS=$'\t' read -r ENV_RECALL_MODE ENV_RECALL_MESSAGES <<<"$recall"
+  IFS=$'\t' read -r ENV_RECALL_MODE ENV_RECALL_MESSAGES ENV_NOTIFICATIONS <<<"$settings"
 
   local env_group
   env_group="$(printf '%s' "$CONFIG_JSON" | jq -r --arg r "$ROLE_NAME" '.roles[$r].env_group // "none"')"

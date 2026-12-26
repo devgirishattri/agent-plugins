@@ -88,12 +88,24 @@ file_mtime() {
   printf '%s\n' "${m:-0}"
 }
 
+# Protect owners, FIFO tickets and all their prerequisites. Legacy stores
+# still need no Python. An unreadable reservation cannot authorize deletion.
+resource_tasks() {
+  if [ -e "$SCHEDULER_DIR/resources" ] || [ -L "$SCHEDULER_DIR/resources" ]; then
+    python3 -I -B "$(dirname "$0")/resource_state.py"
+  fi
+}
+reserved=$(resource_tasks) || exit 1
+is_reserved() {
+  [[ $'\n'"$reserved"$'\n' == *$'\n'"$1"$'\n'* ]]
+}
+
 # --- Phase 1: task candidates ---
 shopt -s nullglob
 files=("$TASKS_DIR"/*.json)
 shopt -u nullglob
 
-contract_kept=()   # contracted tasks that cleanup always retains
+protected=()       # contracted tasks and open resource reservations
 candidates=()      # task JSON paths
 candidate_ids=()   # their ids (from file content, validated)
 for f in ${files[@]+"${files[@]}"}; do
@@ -116,7 +128,11 @@ for f in ${files[@]+"${files[@]}"}; do
   # Verification contracts keep their task and evidence in v1: cleanup never
   # deletes a contracted task, whatever its status or age.
   if jq -e 'has("contract")' "$f" >/dev/null 2>&1; then
-    contract_kept+=("kept $id (verification contract retained)")
+    protected+=("kept $id (verification contract retained)")
+    continue
+  fi
+  if is_reserved "$id"; then
+    protected+=("kept $id (resource reservation or prerequisite)")
     continue
   fi
   candidates+=("$f")
@@ -130,7 +146,7 @@ is_candidate() {
   for x in "${candidate_ids[@]+"${candidate_ids[@]}"}"; do [ "$x" = "$1" ] && return 0; done
   return 1
 }
-kept_lines=("${contract_kept[@]+"${contract_kept[@]}"}")
+kept_lines=("${protected[@]+"${protected[@]}"}")
 final_ids=()
 for cid in "${candidate_ids[@]+"${candidate_ids[@]}"}"; do
   referrers=""
@@ -421,6 +437,16 @@ for id in "${final_ids[@]+"${final_ids[@]}"}"; do
     unlock_unheld "$id"
     echo "WARN: kept $id: a verification contract was attached during cleanup." >&2
     continue
+  fi
+  # The digest child has already checked every task under lock. A bare
+  # apply must recheck this one after waiting for its lock.
+  if [ -z "$PREVIEW_SHA" ]; then
+    reserved=$(resource_tasks) || { task_unlock "$id"; exit 1; }
+    if is_reserved "$id"; then
+      task_unlock "$id"
+      echo "kept $id (resource reservation or prerequisite)"
+      continue
+    fi
   fi
   rm -f "$(task_path "$id")"
   i=0

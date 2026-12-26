@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased — Workspace 0.33.0, Knowledge 0.10.0 and Chat 0.21.0
+## Unreleased — Workspace 0.34.0, Scheduler 0.10.0, Knowledge 0.10.0 and Chat 0.22.0
+
+- Compact workspaces can configure [optional Chat updates](plugins/session-workspace/README.md#optional-chat-updates).
+  The task update helper suppresses repeated evidence for one recipient and
+  assignment. Ordinary delivery and required lifecycle messages are unchanged.
+  Omit `notifications` to keep every event enabled.
+- [`workspace usage`](plugins/session-workspace/README.md#workspace-usage)
+  reports observed reviews, deliveries, elapsed and classified time from
+  project records. Explicit local transcripts can supply tokens, calls and
+  repeated context bytes. It saves no report or message bodies.
+- [`task-resource`](plugins/session-scheduler/skills/task-resource/SKILL.md)
+  offers optional first-in, first-out reservations under the existing Scheduler
+  home. The holder verifies cleanup before release. Recovery requires evidence
+  that the previous owner cannot resume. Resolve outstanding claims before
+  rolling back. No additional workflow stage is required.
 
 - Compact projects can set `knowledge.auto_recall` to `off`, `session`,
   `prompt` or `both`. Plan and doctor report the resolved settings.

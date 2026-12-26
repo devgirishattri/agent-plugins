@@ -15,10 +15,10 @@ Every plugin below ships for both providers at the same version number.
 | Plugin | Version | Purpose |
 |--------|---------|---------|
 | `session-manager` | 2.0.1 | List local sessions and delete sessions with explicit confirmation. |
-| `session-chat` | 0.21.0 | Name tmux panes, send messages, and dispatch tasks between sessions |
-| `session-scheduler` | 0.9.2 | Track and assign tasks, retain decision notes, and route work to reviewers |
+| `session-chat` | 0.22.0 | Name tmux panes, send messages and filter optional task updates |
+| `session-scheduler` | 0.10.0 | Assign and review tasks, retain decisions and reserve shared resources |
 | `knowledge` | 0.10.0 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.33.0 | Tmux projects with autonomous workers, managed applications, Chrome DevTools, engineering audits and optional reviewed Git |
+| `session-workspace` | 0.34.0 | Manage tmux workers, services and Chrome DevTools, report usage and coordinate reviews |
 | `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.4.1 | Guide users through changed controls with a live, clickable tour in a running app |
 
@@ -34,6 +34,8 @@ under WSL. The scripts run on the bash 3.2 that macOS ships.
 | Dependency | Needed by | Hard or optional |
 |------------|-----------|------------------|
 | `jq` | `session-scheduler`, `session-workspace` | Hard. Both refuse to run without it. |
+| `jq` | Optional Chat updates | Reads preferences and assignment metadata. Without it the optional message goes through without filtering or duplicate detection. |
+| `python3`, `tmux`, `ps` | Scheduler reservations | The helper verifies a named tmux caller. Cleanup checks reservation records with Python when present. |
 | `python3`, `git` | `session-scheduler` | Python 3 validates prompt drafts and reviewed Git evidence. Verification contracts require both tools. |
 | `node`, `python3` | `session-walkthrough` tests | Required to run the plugin suite and the live tour overlay tests (`node:test`, no packages). The tour itself runs in the browser and needs neither. |
 | `python3`, `gh` | `session-workspace` PR status | Python is required; live GitHub reads additionally require authenticated `gh`. |
@@ -47,7 +49,7 @@ under WSL. The scripts run on the bash 3.2 that macOS ships.
 | `python3` | `knowledge` search and recall | Hard. `memory-search.sh` calls it unguarded, so `/knowledge:search`, `/knowledge:recall`, and auto-recall all need it. |
 | `python3` | `knowledge` v2 handoffs | Required to save or regenerate structured scope/items. Legacy v1 and plain snapshot writes retain their existing behavior. |
 | `python3` | `session-manager` on Codex | Required for session listing and deletion previews, including names from `session_index.jsonl`. |
-| `python3` | `session-workspace` | Used by project layout, environment and lifecycle helpers. |
+| `python3` | `session-workspace` | Used by project layout, environment and lifecycle helpers. The usage report needs Python 3.9 or newer. |
 | `python3` | `knowledge` doctor, `session-chat` message surfacing | Optional. Both degrade rather than fail. |
 | `codex` CLI | `session-manager` on Codex | Required for native deletion. Single-session deletion exits 127 if the CLI is unavailable. Bulk deletion can return 1 when planning or deletion fails. |
 | GNU or BSD `date` plus a zoneinfo tree | `chronos` | Hard. It validates `AGENT_PLUGINS_TIME_ZONE` against the system zoneinfo. |
@@ -388,6 +390,11 @@ rows without recipient context remain explicitly unknown. Correlation does not
 establish task completion. Live hook JSON needs Python or jq to decode its
 `prompt`; without either, live correlation is unavailable.
 
+Use [optional task updates](plugins/session-workspace/README.md#optional-chat-updates)
+for discretionary progress copies. Send only the task ID, change, evidence
+revision and next action. Include an authorized fallback when task access is uncertain.
+Keep required approvals, reviews, receipts, failures and safety reports on their existing routes.
+
 ### session-scheduler
 
 Upgrade Chat, Scheduler and Workspace in participating panes together. Use `task-new` for
@@ -397,6 +404,12 @@ or [Claude](plugins/session-scheduler/references/workflow.md).
 Use `task-status --board` for the dashboard. The board and doctor scripts
 remain available for existing automation. Select `task-contract` explicitly
 to opt into pinned verification before assignment.
+
+For a scarce suite, build, disposable database or browser, explicitly invoke
+[`task-resource`](plugins/session-scheduler/skills/task-resource/SKILL.md).
+Participants use one name per independent resource and share the Scheduler store.
+Only a new `granted` result starts work. Keep ownership through verified cleanup.
+The next waiter must claim the resource. A timeout or silence cannot transfer it.
 
 For authorized reviewed work, an orchestrator can use this Codex skill. Claude uses the same arguments
 with `/session-scheduler:task-new`.
@@ -495,7 +508,7 @@ uncertain transition. The contract engine and other helpers do not report them y
 
 ### session-workspace
 
-Workspace 0.33.0 uses [one project layout](plugins/session-workspace/README.md#quick-start).
+Workspace 0.34.0 uses [one project layout](plugins/session-workspace/README.md#quick-start).
 Start with `{"project":"x"}` in `.agent-workspace/workspace.json`. Choose a
 unique ID. The orchestrator and checkout `main` default to `.`. Set `orchestrator`
 and `repos` to choose other directories. No mode selection is needed.
@@ -514,6 +527,12 @@ Projects can [choose automatic Knowledge recall](plugins/session-workspace/READM
 and [share one DevTools backend per browser](plugins/session-workspace/README.md#shared-devtools).
 Both are optional. Existing files keep automatic recall at startup and on prompts,
 and keep one stdio registration per configured browser.
+Add `"notifications":{"routine":false,"acknowledgement":false}` to
+mute optional routine copies and courtesy replies. Check the resolved
+preferences in `workspace plan` and relaunch affected agents.
+Run [`workspace usage`](plugins/session-workspace/README.md#workspace-usage)
+for an on-demand local report. Provider counters require explicitly selected
+transcripts. Unavailable measurements stay unknown.
 Reviewer read-only behavior is guidance. Add [managed apps and Chrome DevTools](plugins/session-workspace/README.md#managed-services-and-chrome-devtools)
 and [optional reviewed Git](plugins/session-workspace/README.md#optional-reviewed-git)
 without selecting a permission mode. See the
@@ -776,6 +795,7 @@ or reload the session. Command-scoped exports affect only that invocation.
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `SESSION_CHAT_VERIFY_TIMEOUT_MS` | `4000` | Maximum marker-verification wait for each live-send attempt. |
+| `SESSION_CHAT_NOTIFICATIONS` | `{}` | Sender preferences for `send-update.sh`. Only a JSON `false` for a known optional event mutes it. The compact workspace launcher supplies this value to new agents. |
 | `SESSION_CHAT_SETTLE_MS` | `300` | Delay after Enter before another sender may use the target pane. |
 | `SESSION_CHAT_SUBMIT_VERIFY_MS` | `1000` | After Enter, how long to wait for the recipient's input line to clear. If the text is still staged, one extra Enter follows and is checked for the same window; still staged means exit 4 (unsubmitted) with the durable copy queued. `0` turns the check off. |
 | `SESSION_CHAT_SUBMIT_RETRY_DELAY_MS` | `250` | Pause before that single extra Enter, so a paste burst in the recipient's TUI can end first. |

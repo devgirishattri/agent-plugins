@@ -196,7 +196,7 @@ def provider_of(models, name):
 
 
 def choice_lists(layout):
-    """Check models, efforts, workers, knowledge and lead. Return the ones that are set, with
+    """Check the compact launch settings. Return the ones that are set, with
     every list written out. The first entry of a list is its default."""
     if {"models", "efforts"} & set(layout) and "runtimes" in layout:
         raise ValueError("models and efforts replace runtimes. To give a role another provider, set defaults.<role>.model. "
@@ -255,6 +255,12 @@ def choice_lists(layout):
             raise ValueError("knowledge.auto_recall must be off, session, prompt or both")
         if type(knowledge.get("recall_on_agent_messages", True)) is not bool:
             raise ValueError("knowledge.recall_on_agent_messages must be true or false")
+    if "notifications" in layout:
+        events = ("routine", "acknowledgement", "milestone", "decision", "blocker", "handover", "completion")
+        out["notifications"] = mapping("notifications", events)
+        for event, enabled in out["notifications"].items():
+            if type(enabled) is not bool:
+                raise ValueError(f"notifications.{event} must be true or false")
     if "lead" in layout:
         out["lead"] = lead = dict(mapping("lead", ("runtime", "model", "effort", "max_orchestrators", "max_agents")))
         models = out.get("models")
@@ -297,7 +303,7 @@ def lead_role(lead, orchestrator, models):
 
 
 def expand(layout, base):
-    fields = ("project", "orchestrator", "repos", "runtimes", "defaults", "stores", "knowledge",
+    fields = ("project", "orchestrator", "repos", "runtimes", "defaults", "stores", "knowledge", "notifications",
               "services", "browser", "browsers", "reviewed_git", "models", "efforts", "workers", "lead")
     if set(layout) - set(fields):
         raise ValueError("unsupported project field or mixed schemas. Use " + ", ".join(fields))

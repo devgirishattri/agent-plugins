@@ -1,6 +1,6 @@
 # session-workspace — user manual
 
-**Applies to Session Workspace 0.27.3 on both providers.**
+**Applies to Session Workspace 0.34.0 on both providers.**
 Use the [seven-plugin usage guide](../USAGE.md) for a full example, or the
 [configuration reference](../plugins/session-workspace/README.md) for detailed
 settings. After an update, check the installed versions, reload Claude plugins
@@ -15,6 +15,10 @@ The minimum configuration is `{"project":"x"}`. The published guides cover the r
 
 - Several repositories and first launch: [usage guide, Launch a project](../USAGE.md#launch-a-project) and [Quick start](../plugins/session-workspace/README.md#quick-start).
 - Models and autonomy: [Model and effort](../plugins/session-workspace/README.md#model-and-effort).
+- Choose [automatic Knowledge recall](../plugins/session-workspace/README.md#automatic-knowledge-recall)
+  and [optional Chat updates](../plugins/session-workspace/README.md#optional-chat-updates) for new agents.
+- Inspect recorded activity with [workspace usage](../plugins/session-workspace/README.md#workspace-usage).
+- Coordinate scarce test and build resources with [task-resource](../plugins/session-scheduler/skills/task-resource/SKILL.md).
 - Managed apps and Chrome DevTools: [Managed services and Chrome DevTools](../plugins/session-workspace/README.md#managed-services-and-chrome-devtools).
 - Numbered orchestrators from 0.30.0: [Orchestrator sessions](../plugins/session-workspace/README.md#orchestrator-sessions) and [Upgrade from 0.29 and earlier](../plugins/session-workspace/README.md#upgrade-from-029-and-earlier).
 - Changing formats, including the `strict-v1` retirement: [Migrating a project](../plugins/session-workspace/README.md#migrating-a-project).

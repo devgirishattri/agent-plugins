@@ -1808,6 +1808,25 @@ ensure_agent_target() {
   return 0
 }
 
+# private_record_state <file> <dir>...: can an existing record be trusted?
+# 0 safe to read, 1 absent, 2 unsafe or unreadable. Every <dir>, outermost
+# first, and the file must pass this library's ownership, type and link checks.
+private_record_state() {
+  local file="$1" dir
+  shift
+  for dir in "$@"; do
+    [ -e "$dir" ] || [ -L "$dir" ] || return 1
+    _require_private_message_dir "$dir" 2>/dev/null || return 2
+  done
+  [ -e "$file" ] || [ -L "$file" ] || return 1
+  _require_private_message_file_or_absent "$file" 2>/dev/null && [ -r "$file" ] && return 0
+  # A record can be removed between two checks. That is absent, not unsafe.
+  [ -e "$file" ] || [ -L "$file" ] || return 1
+  return 2
+}
+
+# send_message <target> <message> [id]: send-update.sh records its generated id
+# before the send, so it passes that id. Every other caller omits it.
 send_message() {
   local target_name="$1"
   local message="$2"
@@ -1830,8 +1849,8 @@ send_message() {
   ensure_agent_target "$target_name" "$target_pane" || return 1
   local target_messages_dir
   target_messages_dir=$(target_messages_dir_for_pane "$target_pane")
-  local uid
-  if ! uid=$(generate_id); then
+  local uid="${3:-}"
+  if [ -z "$uid" ] && ! uid=$(generate_id); then
     echo "ERROR: could not generate a message id (no usable /dev/urandom via od); nothing was sent." >&2
     return 1
   fi

@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 ALWAYS_EXPLICIT = {"knowledge:consolidate", "knowledge:docs-create", "knowledge:init",
                    "knowledge:knowledge",
-                   "session-scheduler:task-contract", "session-workspace:session-workspace",
+                   "session-scheduler:task-contract", "session-scheduler:task-resource",
+                   "session-workspace:session-workspace", "session-workspace:workspace-usage",
                    "session-workspace:workspace-install", "session-workspace:workspace-browser-config"}
 REQUIRED_AUTOMATIC = {
     "knowledge:recall", "knowledge:remember", "knowledge:find", "knowledge:context-load",
@@ -109,7 +110,10 @@ with tempfile.TemporaryDirectory(prefix="codex-install-contract-") as temp:
             for file in ("share-context.sh", "search-contexts.sh", "verify-context.sh"):
                 assert not (location / "scripts" / file).exists(), file
         if source.name == "session-workspace":
-            assert len(actual) == 17 and actual.isdisjoint({"behavioral-eval", "benchmark-check", "harness-status", "harness-doctor"}), actual
+            assert len(actual) == 18 and "workspace-usage" in actual, actual
+            assert actual.isdisjoint({"behavioral-eval", "benchmark-check", "harness-status", "harness-doctor"}), actual
+            for script in ("workspace-usage.py", "usage_ledger.py", "usage_records.py"):
+                assert (location / "scripts" / script).is_file(), script
             for guide in ("benchmark-check", "behavioral-eval"):
                 assert (location / f"skills/verification-recipe/references/{guide}.md").is_file()
             assert (location / "templates/workspace-layout.json").is_file()
@@ -118,13 +122,14 @@ with tempfile.TemporaryDirectory(prefix="codex-install-contract-") as temp:
             assert actual == {"send", "dispatch", "reply", "check-replies", "panes", "whoami",
                               "pane-health", "messages-list", "message-search", "messages-clean"}, actual
             assert not (location / "scripts/broadcast-message.sh").exists()
+            assert (location / "scripts/send-update.sh").is_file()
         if source.name == "session-manager":
             assert actual == {"session-list", "session-delete"}, actual
             assert (location / "scripts/search-sessions.sh").is_file(), "missing deletion lookup"
         if source.name == "session-scheduler":
             assert actual == {"task-new", "task-assign", "task-status", "task-review", "task-done",
-                              "task-block", "tasks-clean", "task-contract"}, actual
-            for script in ("task-board.sh", "scheduler-doctor.sh"):
+                              "task-block", "tasks-clean", "task-contract", "task-resource"}, actual
+            for script in ("task-board.sh", "scheduler-doctor.sh", "task-resource.sh", "task-resource.py", "resource_state.py"):
                 assert (location / "scripts" / script).is_file(), script
             assert (location / "scripts/cleanup/selection.py").is_file(), "missing cleanup selection helper"
             assert (location / "scripts/review/evidence.py").is_file(), "missing scheduler evidence view"

@@ -674,9 +674,11 @@ HTTPServer(('127.0.0.1', port), SimpleHTTPRequestHandler).serve_forever()
 
     def test_recall_at_agent_launch(self):
         # These ambient values reach the private tmux server before any agent starts.
-        self.env.update(KNOWLEDGE_AUTO_RECALL='off', KNOWLEDGE_RECALL_ON_AGENT_MESSAGES='false')
+        self.env.update(KNOWLEDGE_AUTO_RECALL='off', KNOWLEDGE_RECALL_ON_AGENT_MESSAGES='false',
+                        SESSION_CHAT_NOTIFICATIONS='{"decision":false}')
         probe = ('printf "%s\\n" "${0##*/}" "$SESSION_WORKSPACE_ROLE" "$KNOWLEDGE_AUTO_RECALL" '
-                 '"$KNOWLEDGE_RECALL_ON_AGENT_MESSAGES" > "$XDG_STATE_HOME/$SESSION_WORKSPACE_PANE_NAME.recall"\n')
+                 '"$KNOWLEDGE_RECALL_ON_AGENT_MESSAGES" "$SESSION_CHAT_NOTIFICATIONS" '
+                 '> "$XDG_STATE_HOME/$SESSION_WORKSPACE_PANE_NAME.recall"\n')
         for provider in ('codex', 'claude'):
             stub = self.root / 'bin' / provider
             stub.write_text(AGENT.replace('printf ', probe + 'printf ').replace('›', '❯' if provider == 'claude' else '›'))
@@ -685,6 +687,7 @@ HTTPServer(('127.0.0.1', port), SimpleHTTPRequestHandler).serve_forever()
         for provider, mode, messages in [('codex', 'prompt', 'false'), ('claude', 'session', 'true')]:
             self.cfg.update(lead={'runtime': provider},
                             runtimes={r: provider for r in ('orchestrator', 'executor', 'reviewer')},
+                            notifications={'routine': False, 'milestone': provider == 'claude'},
                             knowledge={'auto_recall': mode, 'recall_on_agent_messages': messages == 'true'})
             self.write()
             r = self.script('workspace-start', 'all', '--no-attach')
@@ -694,17 +697,19 @@ HTTPServer(('127.0.0.1', port), SimpleHTTPRequestHandler).serve_forever()
                 self.assertEqual(r.returncode, 0, self.out(r))
             for name, role in [('x-lead', 'lead'), ('x-orchestrator-1', 'orchestrator'),
                                ('x-web-executor-a', 'executor'), ('x-web-reviewer-a', 'reviewer')]:
-                self.assertEqual((self.state / (name + '.recall')).read_text().splitlines(),
-                                 [provider, role, mode, messages])
+                values = (self.state / (name + '.recall')).read_text().splitlines()
+                self.assertEqual(values[:4], [provider, role, mode, messages])
+                self.assertEqual(json.loads(values[4]), self.cfg['notifications'])
             r = self.script('workspace-stop', 'all', '--confirmed')
             self.assertEqual(r.returncode, 0, self.out(r))
 
         # A new launch after removing the settings must get the original defaults.
         del self.cfg['knowledge']
+        del self.cfg['notifications']
         self.write()
         r = self.script('workspace-start', 'lead', '--no-attach')
         self.assertEqual(r.returncode, 0, self.out(r))
-        self.assertEqual((self.state / 'x-lead.recall').read_text().splitlines(), ['claude', 'lead', '1', 'true'])
+        self.assertEqual((self.state / 'x-lead.recall').read_text().splitlines(), ['claude', 'lead', '1', 'true', '{}'])
 
     def test_compact_launch_settings(self):
         # Record the arguments the real tmux launch passed to each stand-in.

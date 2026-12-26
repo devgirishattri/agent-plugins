@@ -45,6 +45,15 @@ Both settings, including their defaults, override inherited values for the lead,
 Versioned projects keep their `env.groups.<group>.values` overrides and do not accept the `knowledge` object.
 Check `peers.knowledge` in `workspace plan --json` or `workspace doctor`. Restart affected sessions and relaunch workers after changes.
 
+To mute routine Chat updates and courtesy replies, add `"notifications":{"routine":false,"acknowledgement":false}`.
+Each optional event defaults to `true`. The other keys are `milestone`, `decision`, `blocker`, `handover` and `completion`.
+Use JSON booleans. Check `peers.notifications` in the plan or doctor.
+New agents get `SESSION_CHAT_NOTIFICATIONS` from the compact layout. Omission sends `{}` to clear inherited preferences.
+Versioned projects can set the same JSON string in an existing environment group.
+Only the Chat optional update helper reads these preferences.
+Always send receipts, approvals, required reviews, delivery failures and safety reports through the existing channels.
+Use [workspace usage](../workspace-usage/SKILL.md) for an on-demand report of recorded activity.
+
 The launcher defaults each role to Codex. For a mixed project add
 `"runtimes": {"executor":"claude"}`. If you leave the reviewer provider unspecified,
 the [orchestrator](../workspace-orchestrator/SKILL.md#choose-workers)

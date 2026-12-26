@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # workspace.sh — session-workspace CLI dispatcher.
-# Verbs: plan | start | status | stop | doctor | reconcile | restart | install | browser-config | label
+# Verbs: plan | start | status | usage | stop | doctor | reconcile | restart | install | browser-config | label
 #        show | hide  (schema v6 peers: move a worker pane into or out of its orchestrator's window)
 #
 # `install` is the odd one out: it takes no config and touches no tmux. It
@@ -28,7 +28,7 @@ if [ "${1:-}" = "--contract" ]; then
 fi
 
 usage() {
-  echo "Usage: workspace.sh <plan|start|status|stop|doctor|reconcile|restart|install|browser-config|label|show|hide> [args...]" >&2
+  echo "Usage: workspace.sh <plan|start|status|usage|stop|doctor|reconcile|restart|install|browser-config|label|show|hide> [args...]" >&2
   echo "       workspace.sh --contract" >&2
 }
 
@@ -55,6 +55,9 @@ case "$VERB" in
     ;;
   status)
     exec bash "$HERE/workspace-status.sh" "$@"
+    ;;
+  usage)
+    exec python3 -I -B "$HERE/workspace-usage.py" "$@"
     ;;
   stop)
     exec bash "$HERE/workspace-stop.sh" "$@"

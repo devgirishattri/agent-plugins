@@ -57,6 +57,7 @@ knowledge/skills/recall/SKILL.md
 knowledge/skills/reflect/SKILL.md
 knowledge/skills/remember/SKILL.md
 session-scheduler/skills/task-contract/SKILL.md
+session-scheduler/skills/task-resource/SKILL.md
 session-workspace/skills/adversarial-review/SKILL.md
 session-workspace/skills/blast-radius/SKILL.md
 session-workspace/skills/design-sketch/SKILL.md
@@ -67,6 +68,7 @@ session-workspace/skills/workspace-browser-config/SKILL.md
 session-workspace/skills/workspace-orchestrator/references/lifecycle.md
 session-workspace/skills/workspace-orchestrator/references/reviewed-git.md
 session-workspace/skills/workspace-start/references/versioned-start.md
+session-workspace/skills/workspace-usage/SKILL.md
 
 # The walkthrough has a separate comparison after plugin root substitution.
 session-walkthrough/skills/session-walkthrough/SKILL.md

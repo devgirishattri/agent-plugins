@@ -89,6 +89,20 @@
           "recall_on_agent_messages": {"type": "boolean", "default": true}
         }
       },
+      "notifications": {
+        "type": "object",
+        "description": "Preferences for discretionary Chat updates sent by new agents. Required messages always use the ordinary transport.",
+        "additionalProperties": false,
+        "properties": {
+          "routine": {"type": "boolean", "default": true},
+          "acknowledgement": {"type": "boolean", "default": true},
+          "milestone": {"type": "boolean", "default": true},
+          "decision": {"type": "boolean", "default": true},
+          "blocker": {"type": "boolean", "default": true},
+          "handover": {"type": "boolean", "default": true},
+          "completion": {"type": "boolean", "default": true}
+        }
+      },
       "reviewed_git": {
         "type": "object",
         "description": "Optional reviewed Git instructions for named checkouts. Roles remain advisory.",

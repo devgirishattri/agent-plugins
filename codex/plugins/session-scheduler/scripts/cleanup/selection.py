@@ -13,6 +13,9 @@ import stat
 import sys
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from resource_state import retained_tasks
+
 TASK = re.compile(r"[a-zA-Z0-9_.-]+")
 VERDICT = re.compile(r"(.+)-verdict-([a-f0-9]{16})(?:-notice)?")
 SUFFIXES = ("-ack-done", "-ack-blocked", "-ack-review", "-review")
@@ -61,6 +64,7 @@ def visible(directory, suffix=""):
 def eligible(root, threshold, status, now, notes):
     tasks = {}
     targets = {}
+    reserved = retained_tasks(root)
     for path in visible(root / "tasks", ".json"):
         key = path.stem
         require(TASK.fullmatch(key) and key not in {".", ".."} and not identity(path)[0], "invalid task path")
@@ -81,6 +85,8 @@ def eligible(root, threshold, status, now, notes):
             continue
         if "contract" in task:
             notes.append(f"kept {key} (verification contract)")
+        elif key in reserved:
+            notes.append(f"kept {key} (resource reservation or prerequisite)")
         else:
             targets[key] = age
 
