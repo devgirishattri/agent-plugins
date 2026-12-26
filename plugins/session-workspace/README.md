@@ -283,8 +283,13 @@ reviewers. All paths below start at the project root.
 | Scheduler | `.tmp/scheduler` | `stores.overrides.scheduler` |
 | Context | `.tmp/contexts` | `stores.overrides.contexts` |
 
-Set `stores.base` to move all three paths together. An override replaces a
-whole path relative to the project root, even when you set a base.
+Set `stores.base` to choose a common parent for all three stores. An override
+replaces the entire path for one store. Relative paths start at the project
+root, including overrides. Absolute paths must stay inside the project.
+Omit `stores.base` to use `.tmp`. Bases and overrides must be nonempty
+paths without control characters.
+Pinned stores under the base must stay inside the project even if the
+store directory is a symlink.
 
 ```json
 {
@@ -297,10 +302,10 @@ whole path relative to the project root, even when you set a base.
 ```
 
 This project uses `.private/chat`, `.state/scheduler` and `.state/contexts`.
-Absolute paths also work inside the project. Use separate private subdirectories
-without symlinks or `..` components. Keep stores outside one another. Never use
-a checkout or a directory containing source files as a store. Chat can
-change file permissions throughout its directory.
+Use separate private subdirectories without symlinks or `..` components.
+Keep stores outside one another. Never use a checkout or a directory
+containing source files as a store. Chat can change file permissions
+throughout its directory.
 
 Check the pane grants in `workspace plan --json`. Workspace does not create
 directories or move existing data. Before changing paths, finish active work,
@@ -311,6 +316,25 @@ Compact projects also grant shared access to `.agents/memory`. Changing the
 coordination paths leaves this grant unchanged. It does not set `KNOWLEDGE_MEMORY_HOME`.
 Use a versioned project for custom pins, per-role grants or memory settings.
 Schemas 1–6 require `stores.pin` and default `roles.<role>.grants` to `[]`.
+
+### Upgrading an absolute store base
+
+Before Workspace 0.34.3, versioned projects could prepend the project root
+twice at launch. This affected absolute bases, including `${PROJECT_ROOT}/.tmp`,
+for stores without an override. Compact projects normalized the base already.
+Upgrading leaves existing data and running panes unchanged.
+
+1. Compare `workspace plan --json` with the paths in running panes and their
+   tmux session environments. Check `SESSION_CHAT_TARGET_MESSAGES_DIR`,
+   `SESSION_SCHEDULER_HOME` and `SESSION_CONTEXT_HOME` where pinned.
+2. Check both locations for outstanding tasks, undelivered messages and
+   changed snapshots. Pause new work and coordinate a stop with all writers.
+3. If the stores differ, back up both copies. Have the owners reconcile
+   active records and conflicting IDs at the planned paths before restarting.
+   Never merge or delete live stores automatically.
+4. Restart affected panes together. Verify the new paths against the plan
+   before resuming work. If you roll back, use the equivalent project-relative
+   base to keep the same locations.
 
 ## Model and effort
 
@@ -1635,7 +1659,7 @@ down, and both omitted resolves to no flag.
 
 | Field | Type | Required | Default | Meaning |
 |---|---|---|---|---|
-| `stores.base` | string | no | `.tmp` | Coordination-store root, relative to `project.root` unless absolute. Must resolve inside the project root (lexically, and — for whatever portion already exists on disk — physically, so a symlink can't smuggle it out). |
+| `stores.base` | string | no | `.tmp` | Absolute or relative to `project.root`. The path must stay inside the project root, including after resolving existing symlinks. See [upgrading an absolute store base](#upgrading-an-absolute-store-base). |
 | `stores.pin` | array, enum of `messages`/`scheduler`/`contexts`, unique | yes (key must be present; may be `[]`) | — | Which coordination stores get exported as env vars (`SESSION_CHAT_TARGET_MESSAGES_DIR`, `SESSION_SCHEDULER_HOME`, `SESSION_CONTEXT_HOME` respectively) at all. These three var names are rejected outright if they appear literally in any `env.groups.*.values` — `stores.pin` is their only source of truth, so the two can never disagree. |
 | `stores.overrides` | object, string values | no | `{}` | Per-store path override, keyed by store name (`messages`/`scheduler`/`contexts` — any other key is accepted structurally but has no consumer). Overrides `stores.base + "/" + store` for that one store. Also validated to resolve inside the project root. |
 | `stores.memory.mode` | enum: `shared`, `per-pane` | no | `shared` | `shared`: every granted pane gets the same memory root. `per-pane`: each pane gets its own subdirectory (see `shard` below). |

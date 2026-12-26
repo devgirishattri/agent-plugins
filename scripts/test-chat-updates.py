@@ -494,7 +494,8 @@ class Cases:
         (folder / "nested").mkdir()
         generated = "0123456789abcdef\t4321\n"
         expired, recent = folder / ("a" * 64), folder / ("b" * 64)
-        kept = [folder / name for name in ("a" * 63, "a" * 65, "A" * 64, "a" * 64 + ".md", "notes", "nested/" + "a" * 64)]
+        # Keep the uppercase hex name distinct from expired on case-insensitive filesystems.
+        kept = [folder / name for name in ("a" * 63, "a" * 65, "AB" * 32, "a" * 64 + ".md", "notes", "nested/" + "a" * 64)]
         content = {"c": "", "d": "my notes\n", "e": generated + "my notes\n" * 9, "f": "0123456789abcdef\n",
                    "2": generated + "note\n", "3": "note\n" + generated, "4": generated * 2, "5": generated[:-1],
                    "6": generated + "x", "7": "0123456789abcdef\t43\0" + "21\n", "8": " " + generated}

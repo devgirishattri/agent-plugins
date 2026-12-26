@@ -773,14 +773,13 @@ _env_prepare_inputs() {
     var_name="$(coordination_var_name "$store")"
     [ -z "$var_name" ] && continue
     override="$(printf '%s' "$store_overrides_json" | jq -r --arg s "$store" '.[$s] // empty')"
-    if [ -n "$override" ]; then
-      case "$override" in
-        /*) path="$override" ;;
-        *) path="$root_abs/$override" ;;
-      esac
-    else
-      path="$root_abs/$store_base/$store"
-    fi
+    # Match store_path in compute-plan.jq. Either the override or the
+    # interpolated base can already be absolute.
+    path="${override:-$store_base/$store}"
+    case "$path" in
+      /*) ;;
+      *) path="$root_abs/$path" ;;
+    esac
     ENV_COORD_VAR_NAMES+=("$var_name")
     ENV_COORD_VAR_VALUES+=("$path")
   done < <(printf '%s' "$CONFIG_JSON" | jq -r '.stores.pin // [] | .[]')

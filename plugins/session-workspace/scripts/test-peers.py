@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -608,6 +609,101 @@ class Differential(Base):
             for key in five:
                 self.assertEqual(five[key], six[key], '%s: %s' % (label, key))
             self.assertFalse(any('XDG_STATE_HOME' in v for k, v in six.items() if k.startswith('exports ')), label)
+
+
+class StoreBindings(Base):
+    """Plans, pane exports and session pins must agree without opening any store."""
+
+    names = {'messages': 'SESSION_CHAT_TARGET_MESSAGES_DIR',
+             'scheduler': 'SESSION_SCHEDULER_HOME', 'contexts': 'SESSION_CONTEXT_HOME'}
+
+    def check_bindings(self, base, overrides=None, pinned=True):
+        self.write()
+        plan = self.plan()
+        session = plan['sessions'][0]
+        pane = session['panes'][0]
+        expected = {name: str(self.root / (overrides or {}).get(store, Path(base) / store))
+                    for store, name in self.names.items()}
+        grants = {g['store']: g['path'] for g in pane['grants']}
+        self.assertEqual({name: grants[s] for s, name in self.names.items()}, expected)
+        self.assertEqual(plan['peers']['scheduler_store'], grants['scheduler'])
+
+        # Parse the two wire formats without evaluating the shell output.
+        words = shlex.split(self.exports(pane['name']))
+        exports = dict(w.removesuffix(';').split('=', 1) for w in words if '=' in w)
+        result = self.run_script('adapters', 'session-env', '--pane', pane['name'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        fields = result.stdout.split('\0')
+        self.assertEqual(fields.pop(), '')
+        self.assertEqual(len(fields) % 2, 0)
+        pins = dict(zip(fields[::2], fields[1::2]))
+        if not pinned:
+            expected = {}
+        self.assertEqual(set(session['pinned_session_env']), set(expected))
+        self.assertEqual(pins, expected)
+        self.assertEqual({k: exports[k] for k in self.names.values() if k in exports}, expected)
+
+    def test_store_paths(self):
+        for base in ('.state dir', str(self.root / '.state dir'), '${PROJECT_ROOT}/.state dir'):
+            with self.subTest(base=base):
+                self.cfg['stores']['base'] = base
+                self.check_bindings('.state dir')
+        overrides = {'messages': 'other/chat', 'contexts': str(self.root / 'other/context')}
+        self.cfg['stores']['overrides'] = overrides
+        self.check_bindings('.state dir', overrides)
+        self.cfg['env']['groups']['dev']['pin_to_session'] = False
+        self.check_bindings('.state dir', overrides, pinned=False)
+
+    def test_compact_absolute_base(self):
+        self.cfg = {'project': 'sample', 'stores': {'base': str(self.root / '.state')}}
+        self.check_bindings('.state')
+
+    def test_store_boundaries(self):
+        self.cfg['stores']['base'] = str(self.root / 'inside')
+        self.write()
+        self.assert_valid()
+        (self.root / 'link').symlink_to(self.root.parent, target_is_directory=True)
+        for path in (self.root.parent / 'outside', self.root / 'link' / 'outside'):
+            with self.subTest(path=path):
+                self.cfg['stores']['base'] = str(path)
+                self.write()
+                rc, out = self.validate()
+                self.assertEqual(rc, 1, out)
+                self.assertIn('stores.base', out)
+
+        self.cfg['stores']['base'] = str(self.root / 'inside')
+        self.cfg['stores']['pin'].remove('contexts')
+        self.write()
+        rc, out = self.validate()
+        self.assertEqual(rc, 1, out)
+        self.assertIn('which is not in stores.pin', out)
+
+    def test_empty_paths_are_not_absolute_paths(self):
+        for stores, field in [({'base': ''}, 'stores.base'),
+                              ({'base': '\n'}, 'stores.base'),
+                              ({'overrides': {'messages': ''}}, 'stores.overrides.messages'),
+                              ({'overrides': {'messages': 'chat\n'}}, 'stores.overrides.messages')]:
+            with self.subTest(field=field):
+                self.cfg = peers_config()
+                self.cfg['stores'].update(stores)
+                self.write()
+                rc, out = self.validate()
+                self.assertEqual(rc, 1, out)
+                self.assertIn(field, out)
+
+    def test_symlink_at_derived_store(self):
+        base = self.root / 'inside'
+        base.mkdir()
+        (base / 'scheduler').symlink_to(self.root.parent, target_is_directory=True)
+        self.cfg['stores']['base'] = str(base)
+        self.write()
+        rc, out = self.validate()
+        self.assertEqual(rc, 1, out)
+        self.assertIn('scheduler', out)
+        # An override replaces this child entirely.
+        self.cfg['stores']['overrides'] = {'scheduler': '.tmp/scheduler'}
+        self.write()
+        self.assert_valid()
 
 
 class Knowledge(Base):

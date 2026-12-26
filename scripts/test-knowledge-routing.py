@@ -349,8 +349,9 @@ class Cases:
         nested = notices / "nested"
         nested.mkdir()
         expired = [notices / f"{ID}-iris", notices / f"{ID}-orchid-reviewer"]
+        # Use a distinct uppercase ID so it cannot alias the expired notice on case-insensitive filesystems.
         kept = [notices / name for name in ("old", ID, f"{ID}-", f"{ID}-iris.md", f"{ID[1:]}-iris",
-                                            f"{ID.upper()}-iris", f"x{ID}-iris", f"nested/{ID}-iris")]
+                                            "ABCDEF1234567890-iris", f"x{ID}-iris", f"nested/{ID}-iris")]
         recent = notices / "fedcba0987654321-iris"
         for path in (*expired, *kept, recent):
             path.write_text("")

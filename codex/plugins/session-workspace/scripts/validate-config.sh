@@ -235,10 +235,24 @@ _resolve_store_path_within_root() {
 _validate_stores() {
   local json="$1" root_abs="$2"
 
-  local base
+  local base base_abs store
   base="$(printf '%s' "$json" | jq -r '.stores.base // ".tmp"')"
-  if ! _resolve_store_path_within_root "$root_abs" "$base" >/dev/null; then
+  if ! base_abs="$(_resolve_store_path_within_root "$root_abs" "$base")"; then
     _add_error "stores.base (\"$base\") does not resolve inside the project root ($root_abs) -- it escapes via \"..\" or an absolute path/symlink outside the root"
+  else
+    # A validated parent can still have a child symlink pointing elsewhere.
+    # Overridden stores use a different path, checked below.
+    for store in messages scheduler contexts; do
+      [ -L "$base_abs/$store" ] || continue
+      if printf '%s' "$json" | jq -e --arg s "$store" '
+          (.stores.pin | index($s)) == null or .stores.overrides[$s] != null
+        ' >/dev/null; then
+        continue
+      fi
+      if [ ! -d "$base_abs/$store" ] || ! _resolve_store_path_within_root "$root_abs" "$base_abs/$store" >/dev/null; then
+        _add_error "stores.base/$store must resolve to a directory inside the project root"
+      fi
+    done
   fi
 
   local rows store_name override_path

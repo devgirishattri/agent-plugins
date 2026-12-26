@@ -15,6 +15,11 @@ A project opts in by creating `.agent-workspace/workspace.json`. Set
   to request Auto explicitly. Codex keeps its own approval configuration.
 - `stores` — which coordination stores (`messages`, `scheduler`, `contexts`)
   get exported/session-pinned, plus memory topology (`shared` vs `per-pane`)
+  - `stores.base` accepts a project-relative path or an absolute path inside
+    the project. Each override replaces the full path of its store.
+    Before 0.34.3, launch could duplicate the root for absolute bases.
+    Check old and planned locations for outstanding work before restarting.
+    Preserve both copies until the owners reconcile any differences.
 - `sessions[].panes[]` — declarative session/window/pane plan.
   - A `split_tree` layout kind covers hand-built layouts that a named layout
     can't express.

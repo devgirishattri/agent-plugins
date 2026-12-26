@@ -1,6 +1,6 @@
 # session-workspace — user manual
 
-**Applies to Session Workspace 0.34.2 on both providers.**
+**Applies to Session Workspace 0.34.3 on both providers.**
 Use the [seven-plugin usage guide](../USAGE.md) for a full example, or the
 [configuration reference](../plugins/session-workspace/README.md) for detailed
 settings. After an update, check the installed versions, reload Claude plugins
@@ -112,6 +112,11 @@ A minimal working config:
 Only two interpolation tokens exist, and only inside string values:
 `${PROJECT_ROOT}` as a **prefix**, and `${PROJECT_ID}` anywhere as a substring.
 No other `${...}`, no env expansion, no shell substitution — ever.
+
+For `stores.base`, both `.tmp` and `${PROJECT_ROOT}/.tmp` select the same
+directory. If an earlier version used an absolute base, follow the
+[upgrade checks](../plugins/session-workspace/README.md#upgrading-an-absolute-store-base)
+before relaunching.
 
 ### 3.3 Create directories and verify
 

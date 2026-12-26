@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased — Workspace 0.34.2, Scheduler 0.10.0, Knowledge 0.10.0 and Chat 0.22.0
+## Unreleased — Workspace 0.34.3, Scheduler 0.10.0, Knowledge 0.10.0 and Chat 0.22.0
+
+- Workspace 0.34.3 fixes absolute `stores.base` paths for versioned projects
+  on both providers. Pane exports and session pins now match the plan.
+  Validation rejects empty bases or overrides, control characters in these
+  paths and pinned store symlinks that lead outside the project.
+  Omit an empty base to use `.tmp` and remove empty overrides.
+  If you used an absolute base, [check for split stores](plugins/session-workspace/README.md#upgrading-an-absolute-store-base)
+  before relaunch. The upgrade moves no data.
 
 - Workspace 0.34.2 fixes [shared DevTools](plugins/session-workspace/README.md#shared-devtools)
   shutdown on macOS. An exited child can cause a permission error when it

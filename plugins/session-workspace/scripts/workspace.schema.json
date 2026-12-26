@@ -909,7 +909,9 @@
       "additionalProperties": false,
       "properties": {
         "base": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1,
+          "not": {"pattern": "[\\u0000-\\u001f]"}
         },
         "pin": {
           "type": "array",
@@ -925,7 +927,9 @@
         "overrides": {
           "type": "object",
           "additionalProperties": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "not": {"pattern": "[\\u0000-\\u001f]"}
           }
         },
         "memory": {

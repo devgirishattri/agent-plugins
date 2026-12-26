@@ -24,6 +24,10 @@ def chk(o; allowed; required; lbl):
     "expected an object at " + lbl + ", got " + (o | type)
   end;
 
+# Reject values that turn into different paths in shell or TSV transport.
+def valid_store_path:
+  type == "string" and length > 0 and (explode | all(. >= 32));
+
 # Guard every secret field's type before iterating or invoking string filters.
 # Error messages contain policy names/keys only; values are never loaded here.
 def secret_validation_errors:
@@ -652,6 +656,13 @@ def harness_engine_vars: [
           else empty end)
       )
     else empty end),
+
+  # Empty bases form "/store"; empty overrides disagree with shell defaults.
+  (.stores | objects | select(has("base")) | .base |
+    select(valid_store_path | not) | "stores.base must be a nonempty path without control characters"),
+  (.stores.overrides | objects | to_entries[] |
+    select(.value | valid_store_path | not) |
+    "stores.overrides." + .key + " must be a nonempty path without control characters"),
 
   # ---- stores.pin: known stores only, no duplicates ----
   ((.stores.pin // [])[] | select(. != "messages" and . != "scheduler" and . != "contexts") |

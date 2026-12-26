@@ -161,6 +161,19 @@ class Cases:
         self.layout["browser"]["mcp_port"] = self.layout["browser"]["port"]
         self.cli("plan", "--json", reject=True)
 
+    def assert_listening(self, listener):
+        # macOS exposes SO_ACCEPTCONN but can reject getsockopt with ENOPROTOOPT.
+        # Accept our own probe on the original socket, past any queued port checks.
+        with socket.create_connection(listener.getsockname(), timeout=2) as probe:
+            deadline = time.monotonic() + 2
+            while (remaining := deadline - time.monotonic()) > 0:
+                listener.settimeout(remaining)
+                connection, address = listener.accept()
+                connection.close()
+                if address == probe.getsockname():
+                    return
+        self.fail("the original listener did not accept the probe")
+
     def test_unavailable_listener_does_not_stop_another_process(self):
         cdp, mcp = free_ports()
         self.layout["browser"] = browser(cdp, mcp_port=mcp)
@@ -170,7 +183,7 @@ class Cases:
             foreign.listen()
             self.cli("restart", "browser", "--no-save", "--no-attach", reject=True)
             self.assertTrue(json.loads(self.cli("status", "browser", "--json"))[0]["session_exists"])
-            self.assertEqual(foreign.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN), 1)
+            self.assert_listening(foreign)
             self.assertFalse(self.starts.exists())
         self.cli("stop", "browser", "--confirmed", "--no-save")
 
@@ -189,7 +202,7 @@ class Cases:
                     self.cli("start", "browser", "--no-services", "--no-attach")
                     self.cli("stop", "browser", "--confirmed", "--no-save")
                     self.assertEqual(owner.read_text(), "other\n")
-                    self.assertEqual(foreign.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN), 1)
+                    self.assert_listening(foreign)
 
     def test_distinct_profiles_and_ports(self):
         first = browser(session_id="first", mcp_port=9931)
