@@ -1212,6 +1212,8 @@ python3 scripts/plugin-evals.py
 python3 scripts/test-shared-helpers.py
 python3 scripts/package-shared-helpers.py
 python3 -B scripts/test-knowledge-routing.py
+python3 -B scripts/test-browser-backend.py
+python3 -B scripts/test-shared-browser.py
 if [ -f plugins/session-chat/scripts/test-auto-name-pane.sh ]; then
   bash plugins/session-chat/scripts/test-auto-name-pane.sh
 fi

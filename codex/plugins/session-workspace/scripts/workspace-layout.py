@@ -80,7 +80,7 @@ def add_resources(layout, cfg):
     if not isinstance(browsers, list) or ("browsers" in layout and not browsers):
         raise ValueError("browsers must be a nonempty array")
     for spec in browsers:
-        if (not isinstance(spec, dict) or set(spec) - COMMON - {"chrome_program", "mcp_package", "mcp_server_name"}
+        if (not isinstance(spec, dict) or set(spec) - COMMON - {"chrome_program", "mcp_package", "mcp_server_name", "mcp_port"}
                 or not {"port", "chrome_program", "mcp_package"} <= set(spec)
                 or ("repo" in spec and not isinstance(spec["repo"], str))):
             raise ValueError("browser requires port, chrome_program and mcp_package and only supported fields")
@@ -196,7 +196,7 @@ def provider_of(models, name):
 
 
 def choice_lists(layout):
-    """Check models, efforts, workers and lead. Return the ones that are set, with
+    """Check models, efforts, workers, knowledge and lead. Return the ones that are set, with
     every list written out. The first entry of a list is its default."""
     if {"models", "efforts"} & set(layout) and "runtimes" in layout:
         raise ValueError("models and efforts replace runtimes. To give a role another provider, set defaults.<role>.model. "
@@ -249,6 +249,12 @@ def choice_lists(layout):
         out["workers"] = workers = mapping("workers", ("show",))
         if type(workers.get("show", False)) is not bool:
             raise ValueError("workers.show must be true or false")
+    if "knowledge" in layout:
+        out["knowledge"] = knowledge = mapping("knowledge", ("auto_recall", "recall_on_agent_messages"))
+        if "auto_recall" in knowledge and knowledge["auto_recall"] not in ("off", "session", "prompt", "both"):
+            raise ValueError("knowledge.auto_recall must be off, session, prompt or both")
+        if type(knowledge.get("recall_on_agent_messages", True)) is not bool:
+            raise ValueError("knowledge.recall_on_agent_messages must be true or false")
     if "lead" in layout:
         out["lead"] = lead = dict(mapping("lead", ("runtime", "model", "effort", "max_orchestrators", "max_agents")))
         models = out.get("models")
@@ -291,7 +297,7 @@ def lead_role(lead, orchestrator, models):
 
 
 def expand(layout, base):
-    fields = ("project", "orchestrator", "repos", "runtimes", "defaults", "stores",
+    fields = ("project", "orchestrator", "repos", "runtimes", "defaults", "stores", "knowledge",
               "services", "browser", "browsers", "reviewed_git", "models", "efforts", "workers", "lead")
     if set(layout) - set(fields):
         raise ValueError("unsupported project field or mixed schemas. Use " + ", ".join(fields))

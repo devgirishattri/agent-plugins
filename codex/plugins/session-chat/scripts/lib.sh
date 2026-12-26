@@ -1762,6 +1762,35 @@ send_text() {
   return 1
 }
 
+# --- Delivery notices ---
+# Evidence for other hooks in the recipient pane (Knowledge automatic recall)
+# that a prompt is one genuine live delivery and not text that looks like one.
+# <messages>/notices/<id>-<recipient> holds only the SHA-256 of the recipient
+# name, a newline and the exact envelope. It is written before the paste, so it
+# exists whichever UserPromptSubmit hook runs first. Its reader uses it once
+# and rejects it after 10 minutes. Best effort: no delivery step depends on it.
+
+# publish_notice <messages_dir> <recipient> <id> <envelope>
+publish_notice() {
+  local dir="$1/notices" sum hex
+  _require_private_message_dir "$dir" || return 1
+  # Remove only expired files that this function named: 16 hex digits, a hyphen
+  # and a pane label. Anything else in the directory is not ours to delete.
+  hex='[a-f0-9][a-f0-9][a-f0-9][a-f0-9]'
+  find "$dir" -maxdepth 1 -type f -name "$hex$hex$hex$hex-?*" ! -name '*[!a-zA-Z0-9_-]*' \
+    -mmin +10 -delete 2>/dev/null || true
+  sum=$(printf '%s\n%s' "$2" "$4" | file_sha256 /dev/stdin) || return 1
+  ( set -o noclobber; printf '%s\n' "$sum" > "$dir/$3-$2" ) 2>/dev/null
+}
+
+# drop_notice <messages_dir> <recipient> <id>: withdraw a notice this process
+# published, after a failed paste. The directory is checked again first.
+drop_notice() {
+  local dir="$1/notices"
+  [ -d "$dir" ] && _require_private_message_dir "$dir" || return 1
+  rm -f "$dir/$3-$2"
+}
+
 # Refuse to paste into a pane sitting at a shell prompt: the bracketed
 # message line would be EXECUTED by the shell, not read by an agent. Found
 # live when a recipient's agent had exited between resolve and paste.
@@ -1809,12 +1838,17 @@ send_message() {
   # Durable copy first so a busy/failed paste is never a lost message.
   enqueue_message "$target_name" "$uid" "send" "$my_name" "$message" "$target_messages_dir" || return 1
   local formatted="[from:${my_name} pane:${pane_id} id:${uid}] ${message} [id:${uid}]"
-  local send_rc=0
+  local send_rc=0 noticed=0
+  publish_notice "$target_messages_dir" "$target_name" "$uid" "$formatted" 2>/dev/null && noticed=1
   send_text "$target_pane" "$formatted" "id:${uid}" || send_rc=$?
   if [ "$send_rc" -eq 0 ]; then
     dequeue_message_id "$target_name" "$uid" "$target_messages_dir"
     log_sent_message "$uid" "$my_name" "$target_name" "send" "live" "$message"
     return 0
+  fi
+  # A staged line (4) can still be submitted. A cleared one cannot.
+  if [ "$noticed" -eq 1 ] && [ "$send_rc" -ne 4 ]; then
+    drop_notice "$target_messages_dir" "$target_name" "$uid" 2>/dev/null || true
   fi
   mark_message_ready "$target_name" "$uid" "$target_messages_dir" || true
   if [ "$send_rc" -eq 4 ]; then
@@ -1864,13 +1898,19 @@ dispatch_message() {
   line_count=$(printf '%s\n' "$message" | wc -l | tr -d ' ')
   # Durable copy first (points at the task file), then the live nudge.
   enqueue_message "$target_name" "$uid" "dispatch" "$my_name" "$msg_file" "$target_messages_dir" || return 1
-  local send_rc=0
-  send_text "$target_pane" "[from:${my_name} pane:${pane_id} msg:${msg_file} id:${uid}] dispatch (${line_count} lines) — read msg file for full task id:${uid}" "id:${uid}" || send_rc=$?
+  local formatted="[from:${my_name} pane:${pane_id} msg:${msg_file} id:${uid}] dispatch (${line_count} lines) — read msg file for full task id:${uid}"
+  local send_rc=0 noticed=0
+  publish_notice "$target_messages_dir" "$target_name" "$uid" "$formatted" 2>/dev/null && noticed=1
+  send_text "$target_pane" "$formatted" "id:${uid}" || send_rc=$?
   if [ "$send_rc" -eq 0 ]; then
     dequeue_message_id "$target_name" "$uid" "$target_messages_dir"
     log_sent_message "$uid" "$my_name" "$target_name" "dispatch" "live" "$message"
     DISPATCH_MESSAGE_ID="$uid"
     return 0
+  fi
+  # A staged line (4) can still be submitted. A cleared one cannot.
+  if [ "$noticed" -eq 1 ] && [ "$send_rc" -ne 4 ]; then
+    drop_notice "$target_messages_dir" "$target_name" "$uid" 2>/dev/null || true
   fi
   mark_message_ready "$target_name" "$uid" "$target_messages_dir" || true
   DISPATCH_MESSAGE_ID="$uid"

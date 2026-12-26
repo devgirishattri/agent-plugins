@@ -14,6 +14,8 @@ choice to the provider. If the project sets them, `peers.models`, `peers.efforts
 `peers.workers` and `peers.lead` show the allowed choices, worker visibility and
 caps. With a `lead` block, the plan has a session `lead` with pane `<project>-lead`,
 and `peers.defaults.lead` shows its resolved runtime, model and effort.
+`peers.knowledge` shows `auto_recall` and `recall_on_agent_messages` for new agent launches, including defaults.
+Running agents retain their launch settings.
 An orchestrator with its own choice has it in `instance.selection`. Use `environments[].id` for checkout IDs. Inspect
 `sessions[].panes[].cwd` for resolved directories and `workers` for recorded names. Add `--running` to check live state.
 

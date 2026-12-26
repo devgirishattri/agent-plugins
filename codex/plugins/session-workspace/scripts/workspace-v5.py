@@ -115,7 +115,7 @@ def validate_resources(cfg, sessions, panes, require, shape):
     require('browsers' not in cfg or bool(browsers), 'browsers must not be empty')
     browser_sessions, ports, servers = set(), set(), set()
     for b in browsers:
-        shape(b, ['session_id', 'pane_name', 'port', 'chrome_program', 'mcp_package', 'mcp_server_name'], ['session_id', 'port', 'chrome_program', 'mcp_package'], 'browser')
+        shape(b, ['session_id', 'pane_name', 'port', 'chrome_program', 'mcp_package', 'mcp_server_name', 'mcp_port'], ['session_id', 'port', 'chrome_program', 'mcp_package'], 'browser')
         sid = b['session_id']
         require(isinstance(sid, str) and sid in sessions and sid not in browser_sessions, 'browser must bind a unique session')
         browser_sessions.add(sid)
@@ -127,6 +127,11 @@ def validate_resources(cfg, sessions, panes, require, shape):
         require(pane_runtime(cfg, p) == 'shell' and p['role'] == 'service' and not p.get('optional') and 'command' not in p and 'port' not in p, 'browser pane must be a nonoptional service shell without command/port')
         require(type(b['port']) is int and 1 <= b['port'] <= 65535 and b['port'] not in ports, 'browser port invalid or duplicated')
         ports.add(b['port'])
+        if 'mcp_port' in b:
+            port = b['mcp_port']
+            require(type(port) is int and 1 <= port <= 65535 and port not in ports,
+                    'browser mcp_port invalid or duplicated')
+            ports.add(port)
         require(isinstance(b['chrome_program'], str) and bool(b['chrome_program']), 'browser program required')
         require(isinstance(b['mcp_package'], str) and re.fullmatch(r'chrome-devtools-mcp@[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?', b['mcp_package']), 'browser MCP package must be pinned')
         server = b.get('mcp_server_name', 'chrome-devtools')

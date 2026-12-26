@@ -287,6 +287,25 @@ _sw_launch_pane() {
     done < <(printf '%s' "$command_json" | jq -r '.[]')
   fi
 
+  # For shared browsers, join the local discovery listener immediately
+  # before exec. The agent retains the same PID, environment and arguments.
+  if [[ "${PLAN_JSON:-}" == *'"mcp_port"'* ]]; then
+    local root bindings binding
+    root="$(printf '%s' "$PLAN_JSON" | jq -r '.project.root')" || return 1
+    bindings="$(printf '%s' "$PLAN_JSON" | jq -c '[(.browsers // [.browser])[] | select(.mcp_port != null) |
+      [(.port|tostring),(.mcp_port|tostring),.mcp_package]]')" || return 1
+    if [ "$runtime" != shell ] && [ "$bindings" != "[]" ]; then
+      argv=(python3 -IB "$HERE/browser-mcp.py" agent "$root" "$bindings" "${argv[@]}")
+    elif [ "$runtime" = shell ] && [ "$has_command" -eq 1 ]; then
+      binding="$(printf '%s' "$PLAN_JSON" | jq -r --arg name "$pane_name" \
+        '(.browsers // [.browser])[] | select(.pane_name == $name and .mcp_port != null) | [.port,.mcp_port,.mcp_package] | @tsv')" || return 1
+      if [ -n "$binding" ]; then
+        local cdp_port mcp_port package
+        IFS=$'\t' read -r cdp_port mcp_port package <<<"$binding"
+        argv=(python3 -IB "$HERE/browser-mcp.py" browser "$root" "$cdp_port" "$mcp_port" "$package" "${argv[@]}")
+      fi
+    fi
+  fi
   local script="$env_exports"
   local respawn_target=(-t "$pane_id")
   [ -n "$cwd" ] && respawn_target=(-t "$pane_id" -c "$cwd")

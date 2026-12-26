@@ -157,7 +157,7 @@ def harness_engine_vars: [
   # ---- schema-v6 peer orchestrators. Shape only; workspace-v5.py checks the
   #      sessions, panes and environments against the expanded config. ----
   (if .schema_version == 6 and has("peers") then
-     chk(.peers; (["session", "limits", "advisory"] + (if (try .peers.advisory) == true then ["models", "efforts", "defaults", "workers", "lead"] else [] end)); ["session"]; "peers"),
+     chk(.peers; (["session", "limits", "advisory"] + (if (try .peers.advisory) == true then ["models", "efforts", "defaults", "workers", "lead", "knowledge"] else [] end)); ["session"]; "peers"),
      (if (.peers | type) == "object" then
         .peers as $peers |
         (if ($peers | has("session")) and (($peers.session | type) != "string" or ($peers.session | length) == 0) then
@@ -195,7 +195,7 @@ def harness_engine_vars: [
   chk(.secrets // {}; ["env_file", "allow", "visible_to_roles", "on_missing"]; []; "secrets"),
   chk(.behavior // {}; ["default_start_target", "attach", "stop_scope", "save_before_stop", "session_chat_helper"]; []; "behavior"),
   chk(.behavior.session_chat_helper // {}; ["resolve", "on_missing"]; []; "behavior.session_chat_helper"),
-  (if has("browser") then chk(.browser; ["session_id", "pane_name", "port", "chrome_program", "mcp_package", "mcp_server_name"]; ["session_id", "port", "chrome_program", "mcp_package"]; "browser") else empty end),
+  (if has("browser") then chk(.browser; ["session_id", "pane_name", "port", "chrome_program", "mcp_package", "mcp_server_name", "mcp_port"]; ["session_id", "port", "chrome_program", "mcp_package"]; "browser") else empty end),
 
   # JSON Schema is reference-only, so enforce the basic scalar/cardinality
   # contracts that the engine consumes directly here as well.
@@ -544,6 +544,12 @@ def harness_engine_vars: [
      else empty end),
     (if ($b.port | type) != "number" or ($b.port | floor) != $b.port or $b.port < 1 or $b.port > 65535 then
        "browser.port must be an integer in 1..65535"
+     else empty end),
+    (if ($b | has("mcp_port")) and
+        (($b.mcp_port | type) != "number" or ($b.mcp_port | floor) != $b.mcp_port or
+         $b.mcp_port < 1 or $b.mcp_port > 65535 or $b.mcp_port == $b.port or
+         any(.sessions[].panes[]; .port == $b.mcp_port)) then
+       "browser.mcp_port must be a distinct integer in 1..65535"
      else empty end),
     (if ($b.chrome_program | type) != "string" or ($b.chrome_program | length) == 0 or ($b.chrome_program | test("[\\r\\n]")) then
        "browser.chrome_program must be a non-empty single-line string"

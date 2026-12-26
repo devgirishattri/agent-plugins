@@ -69,6 +69,14 @@ END_MARK="# session-workspace browser:end $SERVER"
 
 CODEX_BLOCK="$(printf '%s\n' "$START_MARK" "[mcp_servers.$SERVER]" 'command = "npx"' "args = [\"-y\", \"$PACKAGE\", \"--browser-url=$URL\"]" "$END_MARK")"
 CLAUDE_ENTRY="$(jq -n --arg pkg "$PACKAGE" --arg url "$URL" '{type:"stdio",command:"npx",args:["-y",$pkg,("--browser-url="+$url)]}')"
+MCP_PORT="$(printf '%s' "$CONFIG_JSON" | jq -r '.browser.mcp_port // empty')"
+if [ -n "$MCP_PORT" ]; then
+  MCP_URL="http://127.0.0.1:$MCP_PORT/mcp"
+  HEADER_HELPER="$(python3 -IB "$HERE/browser-mcp.py" headers "$ROOT_ABS" "$PORT" "$MCP_PORT" "$PACKAGE")" || exit 1
+  CODEX_BLOCK="$(printf '%s\n' "$START_MARK" "[mcp_servers.$SERVER]" "url = \"$MCP_URL\"" \
+    "http_headers_helper = '$HEADER_HELPER'" "$END_MARK")"
+  CLAUDE_ENTRY="$(jq -n --arg helper "$HEADER_HELPER" --arg url "$MCP_URL" '{type:"http",url:$url,headersHelper:$helper}')"
+fi
 
 if [ "$JSON_MODE" -eq 1 ]; then
   jq -n --arg mode "$([ "$APPLY" -eq 1 ] && echo apply || echo dry-run)" --arg provider "$PROVIDER" \
@@ -80,6 +88,9 @@ fi
 
 if [ "$APPLY" -eq 0 ]; then
   echo "session-workspace browser-config — dry run"
+  if [ -n "$MCP_PORT" ]; then
+    echo "Applying runs the pinned $PACKAGE once to cache tool schemas for discovery while Chrome is stopped."
+  fi
   case "$PROVIDER" in codex|all) printf '\nCodex: %s\n%s\n' "$CODEX_PATH" "$CODEX_BLOCK" ;; esac
   case "$PROVIDER" in claude|all) printf '\nClaude: %s\n' "$CLAUDE_PATH"; jq -n --arg n "$SERVER" --argjson e "$CLAUDE_ENTRY" '{mcpServers:{($n):$e}}' ;; esac
   echo
@@ -119,6 +130,9 @@ preflight_claude() {
 # reverse).
 case "$PROVIDER" in codex|all) preflight_codex "$CODEX_PATH" || exit 1 ;; esac
 case "$PROVIDER" in claude|all) preflight_claude "$CLAUDE_PATH" || exit 1 ;; esac
+if [ -n "$MCP_PORT" ]; then
+  python3 -IB "$HERE/browser-mcp.py" prepare "$ROOT_ABS" "$PORT" "$MCP_PORT" "$PACKAGE" || exit 1
+fi
 
 apply_codex() {
   local path="$1" tmp
@@ -160,4 +174,8 @@ apply_claude() {
 
 case "$PROVIDER" in codex|all) apply_codex "$CODEX_PATH" || exit 1 ;; esac
 case "$PROVIDER" in claude|all) apply_claude "$CLAUDE_PATH" || exit 1 ;; esac
-echo "Start the browser session before opening a new Codex or Claude session."
+if [ -n "$MCP_PORT" ]; then
+  echo "Restart managed agents once to load the HTTP registration. Start the browser when needed."
+else
+  echo "Start the browser session before opening a new Codex or Claude session."
+fi

@@ -21,7 +21,8 @@ include "secret-policy";
 ##
 ## Environment variable NAMES ONLY are ever computed here — never a value.
 ## Shown names are the union of: the role's env_group value keys, configured
-## pane_name_aliases, the engine-always identity and harness vars, and — when the role's
+## pane_name_aliases, the engine-always identity and harness vars, compact
+## agent recall variables, and — when the role's
 ## env_group has pin_to_session=true — the coordination HOME var name for
 ## each store in stores.pin.
 ##
@@ -252,6 +253,8 @@ def coordination_var_name(store):
                 (($group.values // {}) | keys)
                 + $aliases
                 + $engine_always
+                + (if $cfg.peers.advisory and $p.role != "service"
+                   then ["KNOWLEDGE_AUTO_RECALL", "KNOWLEDGE_RECALL_ON_AGENT_MESSAGES"] else [] end)
                 + (if $peers then ["XDG_STATE_HOME"] else [] end)
                 + (if $pin_to_session then [$pin[] | coordination_var_name(.)] else [] end)
                 | unique
@@ -271,13 +274,14 @@ def coordination_var_name(store):
     chrome_program: $browser.chrome_program,
     mcp_package: $browser.mcp_package,
     mcp_server_name: ($browser.mcp_server_name // "chrome-devtools")
-  } end)
+  } + ($browser | with_entries(select(.key == "mcp_port"))) end)
 } + (if $peers then {
   # scheduler_store: the scheduler store a config pins, whether or not any
   # pane is granted it or any worker runs. This field describes a location.
   peers: ({session: $cfg.peers.session, limits: ($cfg.peers.limits // {}),
           scheduler_store: (if ($pin | index("scheduler")) != null then store_path($store_base; $store_overrides; "scheduler") else null end)} + (if $cfg.peers.advisory then
-            ($cfg.peers | {advisory, defaults: ([$cfg.sessions[] | select(.id == $cfg.peers.session) | pane_runtime($cfg; .panes[0])][0] as $first
+            ($cfg.peers | {advisory, knowledge: ($cfg | compact_knowledge("both")),
+              defaults: ([$cfg.sessions[] | select(.id == $cfg.peers.session) | pane_runtime($cfg; .panes[0])][0] as $first
               | $cfg.roles | del(.service) | with_entries(.value = role_choice($cfg; .key; $first)))}
               + with_entries(select(.key | IN("models", "efforts", "workers", "lead"))))
           else {} end)),

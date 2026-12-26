@@ -2,6 +2,14 @@
 def pane_runtime(cfg; pane):
   if pane | has("runtime") then pane.runtime else cfg.roles[pane.role].runtime end;
 
+# Project layouts only. The adapter keeps the historical "1" for an omitted
+# mode. Reports call that mode "both". Object addition preserves explicit false.
+def compact_knowledge($default_mode):
+  {auto_recall: $default_mode, recall_on_agent_messages: true} + (.peers.knowledge // {});
+
+def knowledge_summary:
+  "auto_recall=\(.auto_recall) recall_on_agent_messages=\(.recall_on_agent_messages)";
+
 # A compact worker stores a complete choice, including provider defaults.
 # The stored agent object replaces both role fields even after a config edit.
 def compact_choice(role; pane):

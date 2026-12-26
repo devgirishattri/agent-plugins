@@ -527,6 +527,60 @@ Version 0.30 refuses a file with the new fields. It ignores an orchestrator's
 recorded choice and drops it when it rewrites the state file. That orchestrator
 then starts with its role defaults. Worker records do not change.
 
+## Automatic Knowledge recall
+
+Workspace 0.33.0 accepts an optional `knowledge` object in a compact project.
+This example enables only startup recall. Choose `both` to keep the startup
+index and search again on developer prompts.
+
+```json
+{
+  "project": "sample",
+  "knowledge": {
+    "auto_recall": "session",
+    "recall_on_agent_messages": false
+  }
+}
+```
+
+| `auto_recall` | Startup index | Prompt lookup |
+|---|---|---|
+| `off` | No | No |
+| `session` | Yes | No |
+| `prompt` | No | Yes |
+| `both` or omitted | Yes | Yes |
+
+Both fields are optional. Unknown fields, other spellings and non-boolean
+message settings fail validation. Compact settings override the launching
+shell and tmux for every new Claude or Codex lead, orchestrator, executor
+and reviewer. An omitted mode still launches with `KNOWLEDGE_AUTO_RECALL=1`.
+An omitted message setting resolves to `true`. Versioned configurations
+keep their existing `env.groups.<group>.values` overrides. Outside Workspace,
+Knowledge reads the inherited values and defaults automatic recall to off.
+Manual `/knowledge:recall` and `$knowledge:recall` work in every mode.
+
+By default a bare file dispatch contributes no search terms. Inline messages
+contribute their body. With `recall_on_agent_messages: false` and prompt
+lookup enabled, the hook skips only a complete delivery verified against a
+recent, single-use Session Chat notice. Scheduler uses the same transport.
+The notice binds a digest of the envelope to the recipient. It contains no
+body. Notice expiry is ten minutes. Queued context stays separate from
+the developer prompt. A copied header, replay after consumption, mixed
+question or unknown origin remains eligible for lookup, including an
+unverified file pointer. Chat still delivers the message and its receipts.
+
+The hook requires a private inherited mailbox and a verifiable tmux pane
+ancestor. Older senders, unavailable process metadata and changed envelopes
+can cause an extra lookup. The check cannot distinguish an identical copy
+submitted first in the same pane while its notice is pending. It conveys
+no authority or approval.
+
+Upgrade both trees to Workspace 0.33.0, Knowledge 0.10.0 and Chat 0.21.0.
+Inspect `peers.knowledge` in `workspace plan --json` and `workspace doctor`.
+Relaunch affected agents. Running panes retain their launch environment.
+For rollback, remove the object before downgrading and relaunch. No memory,
+queue or Scheduler store migration is required.
+
 ## Managed services and Chrome DevTools
 
 Projects can run app servers and a managed browser while keeping
@@ -597,6 +651,67 @@ workspace stop --environment web --services --confirmed
 - `workspace start --environment web --services` starts the whole group,
   including its browser. Select a single pane to avoid opening Chrome.
   `workspace start all` includes services. Use `--no-services` to skip them.
+
+### Shared DevTools
+
+Omit `mcp_port` to keep stdio. To opt in, add a separate loopback port to
+each browser. Keep every browser session, profile and server name distinct.
+Use an exact package version that requires `pageId` for page tools.
+
+```json
+{
+  "project": "sample",
+  "browsers": [
+    {"session_id": "first", "port": 9324, "mcp_port": 9424,
+     "chrome_program": "google-chrome", "mcp_package": "chrome-devtools-mcp@1.8.0",
+     "mcp_server_name": "first-browser"},
+    {"session_id": "second", "port": 9325, "mcp_port": 9425,
+     "chrome_program": "google-chrome", "mcp_package": "chrome-devtools-mcp@1.8.0",
+     "mcp_server_name": "second-browser"}
+  ]
+}
+```
+
+Use Python 3.9+, Node compatible with the pin, and `npx`. Clients need
+Streamable HTTP and local header commands. Check
+[Codex configuration](https://developers.openai.com/codex/config-reference)
+and [Claude MCP trust and header settings](https://code.claude.com/docs/en/mcp).
+Only enable this for agents trusted to share the same browser data and tools.
+Tab targeting does not isolate cookies, storage or the ability to access other tabs.
+
+1. Preview each registration with `workspace browser-config --browser first --json`.
+   Back up the project files. Check existing registrations and any standalone
+   browser plugins. Resolve conflicting entries explicitly. The command refuses
+   a differing Claude entry or an unmanaged Codex table. It never disables plugins.
+2. With authorization, run `workspace browser-config --browser first --apply`
+   and repeat for each selected browser. On first use this runs the pinned
+   package to cache its tool catalog without opening Chrome. The package may
+   need a download. The generated HTTP entries reference a local header helper.
+   They contain no bearer token. Keep the files local to this checkout.
+3. Relaunch managed agents once to load the registrations and accept provider
+   trust prompts. The first pane starts one lightweight discovery listener
+   per configured endpoint. It serves the catalog while Chrome is stopped.
+   A tool call then reports that the browser is offline. An occupied port
+   blocks a new launch. Choose a free port and regenerate the registration.
+4. Run `workspace start first --no-attach`. Check `workspace status first --json`
+   for CDP and `endpoint.mcp_ready`. One browser pane owns Chrome and one
+   DevTools backend. Use `list_pages` and pass the chosen `pageId` on each
+   page operation. Global `select_page` is hidden. Calls run serially.
+   Refresh page IDs after a restart. Verify uncertain outcomes before retrying.
+5. `workspace stop first --confirmed` ends the browser and its backend.
+   Discovery stays available until the last associated managed pane exits.
+   Existing clients can call the tools after `workspace start first --no-attach`
+   without restarting. A client launched outside Workspace before discovery
+   starts can require a manual reconnect.
+
+Each authenticated listener binds only to `127.0.0.1` and refuses browser
+Origin headers. The private state under `~/.local/state/session-workspace/mcp-*`
+holds the catalog, short-lived listener credentials, locks and a local socket.
+The backend runs in a private working directory without project credentials.
+It does not inherit client roots. Tools that use local files can therefore
+have different path access. If discovery itself is lost, restart the affected
+managed panes and reconnect the client. For rollback, stop the browser,
+restore the prior registrations, remove `mcp_port` and restart the agents.
 
 ## Optional reviewed Git
 
@@ -1323,6 +1438,7 @@ the binding never touches their `command`, `port`, or status.
 | `browser.chrome_program` | string | yes | Chrome executable name or absolute path. `doctor` checks resolution without executing it. |
 | `browser.mcp_package` | exact `chrome-devtools-mcp@x.y.z` | yes | Pinned MCP package; floating tags such as `@latest` are rejected. |
 | `browser.mcp_server_name` | `A-Za-z0-9_-` | no | MCP entry name; default `chrome-devtools`. |
+| `browser.mcp_port` | distinct integer, 1–65535 | no | Enable [shared DevTools](#shared-devtools) at `http://127.0.0.1:<mcp_port>/mcp`. |
 
 The selected pane must be non-optional, use a `service` role with the built-in
 `shell` runtime, and omit `command` and `port`; sibling panes are unconstrained.
@@ -1335,8 +1451,8 @@ The Chrome argv always binds `127.0.0.1`; its profile is
 `${XDG_CACHE_HOME:-$HOME/.cache}/session-workspace/chrome/<project.id>`.
 `start` waits for `/json/version`, while `status` and `doctor` report endpoint
 readiness. `workspace browser-config` previews the Codex/Claude MCP entries;
-`workspace browser-config --apply` backs up and merges them. Start the browser
-session before opening a new Codex or Claude session.
+`workspace browser-config --apply` backs up and merges them. With default stdio,
+start the browser session before opening a new Codex or Claude session.
 
 Lifecycle uses `browser.session_id`. A full start that includes that session
 claims the port and waits for `/json/version` after starting its eligible panes.

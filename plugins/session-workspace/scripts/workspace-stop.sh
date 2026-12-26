@@ -167,6 +167,27 @@ if ! validate_workspace_config "$CONFIG_JSON" "$CONFIG_PATH"; then
   exit 1
 fi
 PROJECT_ID="$(printf '%s' "$CONFIG_JSON" | jq -r '.project.id')"
+
+# A shared backend closes its own child process group. Wait for that
+# teardown before releasing the claim or allowing a restart.
+release_browser() {
+  local port="$1" binding root mcp package owner_file owner
+  # A --no-services start never claimed this port. Do not wait on or
+  # release another browser, even if it is currently using the same port.
+  owner_file="${XDG_STATE_HOME:-$HOME/.local/state}/session-workspace/browser-ports/$port"
+  [ -f "$owner_file" ] || return 0
+  owner="$(sed -n '1p' "$owner_file")" || return 1
+  [ "$owner" = "$PROJECT_ID" ] || return 0
+  binding="$(printf '%s' "$CONFIG_JSON" | jq -r --argjson port "$port" \
+    '(.browsers // [.browser])[] | select(.port == $port and .mcp_port != null) |
+     [.mcp_port,.mcp_package] | @tsv')" || return 1
+  if [ -n "$binding" ]; then
+    IFS=$'\t' read -r mcp package <<<"$binding"
+    root="$(canonicalize_dir "$(config_base_dir "$CONFIG_PATH")/$(printf '%s' "$CONFIG_JSON" | jq -r '.project.root // "."')")" || return 1
+    python3 -IB "$HERE/browser-mcp.py" stopped "$root" "$port" "$mcp" "$package" || return 1
+  fi
+  sw_browser_release_port "$PROJECT_ID" "$port"
+}
 TARGET="$(sw_canonical_target "$TARGET")"
 
 STOP_SCOPE="$(printf '%s' "$CONFIG_JSON" | jq -r '.behavior.stop_scope // "selected"')"
@@ -412,7 +433,8 @@ if [ "${#PANE_ARGS[@]}" -gt 0 ]; then
         sw_inst_commit "$(sw_inst_drop_worker "$dw_checkout" "$dw_role" "$dw_label")" 0 || echo "WARNING: could not remove the record of $pane_name" >&2
       fi
       while IFS= read -r browser_port; do
-        [ -n "$browser_port" ] && sw_browser_release_port "$PROJECT_ID" "$browser_port"
+        [ -n "$browser_port" ] || continue
+        release_browser "$browser_port" || UNKNOWN=$((UNKNOWN + 1))
       done < <(printf '%s' "$PLAN_JSON" | jq -r --arg sid "$TARGET" --arg pane "$pane_name" \
         '(.browsers // (if .browser != null then [.browser] else [] end))[] | select(.session_id == $sid and .pane_name == $pane) | .port')
     done <<<"$SELECTED_LIST"
@@ -591,7 +613,7 @@ while [ "$i" -lt "$n" ]; do
     sw_inst_commit "$(sw_inst_drop_session "$sid")" 0 || echo "WARNING: could not remove the records of $sname" >&2
   fi
   while IFS= read -r browser_port; do
-    sw_browser_release_port "$PROJECT_ID" "$browser_port"
+    release_browser "$browser_port" || UNKNOWN=$((UNKNOWN + 1))
   done < <(port_sid="$sid"; [ "$sid" != "(legacy)" ] || port_sid=development
     printf '%s' "$CONFIG_JSON" | jq -r --arg sid "$port_sid" '[.browser?, .browsers[]?][] | select(. != null and .session_id == $sid) | .port')
   KILLED=$((KILLED + 1))

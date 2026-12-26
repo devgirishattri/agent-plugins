@@ -1718,6 +1718,35 @@ send_text() {
   done
 }
 
+# --- Delivery notices ---
+# Evidence for other hooks in the recipient pane (Knowledge automatic recall)
+# that a prompt is one genuine live delivery and not text that looks like one.
+# <messages>/notices/<id>-<recipient> holds only the SHA-256 of the recipient
+# name, a newline and the exact envelope. It is written before the paste, so it
+# exists whichever UserPromptSubmit hook runs first. Its reader uses it once
+# and rejects it after 10 minutes. Best effort: no delivery step depends on it.
+
+# publish_notice <messages_dir> <recipient> <id> <envelope>
+publish_notice() {
+  local dir="$1/notices" sum hex
+  safe_messages_subdir "$dir" create || return 1
+  # Remove only expired files that this function named: 16 hex digits, a hyphen
+  # and a pane label. Anything else in the directory is not ours to delete.
+  hex='[a-f0-9][a-f0-9][a-f0-9][a-f0-9]'
+  find "$dir" -maxdepth 1 -type f -name "$hex$hex$hex$hex-?*" ! -name '*[!a-zA-Z0-9_-]*' \
+    -mmin +10 -delete 2>/dev/null || true
+  sum=$(printf '%s\n%s' "$2" "$4" | file_sha256 /dev/stdin) || return 1
+  ( set -o noclobber; printf '%s\n' "$sum" > "$dir/$3-$2" ) 2>/dev/null
+}
+
+# drop_notice <messages_dir> <recipient> <id>: withdraw a notice this process
+# published, after a failed paste. The directory is checked again first.
+drop_notice() {
+  local dir="$1/notices"
+  [ -d "$dir" ] && safe_messages_subdir "$dir" || return 1
+  rm -f "$dir/$3-$2"
+}
+
 SEND_MAX_LEN="${SESSION_CHAT_SEND_MAX_LEN:-1024}"
 
 # Return codes for send_message / dispatch_message:
@@ -1769,12 +1798,17 @@ send_message() {
     return 1
   fi
   local formatted="[from:${my_name} pane:${origin_pane} id:${uid}] ${message} [id:${uid}]"
-  local send_rc=0
+  local send_rc=0 noticed=0
+  publish_notice "$target_messages_dir" "$target_name" "$uid" "$formatted" 2>/dev/null && noticed=1
   send_text "$target_pane" "$formatted" "id:${uid}" || send_rc=$?
   if [ "$send_rc" -eq 0 ]; then
     dequeue_message_id "$target_name" "$uid" "$target_messages_dir"
     log_sent_message "$uid" "$my_name" "$target_name" "send" "live" "$message"
     return 0
+  fi
+  # A staged line (4) can still be submitted. A cleared one cannot.
+  if [ "$noticed" -eq 1 ] && [ "$send_rc" -ne 4 ]; then
+    drop_notice "$target_messages_dir" "$target_name" "$uid" 2>/dev/null || true
   fi
   # Live paste failed or was never submitted; surface from the inbox on the
   # recipient's next turn now.
@@ -1869,15 +1903,19 @@ dispatch_message() {
   # recipient correlates it by scanning a bounded prefix of the trusted file
   # (see log_reply_ids_from_file / detect-incoming-message.sh), which covers both
   # live and queued dispatches uniformly.
-  local send_rc=0
-  send_text "$target_pane" \
-    "[from:${my_name} pane:${origin_pane} msg:${msg_file} id:${uid}] dispatch (${line_count} lines) — read msg file for full task id:${uid}" \
-    "id:${uid}" || send_rc=$?
+  local formatted="[from:${my_name} pane:${origin_pane} msg:${msg_file} id:${uid}] dispatch (${line_count} lines) — read msg file for full task id:${uid}"
+  local send_rc=0 noticed=0
+  publish_notice "$target_messages_dir" "$target_name" "$uid" "$formatted" 2>/dev/null && noticed=1
+  send_text "$target_pane" "$formatted" "id:${uid}" || send_rc=$?
   if [ "$send_rc" -eq 0 ]; then
     dequeue_message_id "$target_name" "$uid" "$target_messages_dir"
     log_sent_message "$uid" "$my_name" "$target_name" "dispatch" "live" "$message"
     DISPATCH_MESSAGE_ID="$uid"
     return 0
+  fi
+  # A staged line (4) can still be submitted. A cleared one cannot.
+  if [ "$noticed" -eq 1 ] && [ "$send_rc" -ne 4 ]; then
+    drop_notice "$target_messages_dir" "$target_name" "$uid" 2>/dev/null || true
   fi
   mark_message_ready "$target_name" "$uid" "$target_messages_dir" || true
   DISPATCH_MESSAGE_ID="$uid"

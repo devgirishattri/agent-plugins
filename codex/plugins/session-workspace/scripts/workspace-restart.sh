@@ -135,6 +135,10 @@ fi
 declare -a PLAN_ARGS=("$TARGET" --json)
 [ -n "$CONFIG_OVERRIDE" ] && PLAN_ARGS+=(--config "$CONFIG_OVERRIDE")
 PLAN_JSON="$(bash "$HERE/workspace-plan.sh" "${PLAN_ARGS[@]}")" || exit 1
+if [[ "$CONFIG_JSON" == *'"mcp_port"'* ]]; then
+  MCP_PLAN="$(bash "$HERE/workspace-plan.sh" --config "$CONFIG_PATH" --json)" || exit 1
+  sw_check_mcp_ports "$MCP_PLAN" "$TARGET" || exit 1
+fi
 
 # sw_restart_unknown — a query of the checks below failed, which is no answer.
 sw_restart_unknown() {

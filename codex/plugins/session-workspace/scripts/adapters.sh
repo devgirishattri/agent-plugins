@@ -345,6 +345,8 @@ _env_pin_mark() {
 #
 # Reads (set by the caller first):
 #   ENV_PANE_NAME           the pane's name (identity + alias value)
+#   ENV_RECALL_MODE         compact agent recall mode, empty otherwise
+#   ENV_RECALL_MESSAGES     compact agent message gate, empty otherwise
 #   ENV_GROUP_VALUE_NAMES   array — env.groups.<g>.values keys
 #   ENV_GROUP_VALUE_VALUES  array — env.groups.<g>.values values (parallel)
 #   ENV_PANE_NAME_ALIASES   array — env.pane_name_aliases
@@ -373,6 +375,13 @@ _env_build_map() {
     _env_set "${ENGINE_KNOWLEDGE_DEFAULT_NAMES[$i]}" "${ENGINE_KNOWLEDGE_DEFAULT_VALUES[$i]}"
     i=$((i + 1))
   done
+
+  # Only compact agents have project recall settings. Keep them pane-local,
+  # like the other Knowledge defaults, and leave versioned groups unchanged.
+  if [ -n "${ENV_RECALL_MODE:-}" ]; then
+    _env_set "KNOWLEDGE_AUTO_RECALL" "$ENV_RECALL_MODE"
+    _env_set "KNOWLEDGE_RECALL_ON_AGENT_MESSAGES" "$ENV_RECALL_MESSAGES"
+  fi
 
   # A VS Code window accepts one Claude Code session at a time, so panes that
   # auto-connect keep disconnecting each other. The port is cleared because a
@@ -717,6 +726,15 @@ _env_prepare_inputs() {
   local config_override="$1" pane_name="$2" tmux_pane_id="$3"
 
   _load_plan_and_pane "$config_override" "$pane_name" || return 1
+
+  # Resolve both fields even when the caller or tmux server has its own values.
+  local recall
+  recall="$(printf '%s' "$CONFIG_JSON" | jq -r -L "$HERE" --arg role "$ROLE_NAME" '
+    include "runtime";
+    select(.peers.advisory and $role != "service")
+    | compact_knowledge("1") | [.auto_recall, .recall_on_agent_messages] | @tsv
+  ')" || return 1
+  IFS=$'\t' read -r ENV_RECALL_MODE ENV_RECALL_MESSAGES <<<"$recall"
 
   local env_group
   env_group="$(printf '%s' "$CONFIG_JSON" | jq -r --arg r "$ROLE_NAME" '.roles[$r].env_group // "none"')"

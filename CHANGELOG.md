@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased — Workspace 0.33.0, Knowledge 0.10.0 and Chat 0.21.0
+
+- Compact projects can set `knowledge.auto_recall` to `off`, `session`,
+  `prompt` or `both`. Plan and doctor report the resolved settings.
+  Existing projects keep both automatic hooks and the previous message routing.
+- Set `knowledge.recall_on_agent_messages` to `false` to skip automatic
+  prompt lookup on whole, verified Chat and Scheduler notifications. Chat
+  publishes a short-lived digest before delivery. A mixed developer question
+  or unverifiable notification stays eligible. Manual recall remains available.
+  [Upgrade and rollback](plugins/session-workspace/README.md#automatic-knowledge-recall).
+- An optional `browser.mcp_port` enables one DevTools backend per running
+  browser. Agents can discover tools before browser startup and keep their
+  HTTP connection settings across browser restarts. Page operations require
+  explicit IDs. Existing stdio registrations stay unchanged until an authorized
+  migration. [Prerequisites and migration](plugins/session-workspace/README.md#shared-devtools).
+
 ## 2026-12-23 — Workspace 0.32.1 and Knowledge 0.9.9
 
 - `stop` and `restart` of an orchestrator session refuse if a pane of another agent

@@ -662,6 +662,7 @@ elif printf '%s' "$PLAN_JSON" | jq -e '.schema_version == 5 or .schema_version =
   printf '%s' "$PLAN_JSON" | python3 "$HERE/service-ports.py" "$TARGET" || exit 1
 fi
 
+sw_check_mcp_ports "$PLAN_JSON" "$TARGET" || exit 1
 declare -a BROWSER_PORTS=()
 while IFS= read -r browser_json; do
   BROWSER_SESSION_ID="$(printf '%s' "$browser_json" | jq -r '.session_id')"
@@ -766,8 +767,22 @@ sw_lock_release
 for BROWSER_PORT in "${BROWSER_PORTS[@]:-}"; do
   [ -n "$BROWSER_PORT" ] || continue
   if [ "$SW_FAILED_SLOTS" -eq 0 ]; then
-  if sw_browser_wait_ready "$BROWSER_PORT"; then
+  MCP_BINDING="$(printf '%s' "$PLAN_JSON" | jq -r --argjson port "$BROWSER_PORT" \
+      '(.browsers // [.browser])[] | select(.port == $port and .mcp_port != null) | [.mcp_port,.mcp_package] | @tsv')"
+  # A cold shared profile can take longer to open than a warm stdio browser.
+  CDP_ATTEMPTS=50
+  if [ -n "$MCP_BINDING" ]; then CDP_ATTEMPTS=300; fi
+  if sw_browser_wait_ready "$BROWSER_PORT" "$CDP_ATTEMPTS"; then
     echo "  [ready]  browser DevTools endpoint http://127.0.0.1:$BROWSER_PORT"
+    if [ -n "$MCP_BINDING" ]; then
+      IFS=$'\t' read -r MCP_PORT MCP_PACKAGE <<<"$MCP_BINDING"
+      if python3 -IB "$HERE/browser-mcp.py" wait "$(printf '%s' "$PLAN_JSON" | jq -r '.project.root')" "$BROWSER_PORT" "$MCP_PORT" "$MCP_PACKAGE"; then
+        echo "  [ready]  shared DevTools MCP http://127.0.0.1:$MCP_PORT/mcp"
+      else
+        echo "  [failed] shared DevTools MCP unavailable. Check the browser pane and the pinned package." >&2
+        SW_FAILED_SLOTS=$((SW_FAILED_SLOTS + 1))
+      fi
+    fi
   else
     echo "  [failed] browser DevTools endpoint did not become ready on 127.0.0.1:$BROWSER_PORT" >&2
     SW_FAILED_SLOTS=$((SW_FAILED_SLOTS + 1))

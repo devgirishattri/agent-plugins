@@ -32,6 +32,18 @@ and shared `.agents/memory`. The memory grant does not set `KNOWLEDGE_MEMORY_HOM
 Only versioned files (schemas 1–6) support custom pins and per-role grants.
 They require `stores.pin` and default `roles.<role>.grants` to an empty list.
 
+To choose automatic recall for all agent roles, add a `knowledge` object to the project layout.
+For example, `"knowledge": {"auto_recall":"prompt","recall_on_agent_messages":false}` runs prompt recall and skips verified Session Chat deliveries.
+
+- Set `knowledge.auto_recall` to `off`, `session` (startup index), `prompt` (prompt recall) or `both`.
+  The launcher exports that value as `KNOWLEDGE_AUTO_RECALL`. Omission exports `1`, which means `both`.
+- Set `knowledge.recall_on_agent_messages` to a JSON boolean. The launcher exports `KNOWLEDGE_RECALL_ON_AGENT_MESSAGES` as `true` by default.
+  With `false`, Knowledge skips prompt recall only when it verifies the entire prompt as a Session Chat delivery.
+
+Both settings, including their defaults, override inherited values for the lead, orchestrators, executors and reviewers on either provider.
+Versioned projects keep their `env.groups.<group>.values` overrides and do not accept the `knowledge` object.
+Check `peers.knowledge` in `workspace plan --json` or `workspace doctor`. Restart affected sessions and relaunch workers after changes.
+
 The launcher defaults each role to Codex. For a mixed project add
 `"runtimes": {"executor":"claude"}`. If you leave the reviewer provider unspecified,
 the [orchestrator](../workspace-orchestrator/SKILL.md#choose-workers)

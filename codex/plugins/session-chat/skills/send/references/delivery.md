@@ -31,6 +31,8 @@ For durable fallback, the sender writes the queue row and dispatch file into the
 
 Session-chat uses umask `077`, enforces directories `0700` and files `0600`, and performs a one-time safe migration of an existing owner-owned, non-symlink message tree. Transport and trusted dispatch reads validate their target paths. History search scans archive files and top-level Markdown in the resolved mailbox. Dispatch files use atomic no-clobber creation and are revalidated before notification and before trusted reads.
 
+Before a live paste, the sender writes `notices/<id>-<recipient>` in the recipient's message directory. It holds one SHA-256 digest of the recipient name and the exact line, never the text. `KNOWLEDGE_RECALL_ON_AGENT_MESSAGES=false` uses it once to recognize a genuine delivery. A failed paste withdraws it. Later sends delete expired notices and no other files. A notice that cannot be written never delays or fails a delivery.
+
 ## Tunables
 
 - `SESSION_CHAT_VERIFY_TIMEOUT_MS`: marker verification timeout in milliseconds. Default: `4000`.

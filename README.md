@@ -15,10 +15,10 @@ Every plugin below ships for both providers at the same version number.
 | Plugin | Version | Purpose |
 |--------|---------|---------|
 | `session-manager` | 2.0.1 | List local sessions and delete sessions with explicit confirmation. |
-| `session-chat` | 0.20.2 | Name tmux panes, send messages, and dispatch tasks between sessions |
+| `session-chat` | 0.21.0 | Name tmux panes, send messages, and dispatch tasks between sessions |
 | `session-scheduler` | 0.9.2 | Track and assign tasks, retain decision notes, and route work to reviewers |
-| `knowledge` | 0.9.9 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.32.1 | Tmux projects with autonomous workers, managed applications, Chrome DevTools, engineering audits and optional reviewed Git |
+| `knowledge` | 0.10.0 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
+| `session-workspace` | 0.33.0 | Tmux projects with autonomous workers, managed applications, Chrome DevTools, engineering audits and optional reviewed Git |
 | `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.4.1 | Guide users through changed controls with a live, clickable tour in a running app |
 
@@ -495,7 +495,7 @@ uncertain transition. The contract engine and other helpers do not report them y
 
 ### session-workspace
 
-Workspace 0.32.1 uses [one project layout](plugins/session-workspace/README.md#quick-start).
+Workspace 0.33.0 uses [one project layout](plugins/session-workspace/README.md#quick-start).
 Start with `{"project":"x"}` in `.agent-workspace/workspace.json`. Choose a
 unique ID. The orchestrator and checkout `main` default to `.`. Set `orchestrator`
 and `repos` to choose other directories. No mode selection is needed.
@@ -509,6 +509,11 @@ delegate to several orchestrators. Each worker or
 orchestrator can override its runtime, model and effort at launch. When you leave the reviewer provider
 unspecified, a Claude orchestrator prefers a Codex reviewer and a Codex
 orchestrator prefers Claude. Without `models`, direct launches default to Codex.
+
+Projects can [choose automatic Knowledge recall](plugins/session-workspace/README.md#automatic-knowledge-recall)
+and [share one DevTools backend per browser](plugins/session-workspace/README.md#shared-devtools).
+Both are optional. Existing files keep automatic recall at startup and on prompts,
+and keep one stdio registration per configured browser.
 Reviewer read-only behavior is guidance. Add [managed apps and Chrome DevTools](plugins/session-workspace/README.md#managed-services-and-chrome-devtools)
 and [optional reviewed Git](plugins/session-workspace/README.md#optional-reviewed-git)
 without selecting a permission mode. See the
@@ -944,9 +949,34 @@ are standard shell/runtime inputs, not plugin settings. Test-only
 `KNOWLEDGE_TEST_*` fault-injection variables and shell-local variables are
 omitted here.
 
-Automatic recall is opt-in and independent of Claude/Codex native memory.
-`KNOWLEDGE_AUTO_RECALL=1` enables session-start and prompt injection; `session`
-or `prompt` selects one. Prompt seeds need a strong lexical field score or two distinct prompt terms.
+Standalone automatic recall defaults to off. Workspace sets
+`KNOWLEDGE_AUTO_RECALL=1` by default. This enables both hooks. A compact
+project can add the following fields to its existing configuration.
+
+```json
+{
+  "knowledge": {
+    "auto_recall": "session",
+    "recall_on_agent_messages": false
+  }
+}
+```
+
+`off` disables both automatic injections, `session` selects startup, `prompt`
+selects submitted prompts and `both` selects both. Manual recall remains available.
+With `prompt` or `both`, `KNOWLEDGE_RECALL_ON_AGENT_MESSAGES=false` skips
+verified, complete Chat and Scheduler deliveries. The example keeps only startup
+recall. Use `workspace plan` and `workspace doctor` to check the next launch.
+Start fresh agent sessions after changing launch settings.
+
+From a source checkout with tmux, run `python3 -B scripts/measure-recall.py`
+to compare both providers on the same synthetic conversation. It runs the
+startup hook, a question, two repeated Chat messages, a Scheduler assignment
+and a question alongside an unrelated update. The output counts hook calls,
+nonempty injections and UTF-8 bytes. It leaves provider tokens unknown because
+the test makes no model calls.
+
+Prompt seeds need a strong lexical field score or two distinct prompt terms.
 `KNOWLEDGE_AUTO_RECALL_GRAPH` is a separate strict gate (only `1`, `yes`,
 `on`, or `true`). With `KNOWLEDGE_AUTO_RECALL_GRAPH_MODE=selective` (the default),
 it adds at most two active outgoing depth-one neighbours from the top two direct
@@ -975,6 +1005,7 @@ does not establish that a candidate was captured.
 |----------|--------|-------|---------|---------|
 | `KNOWLEDGE_AUTO_RECALL_GRAPH_MODE` | Yes | Yes | `selective` | With graph enabled, filter outgoing links using queried-term evidence; `all` restores unfiltered expansion. Other values disable graph expansion. |
 | `KNOWLEDGE_AUTO_RECALL_LIMIT` | Yes | Yes | `5` | Maximum recalled memories injected per pass. |
+| `KNOWLEDGE_RECALL_ON_AGENT_MESSAGES` | Yes | Yes | `true` | Set to `false`, `off`, `no` or `0` to omit automatic prompt recall on verified agent deliveries. Other values preserve the legacy dispatch and inline routing. |
 | `KNOWLEDGE_AUTO_RECALL_TERMS` | Yes | Yes | `4` | Maximum salient prompt terms queried per pass. |
 | `KNOWLEDGE_AUTO_RECALL_BUDGET` | Yes | Yes | `4000` | Byte cap on the injected recall block. |
 | `KNOWLEDGE_AUTO_CAPTURE_LIMIT` | Yes | Yes | `3` | Maximum candidates accepted into the capture inbox per pass. |

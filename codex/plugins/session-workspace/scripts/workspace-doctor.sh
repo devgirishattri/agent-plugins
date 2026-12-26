@@ -58,6 +58,7 @@
 #                       hidden worker's window is sized with resize-window).
 #                       Reads the file only: the doctor never writes it and never
 #                       cleans up a stale record.
+#   peers.knowledge     (project layouts) resolved automatic recall for new agents
 #   peers.lead, models.codex, models.claude, effort.environment
 #                       (project layouts with models, efforts or lead) INFO with the
 #                       lead's session, settings and caps; WARN about a configured Codex
@@ -696,11 +697,14 @@ WARN the loader drops $((raw_orch - cfg_orch - cfg_first)) orchestrator and $((r
   fi
 }
 
-# The models, efforts and lead fields of a project layout. Local files and the
+# The launch settings of a project layout. Local files and the
 # environment only: no network, and no provider CLI is run.
 check_launch_lists() {
   [ "$CONFIG_VALID" -eq 1 ] || return 0
-  printf '%s' "$CONFIG_JSON" | jq -e '.peers | .advisory == true and (.models // .efforts // .lead) != null' >/dev/null 2>&1 || return 0
+  printf '%s' "$CONFIG_JSON" | jq -e '.peers.advisory == true' >/dev/null 2>&1 || return 0
+  add_check "peers.knowledge" "knowledge" "INFO" "$(printf '%s' "$CONFIG_JSON" | jq -r -L "$HERE" '
+    include "runtime"; compact_knowledge("both") | knowledge_summary')"
+  printf '%s' "$CONFIG_JSON" | jq -e '.peers | (.models // .efforts // .lead) != null' >/dev/null 2>&1 || return 0
   local cache="${CODEX_HOME:-$HOME/.codex}/models_cache.json" findings where="" globals="" skipped="" rc=0
   if printf '%s' "$CONFIG_JSON" | jq -e '.peers.lead != null' >/dev/null; then
     add_check "peers.lead" "lead" "INFO" "$(printf '%s' "$CONFIG_JSON" | jq -r '

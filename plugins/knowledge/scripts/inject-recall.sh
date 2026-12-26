@@ -20,10 +20,12 @@
 #
 # Batched scoring (0.3.24): the per-term union above used to cost one
 # memory-search.sh process per term (store resolution, file listing, and
-# per-file parsing all repeated). All terms are now scored in a single
-# batched scorer process (memory-search.sh --batch), so
-# KNOWLEDGE_AUTO_RECALL_TERMS now bounds work done inside that one process
-# rather than the number of processes started.
+# per-file parsing all repeated). The terms of one query are now scored in a
+# single batched scorer process (memory-search.sh --batch), so
+# KNOWLEDGE_AUTO_RECALL_TERMS bounds work done inside that process rather than
+# the number of processes started. A prompt needs one query. Only text around
+# an agent message, with KNOWLEDGE_RECALL_ON_AGENT_MESSAGES off, can need up to
+# three, because each later tier runs only if the earlier ones find nothing.
 #
 # OFF BY DEFAULT (spec: "off by default until latency/context-budget/
 # prompt-injection/false-positive evaluations pass"). Fails SILENTLY
@@ -61,12 +63,14 @@
 # hardening section). Zero network egress.
 #
 # Tunables (env): KNOWLEDGE_AUTO_RECALL_LIMIT (top-N, default 5),
-#   KNOWLEDGE_AUTO_RECALL_TERMS (max salient terms queried, default 4 — all
-#   terms are scored in ONE batched scorer process since 0.3.24, so this
-#   bounds the work inside that process, not the process count),
+#   KNOWLEDGE_AUTO_RECALL_TERMS (max salient terms per query, default 4 — one
+#   batched scorer process per query since 0.3.24, so this bounds the work
+#   inside that process, not the process count),
 #   KNOWLEDGE_AUTO_RECALL_BUDGET (output byte cap, default 4000), and
 #   KNOWLEDGE_AUTO_RECALL_GRAPH (strict opt-in true/yes/on/1; default off), and
 #   KNOWLEDGE_AUTO_RECALL_GRAPH_MODE (selective by default; all = legacy).
+#   KNOWLEDGE_RECALL_ON_AGENT_MESSAGES (0|no|off|false skips prompt recall for
+#   one whole verified Session Chat delivery; anything else = legacy routing).
 # Supported platforms: macOS, Linux (prompt mode requires python3).
 set -uo pipefail
 
@@ -109,9 +113,25 @@ if [ "$MODE" = prompt ]; then
   payload="$(cat 2>/dev/null || true)"
   [ -n "$payload" ] || exit 0
 
+  # The filter needs delivery evidence, not a familiar shape. An unverified
+  # dispatch pointer is then ordinary text, so it gets recall like any prompt.
+  # Text around a delivery is queried first, on its own. The delivery's body and
+  # then its transport fields are queried only if that finds nothing, because
+  # their terms would otherwise use up the term limit or outrank that text.
+  FILTER=0
+  case "$(printf '%s' "${KNOWLEDGE_RECALL_ON_AGENT_MESSAGES:-}" | tr '[:upper:]' '[:lower:]' \
+    | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')" in
+    0|no|off|false) FILTER=1 ;;
+  esac
+  if [ "$FILTER" -eq 1 ] && [[ "$payload" == *id:* ]] && printf '%s' "$payload" \
+    | python3 -I -B "$(dirname "${BASH_SOURCE[0]}")/verify-notice.py" >/dev/null 2>&1; then
+    exit 0
+  fi
+
 # Extract salient content terms: lowercase word tokens >= 4 chars, minus a
-# small stoplist, deduped, most-specific (longest) first.
-  terms="$(printf '%s' "$payload" | python3 -c '
+# small stoplist, deduped, most-specific (longest) first. Each output line is
+# one tier of terms. A later tier is used only when the earlier ones find nothing.
+  tiers="$(printf '%s' "$payload" | python3 -c '
 import sys, json, re
 try:
     d = json.load(sys.stdin)
@@ -132,7 +152,7 @@ if not prompt.strip():
 notice = prompt.strip()
 sender = r"\[from:[^\s\[\]]+ pane:%[0-9]+ "
 uid = r"([a-f0-9]{8,16})"
-if re.fullmatch(sender + r"msg:/[^\]\r\n]+ id:" + uid +
+if sys.argv[1] == "0" and re.fullmatch(sender + r"msg:/[^\]\r\n]+ id:" + uid +
                 r"\] dispatch \([0-9]+ lines\) — read msg file for full task id:\1", notice):
     sys.exit(0)
 inline = re.fullmatch(sender + r"id:" + uid + r"\] (.*) \[id:\1\]", notice, re.S)
@@ -146,17 +166,30 @@ under until very was were what when where which while who why will with you your
 can get make need want use using please would could this that here
 write create show tell give find help look know think going take made done
 like just also back onto your into does what your work works something""".split())
-seen = []
-for tok in re.findall(r"[A-Za-z0-9_.-]+", prompt.lower()):
-    tok = tok.strip("._-")
-    if len(tok) < 4 or tok in STOP or tok in seen:
-        continue
-    seen.append(tok)
-seen.sort(key=len, reverse=True)
-for t in seen[:64]:
-    print(t)
-' 2>/dev/null || true)"
-  [ -n "$terms" ] || exit 0
+def salient(text):
+    seen = {}  # Preserve first-seen order for ties without repeated list scans.
+    for tok in re.findall(r"[A-Za-z0-9_.-]+", text.lower()):
+        tok = tok.strip("._-")
+        if len(tok) < 4 or tok in STOP:
+            continue
+        seen[tok] = None
+    return sorted(seen, key=len, reverse=True)
+tiers = [prompt]
+if sys.argv[1] == "1":
+    pointer = r" dispatch \([0-9]+ lines\) — read msg file for full task id:"
+    fields = (sender + r"(?:msg:/[^\]\r\n]+ )?id:[a-f0-9]{8,16}\]"
+              r"(?:" + pointer + r"[a-f0-9]{8,16})?|\[id:[a-f0-9]{8,16}\]")
+    # Chat sends a single line. Stop at a new header too, so an incomplete
+    # line in a pasted log never rescans all subsequent messages.
+    delivery = (sender + r"(?:msg:/[^\]\r\n]+ id:(?P<p>[a-f0-9]{8,16})\]" + pointer + r"(?P=p)"
+                r"|id:(?P<i>[a-f0-9]{8,16})\] (?:(?!\[from:)[^\r\n])*? \[id:(?P=i)\])")
+    outside = re.sub(delivery, " ", prompt)
+    tiers = [re.sub(fields, " ", outside), re.sub(fields, " ", prompt), prompt]
+for tier in dict.fromkeys(" ".join(salient(text)[:64]) for text in tiers):
+    if tier:
+        print(tier)
+' "$FILTER" 2>/dev/null || true)"
+  [ -n "$tiers" ] || exit 0
 fi
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -213,34 +246,40 @@ if [ "$MODE" = session ]; then
   exit 0
 fi
 
-# Query each salient term (capped) via a single batched scorer process
+# Query each tier's salient terms (capped) via one batched scorer process,
+# stopping at the first tier with a qualified hit. Output columns are
 # (score/slug/type/status/description/explanation/term). A single-word arg is
 # a clean one-atom AND query; dotted/hyphenated terms can split into several
 # scored atoms, so the --explain column may contain multiple `atom(fields)`
 # entries. Store resolution, file listing, and per-file parsing happen once
 # inside memory-search.sh --batch rather than once per term.
-rows="$(printf '%s\n' "$terms" | head -n "$TERMS_MAX" | bash "$DIR/memory-search.sh" --batch --store "$store" --limit "$LIMIT" --explain 2>/dev/null || true)"
-[ -n "$rows" ] || exit 0
+ranked=""
+while IFS= read -r terms; do
+  terms="$(printf '%s' "$terms" | tr ' ' '\n')"
+  rows="$(printf '%s\n' "$terms" | head -n "$TERMS_MAX" | bash "$DIR/memory-search.sh" --batch --store "$store" --limit "$LIMIT" --explain 2>/dev/null || true)"
+  [ -n "$rows" ] || continue
 
-# Aggregate distinct matched prompt terms per slug. A direct seed needs either
-# a strong field/search score (4+) or two distinct matched terms. Deterministic
-# ordering is score descending then slug ascending. Column 6 of the output is
-# the joined explanation for distinct terms, in first-seen queried-term order.
-ranked="$(printf '%s\n' "$rows" | awk -F'\t' '
-  NF >= 7 && $2 != "" {
-    if ($1 + 0 > best[$2]) { best[$2] = $1 + 0; typ[$2] = $3; st[$2] = $4; desc[$2] = $5 }
-    key=$2 SUBSEP $7
-    if (!(key in seen)) {
-      seen[key]=1; terms[$2]++
-      expl[$2] = expl[$2] (terms[$2] > 1 ? ";" : "") $6
+  # Aggregate distinct matched prompt terms per slug. A direct seed needs either
+  # a strong field/search score (4+) or two distinct matched terms. Deterministic
+  # ordering is score descending then slug ascending. Column 6 of the output is
+  # the joined explanation for distinct terms, in first-seen queried-term order.
+  ranked="$(printf '%s\n' "$rows" | awk -F'\t' '
+    NF >= 7 && $2 != "" {
+      if ($1 + 0 > best[$2]) { best[$2] = $1 + 0; typ[$2] = $3; st[$2] = $4; desc[$2] = $5 }
+      key=$2 SUBSEP $7
+      if (!(key in seen)) {
+        seen[key]=1; terms[$2]++
+        expl[$2] = expl[$2] (terms[$2] > 1 ? ";" : "") $6
+      }
     }
-  }
-  END {
-    for (s in best) if (best[s] >= 4 || terms[s] >= 2) {
-      printf "%d\t%s\t%s\t%s\t%s\t%s\n", best[s], s, typ[s], st[s], desc[s], expl[s]
+    END {
+      for (s in best) if (best[s] >= 4 || terms[s] >= 2) {
+        printf "%d\t%s\t%s\t%s\t%s\t%s\n", best[s], s, typ[s], st[s], desc[s], expl[s]
+      }
     }
-  }
-' | LC_ALL=C sort -t "$TAB" -k1,1nr -k2,2 | head -n "$LIMIT")"
+  ' | LC_ALL=C sort -t "$TAB" -k1,1nr -k2,2 | head -n "$LIMIT")"
+  [ -z "$ranked" ] || break
+done <<< "$tiers"
 [ -n "$ranked" ] || exit 0
 
 # Optional bounded graph expansion from only the top two direct seeds. The

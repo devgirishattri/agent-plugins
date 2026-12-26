@@ -268,6 +268,29 @@ sw_browser_profile_dir() {
   printf '%s/session-workspace/chrome/%s\n' "${XDG_CACHE_HOME:-$HOME/.cache}" "$1"
 }
 
+# A target containing agents needs discovery for every registered browser.
+# A service-only start checks only the selected browser panes.
+sw_check_mcp_ports() {
+  local plan="$1" target="$2" bindings root cdp mcp package browser
+  [[ "$plan" == *'"mcp_port"'* ]] || return 0
+  root="$(printf '%s' "$plan" | jq -r '.project.root')" || return 1
+  bindings="$(printf '%s' "$plan" | jq -r --arg target "$target" \
+    --argjson agents "$NO_AGENTS" --argjson services "$NO_SERVICES" '
+    [.sessions[] | select($target == "all" or .id == $target) | .panes[]] as $panes |
+    (.browsers // [.browser])[] | select(.mcp_port != null) | . as $b |
+    ($services == 0 and any($panes[]; .name == $b.pane_name)) as $browser |
+    select($browser or ($agents == 0 and any($panes[]; .runtime.name != "shell"))) |
+    [.port,.mcp_port,.mcp_package,$browser] | @tsv')" || return 1
+  while IFS=$'\t' read -r cdp mcp package browser; do
+    [ -n "$cdp" ] || continue
+    if [ "$browser" = true ] && ! command -v npx >/dev/null; then
+      echo "ERROR: shared DevTools requires npx" >&2
+      return 1
+    fi
+    python3 -IB "$HERE/browser-mcp.py" check "$root" "$cdp" "$mcp" "$package" || return 1
+  done <<<"$bindings"
+}
+
 sw_browser_probe() {
   local port="$1" payload
   command -v curl >/dev/null 2>&1 || return 2
@@ -289,16 +312,21 @@ sw_browser_wait_ready() {
 # this user, so two projects cannot simultaneously claim the same DevTools
 # port. A stale claim is reclaimed only when its endpoint is no longer a live
 # DevTools browser.
-sw_browser_claim_port() {
-  local project_id="$1" port="$2" root lock owner_file owner="" waited=0
-  root="${XDG_STATE_HOME:-$HOME/.local/state}/session-workspace/browser-ports"
-  mkdir -p "$root" || return 1
-  lock="$root/.lock"
+sw_browser_registry_lock() {
+  local lock="$1" waited=0
   while ! mkdir "$lock" 2>/dev/null; do
     [ "$waited" -ge 50 ] && { echo "ERROR: timed out acquiring browser-port allocation lock" >&2; return 1; }
     sleep 0.1
     waited=$((waited + 1))
   done
+}
+
+sw_browser_claim_port() {
+  local project_id="$1" port="$2" root lock owner_file owner=""
+  root="${XDG_STATE_HOME:-$HOME/.local/state}/session-workspace/browser-ports"
+  mkdir -p "$root" || return 1
+  lock="$root/.lock"
+  sw_browser_registry_lock "$lock" || return 1
   owner_file="$root/$port"
   [ -f "$owner_file" ] && owner="$(sed -n '1p' "$owner_file")"
   if [ -n "$owner" ] && [ "$owner" != "$project_id" ] && sw_browser_probe "$port"; then
@@ -312,11 +340,18 @@ sw_browser_claim_port() {
 }
 
 sw_browser_release_port() {
-  local project_id="$1" port="$2" owner_file owner=""
-  owner_file="${XDG_STATE_HOME:-$HOME/.local/state}/session-workspace/browser-ports/$port"
+  local project_id="$1" port="$2" root owner_file owner="" result=0
+  root="${XDG_STATE_HOME:-$HOME/.local/state}/session-workspace/browser-ports"
+  owner_file="$root/$port"
   [ -f "$owner_file" ] || return 0
-  owner="$(sed -n '1p' "$owner_file")"
-  [ "$owner" = "$project_id" ] && rm -f "$owner_file"
+  # Another workspace may have acquired the port during browser cleanup.
+  sw_browser_registry_lock "$root/.lock" || return 1
+  if [ -f "$owner_file" ]; then
+    owner="$(sed -n '1p' "$owner_file")" || result=1
+    if [ "$owner" = "$project_id" ]; then rm -f "$owner_file" || result=1; fi
+  fi
+  rmdir "$root/.lock" || result=1
+  return "$result"
 }
 
 # ============================================================================

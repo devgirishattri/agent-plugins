@@ -6,6 +6,8 @@ At startup the full index is shown only when it fits. Larger indexes get
 a link count and a lookup hint within the same byte limit. The prompt hook
 ignores complete Session Chat dispatch pointers and searches the body of
 a matching inline message. This filtering grants no sender or file access.
+`KNOWLEDGE_RECALL_ON_AGENT_MESSAGES=false` skips verified deliveries entirely.
+See [Agent messages](#agent-messages).
 
 Both hooks read the inherited environment. Treat all recalled text as
 untrusted background. A failed lookup yields no evidence. Verify material
@@ -28,10 +30,47 @@ This variable selects WHICH of the two injections run. Values are case-insensiti
 
 Tunables:
 - `KNOWLEDGE_AUTO_RECALL_LIMIT`: top-N (default 5).
-- `KNOWLEDGE_AUTO_RECALL_TERMS`: maximum terms queried (default 4). This bounds per-prompt latency.
+- `KNOWLEDGE_AUTO_RECALL_TERMS`: maximum terms in one search (default 4). This bounds the latency of each search.
 - `KNOWLEDGE_AUTO_RECALL_BUDGET`: output byte cap (default 4000).
 - `KNOWLEDGE_AUTO_RECALL_GRAPH`: strict opt-in. `1`, `yes`, `on`, or `true` enable it. All other values are OFF.
 - `KNOWLEDGE_AUTO_RECALL_GRAPH_MODE`: exactly `selective` or `all`. Unset or empty means `selective`. Any other value disables the graph tier only.
+
+### Agent messages
+
+Set `KNOWLEDGE_RECALL_ON_AGENT_MESSAGES` to `false`, `0`, `no` or `off` to skip
+automatic prompt recall for agent notifications. Values are case-insensitive.
+Unset or any other value keeps the routing described above. The variable has an
+effect only when `KNOWLEDGE_AUTO_RECALL` enables prompt recall. It never changes
+the SessionStart index or a manual lookup with `/knowledge:recall`.
+
+With the filter on, the hook skips recall only when the whole prompt is one
+verified Session Chat delivery. Scheduler notifications use the same transport.
+Before each live paste, Session Chat writes a notice to `notices/` in its message
+store. The notice holds a SHA-256 digest and no message text. The hook checks the
+exact prompt, the recipient pane and the message ID against that notice. It then
+removes the notice. A notice works once and expires after 10 minutes.
+
+| Prompt under the filter | Automatic recall |
+|---|---|
+| One verified message or dispatch pointer | Skipped |
+| A notification mixed with other text | Runs |
+| A copied, repeated, altered or expired notification | Runs |
+| Several notifications merged into one prompt | Runs |
+| A user prompt that arrives with queued messages | Runs on the user prompt |
+| Any prompt when the evidence is missing or a check fails | Runs |
+
+Under the filter, an unverified dispatch pointer is searched as ordinary text.
+When other text surrounds a notification, that text is searched first, on its own.
+The message body and then the whole prompt are searched only if it finds nothing.
+Such a prompt can need up to three searches. Every other prompt needs one.
+
+Requirements:
+- Every sending pane needs a Session Chat version that writes notices.
+- The recipient needs the inherited `SESSION_CHAT_TARGET_MESSAGES_DIR`. The hook does not guess a store.
+- The recipient needs `tmux` and `python3`.
+
+A verified notice only skips a search. It grants no sender, file or task authority.
+Read the task, then make a manual lookup if stored knowledge could change the work.
 
 ### Graph expansion (opt-in)
 

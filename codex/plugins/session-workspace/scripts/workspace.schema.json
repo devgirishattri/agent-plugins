@@ -42,6 +42,7 @@
         "idle_stop_minutes": {"$ref": "#/definitions/compactIdle"},
         "chrome_program": {"type": "string", "pattern": "^[^\\u0000-\\u001f]*\\S[^\\u0000-\\u001f]*$"},
         "mcp_package": {"type": "string", "pattern": "^chrome-devtools-mcp@[0-9]+\\.[0-9]+\\.[0-9]+([-.][A-Za-z0-9.]+)?$"},
+        "mcp_port": {"$ref": "#/definitions/compactPort"},
         "mcp_server_name": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"}
       }
     }
@@ -77,6 +78,15 @@
             "propertyNames": {"enum": ["messages", "scheduler", "contexts"]},
             "additionalProperties": {"$ref": "#/definitions/compactStorePath"}
           }
+        }
+      },
+      "knowledge": {
+        "type": "object",
+        "description": "Automatic recall settings for new lead, orchestrator, executor and reviewer processes.",
+        "additionalProperties": false,
+        "properties": {
+          "auto_recall": {"enum": ["off", "session", "prompt", "both"], "default": "both"},
+          "recall_on_agent_messages": {"type": "boolean", "default": true}
         }
       },
       "reviewed_git": {
@@ -778,6 +788,7 @@
           "type": "string",
           "pattern": "^chrome-devtools-mcp@[0-9]+\\.[0-9]+\\.[0-9]+([-.][A-Za-z0-9.]+)?$"
         },
+        "mcp_port": {"$ref": "#/definitions/compactPort"},
         "mcp_server_name": {
           "type": "string",
           "pattern": "^[A-Za-z0-9_-]+$"
@@ -1359,6 +1370,7 @@
             "type": "string",
             "pattern": "^chrome-devtools-mcp@[0-9]+\\.[0-9]+\\.[0-9]+([-.][A-Za-z0-9.]+)?$"
           },
+          "mcp_port": {"$ref": "#/definitions/compactPort"},
           "mcp_server_name": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_-]+$"

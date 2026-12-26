@@ -610,6 +610,93 @@ class Differential(Base):
             self.assertFalse(any('XDG_STATE_HOME' in v for k, v in six.items() if k.startswith('exports ')), label)
 
 
+class Knowledge(Base):
+    def test_compact_recall(self):
+        self.env.update(KNOWLEDGE_AUTO_RECALL='off', KNOWLEDGE_RECALL_ON_AGENT_MESSAGES='false')
+        for settings, mode, messages in [
+                (None, '1', True), ({}, '1', True),
+                ({'recall_on_agent_messages': False}, '1', False),
+                ({'auto_recall': 'session'}, 'session', True),
+                ({'auto_recall': 'off'}, 'off', True),
+                ({'auto_recall': 'prompt', 'recall_on_agent_messages': False}, 'prompt', False),
+                ({'auto_recall': 'both', 'recall_on_agent_messages': True}, 'both', True)]:
+            with self.subTest(settings=settings):
+                self.cfg = {'project': 'x'}
+                if settings is not None:
+                    self.cfg['knowledge'] = settings
+                self.write()
+                plan = self.plan()
+                resolved = 'both' if mode == '1' else mode
+                self.assertEqual(plan['peers']['knowledge'],
+                                 {'auto_recall': resolved, 'recall_on_agent_messages': messages})
+                exports = self.exports('x-orchestrator-1')
+                self.assertIn('export KNOWLEDGE_AUTO_RECALL=%s;' % mode, exports)
+                self.assertIn('export KNOWLEDGE_RECALL_ON_AGENT_MESSAGES=%s;' % str(messages).lower(), exports)
+                self.assertNotIn('KNOWLEDGE_MEMORY_HOME', exports)
+                self.assertEqual(set(plan['sessions'][0]['pinned_session_env']),
+                                 {'SESSION_CHAT_TARGET_MESSAGES_DIR', 'SESSION_SCHEDULER_HOME', 'SESSION_CONTEXT_HOME'})
+
+    def test_recall_scope(self):
+        self.cfg = {'project': 'x', 'knowledge': {'auto_recall': 'off', 'recall_on_agent_messages': False},
+                    'services': {'main': {'command': ['sleep', '10']}}}
+        self.write()
+        agent, service = [s['panes'][0] for s in self.plan()['sessions']]
+        self.assertEqual({g['store'] for g in agent['grants']}, {'messages', 'scheduler', 'contexts', 'memory'})
+        self.assertEqual(agent['secret_keys'], [])
+        for name in ('KNOWLEDGE_AUTO_RECALL', 'KNOWLEDGE_RECALL_ON_AGENT_MESSAGES'):
+            self.assertIn(name, agent['env_names'])
+            self.assertNotIn(name, service['env_names'])
+        exports = self.exports(service['name'])
+        self.assertIn('export KNOWLEDGE_AUTO_RECALL=1;', exports)
+        self.assertNotIn('KNOWLEDGE_RECALL_ON_AGENT_MESSAGES', exports)
+
+    def test_recall_reports(self):
+        for cfg, expected in [({'project': 'x'}, 'auto_recall=both recall_on_agent_messages=true'),
+                              ({'project': 'x', 'knowledge': {'auto_recall': 'prompt', 'recall_on_agent_messages': False}},
+                               'auto_recall=prompt recall_on_agent_messages=false')]:
+            self.cfg = cfg
+            self.write()
+            for script in ('workspace-plan', 'workspace-doctor'):
+                self.assertIn(expected, self.run_script(script).stdout)
+            report = json.loads(self.run_script('workspace-doctor', '--json').stdout)
+            check, = [c for c in report['checks'] if c['id'] == 'peers.knowledge']
+            self.assertEqual(check['status'], 'INFO')
+            self.assertIn(expected, check['message'])
+
+    def test_invalid_recall(self):
+        self.cfg = {'project': 'x', 'knowledge': {'auto_recall': 'off', 'recall_on_agent_messages': False}}
+        self.write()
+        self.assert_valid()
+        for value in [None, [], False, 'off', {'memory': 'other'}, {'auto_recall': '1'},
+                      {'auto_recall': True}, {'auto_recall': None}, {'auto_recall': ['both']},
+                      {'recall_on_agent_messages': 'false'}, {'recall_on_agent_messages': 0},
+                      {'recall_on_agent_messages': None}]:
+            with self.subTest(value=value):
+                self.cfg['knowledge'] = value
+                self.write()
+                rc, output = self.validate()
+                self.assertNotEqual(rc, 0)
+                self.assertIn('knowledge', output)
+
+    def test_versioned_recall_uses_env_group(self):
+        values = self.cfg['env']['groups']['dev']['values']
+        values.update(KNOWLEDGE_AUTO_RECALL='user-prompt', KNOWLEDGE_RECALL_ON_AGENT_MESSAGES='false')
+        self.write()
+        plan = self.plan()
+        self.assertNotIn('knowledge', plan['peers'])
+        self.assertNotIn('user-prompt', json.dumps(plan))
+        exports = self.exports('sample-master')
+        for name, value in values.items():
+            self.assertIn('export %s=%s;' % (name, value), exports)
+        for target in (self.cfg, self.cfg['peers']):
+            target['knowledge'] = {'auto_recall': 'off'}
+            self.write()
+            rc, output = self.validate()
+            self.assertNotEqual(rc, 0)
+            self.assertIn('knowledge', output)
+            del target['knowledge']
+
+
 class Lists(Base):
     """models, efforts, workers and lead of a project layout: checks, defaults and
     the choice of one start. No tmux and no agent."""

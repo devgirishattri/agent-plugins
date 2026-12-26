@@ -192,13 +192,15 @@ flag_or_none() {
 }
 
 printf 'session-workspace plan — %s\n' "$CONFIG_PATH"
-printf '%s\n' "$PLAN_JSON" | jq -r '
+printf '%s\n' "$PLAN_JSON" | jq -r -L "$HERE" '
+  include "runtime";
   "project: \(.project.id) (\(.project.display_name))  root=\(.project.root)",
   "secret_keys_by_role (names only): " + (.secret_keys_by_role | tojson),
   "roles: advisory (provider permissions apply)",
   (if .harness.guards then "configured notices: " + (.harness.guards | {lifecycle,workspace_health} | tojson) else empty end),
   (if .peers.advisory then
      "project: advisory roles, independent workers",
+     "  knowledge: " + (.peers.knowledge | knowledge_summary),
      (.peers.defaults | to_entries[] | "  default \(.key): runtime=\(.value.runtime) model=\(.value.model) effort=\(.value.effort)"),
      (.peers.models // {} | to_entries[] | "  models \(.key): " + (.value | join(", "))),
      (.peers.efforts // {} | to_entries[] | "  efforts \(.key): " + (.value | join(", "))),

@@ -260,6 +260,21 @@ while IFS= read -r session_json; do
         null) readiness="unknown-curl-missing" ;;
         *) readiness="not-ready" ;;
       esac
+      mcp_binding="$(printf '%s' "$PLAN_JSON" | jq -r --arg p "$p_name" \
+        '(.browsers // [.browser])[] | select(.pane_name == $p and .mcp_port != null) |
+        [.mcp_port,.mcp_package] | @tsv')"
+      if [ -n "$mcp_binding" ]; then
+        IFS=$'\t' read -r mcp_port mcp_package <<<"$mcp_binding"
+        mcp_up=false
+        if [ "$running" = true ] && python3 -IB "$HERE/browser-mcp.py" ready \
+            "$(printf '%s' "$PLAN_JSON" | jq -r '.project.root')" "$p_port" "$mcp_port" "$mcp_package" 2>/dev/null; then
+          mcp_up=true
+        elif [ "$readiness" = ready ]; then
+          readiness="not-ready"
+        fi
+        endpoint="$(printf '%s' "$endpoint" | jq -c --argjson up "$mcp_up" --argjson port "$mcp_port" \
+          '. + {mcp_port:$port, mcp_ready:$up}')"
+      fi
       BROWSERS="$(printf '%s' "$BROWSERS" | jq -c --arg pane "$p_name" --arg sid "$s_id" --argjson e "$endpoint" --argjson running "$running" --argjson unknown "$unknown" \
         '. + [$e + {pane: $pane, session: $sid, running: $running, unknown: $unknown}]')"
     fi
@@ -303,7 +318,8 @@ printf '%s\n' "$BROWSERS" | jq -r '
      elif .unknown then "down (pane state unknown)"
      elif .running then "down (pane running, but /json/version does not answer yet)"
      else "down (pane not running; start it with: workspace start \(.session) --pane \(.pane))" end) +
-    (if .cdp_clients == null then "" else "  cdp_clients=\(.cdp_clients)" end)
+    (if .cdp_clients == null then "" else "  cdp_clients=\(.cdp_clients)" end) +
+    (if .mcp_port then "  shared MCP port=\(.mcp_port) ready=\(.mcp_ready)" else "" end)
 '
 printf '%s\n' "$ROWS" | jq -r --argjson unknown "$UNKNOWN_SESSIONS" '
   def dur: if . == null then "?" else (. / 60 | floor | tostring) + "m" + (. % 60 | tostring) + "s" end;

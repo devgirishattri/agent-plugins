@@ -15,6 +15,9 @@ Add `--show` for visibility or `--label L` to address a stable worker. If
 No owner flag applies. Only the caps in `lead` limit the number of workers. Report the returned name and check
 `workspace status --json` before retrying an uncertain launch.
 
+New agents use the [project recall settings](../session-workspace/SKILL.md#project-setup) in `peers.knowledge`.
+Reattaching keeps the original settings. Restart affected sessions and relaunch workers to pick up changes.
+
 In that layout the first orchestrator has pane `<project>-orchestrator-1` in
 tmux session `<project>-development-1`. `development-1` means `development`.
 When a user runs `workspace start` or `workspace start development` in a
