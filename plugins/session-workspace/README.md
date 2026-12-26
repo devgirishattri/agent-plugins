@@ -784,6 +784,13 @@ Response bodies, URLs, console data and shared cookies can still expose secrets.
 **Restart each running shared browser backend after upgrading.** For the
 first example, run `workspace restart first --no-attach` and list pages again.
 
+From Workspace 0.34.2, discovery publishes a new catalog only after the
+temporary backend shuts down successfully. On macOS, Workspace checks an
+exited child's process group with the system `libproc` library when a signal
+is denied. Python versions without `os.waitid` also need `/bin/ps` to check
+the child's exit. If Workspace cannot confirm cleanup, it reports the error.
+Resolve the cause before retrying preparation. Upgrades retain existing catalogs.
+
 1. Preview each registration with `workspace browser-config --browser first --json`.
    Back up the project files. Check existing registrations and any standalone
    browser plugins. Resolve conflicting entries explicitly. The command refuses

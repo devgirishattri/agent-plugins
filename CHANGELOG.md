@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased — Workspace 0.34.1, Scheduler 0.10.0, Knowledge 0.10.0 and Chat 0.22.0
+## Unreleased — Workspace 0.34.2, Scheduler 0.10.0, Knowledge 0.10.0 and Chat 0.22.0
 
+- Workspace 0.34.2 fixes [shared DevTools](plugins/session-workspace/README.md#shared-devtools)
+  shutdown on macOS. An exited child can cause a permission error when it
+  is the last member of its process group. Both providers check exit and group
+  membership before accepting that result. Other permission errors still stop
+  preparation. Discovery now saves the catalog only after successful cleanup.
 - Workspace 0.34.1 enables `--redact-network-headers` for [shared DevTools](plugins/session-workspace/README.md#shared-devtools)
   discovery and browser sessions on both providers. Pin `chrome-devtools-mcp`
   to 1.8.0 or later and restart the shared browser backend after upgrading.

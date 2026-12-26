@@ -306,6 +306,7 @@ jobs:
           bash codex/plugins/session-scheduler/scripts/test-tasks-clean.sh
           python3 -B scripts/test-hook-output-contracts.py
           python3 -B scripts/test-task-contract.py
+          python3 -B scripts/test-browser-backend.py
           bash scripts/test-provider-parity.sh
 
   knowledge-evals:

@@ -1,4 +1,6 @@
 """One supervised DevTools stdio connection per shared browser (Python 3.9+)."""
+from contextlib import ExitStack, suppress
+import errno
 import json
 import os
 from pathlib import Path
@@ -7,6 +9,7 @@ import select
 import selectors
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -18,6 +21,70 @@ CALL_TIMEOUT = 60
 MAX_REQUEST = 1024 * 1024
 MAX_RESPONSE = 16 * MAX_REQUEST
 GLOBAL_TOOLS = {"new_page", "list_pages"}
+
+
+def _exited(proc):
+    """Observe exit without releasing the PID. Older macOS Python lacks waitid."""
+    if proc.returncode is not None:
+        raise ChildProcessError("DevTools group leader was already reaped")
+    if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+        return os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+    return None
+
+
+def _darwin_zombie_group(proc):
+    # Darwin excludes zombies from killpg, even for signal zero. Confirm both
+    # that our child exited and that no other group member remains before wait().
+    try:
+        import ctypes
+
+        exited = _exited(proc)
+        if exited is None:
+            state = subprocess.check_output(
+                ["/bin/ps", "-p", str(proc.pid), "-o", "stat="], env={"LC_ALL": "C"},
+                stderr=subprocess.DEVNULL, timeout=1)
+            exited = state.strip().startswith(b"Z")
+        if not exited:
+            return False
+        # proc_listpgrppids counts PIDs, including zombies. Two slots suffice
+        # to distinguish the sole leader from any larger (even truncated) group.
+        members = (ctypes.c_int * 2)()
+        query = ctypes.CDLL("/usr/lib/libproc.dylib").proc_listpgrppids
+        query.argtypes = (ctypes.c_int, ctypes.c_void_p, ctypes.c_int)
+        query.restype = ctypes.c_int
+        return query(proc.pid, members, ctypes.sizeof(members)) == 1 and members[0] == proc.pid
+    except (ImportError, AttributeError, OSError, subprocess.SubprocessError):
+        return False
+
+
+def _stop_group(proc):
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        _exited(proc)  # A zombie reserves its PID. A reaped child no longer does.
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            return
+        except PermissionError as exc:
+            if sys.platform == "darwin" and exc.errno == errno.EPERM and _darwin_zombie_group(proc):
+                return
+            raise
+        if sig == signal.SIGTERM:
+            time.sleep(0.2)
+
+
+def _close_child(proc):
+    # Reap only after the final group signal. Finish both pipes on errors too.
+    try:
+        with ExitStack() as cleanup:
+            cleanup.callback(proc.stdout.close)
+            cleanup.callback(_stop_group, proc)
+            proc.stdin.close()
+    except BaseException:
+        # A live child may outlast a denied signal. Preserve the original error.
+        with suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=2)
+        raise
+    proc.wait(timeout=2)
 
 
 def _catalog(result):
@@ -66,6 +133,7 @@ class Backend:
         self._serial = threading.Lock()
         self._closing = threading.Lock()
         self._process = None
+        self._scratch = None
         self._next = 0
 
     def __enter__(self):
@@ -111,30 +179,25 @@ class Backend:
         # Do not reap the leader here. Its PID must remain reserved until
         # cleanup has signalled the entire private process group (including node).
         with self._closing:
-            if self._process is None:
+            if self._process is None or self._process.stdin.closed or _exited(self._process):
                 return False
-            if hasattr(os, "WNOWAIT") and hasattr(os, "waitid"):
-                state = os.waitid(os.P_PID, self._process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-                if state:
-                    return False
             poll = select.poll()
             poll.register(self._process.stdout, 0)
             return not poll.poll(0)  # HUP or ERR even without an event mask
 
     def close(self):
         with self._closing:
-            proc, self._process = self._process, None
-            if proc is not None:
-                proc.stdin.close()
-                try:
-                    os.killpg(proc.pid, signal.SIGTERM)
-                    time.sleep(0.2)
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                proc.stdout.close()
-                proc.wait(timeout=2)
-            self._scratch.cleanup()
+            proc = self._process
+            try:
+                if proc is not None:
+                    _close_child(proc)
+            finally:
+                # On timeout retain the handle and scratch for a later close.
+                if proc is None or proc.returncode is not None:
+                    self._process = None
+                    if self._scratch is not None:
+                        self._scratch.cleanup()
+                        self._scratch = None
 
     def call(self, params):
         if (not isinstance(params, dict) or not isinstance(params.get("name"), str)
@@ -160,7 +223,7 @@ class Backend:
 
     def _request(self, method, params, deadline, notify=False):
         proc = self._process
-        if proc is None:
+        if proc is None or proc.stdin.closed:
             raise RuntimeError("Shared DevTools is offline")
         message = {"jsonrpc": "2.0", "method": method, "params": params}
         if not notify:

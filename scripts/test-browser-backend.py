@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """Exercise each shared browser backend with an isolated stdio test process."""
 from concurrent.futures import ThreadPoolExecutor
+import ctypes
+import errno
 import fcntl
 import importlib.util
 import json
 import os
 from pathlib import Path
+import signal
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -48,7 +53,7 @@ for line in sys.stdin:
     if req["method"] == "notifications/initialized":
         continue
     if req["method"] == "initialize":
-        result = {"protocolVersion": "2025-11-25"}
+        result = {"protocolVersion": "invalid" if case == "bad_init" else "2025-11-25"}
     elif req["method"] == "tools/list":
         schema = {"type": "object", "properties": {"pageId": {"type": "number"}},
                   "required": [] if case == "fallback" else ["pageId"]}
@@ -68,6 +73,8 @@ for line in sys.stdin:
         if case == "overflow":
             result["content"][0]["text"] = "x" * 4096
     print(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": result}), flush=True)
+if case == "linger":
+    time.sleep(10)
 '''
 
 
@@ -94,6 +101,29 @@ class Cases:
 
     def wire(self):
         return [json.loads(line) for line in (self.root / "wire").read_text().splitlines()]
+
+    def start_child(self, server):
+        server.__enter__()
+        proc = server._process
+        self.addCleanup(proc.wait, timeout=2)
+        self.addCleanup(proc.kill)
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(proc.stdin.close)
+        return proc, Path(server._scratch.name)
+
+    def wait_for_exit(self, proc):
+        # EOF terminates the real fixture. Leave the child waitable for close().
+        proc.stdin.close()
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+                if os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT):
+                    return
+            elif subprocess.check_output(["/bin/ps", "-p", str(proc.pid), "-o", "stat="],
+                                         timeout=1).strip().startswith(b"Z"):
+                return
+            time.sleep(0.01)
+        self.fail("fixture did not exit")
 
     def test_routing(self):
         with self.module.Backend(PACKAGE, 9123) as server:
@@ -148,6 +178,149 @@ class Cases:
                 self.fail("startup succeeded without redaction")
         startup, = self.wire()
         self.assertEqual(startup["argv"].count("--redact-network-headers"), 1)
+
+    def test_darwin_permission_on_exited_group(self):
+        server = self.module.Backend(PACKAGE, 9123)
+        for denied in (signal.SIGTERM, signal.SIGKILL):
+            with self.subTest(denied=denied):
+                proc, scratch = self.start_child(server)
+
+                def send(group, sig):
+                    self.assertEqual(group, proc.pid)
+                    self.assertIsNone(proc.returncode)
+                    if sig != denied:
+                        return
+                    self.wait_for_exit(proc)
+                    raise PermissionError(errno.EPERM, "exited group")
+
+                def members(group, buf, size):
+                    self.assertEqual(group, proc.pid)
+                    self.assertIsNone(proc.returncode)
+                    self.assertGreaterEqual(size, 2 * ctypes.sizeof(ctypes.c_int))
+                    buf[0] = group
+                    return 1
+
+                with patch.object(sys, "platform", "darwin"), patch.object(ctypes, "CDLL") as library, \
+                        patch.object(os, "killpg", side_effect=send) as kill:
+                    library.return_value.proc_listpgrppids.side_effect = members
+                    server.close()
+                    server.close()
+                    self.assertEqual(kill.call_count, 1 if denied == signal.SIGTERM else 2)
+                    library.return_value.proc_listpgrppids.assert_called_once()
+                self.assertEqual(proc.returncode, 0)
+                self.assertTrue(proc.stdin.closed and proc.stdout.closed)
+                self.assertFalse(scratch.exists())
+                self.assertFalse(server.alive())
+
+    def test_legacy_darwin_exit_check(self):
+        server = self.module.Backend(PACKAGE, 9123)
+        proc, _ = self.start_child(server)
+        self.wait_for_exit(proc)
+        with patch.object(self.module, "_exited", return_value=None, create=True), \
+                patch.object(sys, "platform", "darwin"), patch.object(ctypes, "CDLL") as library, \
+                patch.object(os, "killpg", side_effect=PermissionError(errno.EPERM, "exited")):
+            def members(group, buf, size):
+                buf[0] = group
+                return 1
+            library.return_value.proc_listpgrppids.side_effect = members
+            server.close()
+        self.assertEqual(proc.returncode, 0)
+
+    def test_permission_error_needs_proof(self):
+        for platform, count in (("darwin", 2), ("darwin", 0), ("linux", 1)):
+            with self.subTest(platform=platform, members=count):
+                server = self.module.Backend(PACKAGE, 9123)
+                proc, scratch = self.start_child(server)
+                self.wait_for_exit(proc)
+
+                def members(group, buf, size):
+                    buf[0] = group
+                    return count
+
+                refusal = PermissionError(errno.EPERM, "denied")
+                with patch.object(sys, "platform", platform), patch.object(ctypes, "CDLL") as library, \
+                        patch.object(os, "killpg", side_effect=refusal) as kill:
+                    library.return_value.proc_listpgrppids.side_effect = members
+                    with self.assertRaisesRegex(PermissionError, "denied"):
+                        server.close()
+                    server.close()
+                    kill.assert_called_once_with(proc.pid, signal.SIGTERM)
+                self.assertIsNotNone(proc.returncode)
+                self.assertTrue(proc.stdin.closed and proc.stdout.closed)
+                self.assertFalse(scratch.exists())
+
+    def test_live_refusal_survives_wait_timeout(self):
+        self.mode("linger")
+        server = self.module.Backend(PACKAGE, 9123)
+        proc, scratch = self.start_child(server)
+        refusal = PermissionError(errno.EPERM, "live refusal")
+        with patch.object(sys, "platform", "darwin"), patch.object(os, "killpg", side_effect=refusal), \
+                patch.object(proc, "wait", side_effect=subprocess.TimeoutExpired("npx", 2)) as wait:
+            with self.assertRaisesRegex(PermissionError, "live refusal"):
+                server.close()
+            wait.assert_called_once_with(timeout=2)
+        self.assertTrue(proc.stdin.closed and proc.stdout.closed)
+        self.assertTrue(scratch.exists())
+        self.assertFalse(server.alive())
+        with self.assertRaisesRegex(RuntimeError, "offline"):
+            server.call({"name": "list_pages"})
+        server.close()
+        self.assertIsNotNone(proc.returncode)
+        self.assertFalse(scratch.exists())
+
+    def test_reaped_leader_never_signalled(self):
+        server = self.module.Backend(PACKAGE, 9123).__enter__()
+        proc = server._process
+        proc.stdin.close()
+        proc.wait(timeout=2)
+        self.addCleanup(proc.stdout.close)
+        with patch.object(os, "killpg") as kill:
+            with self.assertRaises(ChildProcessError):
+                server.close()
+            server.close()
+            kill.assert_not_called()
+        self.assertTrue(proc.stdout.closed)
+
+    def test_bad_initialization_then_restart(self):
+        self.mode("bad_init")
+        server = self.module.Backend(PACKAGE, 9123)
+        with self.assertRaisesRegex(RuntimeError, "protocol"):
+            with server:
+                self.fail("bad handshake accepted")
+        startup, init = self.wire()
+        self.assertEqual(init["method"], "initialize")
+        self.assertFalse(Path(startup["cwd"]).exists())
+        with self.assertRaises(ChildProcessError):
+            os.waitpid(startup["pid"], os.WNOHANG)
+        self.mode("ok")
+        with server:
+            self.assertTrue(server.alive())
+        server.close()
+
+    def test_prepare_publishes_only_after_cleanup(self):
+        spec = importlib.util.spec_from_file_location(
+            "browser_mcp", self.tree / "session-workspace/scripts/browser-mcp.py")
+        gateway = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, browser_backend=self.module), patch.object(sys, "path", sys.path[:]):
+            spec.loader.exec_module(gateway)
+        self.addCleanup(os.chdir, os.getcwd())
+        self.addCleanup(os.umask, os.umask(0o077))
+        args = str(self.root), "9123", "9324", PACKAGE
+        catalog = self.root / gateway.state(*args) / "catalog.json"
+        close = self.module.Backend.close
+
+        def fail_cleanup(backend):
+            close(backend)
+            raise PermissionError(errno.EPERM, "cleanup refused")
+
+        with patch.object(self.module.Backend, "close", fail_cleanup):
+            with self.assertRaisesRegex(PermissionError, "cleanup refused"):
+                gateway.main("prepare", *args)
+        self.assertFalse(catalog.exists())
+        gateway.main("prepare", *args)
+        self.assertEqual(json.loads(catalog.read_text())["tools"][0]["name"], "navigate_page")
+        gateway.main("prepare", *args)
+        self.assertEqual(sum("argv" in row for row in self.wire()), 2)
 
     def test_loss_never_replays(self):
         self.module.MAX_RESPONSE = 1024

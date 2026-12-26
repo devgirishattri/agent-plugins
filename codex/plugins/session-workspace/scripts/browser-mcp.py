@@ -378,8 +378,10 @@ def main(action, *args):
         wait_stopped(int(port))
     elif action == "prepare":
         if not Path("catalog.json").is_file():
-            with lock("browser.lock", wait=False), Backend(package, int(port)) as backend:
-                write_json("catalog.json", backend.catalog)
+            with lock("browser.lock", wait=False):
+                with Backend(package, int(port)) as backend:
+                    catalog = backend.catalog
+                write_json("catalog.json", catalog)
     elif action == "browser":
         run_browser(package, int(port), int(mcp), command, cwd)
     elif action in ("ready", "wait"):
