@@ -25,7 +25,7 @@ Deployment retains the separate requirements below.
 - Before each mutation recheck plan, status, pane health, branch, dirty state,
   HEAD, local and remote divergence, work/release counts and active tasks.
   Stop on unexpected changes, missing evidence or a release branch that fails
-  gate 3 of [the deployment preflight](#deploy-with-merge-no-ff-v1).
+  gate 3 of [the deployment preflight](#deployment-preflight).
   A changed plan or config requires a new plan review.
 - Before dispatch send a read-only `PLAN REVIEW` by file to the configured
   reviewer. Include target, outcome, plan, files, applicable instructions,
@@ -117,23 +117,37 @@ failed and passed checks. Investigate failures and carry corrections through
 fresh verification, review and authorized delivery. Report the revision,
 actual results and unresolved gaps.
 
-## Deploy with `merge-no-ff-v1`
+## Deployment preflight
 
 Require a separate explicit user request for deployment. Every command runs in the
-executor pane.
+executor pane. Select only the target's planned strategy. Coordinate branch
+ownership and integrate lane work in the main checkout. A lane executor can
+write only its own work branch. Stop if the release lacks an authorized executor
+in the main checkout. Never change the target binding to proceed.
+
+Include the Git rules in the executor packet. Identify the target, resolved
+checkout, remote, branches, strategy, alignment setting, task and current evidence.
+Separate the read-only preflight from the confirmed release. Permit fetch and
+status checks, authorized commits on work and normal pushes of the authorized refs.
+Allow only the selected strategy's operations below. Never force, use a leading
+`+`, delete refs, rewrite history, use `checkout -B` or bypass verification.
 
 The read-only executor preflight refreshes the configured remote and proves all
 seven gates:
 
 1. work and release branches exist locally and at the configured remote;
 2. release-to-work contains at least one commit to ship;
-3. work-to-release is empty, or passes [the release-ahead check](#release-ahead-of-work);
+3. work-to-release is empty. Only `merge-no-ff-v1` may instead pass
+   [the release-ahead check](#release-ahead-of-work);
 4. local work exactly equals its remote ref;
 5. local release exactly equals its remote ref;
 6. the working tree is clean;
 7. `git replace --list` succeeds and prints nothing. A replacement ref makes Git
    show content that the remote does not hold, so the other checks can pass wrongly.
 
+## Deploy with `merge-no-ff-v1`
+
+Use this procedure only for `merge-no-ff-v1` after the [seven gates](#deployment-preflight).
 Show the exact commits and obtain final user confirmation. The executor may
 then take these steps. Push the work ref normally. Check out release without `-B`.
 Update release only by fast-forward. Merge work into release with `--no-ff`.
@@ -147,14 +161,6 @@ the exact newly-created release merge commit and push work normally. It must use
 `--ff-only`; if that is impossible, stop and report without merge, rebase,
 reset, or force. When false, report the expected release-ahead-of-work state.
 Gate 3 accepts that state at the next deployment.
-
-The fixed Git floor permits only these operations: fetch/status/read checks,
-commit on work, normal pushes of the configured work/release refs, the reviewed
-`--no-ff` work-to-release merge, and optional `--ff-only` alignment. Never force,
-delete a ref, rewrite history, use `checkout -B` on release, or bypass verification.
-Include the Git rules in the executor packet. Coordinate each lane's branch
-with its owner and integrate work into the release branch in the main checkout.
-The workflow relies on participants following these rules.
 
 ### Release ahead of work
 
@@ -186,6 +192,83 @@ that fails is missing evidence, not a pass. A shallow clone can show an old merg
 an ordinary commit, so fetch the full history first. Do not merge, revert or reset
 either branch to pass the gate. The user decides how to bring the release change
 into work.
+
+## Deploy with `ff-only-v1`
+
+Use only for a target whose current plan selects `ff-only-v1`. Keep the
+[seven gates](#deployment-preflight), all evidence rules and both user decisions.
+The executor works in the resolved target root on the work branch.
+Use the installed plugin root and the same absolute config path at every step.
+Substitute validated literal values as single arguments. Run each command separately.
+Check each result before continuing. A failed, missing or unexpected result stops
+the procedure. The checker supplies evidence only.
+
+Before fetching, check the target and local refs. Require direct refs, a
+standard branch tracking map for release and one matching fetch and push
+destination. Require a clean, complete checkout without missing objects,
+replacement refs, ambiguous names or an operation in progress.
+
+```bash
+python3 -I -B "<plugin_root>/scripts/check-ff-release.py" --config "<config>" <target> prepare
+```
+
+Keep the returned `binding` digest with the packet. It covers the project,
+target coordinates, gates and effective destination. Keep this digest unchanged
+through verification. A changed binding invalidates approval. Refresh the configured remote and run preflight.
+Require both local branches, both tracking refs and both live tips to agree by branch.
+
+```bash
+git fetch --no-tags --no-prune --no-recurse-submodules --refmap= <remote> refs/heads/<work_branch>:refs/remotes/<remote>/<work_branch> refs/heads/<release_branch>:refs/remotes/<remote>/<release_branch>
+python3 -I -B "<plugin_root>/scripts/check-ff-release.py" --config "<config>" <target> preflight --binding <binding>
+```
+
+Release must be a strict ancestor of work. Equal tips mean nothing to ship.
+Stop on divergence or any release-only commit, including a previous release merge.
+Matching trees cannot substitute for matching commit IDs.
+
+Show the user the target, checkout, remote, branches, strategy and exact outgoing
+range `<approved_base>..<approved_tip>`. List every full ID from `outgoing` and
+describe the changes. Obtain final user confirmation for the exact `subject`
+of target ID, full release base ID and full work tip ID. The owner verifies
+the plan, task, current evidence and authorization again. Include the unchanged
+binding, subject and range in the executor packet. Never regenerate approval from current refs.
+
+Recheck the approved state immediately before changing branches. Check again
+after checkout. Advance release only with `git merge --ff-only <work_branch>`.
+Both checkouts use `--no-overwrite-ignore`. Git then stops and keeps an ignored
+local file at a path that the other branch tracks. The `before-merge` check stops
+when the fast-forward would replace an untracked local path, ignored ones included.
+Leave such content in place. Report the path and let its owner decide.
+
+```bash
+python3 -I -B "<plugin_root>/scripts/check-ff-release.py" --config "<config>" <target> recheck --binding <binding> --approved <approved_target> <approved_base> <approved_tip>
+git checkout --no-guess --no-overwrite-ignore <release_branch>
+python3 -I -B "<plugin_root>/scripts/check-ff-release.py" --config "<config>" <target> before-merge --binding <binding> --approved <approved_target> <approved_base> <approved_tip>
+git merge --ff-only <work_branch>
+```
+
+Before publication, both local commit IDs must equal the approved work tip.
+Tracking and live release must still equal the approved base. Tracking and live
+work must still equal the approved tip. Push only that exact ID to release
+with a normal, explicit refspec. The `^{commit}` suffix prevents a branch
+named after the ID from supplying a different commit. Return to work without
+moving or pushing it.
+Verify a clean work checkout, all four refs and both live tips at the approved tip.
+
+```bash
+python3 -I -B "<plugin_root>/scripts/check-ff-release.py" --config "<config>" <target> before-push --binding <binding> --approved <approved_target> <approved_base> <approved_tip>
+git push --no-follow-tags --recurse-submodules=no <remote> "<approved_tip>^{commit}:refs/heads/<release_branch>"
+git checkout --no-guess --no-overwrite-ignore <work_branch>
+python3 -I -B "<plugin_root>/scripts/check-ff-release.py" --config "<config>" <target> verify --binding <binding> --approved <approved_target> <approved_base> <approved_tip>
+```
+
+Never push work, align it, force, rewrite history, create a commit or fall back to
+another merge. A normal push cannot lock both remote branches between the live
+check and publication. Coordinate writers and preserve server protections.
+On drift, rejection or uncertainty, stop and report the current branch and all
+observable local, tracking and live IDs. Never retry an uncertain push automatically.
+Reconcile observed effects with the owner. Require fresh preflight and approval
+before any new attempt. Never reset a partially advanced local release.
 
 ## On-demand workers (versioned fixed panes only)
 

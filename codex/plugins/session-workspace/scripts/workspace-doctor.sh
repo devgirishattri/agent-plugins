@@ -27,6 +27,7 @@
 #   config.discovery    a config was found via --config / $SESSION_WORKSPACE_CONFIG
 #                       / the upward directory walk
 #   config.validation   full validate-config.sh passes; every error surfaced
+#   orchestration.<id>  configured release strategy and work alignment (no Git probes)
 #   plugins.<name>      knowledge / session-chat / session-scheduler are
 #                       installed at or above their required version, and the
 #                       installed cache does not drift from the source tree.
@@ -350,6 +351,16 @@ check_config() {
   cfg_dir="$(config_base_dir "$CONFIG_PATH")"
   root_rel="$(printf '%s' "$CONFIG_JSON" | jq -r '.project.root // "."')"
   ROOT_ABS="$(canonicalize_dir "$cfg_dir/$root_rel")"
+}
+
+check_release_strategies() {
+  [ "$CONFIG_VALID" -eq 1 ] || return 0
+  local id deploy
+  while IFS=$'\t' read -r id deploy; do
+    add_check "orchestration.$id" "release $id" "INFO" "$deploy"
+  done < <(printf '%s' "$CONFIG_JSON" | jq -r '
+    .orchestration.targets[]? |
+    [.id, "deploy=\(.deploy.strategy) align_work_after_release=\(.deploy.align_work_after_release // false)"] | @tsv')
 }
 
 # ============================================================================
@@ -1019,6 +1030,7 @@ check_tooling_tmux
 check_tooling_jq
 check_tooling_git
 check_config
+check_release_strategies
 check_plugin_deps
 check_pane_cwds
 check_secrets

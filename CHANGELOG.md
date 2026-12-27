@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased — Workspace 0.34.3, Scheduler 0.10.0, Knowledge 0.10.0 and Chat 0.22.0
+## Unreleased — Workspace 0.35.0, Scheduler 0.10.0, Knowledge 0.10.0 and Chat 0.22.0
 
+- Workspace 0.35.0 adds [fast-forward-only releases](plugins/session-workspace/README.md#fast-forward-only-releases)
+  for individual reviewed Git targets on both providers. `ff-only-v1` requires
+  a strict fast-forward to the approved work commit and leaves work unchanged.
+  Existing projects keep their release merges and alignment settings.
 - Workspace 0.34.3 fixes absolute `stores.base` paths for versioned projects
   on both providers. Pane exports and session pins now match the plan.
   Validation rejects empty bases or overrides, control characters in these

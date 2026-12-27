@@ -178,6 +178,50 @@ class Compact(unittest.TestCase):
         self.base = git("rev-parse", "HEAD")
         self.assertEqual((self.remote / ("ci-" + self.base)).read_text().strip(), "failed")
 
+    def test_release_strategies(self):
+        (self.root / "api").mkdir()
+        config = self.root / ".agent-workspace/workspace.json"
+        coords = dict(remote="origin", work_branch="topic", release_branch="main")
+        targets = dict(web=dict(coords, strategy="ff-only-v1"), api=coords)
+        layout = dict(project="x", repos=dict(web="web", api="api"), reviewed_git=dict(targets=targets))
+        for runtime in PROVIDERS:
+            ws = PROVIDERS[runtime] / "session-workspace/scripts/workspace.sh"
+
+            def run(action, valid=True):
+                result = subprocess.run(["bash", ws, action, "--json"], cwd=self.root, env=self.env,
+                                        capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode == 0, valid, (result.stdout, result.stderr))
+                if action == "doctor":
+                    return {c["id"]: c for c in json.loads(result.stdout)["checks"]}
+                if valid:
+                    return json.loads(result.stdout)["orchestration"]
+
+            with self.subTest(provider=runtime):
+                targets["web"] = dict(coords, strategy="ff-only-v1")
+                config.write_text(json.dumps(layout))
+                plan = run("plan")
+                self.assertTrue(plan["advisory"])
+                self.assertEqual({t["id"]: t["deploy"] for t in plan["targets"]}, {
+                    "web": dict(strategy="ff-only-v1", align_work_after_release=False),
+                    "api": dict(strategy="merge-no-ff-v1", align_work_after_release=False)})
+                checks = run("doctor")
+                self.assertEqual(checks["config.validation"]["status"], "OK")
+                for name, strategy in (("web", "ff-only-v1"), ("api", "merge-no-ff-v1")):
+                    self.assertIn(strategy, checks["orchestration." + name]["message"])
+                self.assertEqual(json.loads(config.read_text()), layout)
+                for bad in (dict(strategy="fast"), dict(strategy=None), dict(strategy=False),
+                            dict(strategy="ff-only-v1", align_work_after_release=True),
+                            dict(strategy="ff-only-v1", align_work_after_release=0),
+                            dict(strategy="ff-only-v1", command="echo")):
+                    targets["web"] = dict(coords, **bad)
+                    config.write_text(json.dumps(layout))
+                    run("plan", valid=False)
+                targets["web"] = dict(coords, strategy="ff-only-v1", align_work_after_release=True)
+                config.write_text(json.dumps(layout))
+                errors = run("doctor", valid=False)
+                self.assertEqual(errors["config.validation"]["status"], "ERROR")
+                self.assertNotIn("orchestration.web", errors)
+
     def wait_file(self, path):
         deadline = time.monotonic() + 70
         while not path.is_file():
@@ -240,6 +284,7 @@ class Compact(unittest.TestCase):
         plan = json.loads(self.invoke(owner, *ws, "plan", "--json"))
         self.assertTrue(plan["peers"]["advisory"] and plan["orchestration"]["advisory"])
         target, = plan["orchestration"]["targets"]
+        self.assertEqual(target["deploy"], dict(strategy="merge-no-ff-v1", align_work_after_release=True))
         self.assertEqual(target["cwd"], str(self.repo))
         self.assertEqual((target["remote"], target["work_branch"], target["release_branch"]),
                          ("origin", "topic", "main"))

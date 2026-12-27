@@ -66,9 +66,13 @@ A project opts in by creating `.agent-workspace/workspace.json`. Set
   Remove legacy `profile`, `mode`, pane `read_paths`, `guards.protected_files`
   and `guards.orchestrator.deny_child_chdir`. They no longer control tool access.
 - `orchestration` (schema v4, v5 or v6) — optional closed `reviewed-git-v1`
-  targets. A target binds a safe child cwd to its configured executor/reviewer
-  pair, named remote, work/release branches, and fixed merge strategy. It
-  accepts no commands, scripts, prompts, regexes, or custom gate bypasses.
+  targets. Each target binds a child checkout to a named remote, branches
+  and a deployment strategy. Use the configured worker pair or, with `peers`,
+  the caller's workers on that checkout. The profile accepts no commands,
+  scripts, prompts, regexes or custom gate bypasses.
+  Choose `merge-no-ff-v1` or `ff-only-v1` in each target's `deploy.strategy`.
+  Only the merge strategy allows `align_work_after_release: true`.
+  See [examples and migration](../../workspace-orchestrator/references/workspace-json.md).
 
 `workspace.schema.json` in `scripts/` documents this shape. `validate-config.sh`
 enforces it in two ways:

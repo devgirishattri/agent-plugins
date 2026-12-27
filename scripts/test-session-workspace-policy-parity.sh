@@ -85,6 +85,33 @@ with tempfile.TemporaryDirectory() as tmp:
             assert plan["schema_version"] == 6
         assert json.loads(config.read_text()) == layout
 
+    # Deployment belongs to the individual target. Only compact layouts can
+    # omit the strategy. Keep the existing alignment permission merge-only.
+    for layout in (compact, fixed, peers):
+        target = (layout["reviewed_git"]["targets"]["web"] if layout is compact
+                  else layout["orchestration"]["targets"][0]["deploy"])
+        original = target.copy()
+        for update, valid in (({"strategy": "ff-only-v1", "align_work_after_release": False}, True),
+                              ({"strategy": "merge-no-ff-v1", "align_work_after_release": True}, True),
+                              ({"strategy": "ff-only-v1", "align_work_after_release": True}, False),
+                              ({"strategy": "ff-only-v1", "command": "echo"}, False),
+                              ({"strategy": "other"}, False), ({"strategy": None}, False),
+                              ({}, layout is compact)):
+            target.clear()
+            target.update({k: v for k, v in original.items() if k not in ("strategy", "align_work_after_release")})
+            target.update(update)
+            config.write_text(json.dumps(layout))
+            result = run("workspace-plan.sh", "--json", ok=valid)
+            if valid:
+                expected = dict(strategy="merge-no-ff-v1", align_work_after_release=False)
+                expected.update(update)
+                plan = json.loads(result)["orchestration"]
+                assert plan["targets"][0]["deploy"] == expected
+                assert bool(plan.get("advisory")) == (layout is compact)
+                assert "deploy=" + expected["strategy"] in run("workspace-plan.sh")
+        target.clear()
+        target.update(original)
+
     # Model a compact session with both worker roles, without starting tmux.
     registry = root / ".local/state/session-workspace/demo/instances.json"
     registry.parent.mkdir(parents=True)
@@ -150,7 +177,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # Git map and the paired browsers. Never start an agent or service.
     for directory in ("control", "apps/web", "services/api", "control-web", "control-vue3"):
         (root / directory).mkdir(parents=True)
-    templates = ("layout", "managed", "multi-environment", "peers", "shared-root")
+    templates = ("layout", "managed", "multi-environment", "peers", "reviewed", "shared-root")
     for name in templates:
         rel = Path("templates", "workspace-" + name + ".json")
         left, right = (json.loads((package / rel).read_text()) for package in packages)
@@ -167,6 +194,13 @@ with tempfile.TemporaryDirectory() as tmp:
         if name == "multi-environment":
             assert plan["orchestration"]["active"]
             assert not plan["orchestration"].get("advisory")
+            left["orchestration"]["targets"][0]["deploy"]["strategy"] = "ff-only-v1"
+            config.write_text(json.dumps(left))
+            mixed = json.loads(run("workspace-plan.sh", "--json"))["orchestration"]
+            assert [t["deploy"]["strategy"] for t in mixed["targets"]] == ["ff-only-v1", "merge-no-ff-v1"]
+        if name == "reviewed":
+            strategies = {t["id"]: t["deploy"]["strategy"] for t in plan["orchestration"]["targets"]}
+            assert strategies == {"web": "ff-only-v1", "api": "merge-no-ff-v1"}
         if name == "shared-root":
             assert len(plan["browsers"]) == 2
 print("PASS: both Workspace packages defer permissions to the provider and preserve store boundaries")

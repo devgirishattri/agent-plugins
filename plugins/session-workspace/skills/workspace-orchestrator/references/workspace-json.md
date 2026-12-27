@@ -1,10 +1,30 @@
 # Reviewed Git by repository
 
-Add `"reviewed_git":{"targets":{"web":{"remote":"origin","work_branch":"topic","release_branch":"main"}}}`
-to a layout with one unambiguous `web` checkout. Optional `reviewed_git.gates`
-sets `plan_review_ttl_minutes` and `audit_ttl_minutes` (1–1440, default 60 each).
-The plan uses `reviewed-git-v1`, `merge-no-ff-v1` and optional per-target
-`align_work_after_release` (default false). Workers remain on demand and
+Each compact target names one unambiguous checkout. This example promotes
+the reviewed work commit on `web`. The `api` target keeps the default release merge.
+
+```json
+{
+  "project": "x",
+  "repos": {"web": "apps/web", "api": "services/api"},
+  "reviewed_git": {
+    "targets": {
+      "web": {
+        "remote": "origin",
+        "work_branch": "topic",
+        "release_branch": "main",
+        "strategy": "ff-only-v1"
+      },
+      "api": {"remote": "origin", "work_branch": "topic", "release_branch": "main"}
+    }
+  }
+}
+```
+
+`reviewed_git.targets.<id>.strategy` defaults to `merge-no-ff-v1`.
+Optional `reviewed_git.gates` sets `plan_review_ttl_minutes` and
+`audit_ttl_minutes` (1–1440, default 60 each).
+The plan uses `reviewed-git-v1`. Workers remain on demand and
 reviewer roles advisory. Check `orchestration.advisory`. The audit covers
 the actual change. The plan window limits a plan approval when used.
 Keep authorization and required procedures in project instructions.
@@ -59,11 +79,19 @@ It must resolve to an existing distinct child inside the project root. It must
 be unique after physical path resolution. Remote names cannot be URLs.
 Work/release refs are distinct, safe literal Git refs.
 
-The profile and deployment strategy are fixed enums. The alignment flag
-defaults to false and can authorize only a post-release fast-forward. There are
-no command, script, regex, free-form prompt, custom gate, or permission-bypass
-fields. Use repository `AGENTS.md` for product-specific checks; use another
-future reviewed profile when a different Git strategy is required.
+Versioned targets require `orchestration.targets[].deploy.strategy`.
+Both layouts accept only `merge-no-ff-v1` and `ff-only-v1`.
+Only the former can set `align_work_after_release` to true for a post-merge
+fast-forward of work. The default is false. There are no command, script,
+regex, free-form prompt, custom gate or permission-bypass fields.
+
+To migrate a target, update both providers first. Verify that release is
+a strict ancestor of work before choosing `ff-only-v1`. A previous release
+merge may prevent this. Stop and consult the owner if histories diverge.
+Remove alignment or set it to false. Check `workspace doctor` and
+`workspace plan --json`. Renew affected reviews and approvals. To roll back,
+restore the previous target settings before downgrading. Reconcile any
+in-flight release first. Never rewrite Git history to switch strategies.
 
 A target's executor or reviewer pane may set `"launch": "on_demand"` (schema
 2-6 with an enabled role map, standard layout only). A full `workspace start`

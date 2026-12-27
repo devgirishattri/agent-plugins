@@ -866,10 +866,12 @@ Git workflow. Omit the block for ordinary worker coordination.
 ```
 
 The target key references one unique directory in `repos`. The plan
-derives its working directory, uses `reviewed-git-v1` and sets the deploy
-strategy to `merge-no-ff-v1`. Both approval windows default to 60 minutes
-and accept integers from 1 to 1440. A target can set
-`align_work_after_release`, which defaults to false.
+derives its working directory and uses `reviewed-git-v1`. Both approval windows
+default to 60 minutes and accept integers from 1 to 1440.
+`reviewed_git.targets.<id>.strategy` defaults to `merge-no-ff-v1`. That strategy
+creates a release merge even when `align_work_after_release` is false (the
+default). Only a merge target may set alignment to true to fast-forward work
+to that merge afterwards.
 
 Look for `orchestration.active` and `orchestration.advisory` in
 `workspace plan --json`. The orchestrator selects a separate executor and
@@ -893,6 +895,58 @@ reviewed work invalidates affected evidence. Neither the plan nor a verdict
 authorizes a Git operation. The deployment procedure still requires explicit
 user authorization and final confirmation. [Versioned orchestration](#schema-v4-reviewed-git-orchestration)
 retains its existing checkpoints. Workspace hooks do not enforce these instructions.
+
+### Fast-forward-only releases
+
+To promote the exact reviewed commit, set `strategy` on the compact target.
+The [mixed example](templates/workspace-reviewed.json) keeps the default on a second repository.
+
+```json
+{
+  "project": "x",
+  "repos": {"web": "apps/web"},
+  "reviewed_git": {
+    "targets": {
+      "web": {
+        "remote": "origin",
+        "work_branch": "topic",
+        "release_branch": "main",
+        "strategy": "ff-only-v1"
+      }
+    }
+  }
+}
+```
+
+The [executor procedure](skills/workspace-orchestrator/references/lifecycle.md#deploy-with-ff-only-v1)
+keeps the seven preflight gates. A release requires a separate user request.
+Use a complete checkout, direct refs and one matching fetch and push destination.
+The remote must track release. Its fetch rules must map branches to their
+same names under `refs/remotes/<remote>/`. Local, tracking and live tips must
+agree for each branch. The user confirms
+the target, full release base and full work tip after seeing the outgoing range.
+The executor rechecks approval and advances release with `git merge --ff-only topic`.
+It pushes only release, leaves work unchanged and verifies both branches.
+Equal tips mean nothing to ship. Stop on divergence, release ahead or drift,
+even if file trees match. Reconcile any uncertain push before further action.
+
+#### Migration and rollback
+
+1. Finish or reconcile pending operations. Upgrade and load both providers
+   before opting in. Older versions reject this strategy.
+2. Check that release is a strict ancestor of work. An earlier release merge
+   can leave release ahead. Consult the owner before changing strategy in that case.
+   Never rewrite history to qualify.
+3. Set the compact field above or, for schemas 4–6, set the target's required
+   `deploy` object to `{"strategy":"ff-only-v1"}`. Omit
+   `align_work_after_release` or set it to false. Other values and unknown
+   strategies fail validation.
+4. Check `orchestration.<id>` in `workspace doctor` and each target's `deploy`
+   in `workspace plan --json`. Doctor reports settings without contacting Git remotes.
+   Repeat affected reviews and approvals after any change.
+5. To roll back, reconcile any partial release and restore the previous target
+   before downgrading. Omit compact `strategy` for the default. Keep versioned
+   `deploy.strategy` explicit. Configuration changes never move Git refs.
 
 ## Migrating a project
 
@@ -1357,11 +1411,12 @@ approval → explicit user confirmation → scheduler-tracked executor assignmen
 independent audit → separately authorized commit → push → deploy. The
 [lifecycle reference](skills/workspace-orchestrator/references/lifecycle.md)
 defines the approval evidence, its expiry (`harness.gates`), the Git floor and
-the deploy preflight. The orchestrator pane only coordinates: every
-Git mutation runs in the target's executor pane under a fixed Git floor:
-fetch/status reads, commit on work, normal pushes of the configured work/release
-refs, the reviewed `--no-ff` work-to-release merge, and optional `--ff-only`
-alignment. Never a force push, leading `+`, ref deletion, history rewrite, or
+the deploy preflight. The orchestrator coordinates. The executor runs each
+authorized Git mutation. The profile permits fetch and status checks, commits on
+work and normal pushes of authorized refs. Deployment follows the selected
+strategy. Use a reviewed `--no-ff` merge with optional work alignment or
+[fast-forward only](#fast-forward-only-releases) with no work push.
+Never a force push, leading `+`, ref deletion, history rewrite, or
 `checkout -B` on release. That floor is the workflow's contract; Workspace does
 not filter Git commands. Protect release branches on the remote for every
 workflow. User confirmations (dispatch, commit, push, deploy) are
@@ -1781,8 +1836,8 @@ the identical `cwd`; every reviewer pane pairs with exactly one executor.
 | `orchestration.targets[].cwd` | safe relative path | yes | Must exactly equal one configured executor pane `cwd` (and thereby its paired reviewer), resolve to an existing child inside the project root, never `.`, no `..`, unique after physical resolution. |
 | `orchestration.targets[].remote` | `^[A-Za-z0-9][A-Za-z0-9._-]*$` | yes | Named Git remote only — a URL can never appear here. |
 | `orchestration.targets[].work_branch` / `.release_branch` | distinct safe literal refs | yes | No `..`, no trailing `/` or `.lock`. |
-| `orchestration.targets[].deploy.strategy` | const `merge-no-ff-v1` | yes | Reviewed `--no-ff` work→release merge with the executor preflight. |
-| `orchestration.targets[].deploy.align_work_after_release` | boolean | no (default `false`) | Authorizes only a post-release `--ff-only` fast-forward of work to the release merge commit; anything non-fast-forwardable stops and reports. |
+| `orchestration.targets[].deploy.strategy` | `merge-no-ff-v1` or `ff-only-v1` | yes | Create a reviewed release merge or promote the exact work commit. |
+| `orchestration.targets[].deploy.align_work_after_release` | boolean | no (default `false`) | Only `merge-no-ff-v1` permits true. Fast-forward work to the release merge commit or stop and report. |
 
 ### Argv-safety rules validated regardless of the above
 

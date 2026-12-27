@@ -24,6 +24,18 @@ Source repository for the `girishattri-plugins` marketplace: seven plugins (`chr
 - **Never use `git stash` in this checkout.** Sessions share one stash list, so leave any existing entry untouched. To test original code, `git show HEAD:<path>` into a scratch file and use the `*_TEST_CLAUDE_LIB` / `*_TEST_CODEX_LIB` overrides the root regression tests expose.
 - Leave stray files and directories under `.tmp/` unless their owner asks for cleanup.
 
+## Orchestrator Delegation
+
+These rules apply to every orchestrator in this repository, on either provider.
+
+- **Check the workspace first.** Before assigning work, read the active project's workspace plan and live status. Use them for checkout ownership, roles, runtimes, models, effort, visibility and limits. Select only worker settings that the plan and the provider support. If a start refuses a value or reports a limit, choose an allowed value or report it. Do not work around it.
+- **Delegate every project change.** Route implementation through workspace-managed executors and Session Scheduler. This includes edits to code, tests, configuration and documentation, and every fix, however small. An orchestrator coordinates, inspects and verifies. It makes no project change and does not act as the independent reviewer.
+- **Use both providers.** Across the work, use both Claude and Codex executors. Give each change an independent reviewer on the provider that did not write it. An author never reviews its own work.
+- **Provider switch.** Treat a runtime switch (`--runtime claude` or `--runtime codex`) as clearing the implicit model and effort. To keep the effective settings, pass each one that the target provider supports explicitly (`--model`, `--effort`). Then verify the worker's runtime, model and effort in live status, and report any limit.
+- **Avoid collisions.** Respect worker and checkout ownership. Serialize overlapping writes. Do not assign the same work twice.
+- **Report an unavailable worker.** If a required worker is unavailable, report the blocker. Do not take over the edit or the review.
+- **Authority stays unchanged.** Delegation grants no new permission. User decisions, approval requirements and the Git rules in this guide still apply.
+
 ## Repository Layout
 
 | Path | Purpose |

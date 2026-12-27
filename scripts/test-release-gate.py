@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Run the documented release-ahead check against real Git histories."""
+"""Run the documented release strategies against disposable Git histories."""
+import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -17,7 +19,7 @@ HEADING = "### Release ahead of work"
 PUSH_CHECK = "Before pushing release, run `"
 # The harness below applies these sentences, so the guide must keep them.
 DECISION = (
-    "3. work-to-release is empty, or passes [the release-ahead check](#release-ahead-of-work);",
+    "3. work-to-release is empty. Only `merge-no-ff-v1` may instead pass [the release-ahead check](#release-ahead-of-work);",
     "When work-to-release is empty, gate 3 passes and needs no further check.",
     "Gate 3 then passes only when all three results hold:",
     "The first command succeeds and prints nothing.",
@@ -26,7 +28,7 @@ DECISION = (
     "A command that fails is missing evidence, not a pass.",
     "If the two IDs differ, stop and report without pushing release.",
     "so fetch the full history first.",
-    "or a release branch that fails gate 3 of [the deployment preflight](#deploy-with-merge-no-ff-v1)",
+    "or a release branch that fails gate 3 of [the deployment preflight](#deployment-preflight)",
 )
 
 
@@ -56,7 +58,7 @@ def documented_commands(path):
     return commands
 
 
-class ReleaseGate(unittest.TestCase):
+class GitFixture(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="release gate ")
         self.addCleanup(temp.cleanup)
@@ -64,7 +66,7 @@ class ReleaseGate(unittest.TestCase):
         self.repo = self.home / "repo"
         self.repo.mkdir()
         self.env = {"HOME": temp.name, "PATH": os.environ["PATH"], "LC_ALL": "C",
-                    "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+                    "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_ALLOW_PROTOCOL": "file"}
         for role in ("AUTHOR", "COMMITTER"):
             self.env[f"GIT_{role}_NAME"] = "Example"
             self.env[f"GIT_{role}_EMAIL"] = "example@example.invalid"
@@ -91,6 +93,8 @@ class ReleaseGate(unittest.TestCase):
         self.git("checkout", "-q", "production")
         self.git("merge", "-q", "--no-ff", *options, "-m", "deploy", source)
 
+
+class ReleaseGate(GitFixture):
     def ahead(self):
         return int(self.git("rev-list", "--count", "refs/heads/topic..refs/heads/production"))
 
@@ -284,11 +288,13 @@ class ReleaseGate(unittest.TestCase):
         self.work("two")
         self.deploy()
         self.work("three")
-        full = self.repo
+        full = self.home / "full.git"
+        self.git("init", "-q", "--bare", "-b", "topic", str(full))
+        self.git("push", "-q", str(full), "production", "topic")
         self.repo = self.home / "shallow"
         subprocess.run(("git", "clone", "-q", "--depth", "2", "--no-single-branch", full.as_uri(),
                         str(self.repo)), env=self.env, check=True, capture_output=True)
-        self.git("branch", "-f", "production", "origin/production")
+        self.git("branch", "production", "origin/production")
         for expected in (False, True):
             for provider, path in PROVIDERS.items():
                 with self.subTest(provider=provider, full_history=expected):
@@ -369,8 +375,296 @@ class ReleaseGate(unittest.TestCase):
                 self.assertNotIn("release is not ahead of work", text)
                 for sentence in DECISION:
                     self.assertIn(sentence, text)
-        self.assertEqual(*(path.read_text().split("## Deploy with")[1].split("\n## ")[0]
+        self.assertEqual(*(path.read_text().split("## Deployment preflight")[1].split("## On-demand workers")[0]
                            for path in PROVIDERS.values()))
+
+
+class FastForward(GitFixture):
+    """Execute the shipped procedure against a bare remote and observe every update."""
+
+    def setUp(self):
+        super().setUp()
+        self.remote = self.home / "remote.git"
+        self.git("init", "--bare", "-q", str(self.remote))
+        self.git("remote", "add", "upstream", self.remote.as_uri())
+        self.base = self.git("rev-parse", "production")
+        self.first = self.git("rev-parse", "topic")
+        self.work("two")
+        self.tip = self.git("rev-parse", "topic")
+        self.git("push", "-q", "upstream", "topic", "production")
+        self.updates = self.remote / "updates"
+        hook = self.remote / "hooks/post-receive"
+        hook.write_text("#!/bin/sh\ncat >>updates\n")
+        hook.chmod(0o700)
+        self.config = self.home / "workspace.json"
+        self.target = dict(remote="upstream", work_branch="topic", release_branch="production",
+                           strategy="ff-only-v1")
+        self.configure()
+        self.approved = ["web", self.base, self.tip]
+        self.binding = None
+        self.binding = self.step(PROVIDERS["claude"], "prepare")["binding"]
+
+    def configure(self):
+        self.config.write_text(json.dumps(dict(project="sample", repos={"web": "repo"},
+                                               reviewed_git=dict(targets={"web": self.target}))))
+
+    def procedure(self, path):
+        guide = path.read_text().split("## Deploy with `ff-only-v1`", 1)[1].split("\n## ", 1)[0]
+        blocks = re.findall(r"```bash\n(.*?)```", guide, re.S)
+        steps = [shlex.split(line) for block in blocks for line in block.strip().splitlines()]
+        names = [s[1] if s[0] == "git" else s[7] for s in steps]
+        self.assertEqual(names, ["prepare", "fetch", "preflight", "recheck", "checkout", "before-merge",
+                                 "merge", "before-push", "push", "checkout", "verify"])
+        names[-2] = "return"
+        commands = dict(zip(names, steps))
+        self.assertEqual(commands["merge"], ["git", "merge", "--ff-only", "<work_branch>"])
+        self.assertEqual(commands["push"], ["git", "push", "--no-follow-tags", "--recurse-submodules=no",
+                                             "<remote>", "<approved_tip>^{commit}:refs/heads/<release_branch>"])
+        for name, branch in (("checkout", "<release_branch>"), ("return", "<work_branch>")):
+            self.assertEqual(commands[name], ["git", "checkout", "--no-guess", "--no-overwrite-ignore", branch])
+        return commands
+
+    def step(self, path, phase, approved=None, reject=None):
+        target, base, tip = self.approved if approved is None else approved
+        values = dict(plugin_root=str(path.parents[3]), config=str(self.config), target="web", binding=self.binding,
+                      remote="upstream", work_branch="topic", release_branch="production",
+                      approved_target=target, approved_base=base, approved_tip=tip)
+        argv = [re.sub(r"<(\w+)>", lambda m: values[m[1]], arg) for arg in self.procedure(path)[phase]]
+        result = subprocess.run(argv, cwd=self.repo, env=self.env, text=True, capture_output=True, timeout=30)
+        if reject:
+            self.assertNotEqual(result.returncode, 0, (argv, result.stdout))
+            self.assertIn(reject, result.stderr)
+            self.assertFalse(self.updates.exists())
+        else:
+            self.assertEqual(result.returncode, 0, (argv, result.stderr))
+            if argv[0] != "git":
+                return json.loads(result.stdout)
+
+    def check_step(self, phase, **kwargs):
+        for path in PROVIDERS.values():
+            self.step(path, phase, **kwargs)
+
+    def ignore(self, *patterns):
+        exclude = self.repo / ".git/info/exclude"
+        exclude.parent.mkdir(exist_ok=True)
+        exclude.write_text("".join(pattern + "\n" for pattern in patterns))
+
+    def publish_work(self):
+        # Publish new fixture commits on work, then observe only the attempted release.
+        self.tip = self.git("rev-parse", "topic")
+        self.approved = ["web", self.base, self.tip]
+        self.git("push", "-q", "upstream", "topic")
+        self.updates.unlink()
+
+    def test_checkout_keeps_ignored_content(self):
+        # Release tracks app. Work deleted it and ignores the path, so status hides a local copy.
+        self.git("rm", "-q", "app")
+        self.commit(".gitignore", "/app")
+        self.publish_work()
+        local = self.repo / "app"
+        local.write_text("local text\n")
+        for path in PROVIDERS.values():
+            for phase in ("prepare", "fetch", "preflight", "recheck"):
+                self.step(path, phase)
+            self.step(path, "checkout", reject="would be overwritten by checkout")
+            self.assertEqual(local.read_text(), "local text\n")
+            self.assertEqual(self.git("symbolic-ref", "HEAD"), "refs/heads/topic")
+
+    def test_fast_forward_keeps_ignored_content(self):
+        # Work adds paths that this checkout ignores. Tracked files stay visible to status.
+        for name in ("notes", "folder/file", "single"):
+            (self.repo / name).parent.mkdir(exist_ok=True)
+            self.commit(name, "tracked")
+        self.publish_work()
+        self.ignore("/notes", "/folder", "/single", "/cache")
+        unrelated = self.repo / "cache"
+        unrelated.write_text("unrelated\n")
+        for phase in ("preflight", "recheck", "checkout", "before-merge"):
+            self.check_step(phase)
+        # After the switch, ignored content appears where the fast-forward would write:
+        # the same path, a file in place of a folder, a folder in place of a file,
+        # and a name that differs only by case on a case-insensitive checkout.
+        for name, setting in (("notes", "false"), ("folder", "false"), ("single/inner", "false"), ("NOTES", "true")):
+            self.git("config", "core.ignorecase", setting)
+            local = self.repo / name
+            local.parent.mkdir(exist_ok=True)
+            local.write_text("local text\n")
+            self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all"), "")
+            self.check_step("before-merge", reject="ignored local content")
+            self.assertEqual(local.read_text(), "local text\n")
+            local.unlink()
+            if local.parent != self.repo:
+                local.parent.rmdir()
+        self.git("config", "core.ignorecase", "false")
+        for phase in ("before-merge", "merge", "before-push", "push", "return", "verify"):
+            self.check_step(phase)
+        self.assertEqual(self.updates.read_text().splitlines(), [f"{self.base} {self.tip} refs/heads/production"])
+        self.assertEqual(unrelated.read_text(), "unrelated\n")
+        self.assertEqual((self.repo / "notes").read_text(), "tracked\n")
+
+    def test_exact_promotion(self):
+        # Unrelated ignored content neither blocks the release nor changes.
+        self.ignore("/cache")
+        (self.repo / "cache").write_text("unrelated\n")
+        # Make an implicit push or a push following tags visible to the hook.
+        self.git("tag", "-a", "unpublished", "-m", "tag")
+        self.git("config", "push.followTags", "true")
+        self.git("branch", "extra")
+        # A bare hex push source can select a branch with the same name.
+        self.git("branch", self.tip, self.first)
+        self.git("config", "remote.upstream.push", "refs/heads/extra:refs/heads/extra")
+        before = self.git("rev-list", "--all", "--count")
+        for provider, path in PROVIDERS.items():
+            with self.subTest(provider=provider):
+                if self.updates.exists():
+                    # Recreate the same starting state in this disposable fixture.
+                    self.git("--git-dir", str(self.remote), "update-ref", "refs/heads/production", self.base)
+                    self.git("update-ref", "refs/heads/production", self.base)
+                    self.git("update-ref", "refs/remotes/upstream/production", self.base)
+                    self.updates.unlink()
+                for phase in self.procedure(path):
+                    if phase == "push":
+                        self.assertFalse(self.updates.exists())
+                    out = self.step(path, phase)
+                    if out is not None:
+                        self.assertEqual(out["binding"], self.binding)
+                        self.assertNotIn(str(self.remote), json.dumps(out))
+                    if phase == "preflight":
+                        self.assertEqual(out["subject"], self.approved)
+                        self.assertEqual(out["outgoing"], [self.first, self.tip])
+                self.assertEqual(self.git("symbolic-ref", "HEAD"), "refs/heads/topic")
+                for prefix in ("refs/heads/", "refs/remotes/upstream/"):
+                    for branch in ("topic", "production"):
+                        self.assertEqual(self.git("rev-parse", prefix + branch), self.tip)
+                self.assertEqual(self.git("rev-list", "--all", "--count"), before)
+                self.assertEqual(self.updates.read_text().splitlines(), [
+                    f"{self.base} {self.tip} refs/heads/production"])
+                self.assertEqual(set(self.git("ls-remote", "--refs", "upstream").splitlines()),
+                                 {self.tip + "\trefs/heads/" + b for b in ("topic", "production")})
+                self.assertEqual((self.repo / "cache").read_text(), "unrelated\n")
+
+    def move(self, branch, oid):
+        ref = "refs/heads/" + branch
+        self.git("update-ref", ref, oid)
+        self.git("update-ref", "refs/remotes/upstream/" + branch, oid)
+        self.git("--git-dir", str(self.remote), "update-ref", ref, oid)
+
+    def test_strict_ancestry(self):
+        self.check_step("preflight")
+        self.move("production", self.tip)
+        self.check_step("preflight", reject="nothing to ship")
+        # A previous no-ff release merge is allowed for the default strategy.
+        self.move("production", self.base)
+        self.deploy()
+        self.git("checkout", "-q", "topic")
+        for branch in ("production", "topic"):
+            if branch == "topic":
+                self.work("three")
+            # Publish the fixture objects, then observe only the attempted release.
+            self.git("push", "-q", "upstream", branch)
+            self.updates.unlink()
+            self.check_step("preflight", reject="strict ancestor")
+
+    def test_stale_approval(self):
+        self.check_step("recheck")
+        for approval in (["api", self.base, self.tip], ["web", self.first, self.tip],
+                         ["web", self.base, self.first], ["web", self.base, self.tip[:10]]):
+            self.check_step("recheck", approved=approval, reject="approval")
+        self.move("production", self.first)
+        self.check_step("preflight")
+        self.check_step("recheck", reject="approval")
+        self.assertEqual(self.git("symbolic-ref", "HEAD"), "refs/heads/topic")
+
+    def test_incomplete_dirty_or_replaced(self):
+        self.check_step("preflight")
+        (self.repo / "extra").touch()
+        self.check_step("preflight", reject="clean")
+        (self.repo / "extra").unlink()
+        self.git("replace", self.tip, self.first)
+        self.check_step("recheck", reject="replacement")
+        self.git("replace", "-d", self.tip)
+        self.clone("--depth", "2")
+        self.check_step("preflight", reject="shallow")
+        self.git("fetch", "-q", "--unshallow", "upstream")
+        self.check_step("preflight")
+
+    def clone(self, *options):
+        self.repo.rename(self.home / "full")
+        subprocess.run(["git", "clone", "-q", *options, "--no-single-branch",
+                        "-b", "topic", "-o", "upstream", self.remote.as_uri(), str(self.repo)],
+                       env=self.env, check=True, capture_output=True)
+        self.git("branch", "production", "upstream/production")
+
+    def test_partial_clone_requires_complete_objects(self):
+        self.git("--git-dir", str(self.remote), "config", "uploadpack.allowfilter", "true")
+        self.clone("--filter=blob:none")
+        missing = ("rev-list", "--objects", "--missing=print", "--all")
+        before = self.git(*missing)
+        self.assertEqual(sum(row.startswith("?") for row in before.splitlines()), 2)
+        self.check_step("preflight", reject="missing objects")
+        self.assertEqual(self.git(*missing), before)
+        self.git("cat-file", "-p", "production:app")
+        self.git("cat-file", "-p", "topic^:app")
+        self.check_step("preflight")
+
+    def test_drift_at_each_boundary(self):
+        self.check_step("recheck")
+        for ref, original in (("topic", self.tip), ("production", self.base)):
+            tracking = "refs/remotes/upstream/" + ref
+            self.git("update-ref", tracking, self.first)
+            self.check_step("recheck", reject="tracking")
+            self.git("update-ref", tracking, original)
+        self.git("checkout", "-q", "production")
+        self.check_step("before-merge")
+        self.git("merge", "--ff-only", "topic")
+        self.check_step("before-push")
+        for branch, original in (("topic", self.tip), ("production", self.base)):
+            ref = "refs/heads/" + branch
+            self.git("--git-dir", str(self.remote), "update-ref", ref, self.first)
+            self.check_step("before-push", reject="live")
+            self.git("--git-dir", str(self.remote), "update-ref", ref, original)
+        self.git("commit", "-qm", "same tree", "--allow-empty")
+        self.assertEqual(self.git("rev-parse", "HEAD^{tree}"), self.git("rev-parse", "topic^{tree}"))
+        self.check_step("before-push", reject="approval")
+
+    def test_rebound_target(self):
+        self.check_step("recheck")
+        other = self.home / "other.git"
+        self.git("clone", "-q", "--bare", str(self.remote), str(other))
+        self.git("remote", "set-url", "upstream", str(other))
+        self.check_step("recheck", reject="binding")
+        self.git("remote", "set-url", "upstream", self.remote.as_uri())
+        self.move("second", self.base)
+        self.target["release_branch"] = "second"
+        self.configure()
+        self.check_step("recheck", reject="binding")
+
+    def test_fetch_mapping(self):
+        self.check_step("preflight")
+        self.git("config", "remote.upstream.fetch", "refs/heads/production:refs/heads/extra")
+        self.check_step("prepare", reject="fetch mapping")
+        self.git("config", "remote.upstream.fetch", "+refs/heads/topic:refs/remotes/upstream/topic")
+        self.check_step("prepare", reject="fetch mapping")
+        self.git("config", "--add", "remote.upstream.fetch", "refs/heads/production:refs/remotes/upstream/production")
+        self.check_step("prepare")
+
+    def test_symbolic_tracking_ref(self):
+        self.check_step("preflight")
+        self.git("symbolic-ref", "refs/remotes/upstream/topic", "refs/heads/production")
+        self.check_step("prepare", reject="symbolic ref")
+        self.assertEqual(self.git("rev-parse", "production"), self.base)
+
+    def test_no_implicit_authority_or_extra_destinations(self):
+        self.check_step("preflight")
+        self.git("config", "remote.upstream.mirror", "true")
+        self.check_step("preflight", reject="mirror")
+        self.git("config", "--unset", "remote.upstream.mirror")
+        self.git("remote", "set-url", "--add", "--push", "upstream", str(self.home / "other"))
+        self.check_step("preflight", reject="destination")
+        self.git("config", "--unset", "remote.upstream.pushurl")
+        self.target.pop("strategy")
+        self.configure()
+        self.check_step("preflight", reject="ff-only-v1")
 
 
 if __name__ == "__main__":

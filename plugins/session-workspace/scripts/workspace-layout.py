@@ -119,12 +119,12 @@ def add_reviewed_git(layout, cfg):
     for key, spec in review["targets"].items():
         required = {"remote", "work_branch", "release_branch"}
         if (key not in repos or not isinstance(spec, dict) or not required <= spec.keys()
-                or spec.keys() - required - {"align_work_after_release"}):
+                or spec.keys() - required - {"strategy", "align_work_after_release"}):
             raise ValueError("each reviewed_git target needs a known repo ID, remote, work_branch and release_branch")
         if list(repos.values()).count(repos[key]) != 1:
             raise ValueError(f"reviewed_git target {key} must identify one unambiguous checkout")
         targets.append({"id": key, "cwd": repos[key], **{k: spec[k] for k in sorted(required)},
-                        "deploy": {"strategy": "merge-no-ff-v1",
+                        "deploy": {"strategy": spec.get("strategy", "merge-no-ff-v1"),
                                    "align_work_after_release": spec.get("align_work_after_release", False)}})
     cfg["orchestration"] = {"enabled": True, "profile": "reviewed-git-v1",
                             "targets": targets, "gates": gates}

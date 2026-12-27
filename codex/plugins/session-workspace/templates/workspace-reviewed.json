@@ -1,0 +1,15 @@
+{
+  "project": "x",
+  "repos": {"web": "apps/web", "api": "services/api"},
+  "reviewed_git": {
+    "targets": {
+      "web": {
+        "remote": "origin",
+        "work_branch": "topic",
+        "release_branch": "main",
+        "strategy": "ff-only-v1"
+      },
+      "api": {"remote": "origin", "work_branch": "topic", "release_branch": "main"}
+    }
+  }
+}

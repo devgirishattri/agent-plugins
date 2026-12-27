@@ -1,6 +1,6 @@
 # session-workspace — user manual
 
-**Applies to Session Workspace 0.34.3 on both providers.**
+**Applies to Session Workspace 0.35.0 on both providers.**
 Use the [seven-plugin usage guide](../USAGE.md) for a full example, or the
 [configuration reference](../plugins/session-workspace/README.md) for detailed
 settings. After an update, check the installed versions, reload Claude plugins
@@ -36,6 +36,15 @@ See [Adopting it in a new project](../plugins/session-workspace/README.md#adopti
 ### 2.2 Migrate to peer orchestrators
 
 See [Migration and rollback](../plugins/session-workspace/skills/session-workspace/references/environments.md#migration-and-rollback) under peer orchestrators.
+
+### 2.3 Choose a reviewed release strategy
+
+Compact targets default to a release merge. Versioned targets require
+`orchestration.targets[].deploy.strategy`. To ship the reviewed work commit
+without an extra merge, choose `ff-only-v1` and omit work alignment.
+See the [compact example and migration](../plugins/session-workspace/README.md#fast-forward-only-releases).
+Check `workspace doctor` and `workspace plan --json` before a fresh review.
+Both strategies require separate user authorization and final confirmation.
 
 ## 3. Installing the command and setting up a versioned project
 

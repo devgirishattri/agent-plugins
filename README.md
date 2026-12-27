@@ -18,7 +18,7 @@ Every plugin below ships for both providers at the same version number.
 | `session-chat` | 0.22.0 | Name tmux panes, send messages and filter optional task updates |
 | `session-scheduler` | 0.10.0 | Assign and review tasks, retain decisions and reserve shared resources |
 | `knowledge` | 0.10.0 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.34.3 | Manage tmux workers, services and Chrome DevTools, report usage and coordinate reviews |
+| `session-workspace` | 0.35.0 | Manage tmux workers, services and Chrome DevTools, report usage and coordinate reviews |
 | `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.4.1 | Guide users through changed controls with a live, clickable tour in a running app |
 
@@ -508,7 +508,7 @@ uncertain transition. The contract engine and other helpers do not report them y
 
 ### session-workspace
 
-Workspace 0.34.3 uses [one project layout](plugins/session-workspace/README.md#quick-start).
+Workspace 0.35.0 uses [one project layout](plugins/session-workspace/README.md#quick-start).
 Start with `{"project":"x"}` in `.agent-workspace/workspace.json`. Choose a
 unique ID. The orchestrator and checkout `main` default to `.`. Set `orchestrator`
 and `repos` to choose other directories. No mode selection is needed.
@@ -760,10 +760,12 @@ checks as useful unless required. Verify CI against the actual delivered SHA.
 Release and other sensitive operations keep their own authorization requirements.
 
 Versioned schemas 4–6 retain their explicit dispatch, commit, push and deployment
-checkpoints. For ordinary targets the executor
-merges into the release branch after separate user confirmation. A v5 executor
-bound to one branch may commit and push that work branch. For those lanes,
-the separately authorized release merge runs in the main checkout.
+checkpoints. The default `merge-no-ff-v1` creates a release merge even with
+work alignment disabled. To promote the exact reviewed commit instead,
+[opt a target into `ff-only-v1`](plugins/session-workspace/README.md#fast-forward-only-releases).
+The executor advances only release after separate confirmation of the target and
+both full commit IDs. A v5 executor bound to one branch may commit and push
+that work branch. Coordinate any release separately in the main checkout.
 
 ### Hooks and restarts
 

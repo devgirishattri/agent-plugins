@@ -5,6 +5,10 @@
   "description": "Schema for .agent-workspace/workspace.json (documentation/contract reference). Structural shape mirrors validate-config.sh, which is authoritative. Schema version 1 remains workspace-only, version 2 adds role bindings, version 3 adds optional typed guard packs, and version 4 adds the closed reviewed-git-v1 orchestration profile. No guard or orchestration field accepts arbitrary scripts, regexes, prompts, shell fragments, or permission-widening escape hatches. Version 5 adds explicit environment ownership and scoped coordinators. Version 6 adds peer orchestrators. For new projects supply a project ID. The orchestrator and main checkout default to the project root. Roles are advisory. Versioned inputs are supported for compatibility.",
   "type": "object",
   "definitions": {
+    "fastForwardAlignment": {
+      "if": {"required": ["strategy"], "properties": {"strategy": {"const": "ff-only-v1"}}},
+      "then": {"properties": {"align_work_after_release": {"const": false}}}
+    },
     "compactId": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
     "compactStorePath": {
       "type": "string",
@@ -116,7 +120,9 @@
               "type": "object",
               "additionalProperties": false,
               "required": ["remote", "work_branch", "release_branch"],
+              "allOf": [{"$ref": "#/definitions/fastForwardAlignment"}],
               "properties": {
+                "strategy": {"enum": ["merge-no-ff-v1", "ff-only-v1"], "default": "merge-no-ff-v1"},
                 "remote": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"},
                 "work_branch": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$"},
                 "release_branch": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$"},
@@ -609,13 +615,14 @@
               },
               "deploy": {
                 "type": "object",
+                "allOf": [{"$ref": "#/definitions/fastForwardAlignment"}],
                 "required": [
                   "strategy"
                 ],
                 "additionalProperties": false,
                 "properties": {
                   "strategy": {
-                    "const": "merge-no-ff-v1"
+                    "enum": ["merge-no-ff-v1", "ff-only-v1"]
                   },
                   "align_work_after_release": {
                     "type": "boolean",

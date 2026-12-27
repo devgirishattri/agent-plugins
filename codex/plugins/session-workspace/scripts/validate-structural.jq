@@ -416,11 +416,13 @@ def harness_engine_vars: [
              "orchestration target " + (($t.id // "?") | tostring) + " work_branch and release_branch must be distinct"
            else empty end),
           (if ($t.deploy | type) == "object" then
-             (if ($t.deploy.strategy // null) != "merge-no-ff-v1" then
-                "orchestration target " + (($t.id // "?") | tostring) + " deploy.strategy must be merge-no-ff-v1"
+             (if ($t.deploy.strategy | IN("merge-no-ff-v1", "ff-only-v1") | not) then
+                "orchestration target " + (($t.id // "?") | tostring) + " deploy.strategy must be merge-no-ff-v1 or ff-only-v1"
               else empty end),
              (if ($t.deploy | has("align_work_after_release")) and ($t.deploy.align_work_after_release | type) != "boolean" then
                 "orchestration target " + (($t.id // "?") | tostring) + " deploy.align_work_after_release must be a boolean"
+              elif $t.deploy.strategy == "ff-only-v1" and $t.deploy.align_work_after_release == true then
+                "orchestration target " + (($t.id // "?") | tostring) + " cannot set align_work_after_release=true with ff-only-v1"
               else empty end)
            else empty end),
           (if (.schema_version == 6 and has("peers")) then empty

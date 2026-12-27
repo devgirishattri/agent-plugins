@@ -25,6 +25,16 @@ versioned role maps too.
 Use the [reviewed Git lifecycle](lifecycle.md) for evidence, delivery and
 release safeguards. Neither hooks nor the plan authorize Git actions.
 
+For each release executor packet, copy only the selected target's
+`deploy.strategy` and alignment setting from the current plan. Include its
+checkout, branches, named remote, owner, task, evidence and permitted step.
+Require the [seven gates](lifecycle.md#deployment-preflight) before final user confirmation.
+For [ff-only-v1](lifecycle.md#deploy-with-ff-only-v1), give the executor the
+original preflight `binding` digest and exact outgoing range. After confirmation,
+include the approved target ID, full release base and full work tip.
+Require ref evidence before and after publication. Forbid work
+pushes, alignment, merge commits, fallback and automatic retries of uncertain pushes.
+
 See [workspace-json.md](workspace-json.md) for configuration examples.
 
 ## Versioned peer orchestrators (v6)
