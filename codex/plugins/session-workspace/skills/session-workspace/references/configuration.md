@@ -51,7 +51,8 @@ A project opts in by creating `.agent-workspace/workspace.json`. Set
   `SESSION_WORKSPACE_AGENT_READY_TIMEOUT` sets the total readiness wait in
   seconds (default `120`). [Worker readiness](../../workspace-start/SKILL.md)
   The orchestrator closes the worker with `workspace stop SESSION --pane NAME
-  --confirmed`, which leaves a busy worker running. The orchestrator must not
+  --confirmed`, which leaves a busy worker running. It first follows
+  [Manage workers](../../workspace-orchestrator/SKILL.md#manage-workers). The orchestrator must not
   stop or restart the session holding its own pane. Workspace refuses this
   only in schema 6 with `peers`.
   - The idle watcher reads these variables when `start` arms it, so a change
@@ -584,7 +585,9 @@ Each refusal says that tmux did not answer. Run the command again when it does.
   server runs is an answer.
 - `stop --pane` reports an on-demand worker as `[busy]` when its screen cannot be
   read: `tmux did not answer, so it is unknown whether a turn is running`. In
-  versioned configs `stop --worker` does the same. `--force` still stops it.
+  versioned configs `stop --worker` does the same. A user override with `--force`
+  bypasses the busy check. An orchestrator leaves a worker running when its
+  state is uncertain.
 - `plan --running` gives `running: null` when tmux is not installed or did not
   answer. `false` means that tmux answered without the running pane, or that no
   server runs.
@@ -602,7 +605,9 @@ Use `workspace status --json` to find a worker's name, checkout, and owner.
 moves it to a separate window in that session. `SESSION_WORKSPACE_HIDDEN_SIZE`
 defaults to `160x48` and accepts `COLSxROWS` of at least `40x10`.
 The engine pins `XDG_STATE_HOME` for every launched pane so they share the
-registry. Stop an idle worker with `workspace stop --worker NAME --confirmed`.
+registry. An orchestrator stops a worker under
+[Manage workers](../../workspace-orchestrator/SKILL.md#manage-workers) with
+`workspace stop --worker NAME --confirmed`.
 A held name or checkout reports its owner and exits 3. A reached limit exits 1.
 See the [peer configuration, ownership rules and migration procedure](environments.md#peer-orchestrators-schema-6).
 

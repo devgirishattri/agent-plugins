@@ -274,7 +274,8 @@ before any new attempt. Never reset a partially advanced local release.
 
 A target executor or reviewer whose normalized plan pane has
 `"launch": "on_demand"` runs only while it has work. `<session>` below is the
-plan session that holds the pane.
+plan session that holds the pane. Apply
+[Manage workers](../SKILL.md#manage-workers) before each start, reuse or stop.
 
 1. Just before its first packet or scheduler assignment, start it with
    `workspace start <session> --pane <pane>` and wait for `[ready]`: the
@@ -289,11 +290,11 @@ plan session that holds the pane.
    the shared packet, the scheduler task, and the session-chat archive are the
    record, never the worker's memory of an earlier step.
 4. Close it with `workspace stop <session> --pane <pane> --confirmed` once its
-   part is done: the reviewer after it has replied to a plan review or closed
-   the task with its verdict, the executor after the audit closes its task and
-   after each authorized step it ran. Leave a worker running when its next
-   step follows right away.
+   part is done and it has no open obligation: the reviewer after it has
+   replied to a plan review or closed the task with its verdict, the executor
+   after the audit closes its task and after each authorized step it ran.
+   Also leave it running for a related next step that its context helps.
 5. `[busy] ... left running` (exit 1) names why: a task still `assigned` to
    it, a task it reviews in `review`, unread messages, a running turn, or
    a screen that tmux could not read.
-   Leave it and check again later. Reserve `--force` for a user-directed override.
+   Leave it and check again later. As orchestrator, never use `--force`.

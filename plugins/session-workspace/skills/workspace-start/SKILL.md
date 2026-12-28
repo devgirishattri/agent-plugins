@@ -14,6 +14,7 @@ Add `--show` for visibility or `--label L` to address a stable worker. If
 `workers.show` makes new workers visible, `--hide` hides one. The plan shows it in `peers.workers`.
 No owner flag applies. Only the caps in `lead` limit the number of workers. Report the returned name and check
 `workspace status --json` before retrying an uncertain launch.
+As orchestrator, reuse or start workers under [Manage workers](../workspace-orchestrator/SKILL.md#manage-workers).
 
 New agents use the [project recall settings](../session-workspace/SKILL.md#project-setup) in `peers.knowledge`.
 The same launch applies the optional Chat preferences in `peers.notifications`.
@@ -76,8 +77,8 @@ ones. It refuses `inherit` only for a field that has a list.
 
 If start names `lead.max_agents` or `lead.max_orchestrators`, a cap is reached and
 nothing was started. Do not work around it. Finish with the running agents, stop
-a worker that you own and no longer need, or tell the user. Only the user can
-start more, in a terminal of their own.
+a worker of your own under [Manage workers](../workspace-orchestrator/SKILL.md#manage-workers),
+or tell the user. Only the user can start more, in a terminal of their own.
 
 Resolve `PLUGIN_ROOT` from this selected skill's installed source path: it
 is the directory two levels above this `SKILL.md`. Use that absolute path;

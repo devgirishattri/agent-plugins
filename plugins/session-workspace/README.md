@@ -52,10 +52,19 @@ A worker needs a task once it is ready. Use Session Chat for a direct
 request or Session Scheduler for a tracked assignment. See the
 [usage guide](../../USAGE.md#track-an-assignment).
 
-Each unlabeled worker start creates another pane. Use an actual name from the
-output in place of `x-web-executor-abcdef` below. To keep a stable name across
+As an orchestrator, follow [Manage workers](skills/workspace-orchestrator/SKILL.md#manage-workers)
+when deciding whether to keep or retire your own workers. Use fresh executors
+and reviewers for unrelated tasks, even on the same checkout. Stay within the
+[configured caps](#caps).
+
+Each unlabeled worker start creates another pane. To keep a stable name across
 repeated starts, supply `--label alpha`. Check status before retrying a start
 that may already have succeeded.
+
+Replace `x-web-executor-abcdef` with your worker's name from `workspace status --json`.
+In this layout, `stop --worker NAME` acts immediately without checking ownership
+or whether the worker is busy. It can interrupt an active turn and leaves the
+task record in place.
 
 ```sh
 workspace show x-web-executor-abcdef
@@ -63,11 +72,8 @@ workspace hide x-web-executor-abcdef
 workspace stop --worker x-web-executor-abcdef
 ```
 
-The orchestrator chooses staffing and when to stop workers. The plugin sets
-no worker count, owner or busy-state limit. A targeted stop takes effect
-immediately, even if a task is assigned or a turn is active. It leaves the
-task record in place. Use `workspace stop development --confirmed` only
-when you intend to end the first orchestrator's session and its workers.
+Use `workspace stop development --confirmed` only when you intend to end the
+first orchestrator's session and its workers.
 
 The `workspace start --no-attach` line above waits for the orchestrator to
 show its input line. In a new directory the agent can ask for folder trust
@@ -389,8 +395,8 @@ workspace status --json
   shows `runtime`, `model` and `effort`. `inherit` means the provider chooses.
   These are launch settings. Workspace cannot observe in-session model changes.
   A retry with the same label reuses the worker. A conflicting option fails
-  and leaves the worker running. Use another label or start a new unlabeled
-  worker. Stop and replace the old worker only when its work can be interrupted.
+  and leaves the worker running. For a fresh worker, use an unused label or
+  omit `--label`. The [caps](#caps) still apply.
 - Changes to project defaults apply on the next launch. A running orchestrator
   keeps its session settings. Its plan and status show project configuration.
   Workspace knows the provider that a running orchestrator uses, so a reviewer
@@ -1079,7 +1085,9 @@ Each refusal says that tmux did not answer. Run the command again when it does.
   server runs is an answer.
 - `stop --pane` reports an on-demand worker as `[busy]` when its screen cannot be
   read: `tmux did not answer, so it is unknown whether a turn is running`. In
-  versioned configs `stop --worker` does the same. `--force` still stops it.
+  versioned configs `stop --worker` does the same. A user override with `--force`
+  bypasses the busy check. If a worker's status is uncertain, orchestrators
+  must leave it running.
 - `plan --running` gives `running: null` when tmux is not installed or did not
   answer. `false` means that tmux answered without the running pane, or that no
   server runs.
@@ -1169,7 +1177,9 @@ or reviewer pane can be marked `"launch": "on_demand"`. A full `workspace
 start` or `reconcile --apply` then leaves it down and reports `[on-demand] ...
 not started (launch on_demand); start it with: workspace start development
 --pane example-web-executor`. A running one is kept. The orchestrator starts
-the worker when it has a task for it and closes it when it is idle:
+its fixed on-demand workers with `--pane` as needed. An idle executor may still
+be needed for an authorized push. Before retiring a worker, follow
+[Manage workers](skills/workspace-orchestrator/SKILL.md#manage-workers).
 
 ```bash
 workspace start development --pane web-executor
@@ -1871,6 +1881,8 @@ workers in a state file, not in the config.
 - An orchestrator controls only the workers it started. Another orchestrator
   gets `[held]` (exit 3). Lifecycle of orchestrator sessions is the user's
   (`orchestrator.peer_lifecycle`).
+- `workspace stop --worker NAME --confirmed` checks whether the worker is busy
+  and leaves a busy worker running. Only the user can override this check with `--force`.
 - Workers start hidden, in a window of the owner's tmux session. `workspace show NAME`
   joins one into the orchestrator's window, and `workspace hide NAME` moves it out.
 - `SESSION_WORKSPACE_HIDDEN_SIZE` (default `160x48`, form `COLSxROWS`, at least

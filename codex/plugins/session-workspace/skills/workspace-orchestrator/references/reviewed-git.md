@@ -52,7 +52,8 @@ own workers on that checkout:
 
 1. Run `workspace status --json`. Select rows whose `worker.owner` is your pane
    name and whose `worker.checkout` equals the target's `environment`.
-2. If the role you need is missing, start it:
+2. Apply [Manage workers](../SKILL.md#manage-workers) before you reuse or
+   start one. When that rule allows a start, use
    `workspace start --checkout ENVIRONMENT --role executor|reviewer [--label L]`.
    Give a label for a second worker of the same role.
 3. `[held]` (exit 3) or `[limit]` (exit 1) means you may not start it. Report
@@ -61,7 +62,8 @@ own workers on that checkout:
    assign tasks to your own workers.
    Tasks need no `environment` tag.
 5. Use `workspace show NAME` or `workspace hide NAME` to change visibility.
-   Use `workspace stop --worker NAME --confirmed` when idle. On `[busy]`,
+   Stop a worker under [Manage workers](../SKILL.md#manage-workers) with
+   `workspace stop --worker NAME --confirmed`. On `[busy]`,
    leave it running until the reported condition changes.
 
 Never parse pane names to find workers. Read

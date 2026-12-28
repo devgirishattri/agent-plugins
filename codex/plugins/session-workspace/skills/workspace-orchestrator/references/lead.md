@@ -67,9 +67,10 @@ Workspace does not check this.
    - No row of the orchestrator's session has `health: "unknown"`.
    - Each row with its pane name in `worker.owner` has `health: "missing"` or
      `health: "dead"`.
-3. If one of these is not proven, do not stop anything. Ask the orchestrator to stop
-   its workers and to report, then check again. `running: false` is not proof: a
-   worker whose state tmux did not report also has it.
+3. If one of these is not proven, do not stop anything. Ask the orchestrator to
+   apply [Manage workers](../SKILL.md#manage-workers) and to report, then check
+   again. `running: false` is not proof: a worker whose state tmux did not
+   report also has it.
 4. Run `workspace stop development-N --confirmed` for that orchestrator.
 5. Report the result to the user, with open work and the checks that ran.
 

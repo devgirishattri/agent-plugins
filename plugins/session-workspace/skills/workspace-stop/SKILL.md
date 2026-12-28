@@ -7,9 +7,10 @@ description: "Stop a named executor or reviewer, selected panes, or managed work
 
 When the plan reports `peers.advisory: true`, `workspace stop --worker NAME`
 stops that worker immediately.
-Use the name from `workspace status --json`. Consider any unfinished work.
-The orchestrator decides when to stop it, even if busy or attached to a
-different orchestrator. No `--force` or `--confirmed` is needed for this form.
+Use the name from `workspace status --json`. The command checks neither the
+owner nor a busy worker. As orchestrator, stop a worker only under
+[Manage workers](../workspace-orchestrator/SKILL.md#manage-workers).
+No `--force` or `--confirmed` is needed for this form.
 
 For a session stop, check live sessions and `behavior.stop_scope` first.
 A bare stop, `--all` or `stop_scope: all` can end multiple sessions, including

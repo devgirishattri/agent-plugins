@@ -66,8 +66,9 @@ Read the [lead guide](references/lead.md) before you start the first orchestrato
 When `<project>-lead` assigns you a task, you are its orchestrator.
 The assignment carries the user's scope. It gives no new permission.
 Choose your own workers. Assign their tasks yourself.
-When the work is verified, close the lead's task. The scheduler reports to the
-task's assigner. Tell the assigner about a blocker or a decision that the user must make.
+When the work is verified, apply [Manage workers](#manage-workers). Then close
+the lead's task. The scheduler reports to the task's assigner. Tell the assigner
+about a blocker or a decision that the user must make.
 
 ### Choose workers
 
@@ -98,14 +99,50 @@ keeps its settings.
 
 ### Manage workers
 
-Start with `workspace start --checkout ID --role executor` or
+In a compact project, start with `workspace start --checkout ID --role executor` or
 `--role reviewer`. Unlabeled starts create new workers, hidden unless `peers.workers.show` is true. Use `--label L`
 for a stable name and `--show` or `--hide` for visibility. Check status before retrying
 an uncertain start.
 
 Use `workspace show NAME` or `workspace hide NAME` for visibility.
-`workspace stop --worker NAME` can stop even a busy worker immediately
-without checking ownership. Verify authority and protect unfinished work.
+
+In every layout, apply this rule at task completion and before each worker
+start, reuse or stop.
+
+1. `workspace status --json` must exit 0. An existing worker must be `healthy`
+   and `running`, with the expected role and checkout and your pane name in
+   `worker.owner`. For a fixed pane, the current plan must instead map you and
+   that pane to the target. A first start needs verified absence, not `unknown`.
+2. Check obligations: a running turn, drafts, unsaved work, required replies,
+   locks, and pending messages including deferred ones. Also check recovery,
+   publication or release duties. Use the pane, the worker's report and project
+   sources. Use Scheduler `task-status` for open tasks and reviews and
+   `task-resource status NAME` for reservations. Chat `pane-health` shows only
+   backlog, staged input and send locks.
+3. A failed or uncertain check blocks reuse, replacement and stop. An open
+   obligation blocks a stop. Keep that worker and report the reason once.
+   Silence never proves idleness.
+4. Reuse a worker only for a related correction, verification or delivery of
+   its change, while its context helps. Authors never review their own change.
+5. First stop your other cleared workers, by status name:
+   - Compact: `workspace stop --worker NAME`. It acts immediately, without
+     owner or busy checks.
+   - Versioned peers: `workspace stop --worker NAME --confirmed`.
+   - Fixed on-demand pane: `workspace stop SESSION --pane NAME --confirmed`.
+
+   Versioned forms keep a `[busy]` or `[held]` worker. Keep always-on panes and
+   a session's last pane. Proof is `[stopped]` and exit 0, then a fresh status
+   that exits 0 with the worker absent, `missing` or `dead`. `unknown` for it
+   or its session, or a missing record alone, is no proof.
+6. Then start only roles that a waiting task needs. Unrelated work or review
+   needs a new worker, even on the same checkout. `[kept]` is not new: replace
+   a running on-demand pane only after its confirmed stop. Never repurpose an
+   always-on pane. Report a cap, `[held]` or `[limit]`.
+
+Wait for `[ready]`. Never dispatch work twice. Pass only new scope, constraints
+and relevant evidence. Never widen a stop, use `--force`, clear a queue or
+lock, or stop another owner's worker, the lead, a user's session or a shared
+service.
 
 ## Versioned projects with reviewed Git
 
@@ -115,5 +152,5 @@ For active orchestration in schemas 4–6 with neither `peers.advisory` nor
 Verify the target and live identity. Preserve configured ownership, independent
 review and release approvals. Direct chat does not grant task authority.
 For versioned peers use `workspace show NAME` or `workspace hide NAME`.
-Use `workspace stop --worker NAME --confirmed` when idle. Leave a busy worker
-running until the reported condition changes.
+Reuse and stop workers under [Manage workers](#manage-workers). Leave a busy
+worker running until the reported condition changes.

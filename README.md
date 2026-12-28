@@ -18,7 +18,7 @@ Every plugin below ships for both providers at the same version number.
 | `session-chat` | 0.22.0 | Name tmux panes, send messages and filter optional task updates |
 | `session-scheduler` | 0.10.0 | Assign and review tasks, retain decisions and reserve shared resources |
 | `knowledge` | 0.10.0 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.35.0 | Manage tmux workers, services and Chrome DevTools, report usage and coordinate reviews |
+| `session-workspace` | 0.35.1 | Manage tmux workers, services and Chrome DevTools, report usage and coordinate reviews |
 | `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.4.1 | Guide users through changed controls with a live, clickable tour in a running app |
 
@@ -508,12 +508,19 @@ uncertain transition. The contract engine and other helpers do not report them y
 
 ### session-workspace
 
-Workspace 0.35.0 uses [one project layout](plugins/session-workspace/README.md#quick-start).
+Workspace 0.35.1 uses [one project layout](plugins/session-workspace/README.md#quick-start).
 Start with `{"project":"x"}` in `.agent-workspace/workspace.json`. Choose a
 unique ID. The orchestrator and checkout `main` default to `.`. Set `orchestrator`
 and `repos` to choose other directories. No mode selection is needed.
-The orchestrator decides how many workers to start and can stop individual
-workers immediately. Set [role defaults](plugins/session-workspace/README.md#model-and-effort)
+
+Orchestrators can [keep suitable workers](plugins/session-workspace/skills/workspace-orchestrator/SKILL.md#manage-workers)
+for related corrections, verification or delivery while preserving independent review.
+Unrelated tasks need fresh executors and reviewers, even on the same checkout.
+
+In the compact layout, `workspace stop --worker NAME` acts immediately, even on a busy worker.
+Versioned worker stops require `--confirmed` and check for busy workers by default.
+
+Set [role defaults](plugins/session-workspace/README.md#model-and-effort)
 for the orchestrator, executors and reviewers, or list the
 [allowed models and efforts](plugins/session-workspace/README.md#allowed-models-and-efforts).
 The same section covers worker visibility and caps on running agents. Add a
@@ -738,8 +745,9 @@ read-only:
 /workspace-plan
 ```
 
-`/workspace-start` creates missing workspace resources. `/workspace-stop` and
-adopting unmanaged panes require explicit confirmation. With the default stop
+`/workspace-start` creates missing workspace resources. Adopting unmanaged
+panes requires explicit confirmation. `/workspace-stop` requires confirmation
+except for `stop --worker NAME` in the compact layout. With the default stop
 scope, `workspace stop --confirmed` selects every configured session. Supply a
 session ID to select one. `--all` or `behavior.stop_scope: all` widens the stop
 to every session marked for this project. `/workspace-restart` is destructive:

@@ -46,7 +46,8 @@ A project opts in by creating `.agent-workspace/workspace.json`. Set
   one with `workspace start SESSION --pane NAME`. That command waits until the
   agent has kept its input line on screen for a settle window. The
   orchestrator closes it with `workspace stop SESSION --pane NAME --confirmed`,
-  which leaves a busy worker running. The orchestrator must not
+  which leaves a busy worker running. It first follows
+  [Manage workers](../../workspace-orchestrator/SKILL.md#manage-workers). The orchestrator must not
   stop or restart the session holding its own pane. Workspace refuses this
   only in schema 6 with `peers`.
   `SESSION_WORKSPACE_AGENT_READY_TIMEOUT` sets the readiness wait in seconds

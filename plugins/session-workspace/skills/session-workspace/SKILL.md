@@ -80,6 +80,7 @@ Start with `workspace start`. Use `workspace start --checkout web --role executo
 or `--role reviewer` as often as needed. Each new worker gets six random letters.
 Inspect `workspace status --json`, then `workspace show NAME`, `workspace hide NAME`
 or `workspace stop --worker NAME`. Worker stop is immediate, even when busy.
+An orchestrator stops a worker only under [Manage workers](../workspace-orchestrator/SKILL.md#manage-workers).
 Reviewers should read anywhere relevant and report findings without editing.
 Roles guide the agents. Each model uses its provider's permissions for reads and commands.
 
