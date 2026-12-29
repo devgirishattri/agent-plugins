@@ -559,6 +559,25 @@ exec "$real" "$@"
         self.update(evidence="commit-2")
         self.assertEqual((expired.exists(), lock.exists()), (False, False))
 
+    def test_lock_file_that_returns_during_the_check(self):
+        lock = self.chat / "updates/.sweep"
+        lock.mkdir(parents=True, mode=0o700)
+        lock.parent.chmod(0o700)
+        (lock / "pid").write_text(f"{os.getpid()}\n")
+        # The first size check misses the file. The second one finds it again.
+        shims = self.root / "shims"
+        shims.mkdir()
+        (shims / "stat").write_text("""#!/bin/bash
+case "$*" in "-c %s "*/.sweep/pid) touch "$HOME/missed"; exit 1 ;; esac
+PATH="${PATH#*:}"; exec stat "$@"
+""")
+        (shims / "stat").chmod(0o700)
+        result = self.update(env={"PATH": f"{shims}:{self.env['PATH']}"})
+        self.assertTrue((self.root / "missed").exists())  # control: the check ran
+        self.assertIn("Submitted wake to iris", result.stdout)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual((lock / "pid").read_text(), f"{os.getpid()}\n")
+
     def test_sweep_lock_keeps_unrelated_entries(self):
         folder = self.chat / "updates"
         folder.mkdir(mode=0o700)

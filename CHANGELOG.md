@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased — Chat 0.24.0 and Workspace 0.35.3
+## Unreleased — Chat 0.24.1 and Workspace 0.35.3
 
+- Chat 0.24.1 no longer prints an `integer expected` error when several
+  updates are sent at the same moment. The error did not affect delivery.
 - A request that arrives after `Stop` reads the inbox and before the pane
   becomes idle can stay queued until the next eligible hook event.
 - Chat and Workspace 0.35.3 use the same input-line parser on both providers.

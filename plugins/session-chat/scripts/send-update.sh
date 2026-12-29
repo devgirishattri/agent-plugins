@@ -185,7 +185,8 @@ whole_line() {
   local size
   LINE=""
   size=$(stat -c '%s' "$1" 2>/dev/null || stat -f '%z' "$1" 2>/dev/null)
-  [ "${size:-65}" -le 64 ] || return 1
+  # If the file returns between the two calls, GNU stat -f prints other text.
+  [[ "$size" =~ ^[0-9]+$ ]] && [ "$size" -le 64 ] || return 1
   { IFS= read -r LINE < "$1"; } 2>/dev/null && [ "$size" -eq "$(( ${#LINE} + 1 ))" ] && [[ "$LINE" =~ $2 ]]
 }
 

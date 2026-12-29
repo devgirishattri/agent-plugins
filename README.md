@@ -15,7 +15,7 @@ Every plugin below ships for both providers at the same version number.
 | Plugin | Version | Purpose |
 |--------|---------|---------|
 | `session-manager` | 2.0.1 | List local sessions and delete sessions with explicit confirmation. |
-| `session-chat` | 0.24.0 | Name tmux panes, send messages and filter optional task updates |
+| `session-chat` | 0.24.1 | Name tmux panes, send messages and filter optional task updates |
 | `session-scheduler` | 0.10.1 | Assign and review tasks, retain decisions and reserve shared resources |
 | `knowledge` | 0.10.0 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
 | `session-workspace` | 0.35.3 | Manage tmux workers, services and Chrome DevTools, report usage and coordinate reviews |
