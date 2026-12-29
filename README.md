@@ -15,10 +15,10 @@ Every plugin below ships for both providers at the same version number.
 | Plugin | Version | Purpose |
 |--------|---------|---------|
 | `session-manager` | 2.0.1 | List local sessions and delete sessions with explicit confirmation. |
-| `session-chat` | 0.23.0 | Name tmux panes, send messages and filter optional task updates |
+| `session-chat` | 0.24.0 | Name tmux panes, send messages and filter optional task updates |
 | `session-scheduler` | 0.10.1 | Assign and review tasks, retain decisions and reserve shared resources |
 | `knowledge` | 0.10.0 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.35.2 | Manage tmux workers, services and Chrome DevTools, report usage and coordinate reviews |
+| `session-workspace` | 0.35.3 | Manage tmux workers, services and Chrome DevTools, report usage and coordinate reviews |
 | `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.4.1 | Guide users through changed controls with a live, clickable tour in a running app |
 
@@ -51,6 +51,7 @@ under WSL. The scripts run on the bash 3.2 that macOS ships.
 | `python3` | `session-manager` on Codex | Required for session listing and deletion previews, including names from `session_index.jsonl`. |
 | `python3` | `session-workspace` | Used by project layout, environment and lifecycle helpers. The usage report needs Python 3.9 or newer. |
 | `python3` | `knowledge` doctor, `session-chat` message surfacing | Optional. Both degrade rather than fail. |
+| `python3` | `session-chat` wakes | Reads the recipient's input line. Without it the pane is `UNKNOWN`, Chat types nothing and the request stays queued. |
 | `codex` CLI | `session-manager` on Codex | Required for native deletion. Single-session deletion exits 127 if the CLI is unavailable. Bulk deletion can return 1 when planning or deletion fails. |
 | GNU or BSD `date` plus a zoneinfo tree | `chronos` | Hard. It validates `AGENT_PLUGINS_TIME_ZONE` against the system zoneinfo. |
 
@@ -380,8 +381,15 @@ The only text the sender can type is `[chat:<id>]`. It requires a recognized
 empty composer. The sender rechecks that exact wake before a single Enter.
 A matching `UserPromptSubmit` or eligible `Stop` hook can deliver the queued body
 even if no wake arrives. Idle panes without a hook event have no delivery deadline.
-Hidden windows, synchronized panes and unrecognized layouts stay queued.
+A pane in an unselected window can receive a wake. Copy mode, a pane behind
+a zoomed pane, synchronized panes and unrecognized layouts stay queued.
 Treat an uncertain composer as user input. Never clear it or force submission.
+
+A draft containing only spaces can look empty when the cursor is at Home.
+
+A request can arrive after the recipient's `Stop` hook reads the inbox but
+before the pane becomes idle. If the pane is still busy, the request waits
+for the next `UserPromptSubmit` or eligible `Stop` event.
 
 | Result | Evidence and action |
 |---|---|

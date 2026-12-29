@@ -13,7 +13,7 @@ Skip routine health checks for a known target.
 
 Use `/send` for a new single-line message to one named agent on this tmux server. Any role can contact any other role directly. Use `/panes all` to find peers across sessions and `/reply` to answer an existing message. Use `/dispatch` for multiline or long content. The default send limit is 1024 characters. The complete payload cannot exceed 9000 bytes.
 
-If the recipient is busy, the helper can queue the message. Internally that returns 3. The public `/send` and `/dispatch` wrappers translate that to a normal success exit. Check the receipt before reporting live delivery.
+If the recipient is busy, the message stays queued until the next eligible hook event. Internally that returns 3. The public `/send` and `/dispatch` wrappers translate that to a normal success exit. Check the receipt before reporting live delivery.
 
 1. Parse $ARGUMENTS. Optional flags come first. `--priority high` surfaces the message before normal messages if queued. `--ttl <minutes>` blocks delivery after the window. Expired rows remain available for reconciliation. `--task <task-id>` tags the message with a task (letters, digits, `_`, `-`) by putting a `[task:<task-id>]` token at the very start of the message. `/check-replies --task <task-id>` then lists the tagged requests and replies. Then comes the target pane name. Everything after is the message.
 2. Run the send script with properly quoted arguments:

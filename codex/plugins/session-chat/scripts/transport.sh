@@ -2,75 +2,19 @@
 # Sourced by lib.sh. Only a short, non-executable wake travels through tmux.
 # Task text always comes from the recipient's bound, durable inbox.
 
-# Require a separated, structured footer. A narrow Claude status may end
-# exactly at the right edge or continue on the next row.
-wake_footer() {
-  local glyph="$1" width="$2" rule="$3" count="$4" first="$5" second="$6" third="$7"
-  local context='[0-9]{1,3}% (context )?left' path='((~/|/)[^[:cntrl:]]*|~)'
-  local model="[a-zA-Z0-9._-]+( (low|medium|high|xhigh))?( fast)? · ($context( · $path)?|$path)"
-  local common="^(\\? for shortcuts([ ]+$context)?|$context)$"
-  local text expected prefix cells
-  text="${first#"${first%%[! ]*}"}"
-  if [ "$count" = 1 ] && [[ "$text" =~ $common ]]; then return 0; fi
-  if [ "$glyph" = › ]; then
-    [ "$count" = 1 ] && [[ "$text" =~ ^$model$ ]]
-    return
-  fi
-  # A custom status row is only outside the input when the closing Claude
-  # rule and a recognized mode footer bound it on both sides.
-  if [ "$rule" = 1 ] && [ "$count" -ge 2 ] && [[ "$text" != ⏵⏵* && "$text" != ⏸* ]]; then
-    first="$second"; second="$third"; count=$((count - 1))
-    text="${first#"${first%%[! ]*}"}"
-  fi
-  [ "$count" -le 2 ] || return 1
-  cells=${first//⏵/x}
-  cells=${cells//⏸/x}
-  for prefix in '⏵⏵ accept edits' '⏵⏵ bypass permissions' '⏵⏵ auto mode' '⏸ plan mode'; do
-    expected="$prefix on (shift+tab to cycle)"
-    if [ "$count" = 1 ] && [ "$text" = "$expected" ]; then return 0; fi
-    if [ "${#cells}" = "$width" ] && [[ "$text" == "$prefix on ("* && "$expected" == "$text"* ]]; then
-      [ "$count" = 1 ] || [ "$text$second" = "$expected" ] || [ "$text $second" = "$expected" ] || return 1
-      return 0
-    fi
-  done
-  return 1
-}
-
-# A known dim placeholder is empty only when every hint character is faint
-# (the first may be a reverse-video cursor). A typed prefix, arbitrary ghost
-# text, normal-intensity text, unknown styling or extra whitespace is a draft.
-wake_hint() {
-  local glyph="$1" line="$2" raw="$3" hint start tail claude='^Try "[^"]+"$'
-  hint=${line#"$glyph "}
-  if [ "$glyph" = › ]; then
-    case "$hint" in
-      "Explain this codebase"|"Ask anything"|"Summarize recent commits"|"Implement {feature}"|\
-      "Find and fix a bug in @filename"|"Write tests for @filename") ;;
-      *) return 1 ;;
-    esac
-  else
-    [[ "$hint" =~ $claude ]] || return 1
-  fi
-  raw=${raw%$'\033[0m'}
-  # The glyph itself may be bold. Require the reset immediately after it
-  # so no unverified attribute can carry over into the suggestion.
-  raw=${raw/#$'\033[1m'"$glyph"$'\033[0m'/"$glyph"}
-  start="${hint:0:1}"; tail="${hint:1}"
-  case "$raw" in
-    "$glyph "$'\033[2m'"$hint"|"$glyph "$'\033[0;2m'"$hint"|\
-    "$glyph "$'\033[7m'"$start"$'\033[0;2m'"$tail"|\
-    "$glyph "$'\033[2;7m'"$start"$'\033[27m'"$tail") return 0 ;;
-    *) return 1 ;;
-  esac
+# Always preserve trailing cells. A trimmed draft can look like an idle prompt.
+wake_capture() {
+  tmux capture-pane -t "$1" -p -N -T -e 2>/dev/null ||
+    tmux capture-pane -t "$1" -p -N -e 2>/dev/null
 }
 
 wake_frame() {
   # A transcript can contain old prompt glyphs. Require the current cursor,
-  # its exact line, a known foreground program and a stable, visible pane.
+  # its exact line, a known foreground program and stable pane metadata.
   # Never return captured text in a diagnostic or use it as a shell command.
-  local pane="$1" name="$2" identity="$3" wake="${4:-}" meta screen row="" raw styled
+  local pane="$1" name="$2" identity="$3" wake="${4:-}" meta styled result state empty transcript
   local server created actual pid label cmd width height x y mode dead active zoom focus sync managed extra
-  local glyph line i=0 separated=0 blocker rule=0 count=0 first="" second="" third=""
+  local glyph check
   local format='#{pid} #{session_created} #{pane_id} #{pane_pid} #{@name} #{pane_current_command} #{pane_width} #{pane_height} #{cursor_x} #{cursor_y} #{pane_in_mode} #{pane_dead} #{window_active} #{window_zoomed_flag} #{pane_active} #{pane_synchronized} #{@session_workspace_pane}:#{@session_workspace_runtime}:#{@session_workspace_launched}:#{@session_workspace_project}'
   FRAME_STATE=UNKNOWN
   FRAME_LAYOUT=""
@@ -87,8 +31,10 @@ wake_frame() {
   # A targeted send-keys can still reach synchronized siblings. Absent or
   # unrecognised flags cannot establish a single destination.
   if [ "$sync" != 0 ]; then FRAME_STATE=SYNCHRONIZED; return 0; fi
+  # A window need not be selected to inspect or address its pane by ID.
+  # Copy mode and a zoomed sibling obscure the actual input surface.
   case "$active:$zoom:$focus:$mode" in
-    1:0:[01]:0|1:1:1:0) ;;
+    [01]:0:[01]:0|[01]:1:1:0) ;;
     *) FRAME_STATE=HIDDEN; return 0 ;;
   esac
   case "$cmd" in
@@ -102,96 +48,34 @@ wake_frame() {
       [[ "$managed" == "$name:claude:claude:"* && "${managed#"$name:claude:claude:"}" =~ ^[a-zA-Z0-9_-]+$ ]] || return 0
       glyph=❯ ;;
   esac
-  FRAME_LAYOUT="$width:$height:$cmd:$y:$managed"
   [ "$width" -ge 26 ] && [ "$height" -gt "$y" ] || return 0
-  # Older tmux may lack -T. Keep -N and the exact composer checks in both
-  # captures so any extra padding remains ambiguous input.
-  styled=$(tmux capture-pane -t "$pane" -p -N -T -e 2>/dev/null) ||
-    styled=$(tmux capture-pane -t "$pane" -p -N -e 2>/dev/null) || return 0
-  screen=$(printf '%s\n' "$styled" | awk '{gsub(/\033\[[0-9;:]*m/,""); print}') || return 0
-  # Match dialog titles and actions rather than a word in ordinary
-  # transcript prose. Emit only a fixed classification from the capture.
-  blocker=$(printf '%s\n' "$screen" | awk '
-    {
-      row = tolower($0)
-      turns = turns " " row
-      if (row ~ /^[ ]*(›|❯)[ ]*[0-9]+[.)] /) setup=1
-      sub(/^[^a-z0-9]*([0-9]+[.)][ ]*)?/, "", row)
-      if (row ~ /^((do you|can you|please) )?trust (this|these|the|plugins?|hooks?|folder|workspace|project|changes|settings|files|updated)([^a-z]|$)/ ||
-          row ~ /^(plugin trust|trust[?]|trust$)/) { print "TRUST"; exit }
-      if (row ~ /^(hooks? (settings|configuration|setup|review)|(enable|review|configure) hooks?|approval (needed|required)|permission request|press enter|enter to confirm)([^a-z]|$)/) setup=1
-    }
-    END {
-      # A queued block may separate the marker from the prompt. Wraps
-      # within words in "esc to interrupt" or "esc to stop" also count.
-      gsub(/ /, " ", turns)
-      gsub(/[[:space:]]+/, " ", turns)
-      if (setup) print "SETUP"
-      else if (turns ~ /e ?s ?c t ?o (i ?n ?t ?e ?r ?r ?u ?p ?t|s ?t ?o ?p)([^a-z]|$)/) print "BUSY"
-    }
-  ') || return 0
-  if [ -n "$blocker" ] && [ "$blocker" != BUSY ]; then FRAME_STATE="${blocker%%$'\n'*}"; return 0; fi
-  # A line after the cursor may be a continuation of a multiline draft.
-  # Recognise only known footer rows. Any other content is ambiguous.
-  while IFS= read -r line; do
-    if [ "$i" -lt "$y" ]; then
-      if [ -n "$wake" ] && [ "$line" = "$glyph $wake" ]; then FRAME_TRANSCRIPT=1; fi
-    elif [ "$i" -eq "$y" ]; then
-      row="$line"
-    elif [ -z "$line" ]; then
-      separated=1
-    elif [ "$i" -eq $((y+1)) ] && [[ "$line" = ───* && -z "${line//─/}" ]]; then
-      separated=1
-      rule=1
-    elif [ "$separated" = 0 ]; then
-      FRAME_STATE=DRAFT
+  styled=$(wake_capture "$pane") || return 0
+  # Keep screen contents off argv and out of diagnostics. The same parser
+  # ships with Workspace. A missing parser leaves the durable request queued.
+  result=$(printf '%s\n' "$styled" | python3 -IB "$(dirname "${BASH_SOURCE[0]}")/composer.py" \
+    "$glyph" "$width" "$height" "$x" "$y" "$wake" 2>/dev/null) || return 0
+  read -r state empty transcript extra <<< "$result"
+  [[ -z "$extra" && "$empty:$transcript" =~ ^[01]:[01]$ ]] || return 0
+  # Typing can reflow the footer. Check the cursor and rules within each
+  # observation, but only pin dimensions and process across observations.
+  FRAME_LAYOUT="$width:$height:$cmd:$managed"
+  # A repaint can replace the hint with a draft at Home without moving
+  # the cursor. Verify the styled cells as well as identity and geometry.
+  # BUSY never authorizes keys. Its progress row animates even when the
+  # input and transcript are stable. Still recheck metadata below.
+  if [ "$state" = EMPTY ] || [ "$state" = EXACT ]; then
+    if ! check=$(wake_capture "$pane") || [ "$check" != "$styled" ]; then
+      FRAME_STATE=MOVING
       return 0
-    else
-      count=$((count + 1))
-      case "$count" in
-        1) first="$line" ;;
-        2) second="$line" ;;
-        3) third="$line" ;;
-        *) FRAME_STATE=DRAFT; return 0 ;;
-      esac
     fi
-    i=$((i + 1))
-  done <<< "$screen"
-  if [ "$count" -gt 0 ] && ! wake_footer "$glyph" "$width" "$rule" "$count" "$first" "$second" "$third"; then
-    FRAME_STATE=DRAFT
-    return 0
   fi
-  case "$row" in
-    "$glyph"|"$glyph ")
-      if [ "$x" = 2 ]; then FRAME_STATE=EMPTY; else FRAME_STATE=DRAFT; fi ;;
-    "$glyph $wake")
-      if [ -n "$wake" ] && [ "$x" -eq $((2 + ${#wake})) ]; then FRAME_STATE=EXACT; fi ;;
-    "$glyph "[0-9][.\)]*) FRAME_STATE=SETUP ;;
-    "$glyph [Pasted "*) FRAME_STATE=PLACEHOLDER ;;
-    "$glyph [chat:"*|"$glyph [from:"*)
-      if [[ "$row" =~ \[chat:[a-f0-9]{16}\] || "$row" =~ id:[a-f0-9]{8,16}\] ]]; then
-        FRAME_STATE=UNSUBMITTED
-      else
-        FRAME_STATE=PARTIAL
-      fi ;;
-    "$glyph"*)
-      FRAME_STATE=DRAFT
-      if [ "$x" = 2 ]; then
-        raw=$(printf '%s\n' "$styled" | sed -n "$((y+1))p") || return 0
-        if wake_hint "$glyph" "$row" "$raw"; then FRAME_STATE=EMPTY; fi
-      fi ;;
-  esac
-  # Recheck identity, cursor, dimensions and synchronization after parsing,
-  # immediately before a caller may type. A moving pane warrants another
-  # observation during staging, never another paste.
-  if [ "$(tmux display-message -p -t "$pane" "$format" 2>/dev/null)" != "$meta" ]; then
+  if ! check=$(tmux display-message -p -t "$pane" "$format" 2>/dev/null) || [ "$check" != "$meta" ]; then
     FRAME_STATE=MOVING
     return 0
   fi
-  # A busy turn blocks input but can corroborate a successful submission if
-  # the exact new echo is above an independently verified empty composer.
-  if [ "$FRAME_STATE" = EMPTY ]; then FRAME_EMPTY=1; fi
-  if [ "$blocker" = BUSY ]; then FRAME_STATE=BUSY; fi
+  FRAME_STATE="$state"
+  FRAME_TRANSCRIPT="$transcript"
+  FRAME_EMPTY="$empty"
   return 0
 }
 

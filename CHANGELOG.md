@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased — Chat 0.24.0 and Workspace 0.35.3
+
+- A request that arrives after `Stop` reads the inbox and before the pane
+  becomes idle can stay queued until the next eligible hook event.
+- Chat and Workspace 0.35.3 use the same input-line parser on both providers.
+  It recognizes faint or gray hints and custom status rows. Codex can shade
+  the input area or draw full-width separators.
+  Panes in unselected windows are readable. Drafts, dialogs, copy mode, covered
+  panes and synchronized panes still block a wake. The Chat check now needs
+  `python3`. Without it, requests stay queued.
+  A draft containing only spaces can look empty when the cursor is at Home.
+- No stored data changes. To roll back, reinstall the previous versions.
+
 ## Unreleased — Workspace 0.35.0, Scheduler 0.10.0, Knowledge 0.10.0 and Chat 0.22.0
 
 - Workspace 0.35.0 adds [fast-forward-only releases](plugins/session-workspace/README.md#fast-forward-only-releases)

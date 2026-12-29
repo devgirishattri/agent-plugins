@@ -25,9 +25,10 @@ if args.provider:
 # No command in this emulator can reach a server. Cursor, visible rows, target
 # identity and interpreted keys can vary independently of an acknowledged write.
 TMUX = r'''#!/usr/bin/env bash
+[ "$1" != -u ] || shift
 state=$HOME/state
 before= after= glyph=› cmd=codex width=40 y=2 height=6 active=1 pid=202
-target="%2" origin="%1" sync=0 managed=:::
+target="%2" origin="%1" sync=0 managed=::: mode=0 dead=0 zoom=0 focus=1
 if [ "$RUNTIME" = claude ]; then glyph=❯; cmd=claude; height=8; fi
 [ -f "$state" ] && after=$(cat "$state")
 case "$SCENARIO" in
@@ -62,6 +63,9 @@ case "$SCENARIO" in
  setup) busy="Hook Settings"; before="1. Enable" ;;
  multiline) before="[Pasted text #1]" ;;
  hidden) active=0 ;;
+ zoomed) focus=0; zoom=1 ;;
+ copy) mode=1 ;;
+ dead) dead=1 ;;
  resize) [ -n "$after" ] && width=36 ;;
  reconnect) [ -n "$after" ] && pid=303 ;;
  change) [ -e "$HOME/viewed" ] && before="human draft" ;;
@@ -69,6 +73,14 @@ case "$SCENARIO" in
  wrap) if [ -n "$after" ]; then after="${after:0:9}"$'\n'"${after:9}"; fi ;;
 esac
 text="$before$after"
+x=$((2+${#text}))
+if [ -f "$HOME/frame" ]; then
+  width="$COLS"; height="${ROWS:-24}"; x="$X"; y="$Y"
+  if [ -n "$after" ]; then
+    x=$((2+${#after}))
+    [ "$RUNTIME" != codex ] || y=$((y-1))
+  fi
+fi
 case "$1" in
  list-panes)
   case "${!#}" in
@@ -78,6 +90,11 @@ case "$1" in
   esac;;
  display-message)
   case "${!#}" in
+   $'#{pane_id}\t#{pane_dead}') printf '%s\t%s\n' "$target" "$dead";;
+   '#{pane_id} #{pane_pid} #{pane_dead} #{pane_in_mode} #{cursor_x}'*)
+     extra=""
+     [[ "${!#}" != *'#{pane_synchronized}'* ]] || extra=" $width $height $zoom $focus $sync"
+     echo "$target $pid $dead $mode $x $y$extra";;
    '#{pane_pid} #{@name}') echo "$DRIVER $SENDER";;
    '#{pane_current_command}') echo "$cmd";;
    '#{pid} #{session_created} #{pane_id} #{pane_pid} #{@name}')
@@ -86,15 +103,24 @@ case "$1" in
    '#{pid} #{session_created} #{pane_id} #{pane_pid} #{@name} '*)
      extra=""
      if [[ "${!#}" = *'#{pane_synchronized}'* ]]; then extra=" $sync $managed"; fi
-     x=$((2+${#text}))
      case "$SCENARIO" in
        wrong-cursor) x=8 ;;
        spaces|older-spaces|plain-hint) x=2 ;;
      esac
-     echo "99 1000 $target $pid $PEER $cmd $width $height $x $y 0 0 $active 0 1$extra";;
+     echo "99 1000 $target $pid $PEER $cmd $width $height $x $y $mode $dead $active $zoom $focus$extra";;
    *) exit 1 ;;
   esac;;
  capture-pane)
+  if [ -f "$HOME/frame" ]; then
+    [[ " $* " = *' -N '* && " $* " = *' -e '* ]] || exit 1
+    file=frame wake="$after"
+    if [ -f "$HOME/transcript" ]; then file=echo; wake=$(cat "$HOME/transcript")
+    elif [ -n "$after" ]; then file=staged
+    elif [ "$SCENARIO" = repaint ] && [ -f "$HOME/viewed" ]; then file=changed; fi
+    while IFS= read -r row; do printf '%s\n' "${row//@wake@/$wake}"; done < "$HOME/$file"
+    touch "$HOME/viewed"
+    exit 0
+  fi
   if [[ "$SCENARIO" = older-* ]]; then
     [[ " $* " != *' -T '* && " $* " = *' -N '* ]] || exit 1
   fi
@@ -193,6 +219,40 @@ def write_script(path, text):
     path.chmod(0o700)
 
 
+WAKE = "[chat:0123456789abcdef]"
+
+
+def enclosed(runtime, width, body, history=(), footer=None):
+    """Synthetic cells with the rule, reset, padding and gutter of each TUI."""
+    if runtime == "codex":
+        rule = "\033[38;2;128;128;128m" + "─" * width
+        prompt = "\033[1m\033[39m›\033[0m "
+    else:
+        rule = "\033[38;5;244m" + "─" * width
+        prompt = "\033[39m❯\u00a0"
+    if footer is None:
+        # At narrow widths a user-defined status occupies several rows.
+        footer = ["\033[39m  \033[38;2;88;130;42m~/sample ·",
+                  "  feature branch", "  6% used", "  custom text",
+                  "  ← for agents    ⚠ 1" if runtime == "codex" else "  ⏵⏵ auto mode on"]
+    return "\n".join([*history, rule, prompt + body, "\033[0m" + rule, *footer, ""])
+
+
+def shaded(width, *body, history=()):
+    """Codex shades the input when it knows the terminal color."""
+    pad = " " * width
+    shade = "\033[38;2;0;0;0m\033[48;2;244;244;244m"
+    rows = [row + " " * (width - len(re.sub(r"\033\[[0-9;]*m", "", row)) - 2) for row in body]
+    return "\n".join([*history, shade + pad, "\033[1m›\033[0m" + shade + " " + rows[0],
+                      *("  " + row for row in rows[1:]), pad,
+                      "\033[39m\033[49m  ~/sample · custom text", "  ← for agents    ⚠ 1", ""])
+
+
+def suggestion(width):
+    hint = "Try this new command"
+    return "\033[2m" + hint + "\033[0m" + " " * (width - len(hint) - 2)
+
+
 class Transport(unittest.TestCase):
     def fixture(self, scenario, provider, sender="executor", peer="reviewer"):
         temp = tempfile.TemporaryDirectory(dir="/tmp", prefix="wake-")
@@ -246,6 +306,207 @@ class Transport(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result)
             self.assertEqual(self.actions(home), ["paste", "Enter"])
 
+    def test_classifier_copies(self):
+        # The two plugins install independently. Keep both copies identical.
+        for scripts in sources.values():
+            workspace = scripts.parents[1] / "session-workspace/scripts"
+            self.assertEqual((scripts / "composer.py").read_bytes(), (workspace / "composer.py").read_bytes())
+
+    def test_enclosed_submit(self):
+        for provider, scripts in sources.items():
+            home, env = self.fixture("hidden", provider)
+            runtime = env["RUNTIME"]
+            codex = runtime == "codex"
+            width = 80 if codex else 30
+            env.update(COLS=str(width), X="2", Y="3")
+            prefix = "› " if codex else "❯\u00a0"
+            history = [prefix + "Review hooks", ""]
+            (home / "frame").write_text(enclosed(runtime, width, suggestion(width), history))
+            # Typing the first character in Codex can add a footer line
+            # and move the entire composer up without resizing the pane.
+            staged = enclosed(runtime, width, "@wake@   ", history[:1] if codex else history)
+            (home / "staged").write_text(staged + ("  status\n" if codex else ""))
+            echoed = [prefix + "@wake@   ", "Working · esc to interrupt"]
+            (home / "echo").write_text(enclosed(runtime, width, suggestion(width), echoed))
+            result = self.send(scripts, env)
+            uid = self.assert_durable(home, env, result, 0)
+            self.assertEqual(self.actions(home), ["paste", "Enter"], result)
+            self.assertEqual((home / "transcript").read_text(), f"[chat:{uid}]")
+            self.assertIn("Submitted", result.stdout)
+
+    def check_frame(self, scripts, home, env, chat, workspace, check_ready=False):
+        (home / "viewed").unlink(missing_ok=True)
+        frame = subprocess.run(
+            ["bash", "-cu", 'source "$1"; wake_frame %2 reviewer 99:1000:%2:202 "$2"; '
+             'echo "$FRAME_STATE $FRAME_EMPTY $FRAME_TRANSCRIPT"', "_", str(scripts / "lib.sh"), WAKE],
+            env=env, capture_output=True, text=True, check=True, timeout=10)
+        self.assertEqual(frame.stdout.strip(), chat)
+        agent = scripts.parents[1] / "session-workspace/scripts/agent-pane.py"
+        for verb in (("status", "ready") if check_ready else ("status",)):
+            (home / "viewed").unlink(missing_ok=True)
+            command = ["python3", "-B", str(agent), verb, "--pane-id", "%2"]
+            if verb == "ready":
+                command.extend(["--timeout", "0"])
+            result = subprocess.run(command, env=dict(env, SESSION_WORKSPACE_AGENT_READY_SETTLE_MS="0"),
+                                    text=True, capture_output=True, timeout=10)
+            self.assertNotIn("fixture-probe", result.stdout + result.stderr)
+            expected = 0
+            if verb == "ready" and workspace != "ready":
+                expected = 2 if env["SCENARIO"] == "dead" else 1
+            self.assertEqual(result.returncode, expected, result)
+            if verb == "status":
+                self.assertEqual(result.stdout.strip(), workspace)
+        self.assertEqual(self.actions(home), [])
+
+    def test_enclosed_frames(self):
+        for provider, scripts in sources.items():
+            home, env = self.fixture("healthy", provider)
+            runtime = env["RUNTIME"]
+            env.update(COLS="40", X="2", Y="1")
+            for body, x, chat, workspace in (
+                    ("", 2, "EMPTY 1 0", "ready"),
+                    (WAKE + "   ", 25, "EXACT 0 0", "draft"),
+                    (WAKE + "x", 25, "UNSUBMITTED 0 0", "draft"),
+                    ("\033[2m[Pasted text #1]", 2, "PLACEHOLDER 0 0", "draft"),
+                    ("fixture-probe", 2, "DRAFT 0 0", "draft"),
+                    (" " * 23, 2, "EMPTY 1 0", "ready"),  # painted blanks after submission
+                    (" " * 23, 5, "DRAFT 0 0", "draft"),
+                    ("\n  fixture-probe", 2, "DRAFT 0 0", "draft"),
+                    ("\033[38;2;2;2;2mfixture-probe", 2, "DRAFT 0 0", "draft"),
+                    ("\033[38;5;2mfixture-probe", 2, "DRAFT 0 0", "draft"),
+                    ("f\033[2mixture-probe", 2, "DRAFT 0 0", "draft"),
+                    (suggestion(40), 3, "DRAFT 0 0", "draft")):
+                with self.subTest(provider=provider, body=body, x=x):
+                    env.update(X=str(x))
+                    (home / "frame").write_text(enclosed(runtime, 40, body))
+                    self.check_frame(scripts, home, env, chat, workspace)
+
+    def test_clipped_progress(self):
+        # In six rows the interrupt key, or even part of the elapsed
+        # time, can be clipped. Older transcript words are not UI.
+        for provider, scripts in sources.items():
+            home, env = self.fixture("healthy", provider)
+            env.update(RUNTIME="codex", COLS="40", X="2", Y="3", ROWS="6")
+            progress = "• \033[2mChecking the latest work "
+            for history, busy in (
+                    (["", progress + "(8m 32s • \033[0;1me\033[0m…"], True),
+                    (["", progress + "(11m 1…"], True),
+                    (["", "• Checked the latest work"], False),
+                    (["Hook settings · esc to interrupt", "• Done"], False)):
+                with self.subTest(provider=provider, history=history):
+                    (home / "frame").write_text(enclosed("codex", 40, suggestion(40), history, ["  ? for shortcuts"]))
+                    self.check_frame(scripts, home, env, "BUSY 1 0" if busy else "EMPTY 1 0",
+                                     "busy" if busy else "ready", check_ready=True)
+
+    def test_gray_hint(self):
+        # The light themes of Claude draw the hint in gray, without faint.
+        gray = "\033[38;5;240m"
+        for provider, scripts in sources.items():
+            home, env = self.fixture("healthy", provider)
+            for runtime, body, x, empty in (
+                    ("claude", gray + 'Try "edit sample.py"\033[39m', 2, True),
+                    ("claude", '\033[90mTry "edit sample.py"\033[39m', 2, True),
+                    ("claude", gray + "run the checks again\033[39m", 2, True),
+                    ("claude", 'Try "edit sample.py"', 2, False),  # typed, cursor at Home
+                    ("claude", gray + 'Try "edit\033[39m sample.py"', 2, False),
+                    ("claude", 'T' + gray + 'ry "edit sample.py"\033[39m', 2, False),
+                    ("claude", gray + 'Try "edit sample.py"\033[39m', 8, False),
+                    ("claude", "\033[38;5;63m/compact\033[39m", 2, False),
+                    ("claude", "\033[48;5;240mfixture-probe\033[49m", 2, False),
+                    ("codex", gray + "Ask Codex to do anything\033[39m", 2, False)):
+                with self.subTest(provider=provider, runtime=runtime, body=body, x=x):
+                    env.update(RUNTIME=runtime, COLS="40", X=str(x), Y="1")
+                    (home / "frame").write_text(enclosed(runtime, 40, body))
+                    self.check_frame(scripts, home, env, "EMPTY 1 0" if empty else "DRAFT 0 0",
+                                     "ready" if empty else "draft")
+
+    def test_shaded_input(self):
+        hint = "\033[2mAsk Codex to do anything\033[0m\033[38;2;0;0;0m\033[48;2;244;244;244m"
+        for provider, scripts in sources.items():
+            home, env = self.fixture("healthy", provider)
+            env.update(RUNTIME="codex", COLS="40", X="2", Y="1")
+            for rows, x, chat, workspace in (
+                    ([hint], 2, "EMPTY 1 0", "ready"),
+                    ([""], 2, "EMPTY 1 0", "ready"),
+                    ([WAKE], 25, "EXACT 0 0", "draft"),
+                    (["fixture-probe"], 2, "DRAFT 0 0", "draft"),
+                    # A draft can start with blank lines. The cursor is on the first.
+                    (["", "fixture-probe"], 2, "DRAFT 0 0", "draft"),
+                    (["", "", "fixture-probe"], 2, "DRAFT 0 0", "draft"),
+                    (["", ""], 2, "DRAFT 0 0", "draft")):
+                with self.subTest(provider=provider, rows=rows):
+                    env.update(X=str(x))
+                    (home / "frame").write_text(shaded(40, *rows))
+                    self.check_frame(scripts, home, env, chat, workspace)
+            env.update(X="2", Y="2")
+            (home / "frame").write_text(shaded(40, hint, history=["• Working (8s • esc to interrupt)"]))
+            self.check_frame(scripts, home, env, "BUSY 1 0", "busy")
+
+    def test_busy_status_children(self):
+        for provider, scripts in sources.items():
+            home, env = self.fixture("healthy", provider)
+            for runtime, history, busy in (
+                    ("codex", ["• Working (8s • esc to interrupt)", "  Reading files"], True),
+                    ("codex", ["• Working (11m 1…", "  Reading files"], True),
+                    ("codex", ["• Working (8s • esc to interrupt)", "• Queued follow-up inputs",
+                               "  ↳ Then run the checks", "    shift+← edit last queued message"], True),
+                    # Transcript prose is indented, so quoted UI text is not live.
+                    ("codex", ["• The pane showed this text:", "  • Working (8s • esc to interrupt)",
+                               "  Review hooks", "  Worked for 8s"], False),
+                    ("claude", ["● The pane showed this text:", "  ✻ Thinking… (2m 0s)",
+                                "  Trust this folder?", "✻ Baked for 8s"], False),
+                    ("claude", ["✻ Thinking… (2m 0s)", "  Tip: try a", "  command"], True),
+                    ("claude", ["✳ Thinking… (esc to interrupt)", "  ☐ Run checks"], True),
+                    ("claude", ["✻ Thought for 2m 0s", "  Tip: try a command"], False)):
+                with self.subTest(provider=provider, history=history):
+                    env.update(RUNTIME=runtime, COLS="80", X="2", Y=str(len(history) + 1))
+                    (home / "frame").write_text(enclosed(runtime, 80, suggestion(80), history))
+                    self.check_frame(scripts, home, env, "BUSY 1 0" if busy else "EMPTY 1 0",
+                                     "busy" if busy else "ready")
+
+    def test_busy_animation(self):
+        for provider, scripts in sources.items():
+            home, env = self.fixture("repaint", provider)
+            env.update(RUNTIME="codex", COLS="80", X="2", Y="3")
+            for name, seconds in (("frame", 8), ("changed", 9)):
+                history = ["› " + WAKE, f"• Working ({seconds}s • esc to interrupt)"]
+                (home / name).write_text(enclosed("codex", 80, suggestion(80), history))
+            self.check_frame(scripts, home, env, "BUSY 1 1", "busy")
+            # Claude also turns its prompt mark gray until the turn ends.
+            env.update(RUNTIME="claude")
+            for name, seconds in (("frame", 8), ("changed", 9)):
+                history = ["❯\u00a0" + WAKE, f"✻ Thinking… ({seconds}s)"]
+                (home / name).write_text(enclosed("claude", 80, "", history).replace(
+                    "\033[39m❯\u00a0", "\033[38;5;248m❯\u00a0\033[39m"))
+            self.check_frame(scripts, home, env, "BUSY 1 1", "busy")
+
+    def test_parser_unavailable(self):
+        for provider, scripts in sources.items():
+            home, env = self.fixture("healthy", provider)
+            write_script(home / "python3", "#!/bin/sh\nexit 127\n")
+            result = self.send(scripts, env)
+            self.assert_durable(home, env, result, 0)
+            self.assertIn("blocked: UNKNOWN", result.stdout)
+            self.assertEqual(self.actions(home), [])
+
+    def test_enclosed_blockers(self):
+        for provider, scripts in sources.items():
+            home, env = self.fixture("healthy", provider)
+            runtime = env["RUNTIME"]
+            env.update(COLS="40", X="2", Y="3")
+            for case, title, state, workspace in (
+                    ("healthy", "Transcript", "EMPTY 1 0", "ready"),
+                    ("healthy", "Working · esc to interrupt", "BUSY 1 0", "busy"),
+                    ("healthy", "Trust this project?", "TRUST 0 0", "trust"),
+                    ("repaint", "", "MOVING 0 0", "draft"),
+                    ("copy", "", "HIDDEN 0 0", "unknown"),
+                    ("synchronized", "", "SYNCHRONIZED 0 0", "unknown")):
+                with self.subTest(provider=provider, case=case, title=title):
+                    env.update(SCENARIO=case)
+                    (home / "frame").write_text(enclosed(runtime, 40, suggestion(40), ["", title]))
+                    (home / "changed").write_text(enclosed(runtime, 40, "fixture-probe", ["", title]))
+                    self.check_frame(scripts, home, env, state, workspace, check_ready=True)
+
     def test_role_directions(self):
         roles = ("orchestrator", "executor", "reviewer")
         for provider, scripts in sources.items():
@@ -262,7 +523,8 @@ class Transport(unittest.TestCase):
 
     def test_never_type_into_ambiguous_input(self):
         for provider, scripts in sources.items():
-            for i, case in enumerate(("draft", "partial", "multiline", "trust", "setup", "busy", "hidden", "stop", "approval")):
+            for i, case in enumerate(("draft", "partial", "multiline", "trust", "setup", "busy",
+                                      "zoomed", "copy", "dead", "stop", "approval")):
                 with self.subTest(provider=provider, case=case):
                     home, env = self.fixture(case, provider)
                     env["SESSION_CHAT_SKIP_VERIFY"] = "1"
@@ -371,7 +633,12 @@ exec '''
             while b"shortcuts" not in subprocess.check_output(cmd + ["capture-pane", "-t", pane, "-p"], env=clean):
                 self.assertLess(time.monotonic(), deadline)
                 time.sleep(0.05)
+            # A different window stays selected throughout the send.
+            subprocess.run(cmd + ["new-window", "-n", "foreground", "cat"], env=clean, check=True)
+            active = cmd + ["display-message", "-p", "-t", pane, "#{window_active}"]
+            self.assertEqual(subprocess.check_output(active, env=clean).strip(), b"0")
             result = self.send(scripts, env, True)
+            self.assertEqual(subprocess.check_output(active, env=clean).strip(), b"0")
             uid = self.assert_durable(home, env, result, 0)
             screen = subprocess.check_output(cmd + ["capture-pane", "-p", "-t", pane, "-N", "-T"], env=clean)
             self.assertIn("Submitted", result.stdout, (result, screen))

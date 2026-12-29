@@ -4021,7 +4021,7 @@ while :; do
     shown="\$now"
     printf '\033[2J\033[Hstand-in agent\n\n'
     [ "\$now" = turn ] && printf '• Working (2s • esc to interrupt)\n\n'
-    if [ "\$now" = menu ]; then printf '› 1. Yes, continue\n  2. No, quit\n'; else printf '› \n'; fi
+    if [ "\$now" = menu ]; then printf '› 1. Yes, continue\n  2. No, quit\n'; else printf '› '; fi
   fi
   [ "\$now" = idle ] && ticks=\$((ticks + 1))
   sleep 0.1
@@ -4418,8 +4418,13 @@ while args and args[0].startswith("-"):
 command = args[0] if args else ""
 if command == "display-message":
     if "#{cursor_x}" in args[-1]:
-        token = pick("frames", 1, "blank")
-        print("%%7 78 0 0 %d 0" % (23 if token == "wrong-cursor" else 2))
+        with open(os.path.join(state_dir, "n_display")) as count:
+            token = pick("frames", int(count.read()), "blank")
+        lines = FRAMES["input" if token == "late" else token].splitlines()
+        y = next((i for i, row in enumerate(lines) if any(g in row for g in ("›", "❯", "│ >"))), 0)
+        x = 23 if token == "wrong-cursor" else 4 if token.startswith("boxed") else 2
+        suffix = " 40 12 0 1 0" if "#{pane_width}" in args[-1] else ""
+        print("%%7 78 0 0 %d %d%s" % (x, y, suffix))
         sys.exit(0)
     state = pick("states", bump("n_display"), "live")
     if state == "gone":
@@ -4505,9 +4510,12 @@ else
 fi
 
 # 4. A screen without an input line restarts the window.
-swt_ready_run 10 600 input,input,input,blank,input live
+# Each poll now starts extra tmux clients for cursor/identity checks. Give
+# three polls time to reach the blank frame even on a loaded runner, and
+# require the same 200 ms tolerance on the full window after the blank.
+swt_ready_run 10 1500 input,input,input,blank,input live
 SWT_RD_GAP="$(swt_ready_gap 5)"
-if [ "$SWT_RD_STATUS" -eq 0 ] && [ "$SWT_RD_CAPS" -ge 6 ] && swt_ready_ge "$SWT_RD_GAP" 0.4; then
+if [ "$SWT_RD_STATUS" -eq 0 ] && [ "$SWT_RD_CAPS" -ge 6 ] && swt_ready_ge "$SWT_RD_GAP" 1.3; then
   pass "agent ready settle: a screen without an input line restarts the window"
 else
   fail "agent ready settle: a screen without an input line restarts the window" "$(swt_ready_detail "$SWT_RD_GAP")"

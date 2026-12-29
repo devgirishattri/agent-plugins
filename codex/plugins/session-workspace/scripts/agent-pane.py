@@ -50,16 +50,9 @@ import sys
 import time
 from pathlib import Path
 
-MENU_RE = re.compile(r"\A\s*(?:›|❯)\s*\d+[.)]\s")
+import composer
+
 TURN_RE = re.compile(r"esc to interrupt", re.IGNORECASE)
-
-
-def wrapped_marker(phrase):
-    """A terminal may wrap between words or even inside a word."""
-    return r"\s+".join(r"\s*".join(word) for word in phrase.split()) + r"\b"
-
-
-INPUT_TURN_RE = re.compile(wrapped_marker("esc to interrupt") + "|" + wrapped_marker("esc to stop"), re.IGNORECASE)
 
 
 def tmux_argv(*args):
@@ -96,139 +89,38 @@ def pane_state(pane_id):
 
 
 def screen(pane_id):
-    # Older tmux may lack -T. Always require -N and preserve any padding
-    # as possible user input, even when this blocks an idle pane.
+    # Older tmux may lack -T. Always require -N to preserve typed spaces.
     capture = tmux("capture-pane", "-p", "-N", "-T", "-e", "-t", pane_id)
     if capture is None:
         capture = tmux("capture-pane", "-p", "-N", "-e", "-t", pane_id)
     return capture or ""
 
 
-# Only known, visibly dim suggestions at a stable insertion point count as
-# empty. A suggestion after typed text, a normal draft containing the same
-# words or an unrecognised terminal style remains user input.
-SGR = re.compile(r"\x1b\[[0-9;:]*m")
-HINT = re.compile(r'› (?:Explain this codebase|Ask anything|Summarize recent commits|'
-                  r'Implement \{feature\}|Find and fix a bug in @filename|Write tests for @filename)'
-                  r'|❯ Try "[^"\x00-\x1f]+"')
-
-
-def dim_hint(row):
-    # A bold prompt glyph followed by a reset has no bearing on the hint.
-    row = re.sub(r"^\x1b\[1m([›❯])\x1b\[0m ", r"\1 ", row)
-    dim = reverse = False
-    start = cells = 0
-    for match in SGR.finditer(row + "\033[0m"):
-        for _ in row[start:match.start()]:
-            # The first character may be a reverse-video cursor cell.
-            if cells >= 2 and not dim and not (cells == 2 and reverse):
-                return False
-            cells += 1
-        start = match.end()
-        # Do not interpret a color index as an intensity change.
-        for code in match.group()[2:-1].split(";"):
-            if code in ("0", ""):
-                dim = reverse = False
-            elif code == "2":
-                dim = True
-            elif code == "22":
-                dim = False
-            elif code == "7":
-                reverse = True
-            elif code == "27":
-                reverse = False
-            elif code not in ("39", "49"):
-                return False
-    return True
-
-
-def stable_hint(pane_id, text, index):
-    # A repaint, moved cursor, copy mode or a pane respawn invalidates the
-    # observation. Take a second styled capture between two metadata reads.
-    if not pane_id or not dim_hint(text.splitlines()[index]):
-        return False
+def input_state(pane_id):
+    """Read the cursor's row, including in an unselected window."""
     query = ("display-message", "-p", "-t", pane_id,
-             "#{pane_id} #{pane_pid} #{pane_dead} #{pane_in_mode} #{cursor_x} #{cursor_y}")
+             "#{pane_id} #{pane_pid} #{pane_dead} #{pane_in_mode} #{cursor_x} #{cursor_y} "
+             "#{pane_width} #{pane_height} #{window_zoomed_flag} #{pane_active} #{pane_synchronized}")
     before = tmux(*query)
     fields = before.split() if before else []
-    return (len(fields) == 6 and fields[0] == pane_id and fields[1].isdigit()
-            and fields[2:] == ["0", "0", "2", str(index)]
-            and screen(pane_id) == text and tmux(*query) == before)
-
-
-TITLE = r"^[^a-z0-9\n•]*(?:\d+[.)] *)?"
-TRUST_RE = re.compile(TITLE + r"(?:(?:(?:do you|can you|please) )?trust "
-                      r"(?:(?:this|these|plugins?|hooks?|folder|workspace|project|changes|settings|files|updated)\b|the .*\?)"
-                      r"|plugin trust|trust\?|trust$)", re.IGNORECASE | re.MULTILINE)
-SETUP_RE = re.compile(TITLE + r"(?:hooks? (?:settings|configuration|setup|review)|"
-                      r"(?:review|enable|configure) hooks?|approval (?:needed|required)|"
-                      r"permission request|press enter|enter to confirm)\b", re.IGNORECASE | re.MULTILINE)
-CONTEXT = r"\d{1,3}% (?:context )?left"
-DIRECTORY = r"(?:~/|/)[^\r\n]*|~"
-MODES = ("⏵⏵ accept edits", "⏵⏵ bypass permissions", "⏵⏵ auto mode", "⏸ plan mode")
-FOOTER_RE = re.compile(rf"(?:\? for shortcuts(?: +{CONTEXT})?|{CONTEXT}|"
-                       r"[a-zA-Z0-9._-]+(?: (?:low|medium|high|xhigh))?(?: fast)? · "
-                       rf"(?:{CONTEXT}(?: · (?:{DIRECTORY}))?|{DIRECTORY}))")
-
-
-def footer_only(prompt, rows):
-    """Require a separator before a known footer. Never skip arbitrary continuations."""
-    boxed = prompt.startswith("│ >")
-    if not rows:
-        return not boxed
-    if boxed:
-        if not re.fullmatch("╰─+╯", rows[0].strip()):
-            return False
-    elif rows[0].strip(" ─"):
-        return False
-    footer = [row for row in rows[1:] if row.strip()]
-    if not footer:
-        return True
-    if len(footer) == 1 and FOOTER_RE.fullmatch(footer[0].strip()):
-        return True
-    # A single custom Claude status line may precede the mode indicator
-    # when the horizontal rule unambiguously closed the composer.
-    if not prompt.startswith(("❯", ">")) or not re.fullmatch("─{3,}", rows[0].strip()):
-        return False
-    for mode in MODES:
-        expected = mode + " on (shift+tab to cycle)"
-        for n in (1, 2):
-            if n <= len(footer) <= n + 1:
-                parts = [row.strip() for row in footer[-n:]]
-                # A line break may replace the space between words.
-                if expected in ("".join(parts), " ".join(parts)):
-                    return True
-    return False
-
-
-def input_state(text, pane_id=None):
-    """Classify the current screen without printing any part of it."""
-    lines = SGR.sub("", text).replace("\u00a0", " ").splitlines()
-    # Submitted prompts are echoed above the composer. Include the title
-    # nearby, ignoring older transcript blocks above the blank separator.
-    index = next((i for i in reversed(range(len(lines))) if
-                  lines[i].startswith(("›", "❯", "│ >")) or MENU_RE.match(lines[i])
-                  or (lines[i].startswith(">") and i and lines[i-1].startswith("─"))), None)
-    start = index or 0
-    while start and lines[start-1].strip(" ─"):
-        start -= 1
-    active = "\n".join(lines[max(0, start - 2):])
-    if TRUST_RE.search(active):
-        return "trust"
-    if SETUP_RE.search(active) or (index is not None and MENU_RE.match(lines[index])):
-        return "setup"
-    # Queued items and rules can separate the turn marker from the input.
-    # A visible quoted marker can defer readiness, which is safe.
-    if INPUT_TURN_RE.search("\n".join(lines)):
-        return "busy"
-    if index is None:
+    if (len(fields) != 11 or fields[0] != pane_id or not all(v.isdecimal() for v in fields[1:])
+            or fields[2:4] != ["0", "0"] or fields[10] != "0"
+            or fields[8:10] not in (["0", "0"], ["0", "1"], ["1", "1"])):
         return "unknown"
-    line = lines[index]
-    if not re.fullmatch(r"[›❯>] ?|│ > *│", line):
-        if not (HINT.fullmatch(line) and stable_hint(pane_id, text, index)):
+    x, y, width, height = map(int, fields[4:8])
+    text = screen(pane_id)
+    state, _, _, kind = composer.classify(text, width, height, x, y)
+    if state == "EMPTY":
+        # A draft at Home can replace a hint without moving the cursor.
+        # Preserve the single-poll contract for plain legacy input lines.
+        if (kind == "rules" or "\033" in text) and screen(pane_id) != text:
             return "draft"
-    return "ready" if footer_only(line, lines[index + 1:]) else "draft"
-
+        if tmux(*query) != before or width < 26:
+            return "unknown"
+        return "ready"
+    if state in ("UNSUBMITTED", "PARTIAL", "PLACEHOLDER"):
+        return "draft"
+    return state.lower()
 
 
 SETTLE_ENV = "SESSION_WORKSPACE_AGENT_READY_SETTLE_MS"
@@ -258,7 +150,7 @@ def cmd_ready(opts):
         if state != "live":
             print("pane %s %s before its agent was ready" % (opts.pane_id, "exited" if state == "dead" else "closed"))
             return 2
-        readiness = input_state(screen(opts.pane_id), opts.pane_id)
+        readiness = input_state(opts.pane_id)
         now = time.monotonic()
         if readiness == "ready":
             if stable_since is None:
@@ -408,7 +300,7 @@ def main(argv):
         print("--pane-id must be a tmux pane id such as %12", file=sys.stderr)
         return 64
     if opts.command == "status":
-        print(input_state(screen(opts.pane_id), opts.pane_id) if pane_state(opts.pane_id) == "live" else "unknown")
+        print(input_state(opts.pane_id) if pane_state(opts.pane_id) == "live" else "unknown")
         return 0
     return cmd_ready(opts) if opts.command == "ready" else cmd_busy(opts)
 

@@ -92,7 +92,7 @@ class Cases:
             exe.write_text("#!/usr/bin/env python3\n" + body)
             exe.chmod(0o700)
         for provider, prompt in (("codex", "›"), ("claude", "❯")):
-            (self.box.bin / provider).write_text(f"#!/bin/sh\nprintf 'stand-in agent\\n\\n{prompt} \\n'\nexec sleep 180\n")
+            (self.box.bin / provider).write_text(f"#!/bin/sh\nprintf 'stand-in agent\\n\\n{prompt} '\nexec sleep 180\n")
         self.starts = self.box.bin / "npx.log"
 
     def cli(self, *args, reject=False):

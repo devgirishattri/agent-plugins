@@ -13,10 +13,18 @@ Chat only types `[chat:<id>]` on a verified empty composer. It serializes
 sends to that recipient and rechecks the complete wake before one Enter.
 It never clears input, retries a partial paste, or answers setup and trust
 prompts. Concurrent human input during the last check remains a risk.
-Leave drafts to the user. Hidden windows, synchronized panes, ambiguous
-footers and unrecognized hints stay queued. An unverified foreground
-program cannot receive a wake. A generic `node` process alone cannot
-identify a Claude pane.
+Leave drafts to the user. Chat can wake a pane in an unselected window.
+Copy mode, a pane behind a zoomed pane, synchronized panes and ambiguous
+footers stay queued. An unverified foreground program cannot receive a wake.
+A generic `node` process alone cannot identify a Claude pane. Reading the
+input line needs `python3`. Without it the pane is `UNKNOWN` and the request
+stays queued.
+
+A draft containing only spaces can look empty when the cursor is at Home.
+
+A request can arrive after the recipient's `Stop` hook reads the inbox but
+before the pane becomes idle. If the pane is still busy, the request waits
+for the next `UserPromptSubmit` or eligible `Stop` event.
 
 The recipient's hook reads the body on `UserPromptSubmit` or an eligible
 `Stop`, even after a missed wake. Large batches span multiple hooks.

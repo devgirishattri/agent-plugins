@@ -35,7 +35,7 @@ BASE_ENV = {k: v for k, v in os.environ.items()
 
 AGENT = r'''#!/usr/bin/env bash
 # Stand-in agent: draws an input line and stays up.
-printf '\033[2J\033[Hstand-in agent\n\n› \n'
+printf '\033[2J\033[Hstand-in agent\n\n› '
 while :; do sleep 1; done
 '''
 

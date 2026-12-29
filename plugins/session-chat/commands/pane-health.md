@@ -22,8 +22,8 @@ Rules:
 - If the output is an `ERROR:` line (e.g. the tmux socket was denied with `Operation not permitted`), do NOT report "no named panes". Surface the error verbatim, including its escalated/approved retry hint. The user must know that the health check was blocked, not clean.
 - `DEAD` means the pane exited. Reconcile pending work before assigning a replacement.
 - `DUPLICATE` means two panes share a name and neither is reachable. Rename one via `/whoami` in that pane.
-- `UNSUBMITTED`, `PARTIAL`, `DRAFT` and `PLACEHOLDER` indicate occupied or ambiguous input. Leave it untouched. Never press Enter or resend.
-- `SETUP` and `TRUST` need user attention. Never accept a dialog. `HIDDEN`, `BUSY`, `SYNCHRONIZED` and `UNKNOWN` block input.
+- `UNSUBMITTED`, `PARTIAL`, `DRAFT` and `PLACEHOLDER` indicate occupied or ambiguous input. Leave it untouched. Never press Enter or resend. A draft containing only spaces can look empty when the cursor is at Home.
+- `SETUP` and `TRUST` need user attention. Never accept a dialog. `HIDDEN` means copy mode or a pane behind a zoomed pane. `HIDDEN`, `BUSY`, `MOVING`, `SYNCHRONIZED` and `UNKNOWN` block input. `UNKNOWN` can also mean that `python3` is missing.
 - For `UNCERTAIN` or a Wake-ID, check [delivery history](../references/delivery.md). The original sender can confirm a clear composer. After that sender retires, the exact recipient can also use `--confirm-clear` on that ID after verifying empty input. This sends no keys and leaves receipt unchanged.
 - Flag a `Location` that differs from the intended repository or worktree.
 - Backlog `ready/total` counts time-eligible rows, including held requests. `ok(backlog)` does not establish receipt.

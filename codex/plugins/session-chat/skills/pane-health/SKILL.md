@@ -26,8 +26,8 @@ the whole script escalated/approved.
 Flag a `Location` that differs from the intended repository or worktree.
 `DEAD` means the pane exited. Reconcile pending work before assigning a replacement.
 `DUPLICATE` means two panes share a name — rename one with `$session-chat:whoami <name>` in that pane.
-`UNSUBMITTED`, `PARTIAL`, `DRAFT` and `PLACEHOLDER` indicate occupied or ambiguous input. Leave it untouched. Never press Enter or resend.
-`SETUP` and `TRUST` need user attention. Never accept a dialog. `HIDDEN`, `BUSY`, `SYNCHRONIZED` and `UNKNOWN` block input.
+`UNSUBMITTED`, `PARTIAL`, `DRAFT` and `PLACEHOLDER` indicate occupied or ambiguous input. Leave it untouched. Never press Enter or resend. A draft containing only spaces can look empty when the cursor is at Home.
+`SETUP` and `TRUST` need user attention. Never accept a dialog. `HIDDEN` means copy mode or a pane behind a zoomed pane. `HIDDEN`, `BUSY`, `MOVING`, `SYNCHRONIZED` and `UNKNOWN` block input. `UNKNOWN` can also mean that `python3` is missing.
 For `UNCERTAIN` or a Wake-ID, check [delivery history](../send/references/delivery.md). The original sender can confirm a clear composer. After that sender retires, the exact recipient can also use `--confirm-clear` on that ID after verifying empty input. This sends no keys and leaves receipt unchanged.
 Backlog `ready/total` counts time-eligible rows, including held requests. `ok(backlog)` does not establish receipt.
 `STALE(pid)` means the recorded PID is no longer live. A subsequent send can reclaim a lock with a recorded dead PID. `STALE(?)` means the PID is missing or unreadable and leaves ownership unresolved.

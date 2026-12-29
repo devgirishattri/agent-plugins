@@ -43,6 +43,7 @@ If the target is not found, suggest `$session-chat:panes`. If this pane has no n
 If the output reports a single-line or length limit, suggest `$session-chat:dispatch <pane-name> <task prompt>`.
 If the output reports multiple panes named the same target, tell the user to rename one pane with `$session-chat:whoami <name>`.
 Report the ID and exact transport result. `Submitted` means Chat observed the wake in the transcript. The receiving hook supplies the body separately.
+If the recipient is busy, the message stays queued until the next eligible hook event.
 The body is durable. To avoid duplicate work, do not retry a queued result. Retry only a confirmed failure before enqueue after fixing its cause.
 For `Unsubmitted` or `Uncertain` (exit 4), keep the ID. Leave the composer untouched. Do not resend or press Enter.
 See [delivery and recovery](references/delivery.md) before resolving any hold.

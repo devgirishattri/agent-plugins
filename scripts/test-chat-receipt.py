@@ -41,8 +41,8 @@ case "$1|${!#}" in
     fi
     suffix=''
     [[ "${!#}" != *'#{pane_synchronized}'* ]] || suffix=' 0 :::'
-    printf '77 %s %s %s %s codex %s 6 2 %s 0 0 %s 0 1%s\n' \
-      "$EPOCH" "$4" "$TEST_PID" "${names[i]}" "$width" "$y" "${VISIBLE:-0}" "$suffix" ;;
+    printf '77 %s %s %s %s codex %s 6 2 %s %s 0 1 0 1%s\n' \
+      "$EPOCH" "$4" "$TEST_PID" "${names[i]}" "$width" "$y" "${COPY_MODE:-1}" "$suffix" ;;
   'capture-pane|'*)
     [ -z "${BUSY:-}" ] || echo 'Working (esc to interrupt)'
     [ -z "${DIALOG:-}" ] || echo "$DIALOG"
@@ -188,7 +188,7 @@ fi'''
         self.send(OLD, 'not-replayed')
         self.call(1, '-c', '''source "$PLUGIN_ROOT/scripts/lib.sh"
 delivery_record reviewer "$1" "$MESSAGES_DIR" uncertain preparing''', 'stage', OLD)
-        self.env['VISIBLE'] = '1'
+        self.env['COPY_MODE'] = '0'
         self.status(OLD, '--confirm-clear', actor=2, check=False)
         self.env.update(RETIRED='1', DISCONNECTED='1')
         self.status(OLD, '--confirm-clear', actor=2, check=False)
@@ -200,9 +200,9 @@ delivery_record reviewer "$1" "$MESSAGES_DIR" uncertain preparing''', 'stage', O
         self.env['DRAFT'] = 'human draft'
         self.status(OLD, '--confirm-clear', actor=2, check=False)
         del self.env['DRAFT']
-        self.env['VISIBLE'] = '0'
+        self.env['COPY_MODE'] = '1'
         self.status(OLD, '--confirm-clear', actor=2, check=False)
-        self.env['VISIBLE'] = '1'
+        self.env['COPY_MODE'] = '0'
         self.assertIn(f'wake_hold={OLD}', self.status(OLD, actor=2))
         hold, = (self.mail / 'deliveries').glob('.wake-reviewer-*')
         reservation = hold.read_bytes()
@@ -220,7 +220,7 @@ delivery_record reviewer "$1" "$MESSAGES_DIR" uncertain preparing''', 'stage', O
         self.send(OLD, 'pending')
         self.call(1, '-c', '''source "$PLUGIN_ROOT/scripts/lib.sh"
 delivery_record reviewer "$1" "$MESSAGES_DIR" uncertain preparing''', 'stage', OLD)
-        self.env.update(RETIRED='1', VISIBLE='1', BUSY='1')
+        self.env.update(RETIRED='1', COPY_MODE='0', BUSY='1')
         for key, value in (('DRAFT', 'human draft'), ('DIALOG', 'Trust this project?'),
                            ('DIALOG', 'Hooks settings'), ('RESIZE', '1')):
             self.env[key] = value
