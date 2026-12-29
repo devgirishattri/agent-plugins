@@ -92,6 +92,46 @@ wake_lock_path() {
   printf '%s.wake\n' "$(queue_lock_path "$1" "$2")"
 }
 
+# List the Codex processes in the foreground of a terminal, without stopped
+# ones. An npm install starts Codex below node, so the command name of the pane
+# is not enough.
+codex_processes() {
+  LC_ALL=C ps -t "$1" -o pid= -o pgid= -o tpgid= -o stat= -o comm= 2>/dev/null | awk '$2 == $3 && $4 !~ /^T/ {
+    pid = $1
+    sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ +[^ ]+ +/, "")
+    sub(/.*\//, "")
+    if (/^codex/) print pid
+  }'
+}
+
+# Fail unless the pane runs Codex. The recipient's hook records its session and
+# its process on the pane at the first prompt. CODEX_THREAD stays empty until
+# then, and also when another Codex replaced that process in the same shell.
+codex_session() {
+  local state tty bound running
+  CODEX_THREAD="" CODEX_THREAD_HOME=""
+  state=$(tmux display-message -p -t "$1" '#{pane_tty} #{@session_chat_thread}' 2>/dev/null) || return 1
+  read -r tty bound CODEX_THREAD CODEX_THREAD_HOME <<< "$state"
+  running=$(codex_processes "$tty") && [ -n "$running" ] || return 1
+  [ "${bound%:*}" = "$2" ] && grep -qxF "${bound##*:}" <<< "$running" &&
+    [[ "$CODEX_THREAD" =~ ^[0-9a-f-]{36}$ ]] || CODEX_THREAD=""
+}
+
+# A new Codex animates its input for about 15 seconds. It has run no hook yet,
+# so nothing else would deliver this request. Wait here, before the wake lock.
+# Fail if another program takes over the pane. The usual checks follow later.
+await_new_codex() {
+  local pane="$1" name="$2" identity="$3"
+  codex_session "$pane" "$identity" || return 0
+  for _ in {1..30}; do
+    [ -z "$CODEX_THREAD" ] || return 0
+    wake_frame "$pane" "$name" "$identity"
+    case "$FRAME_STATE" in DRAFT|UNKNOWN|MOVING) ;; *) return 0 ;; esac
+    sleep 1
+    codex_session "$pane" "$identity" || return 1
+  done
+}
+
 wake_once() {
   local pane="$1" wake="$2" name="$3" dir="$4" identity="$5" id="$6"
   local layout waited=0 timeout rc=0
@@ -128,8 +168,14 @@ wake_once() {
   done
   # Settle the paste burst BEFORE the single Enter. A lost key or a changed
   # screen must never trigger another Enter, a repeated paste or an edit.
+  # A status row can repaint during this check. Look again, but press Enter
+  # only on the exact wake.
   sleep_ms "$(submit_retry_delay_ms)"
-  wake_frame "$pane" "$name" "$identity" "$wake"
+  for _ in 1 2 3 4 5 6; do
+    wake_frame "$pane" "$name" "$identity" "$wake"
+    [ "$FRAME_STATE" = MOVING ] || break
+    sleep 0.1
+  done
   [ "$FRAME_LAYOUT" = "$layout" ] && [ "$FRAME_STATE" = EXACT ] && [ "$FRAME_TRANSCRIPT" = 0 ] || return 4
   WAKE_REASON=enter
   tmux send-keys -t "$pane" Enter || return 4
@@ -185,6 +231,20 @@ record_wake_result() {
   }
 }
 
+# Codex can start a turn without its input line. Use that when the wake could
+# not be typed. The pane size and a draft do not matter. A busy pane reads its
+# inbox when the turn ends.
+queue_codex_wake() {
+  local pane="$1" name="$2" identity="$3" wake="$4"
+  [ "$WAKE_REASON" != lock ] || return 1
+  # An earlier wake stopped this one before it read the pane.
+  [ "$WAKE_REASON" != pending ] || wake_frame "$pane" "$name" "$identity"
+  case "${FRAME_STATE:-}" in BUSY|CHANGED) return 1 ;; esac
+  codex_session "$pane" "$identity" && [ -n "$CODEX_THREAD" ] || return 1
+  CODEX_HOME="${CODEX_THREAD_HOME:-$HOME/.codex}" \
+    codex queue --thread "$CODEX_THREAD" --message "$wake" < /dev/null > /dev/null 2>&1
+}
+
 # Accept the durable request first. Neither Enter nor a transcript echo removes
 # it. Only the receiving hook can claim the body, including after a late wake.
 queue_and_wake() {
@@ -200,12 +260,19 @@ queue_and_wake() {
   WAKE_PENDING=""
   WAKE_REASON=lock
   publish_notice "$dir" "$name" "$id" "$wake" 2>/dev/null && noticed=1
-  send_text "$pane" "$wake" "$name" "$dir" "$identity" "$id" || rc=$?
+  if await_new_codex "$pane" "$name" "$identity"; then
+    send_text "$pane" "$wake" "$name" "$dir" "$identity" "$id" || rc=$?
+  else
+    rc=1 WAKE_REASON=changed
+    record_wake_result "$rc" "$name" "$id" "$dir"
+  fi
   case "$rc" in
     0) result=submitted ;;
     4) if [ "$WAKE_REASON" = visible ] || [ "$WAKE_REASON" = lock ]; then result=unsubmitted; else result=uncertain; fi ;;
     *)
-      if [ "$noticed" = 1 ]; then drop_notice "$dir" "$name" "$id" 2>/dev/null || true; fi
+      if ! queue_codex_wake "$pane" "$name" "$identity" "$wake" && [ "$noticed" = 1 ]; then
+        drop_notice "$dir" "$name" "$id" 2>/dev/null || true
+      fi
       if [ "$WAKE_REASON" = lock ]; then record_wake_result 1 "$name" "$id" "$dir"; fi
       result=queued
       rc=3 ;;

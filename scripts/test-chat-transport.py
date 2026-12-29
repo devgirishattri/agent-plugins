@@ -29,10 +29,15 @@ TMUX = r'''#!/usr/bin/env bash
 state=$HOME/state
 before= after= glyph=› cmd=codex width=40 y=2 height=6 active=1 pid=202
 target="%2" origin="%1" sync=0 managed=::: mode=0 dead=0 zoom=0 focus=1
-if [ "$RUNTIME" = claude ]; then glyph=❯; cmd=claude; height=8; fi
+looks=$(cat "$HOME/looks" 2>/dev/null || echo 0)
+if [ "$SCENARIO" = swapped ] && [ "$looks" -ge 3 ]; then : > "$HOME/swapped"; fi
+if [ "$RUNTIME" = claude ] || [ -e "$HOME/swapped" ]; then glyph=❯; cmd=claude; height=8; fi
 [ -f "$state" ] && after=$(cat "$state")
+# The sender reserves the wake between its first two looks at the pane.
+if [[ "$SCENARIO" = late-* ]] && compgen -G "$HOME/mail/deliveries/.wake-*" > /dev/null; then : > "$HOME/reserved"; fi
 case "$SCENARIO" in
  draft) before="human draft" ;;
+ starting|swapped) [ "$looks" -ge 3 ] || before="human draft" ;;
  trust) before="1. Trust plugins" ;;
  partial) before="[from:executor pane:%" ;;
  busy) busy="esc to interrupt" ;;
@@ -69,6 +74,9 @@ case "$SCENARIO" in
  resize) [ -n "$after" ] && width=36 ;;
  reconnect) [ -n "$after" ] && pid=303 ;;
  change) [ -e "$HOME/viewed" ] && before="human draft" ;;
+ late-draft) [ ! -e "$HOME/reserved" ] || before="human draft" ;;
+ late-busy) [ ! -e "$HOME/reserved" ] || busy="esc to interrupt" ;;
+ late-reconnect) [ ! -e "$HOME/reserved" ] || pid=303 ;;
  split) if [ -n "$after" ] && [ ! -e "$HOME/viewed" ]; then after=${after:0:9}; fi ;;
  wrap) if [ -n "$after" ]; then after="${after:0:9}"$'\n'"${after:9}"; fi ;;
 esac
@@ -97,6 +105,7 @@ case "$1" in
      echo "$target $pid $dead $mode $x $y$extra";;
    '#{pane_pid} #{@name}') echo "$DRIVER $SENDER";;
    '#{pane_current_command}') echo "$cmd";;
+   '#{pane_tty} #{@session_chat_thread}') echo "/dev/sample ${THREAD:-}";;
    '#{pid} #{session_created} #{pane_id} #{pane_pid} #{@name}')
       if [ "$4" = "$origin" ]; then echo "99 1000 $origin $DRIVER $SENDER"
       else echo "99 1000 $target $pid $PEER"; fi;;
@@ -111,6 +120,7 @@ case "$1" in
    *) exit 1 ;;
   esac;;
  capture-pane)
+  echo $((looks+1)) > "$HOME/looks"
   if [ -f "$HOME/frame" ]; then
     [[ " $* " = *' -N '* && " $* " = *' -e '* ]] || exit 1
     file=frame wake="$after"
@@ -123,6 +133,11 @@ case "$1" in
   fi
   if [[ "$SCENARIO" = older-* ]]; then
     [[ " $* " != *' -T '* && " $* " = *' -N '* ]] || exit 1
+  fi
+  if [[ "$SCENARIO" = repaint-* ]] && [ -f "$state" ] && [ ! -f "$HOME/transcript" ]; then
+    # The first two captures verify the paste. Then one or every pair differs.
+    shot=$(($(cat "$HOME/shots" 2>/dev/null || echo 0) + 1)); echo "$shot" > "$HOME/shots"
+    if [ "$shot" = 4 ] || { [ "$SCENARIO" = repaint-always ] && [ "$shot" -gt 4 ]; }; then busy="Status $shot"; fi
   fi
   [ "$SCENARIO" = crop ] && [ -f "$state" ] && { echo "${text: -9}"; exit 0; }
   case "$SCENARIO" in
@@ -259,8 +274,26 @@ class Transport(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         home = Path(temp.name)
         write_script(home / "tmux", TMUX)
+        # Only the wait for a new Codex sleeps a whole second. Make it quick.
+        write_script(home / "sleep", '''#!/bin/sh
+[ "$1" = 1 ] || exec /bin/sleep "$@"
+find "$HOME/mail" -name '*.wake' >> "$HOME/locked"
+exec /bin/sleep 0.01
+''')
+        # One Codex runs in the foreground of the pane. Two others are stopped,
+        # one of them in the same process group.
+        write_script(home / "ps", '''#!/bin/sh
+[ "$1" = -t ] || exec /bin/ps "$@"
+[ "$RUNTIME" = codex ] && [ ! -e "$HOME/swapped" ] || exit 1
+echo " 4343  4343  4240 T    codex"
+echo " 4444  4240  4240 T+   codex"
+echo " 4242  4240  4240 Sl+  /sample apps/codex"
+''')
         write_script(home / "date", '#!/bin/sh\ncase "$1" in +%s) echo 1767225600 ;; *) exec /bin/date "$@" ;; esac\n')
+        # By default the session is known and Codex refuses the queued wake.
+        write_script(home / "codex", "#!/bin/sh\nexit 1\n")
         env = dict(PATH=str(home) + os.pathsep + os.environ["PATH"], HOME=str(home), TMPDIR=str(home),
+                   THREAD="99:1000:%2:202:4242 01234567-89ab-7def-8123-456789abcdef",
                    TMUX_TMPDIR=str(home), TMUX="fake", TMUX_PANE="%1", SENDER=sender, PEER=peer,
                    SESSION_CHAT_TARGET_MESSAGES_DIR=str(home / "mail"), SESSION_CHAT_VERIFY_TIMEOUT_MS="100",
                    SESSION_CHAT_SUBMIT_VERIFY_MS="50", SESSION_CHAT_SETTLE_MS="0",
@@ -536,6 +569,60 @@ class Transport(unittest.TestCase):
                                             env=env, text=True, capture_output=True, check=True, timeout=15)
                     self.assertNotIn("\tok", health.stdout)
                     self.assertNotIn("human draft", health.stdout)
+
+    def test_new_codex_finishes_its_start_animation(self):
+        bound = "99:1000:%2:202:4242 01234567-89ab-7def-8123-456789abcdef"
+        for provider, scripts in sources.items():
+            for case, runtime, thread, keys in (
+                    ("starting", "codex", "", ["paste", "Enter"]), ("draft", "codex", "", []),
+                    ("starting", "codex", bound, []), ("starting", "claude", "", []),
+                    # Another program takes over the pane during the wait.
+                    ("swapped", "codex", "", [])):
+                with self.subTest(provider=provider, case=case, runtime=runtime, thread=thread):
+                    home, env = self.fixture(case, provider)
+                    write_script(home / "codex", '#!/bin/sh\ntouch "$HOME/queued"\n')
+                    result = self.send(scripts, dict(env, RUNTIME=runtime, THREAD=thread))
+                    self.assert_durable(home, env, result, 0)
+                    self.assertEqual(self.actions(home), keys)
+                    self.assertEqual((home / "queued").exists(), bool(thread))
+                    # Other senders can use the wake lock during the wait.
+                    waited = home / "locked"
+                    self.assertEqual(waited.read_text() if waited.exists() else None,
+                                     "" if runtime == "codex" and not thread else None)
+
+    def test_repaint_before_enter(self):
+        for provider, scripts in sources.items():
+            for case, keys, status in (("repaint-once", ["paste", "Enter"], 0), ("repaint-always", ["paste"], 4)):
+                with self.subTest(provider=provider, case=case):
+                    home, env = self.fixture(case, provider)
+                    result = self.send(scripts, env)
+                    self.assertEqual(self.actions(home), keys, result)
+                    self.assert_durable(home, env, result, status)
+
+    def test_codex_queue_when_the_wake_cannot_be_typed(self):
+        session = "01234567-89ab-7def-8123-456789abcdef"
+        bound = f"99:1000:%2:202:4242 {session} /sample/codex home"
+        for provider, scripts in sources.items():
+            for case, runtime, thread, queued in (
+                    ("draft", "codex", bound, True), ("copy", "codex", bound, True), ("synchronized", "codex", bound, True),
+                    ("busy", "codex", bound, False), ("healthy", "codex", bound, False), ("draft", "claude", bound, False),
+                    # An npm install runs Codex below node.
+                    ("node", "codex", bound, True),
+                    # Another Codex took over the surviving shell.
+                    ("draft", "codex", bound.replace(":4242", ":4343"), False),
+                    ("draft", "codex", bound.replace(":4242", ":4444"), False),
+                    # The last look before typing finds another state.
+                    ("late-draft", "codex", bound, True), ("late-busy", "codex", bound, False),
+                    ("late-reconnect", "codex", bound, False)):
+                with self.subTest(provider=provider, case=case, runtime=runtime, thread=thread):
+                    home, env = self.fixture(case, provider)
+                    write_script(home / "codex", '#!/bin/sh\nprintf "%s|" "$CODEX_HOME" "$@" >> "$HOME/queued"\n')
+                    result = self.send(scripts, dict(env, RUNTIME=runtime, THREAD=thread))
+                    uid = self.assert_durable(home, env, result, 0)
+                    self.assertEqual(self.actions(home), ["paste", "Enter"] if case == "healthy" else [])
+                    log = home / "queued"
+                    wanted = f"/sample/codex home|queue|--thread|{session}|--message|[chat:{uid}]|"
+                    self.assertEqual(log.read_text() if log.exists() else "", wanted if queued else "")
 
     def test_uncertain(self):
         for provider, scripts in sources.items():

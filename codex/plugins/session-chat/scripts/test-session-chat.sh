@@ -411,13 +411,11 @@ STOP_EMPTY="$(printf '%s' '{"hook_event_name":"Stop","stop_hook_active":false}' 
 assert_empty "$STOP_EMPTY" "Stop with empty inbox"
 seed_bound cafe0002 send sender-test "guarded payload"
 STOP_GUARD="$(printf '%s\n' '{' '  "stop_hook_active": true,' '  "hook_event_name": "Stop"' '}' | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" PLUGIN_ROOT="$PLUGIN_ROOT" bash "$SCRIPT_DIR/detect-incoming-message.sh")"
-assert_empty "$STOP_GUARD" "stop_hook_active re-entry guard"
-# Guarded row must remain queued for the next UserPromptSubmit, not be lost.
-GUARD_ROWS="$(grep -c cafe0002 "$TEST_HOME/messages/queue/recipient-test.tsv" 2>/dev/null || true)"
-[ "$GUARD_ROWS" = "1" ] && ok || fail "guarded Stop consumed the queued row (rows=$GUARD_ROWS)"
+assert_contains '"decision":"block"' "$STOP_GUARD"
+assert_contains 'guarded payload' "$STOP_GUARD"
+# The delivered row is gone, so the next Stop cannot continue the turn again.
 STOP_FORMATTED="$(printf '%s\n' '{' '  "hook_event_name": "Stop",' '  "stop_hook_active": false' '}' | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" PLUGIN_ROOT="$PLUGIN_ROOT" bash "$SCRIPT_DIR/detect-incoming-message.sh")"
-assert_contains '"decision":"block"' "$STOP_FORMATTED"
-assert_contains 'guarded payload' "$STOP_FORMATTED"
+assert_empty "$STOP_FORMATTED" "Stop after a continued turn"
 
 run_as_sender bash "$SCRIPT_DIR/list-panes.sh" > "$TEST_HOME/panes-current.txt"
 assert_file_contains "$TEST_HOME/panes-current.txt" "sender-test"

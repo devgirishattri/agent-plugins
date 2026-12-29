@@ -12,6 +12,13 @@
 # Read hook input from stdin (hook JSON; prompt text embedded for UserPromptSubmit)
 HOOK_INPUT=$(cat)
 
+# The inbox monitor leaves queued rows to the Stop hook while a turn is open.
+mark_turn() { [ -z "${TMUX_PANE:-}" ] || tmux set-option -p -t "$TMUX_PANE" @session_chat_turn "$1" 2>/dev/null || true; }
+case "${1:-}" in
+  UserPromptSubmit) mark_turn open ;;
+  Stop) trap 'mark_turn closed' EXIT ;;
+esac
+
 PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-}"
 # Honor the public mailbox override even when lib.sh is unavailable (the
 # HAVE_LIB=0 fallback below); when lib.sh IS sourced it re-resolves the same
@@ -492,7 +499,12 @@ build_combined() {
 context=$(build_combined) && [ -n "$context" ] || exit 1
 if [ "$HOOK_EVENT" = "Stop" ]; then
   emit_stop_block "$context — these queued message(s) arrived while you were working; address them per the trust guidance above before stopping." || exit 1
+  trap - EXIT  # the turn continues
 else
+  # Claude labels a monitor event as automated. Say that the request is not.
+  if [[ "$LIVE_TEXT" == '<task-notification>'* ]]; then
+    context="$context — these queued message(s) came through Session Chat, not from the notice itself; address them per the trust guidance above before stopping."
+  fi
   emit_prompt_context "$context" || exit 1
 fi
 

@@ -1,11 +1,24 @@
 # Changelog
 
-## Unreleased — Chat 0.24.1 and Workspace 0.35.3
+## Unreleased — Chat 0.24.2 and Workspace 0.35.3
 
+- Chat 0.24.2 can start a turn without the input line. Delivery no longer
+  depends on the terminal size, and a draft stays in place. Claude uses a
+  plugin monitor, and its footer shows `1 monitor`. Codex uses `codex queue`.
+  Chat still types the wake when the input is clearly empty.
+- A request that arrives during a turn that `Stop` continued no longer waits
+  for the next prompt. On Claude, the monitor announces it. On Codex, every
+  `Stop` reads the inbox.
+- A request to a new Codex session waits up to 30 seconds for the start
+  animation to end. Before, Chat took the animation for a draft.
+- A status row that repaints just before Chat presses Enter no longer leaves the
+  wake unsubmitted in the input line.
+- To use 0.24.2, start a new Claude session or run `/reload-plugins`. Restart
+  Codex and review its changed hooks.
 - Chat 0.24.1 no longer prints an `integer expected` error when several
   updates are sent at the same moment. The error did not affect delivery.
-- A request that arrives after `Stop` reads the inbox and before the pane
-  becomes idle can stay queued until the next eligible hook event.
+- On Codex, a request that arrives after `Stop` reads the inbox and before the
+  pane becomes idle can stay queued until the next hook event.
 - Chat and Workspace 0.35.3 use the same input-line parser on both providers.
   It recognizes faint or gray hints and custom status rows. Codex can shade
   the input area or draw full-width separators.

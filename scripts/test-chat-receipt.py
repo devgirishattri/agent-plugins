@@ -17,7 +17,7 @@ import unittest
 ROOT = Path(os.environ.get("CHAT_RECEIPT_TEST_ROOT", Path(__file__).resolve().parents[1]))
 PROVIDERS = (ROOT / 'plugins/session-chat', ROOT / 'codex/plugins/session-chat')
 NAMES = ('unused', 'owner', 'reviewer', 'replacement', 'assigner')
-OLD, NEW, OTHER = ('1' * 16, '2' * 16, '3' * 16)
+OLD, NEW, OTHER, TASK = ('1' * 16, '2' * 16, '3' * 16, '4' * 16)
 TMUX = r'''#!/usr/bin/env bash
 names=(unused owner reviewer replacement assigner)
 case "$1|${!#}" in
@@ -47,6 +47,9 @@ case "$1|${!#}" in
     [ -z "${BUSY:-}" ] || echo 'Working (esc to interrupt)'
     [ -z "${DIALOG:-}" ] || echo "$DIALOG"
     printf '› %s\n' "${DRAFT:-}" ;;
+  'display-message|#{@name} #{@session_chat_turn}')
+    printf '%s %s\n' "${names[${4#%}]}" "$(cat "$HOME/turn$4" 2>/dev/null)" ;;
+  'set-option|'*) [ "$2 $3" = '-p -t' ] && printf '%s' "$6" > "$HOME/${5#@session_chat_}$4" ;;
   'send-keys|'*) echo unexpected >> "$HOME/keys"; exit 1 ;;
   'display-message|#{pane_pid} #{@name}') printf '%s %s\n' "$TEST_PID" "$SESSION_CHAT_PANE_NAME" ;;
   'display-message|#{pid} #{session_created} #{pane_id} #{pane_pid} #{@name}')
@@ -104,11 +107,11 @@ fi'''
         self.call(sender, '-c', code, 'enqueue', f'%{to}', NAMES[to], uid, kind, str(body),
                   provider=self.peer, check=check)
 
-    def hook(self, pane=2, wake=None, **kwargs):
-        event = dict(hook_event_name='Stop')
+    def hook(self, pane=2, wake=None, event=None, **kwargs):
+        event = event or dict(hook_event_name='Stop')
         if wake:
             event = dict(hook_event_name='UserPromptSubmit', prompt=wake)
-        return self.call(pane, self.provider / 'scripts/detect-incoming-message.sh',
+        return self.call(pane, self.provider / 'scripts/detect-incoming-message.sh', event['hook_event_name'],
                          stdin=json.dumps(event), **kwargs)
 
     def status(self, uid, *args, actor=1, **kwargs):
@@ -555,9 +558,74 @@ delivery_transition reviewer %2 "$(delivery_identity %2 reviewer)" "$1" emitting
 class Claude(Receipt, unittest.TestCase):
     provider, peer = PROVIDERS
 
+    def test_monitor_announces_what_the_hooks_left(self):
+        # The monitor polls every two seconds. Make its clock and sleep quick.
+        (self.root / 'sleep').write_text('#!/bin/sh\nexec /bin/sleep 0.05\n')
+        (self.root / 'sleep').chmod(0o700)
+        clock, out = self.root / 'clock', self.root / 'out'
+        clock.write_text('10000')
+        def record(uid, phase, why):
+            self.call(1, '-c', 'source "$PLUGIN_ROOT/scripts/lib.sh"; delivery_record "$@"', 'record',
+                      'reviewer', uid, str(self.mail), phase, why)
+        def lines(wanted):
+            end = time.monotonic() + (8 if len(out.read_text().splitlines()) < wanted else 1)
+            while time.monotonic() < end and len(out.read_text().splitlines()) <= wanted:
+                time.sleep(0.1)
+                if len(out.read_text().splitlines()) == wanted and end - time.monotonic() > 1:
+                    end = time.monotonic() + 1  # nothing else may follow
+            return out.read_text().splitlines()
+        env = dict(self.env, TMUX_PANE='%2', SESSION_CHAT_PANE_NAME='reviewer', CLAUDE_PLUGIN_ROOT=str(self.provider))
+        self.send(OLD, 'first')
+        self.send(OTHER, 'not-mine', to=3)
+        with out.open('w') as stream:
+            monitor = subprocess.Popen(['bash', self.provider / 'monitors/watch-inbox.sh'], env=env, stdout=stream)
+        self.addCleanup(monitor.wait, 5)
+        self.addCleanup(monitor.kill)
+        clock.write_text('10005')
+        self.assertEqual(lines(0), [], 'a typed wake can still arrive')
+        record(OLD, 'blocked', 'DRAFT')
+        first = f'[chat:{OLD}] Session Chat request waiting.'
+        self.assertEqual(lines(1), [first])
+        notice = f'<task-notification>\n<event>{first}</event>\n</task-notification>'
+        shown = self.hook(wake=notice)
+        self.assertIn('first', shown)
+        self.assertIn('address them', shown)
+        self.assertNotIn('address them', self.hook(wake='plain prompt') or '')
+        # The turn is open now, so the Stop hook has the first chance.
+        self.send(NEW, 'second')
+        record(NEW, 'blocked', 'BUSY')
+        clock.write_text('10010')
+        self.assertEqual(lines(1), [first], 'left to the Stop hook')
+        # Claude ends a turn that Stop continued too often and drops the text.
+        again = dict(hook_event_name='Stop', stop_hook_active=True)
+        self.assertEqual(self.hook(event=again), '')
+        self.assertEqual(lines(2), [first, f'[chat:{NEW}] Session Chat request waiting.'])
+        self.assertIn('second', self.hook(wake=notice))
+        # The hook checks a dispatch file. The monitor only has to announce it.
+        self.hook()
+        task = self.mail / f'10010-1-{TASK}-owner-to-reviewer.md'
+        task.write_text('third')
+        task.chmod(0o600)
+        self.send(TASK, task, kind='dispatch')
+        record(TASK, 'blocked', 'DRAFT')
+        clock.write_text('10015')
+        self.assertEqual(lines(3)[2:], [f'[chat:{TASK}] Session Chat request waiting.'])
+        self.assertIn('third', self.hook(wake=notice))
+        self.assertIsNone(monitor.poll())
+
 
 class Codex(Receipt, unittest.TestCase):
     peer, provider = PROVIDERS
+
+    def test_every_stop_reads_the_inbox_and_records_the_session(self):
+        session = '01234567-89ab-7def-8123-456789abcdef'
+        self.send(OLD, 'first')
+        self.assertIn('first', self.hook(event=dict(hook_event_name='Stop', stop_hook_active=False)))
+        self.send(NEW, 'second')
+        again = dict(session_id=session, hook_event_name='Stop', stop_hook_active=True)
+        self.assertIn('second', self.hook(event=again))
+        self.assertEqual(self.hook(event=again), '')
+        self.assertEqual((self.root / 'thread%2').read_text().split(), [f'77:100:%2:{os.getpid()}:{os.getpid()}', session])
 
 
 if __name__ == '__main__':

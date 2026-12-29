@@ -15,20 +15,25 @@ It never clears input, retries a partial paste, or answers setup and trust
 prompts. Concurrent human input during the last check remains a risk.
 Leave drafts to the user. Chat can wake a pane in an unselected window.
 Copy mode, a pane behind a zoomed pane, synchronized panes and ambiguous
-footers stay queued. An unverified foreground program cannot receive a wake.
+footers cannot receive a typed wake. Neither can an unverified foreground program.
 A generic `node` process alone cannot identify a Claude pane. Reading the
-input line needs `python3`. Without it the pane is `UNKNOWN` and the request
-stays queued.
+input line needs `python3`. Without it the pane is `UNKNOWN`.
+
+When Chat cannot type, the request does not need the input line. The pane can
+be any size, and a draft stays in place. On Claude, a plugin monitor announces
+a request that is still queued when the agent is idle. On Codex, the sender
+runs `codex queue` for the session that the recipient's last hook recorded.
+A Codex session without a prompt yet still needs a readable input line.
 
 A draft containing only spaces can look empty when the cursor is at Home.
 
 A request can arrive after the recipient's `Stop` hook reads the inbox but
-before the pane becomes idle. If the pane is still busy, the request waits
-for the next `UserPromptSubmit` or eligible `Stop` event.
+before the pane becomes idle. The Claude monitor announces it. On Codex, it
+waits for the next `UserPromptSubmit` or `Stop` event.
 
 The recipient's hook reads the body on `UserPromptSubmit` or an eligible
 `Stop`, even after a missed wake. Large batches span multiple hooks.
-An idle pane with no further events has no delivery deadline. The wake
+Without either route, an idle pane has no delivery deadline. The wake
 contains no task keywords for Knowledge recall. Look up relevant decisions
 after the hook supplies the task.
 

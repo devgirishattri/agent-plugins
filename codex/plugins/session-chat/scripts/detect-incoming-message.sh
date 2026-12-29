@@ -20,7 +20,8 @@ fi
 MESSAGES_DIR="${SESSION_CHAT_TARGET_MESSAGES_DIR:-${CODEX_HOME:-$HOME/.codex}/messages}"
 
 # The first line is a fixed event tag. Only a submit event can carry prompt
-# text. A repeated Stop leaves queued messages for the next eligible event.
+# text. A Stop that ends a continued turn also reads the inbox. Each row is
+# reserved before output, so it can continue a turn only once.
 decode_hook_event() {
   if command -v jq >/dev/null 2>&1; then
     jq -js '
@@ -28,7 +29,7 @@ decode_hook_event() {
       | (if has("hook_event_name") then .hook_event_name else "UserPromptSubmit" end) as $event
       | if $event == "UserPromptSubmit" then
           "UserPromptSubmit\n", (.prompt | strings)
-        elif $event == "Stop" and .stop_hook_active != true then "Stop"
+        elif $event == "Stop" then "Stop"
         else empty end'
   elif command -v python3 >/dev/null 2>&1; then
     python3 -c '
@@ -38,19 +39,17 @@ event = data.get("hook_event_name", "UserPromptSubmit")
 if event == "UserPromptSubmit":
     prompt = data.get("prompt")
     sys.stdout.write("UserPromptSubmit\n" + (prompt if isinstance(prompt, str) else ""))
-elif event == "Stop" and data.get("stop_hook_active") is not True:
+elif event == "Stop":
     sys.stdout.write("Stop")'
   elif [ "${1:-}" = UserPromptSubmit ]; then
     # The registered event suffices to drain the queue. The live paste stays
     # in the user's prompt when a JSON decoder is unavailable.
     printf '%s' UserPromptSubmit
   elif [ "${1:-}" = Stop ] && command -v perl >/dev/null 2>&1; then
-    # Minimal installations can still decide Stop re-entry with core JSON::PP.
+    # Minimal installations can still read the event with core JSON::PP.
     perl -MJSON::PP -0777 -ne '
       my $event = decode_json($_);
-      my $active = $event->{stop_hook_active};
-      print "Stop" if ($event->{hook_event_name} // "") eq "Stop"
-                   && !(JSON::PP::is_bool($active) && $active);'
+      print "Stop" if ($event->{hook_event_name} // "") eq "Stop";'
   else
     return 1
   fi
@@ -322,6 +321,16 @@ describe_record() {
 MY_INSTANCE=""
 if [ "$HAVE_LIB" = 1 ]; then
   MY_INSTANCE=$(delivery_identity "$MY_PANE" "$MY_NAME" 2>/dev/null) || MY_INSTANCE=""
+  # A sender that cannot type a wake uses this session with `codex queue`.
+  thread_field='"session_id"[[:space:]]*:[[:space:]]*"([0-9a-f-]{36})"'
+  if [ -n "$MY_INSTANCE" ] && [[ "$HOOK_INPUT" =~ $thread_field ]]; then
+    thread=${BASH_REMATCH[1]} owner=$PPID
+    # Codex can run this through a shell. Record Codex itself.
+    case "$(ps -o comm= -p "$owner" 2>/dev/null)" in
+      *sh) owner=$(ps -o ppid= -p "$owner" 2>/dev/null | tr -d ' ') ;;
+    esac
+    tmux set-option -p -t "$MY_PANE" @session_chat_thread "$MY_INSTANCE:$owner $thread ${CODEX_HOME:-}" 2>/dev/null || true
+  fi
   if [ -n "$MY_INSTANCE" ] && [[ "$LIVE_TEXT" =~ ^\[chat:([a-f0-9]{16})\]$ ]]; then
     delivery_wake_prompt "${BASH_REMATCH[1]}" "$MY_NAME" "$MY_INSTANCE" || true
   fi

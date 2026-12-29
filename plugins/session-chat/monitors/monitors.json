@@ -1,0 +1,7 @@
+[
+  {
+    "name": "inbox",
+    "command": "bash \"${CLAUDE_PLUGIN_ROOT}/monitors/watch-inbox.sh\"",
+    "description": "Session Chat"
+  }
+]

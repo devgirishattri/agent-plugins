@@ -15,7 +15,7 @@ Every plugin below ships for both providers at the same version number.
 | Plugin | Version | Purpose |
 |--------|---------|---------|
 | `session-manager` | 2.0.1 | List local sessions and delete sessions with explicit confirmation. |
-| `session-chat` | 0.24.1 | Name tmux panes, send messages and filter optional task updates |
+| `session-chat` | 0.24.2 | Name tmux panes, send messages and filter optional task updates |
 | `session-scheduler` | 0.10.1 | Assign and review tasks, retain decisions and reserve shared resources |
 | `knowledge` | 0.10.0 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
 | `session-workspace` | 0.35.3 | Manage tmux workers, services and Chrome DevTools, report usage and coordinate reviews |
@@ -380,16 +380,22 @@ restart can invalidate both bindings. Reconcile old IDs before reassigning work.
 The only text the sender can type is `[chat:<id>]`. It requires a recognized
 empty composer. The sender rechecks that exact wake before a single Enter.
 A matching `UserPromptSubmit` or eligible `Stop` hook can deliver the queued body
-even if no wake arrives. Idle panes without a hook event have no delivery deadline.
-A pane in an unselected window can receive a wake. Copy mode, a pane behind
-a zoomed pane, synchronized panes and unrecognized layouts stay queued.
+even if no wake arrives. A pane in an unselected window can receive a wake.
+Copy mode, a pane behind a zoomed pane, synchronized panes and unrecognized
+layouts cannot receive a typed wake.
 Treat an uncertain composer as user input. Never clear it or force submission.
+
+When Chat cannot type, the request does not need the input line. The pane can
+be any size, and a draft stays in place. On Claude, a plugin monitor announces
+a request that is still queued when the agent is idle. On Codex, the sender
+runs `codex queue` for the session that the recipient's last hook recorded.
+A Codex session without a prompt yet still needs a readable input line.
 
 A draft containing only spaces can look empty when the cursor is at Home.
 
 A request can arrive after the recipient's `Stop` hook reads the inbox but
-before the pane becomes idle. If the pane is still busy, the request waits
-for the next `UserPromptSubmit` or eligible `Stop` event.
+before the pane becomes idle. The Claude monitor announces it. On Codex, it
+waits for the next `UserPromptSubmit` or `Stop` event.
 
 | Result | Evidence and action |
 |---|---|
@@ -827,6 +833,8 @@ and health notices. These hooks do not approve or deny operations.
 `Stop` on both providers. `chronos` differs by provider: Claude registers
 `UserPromptSubmit` plus a throttled `PostToolBatch` refresh, while Codex registers
 only `UserPromptSubmit`, so `CHRONOS_INTERVAL_MIN` has no effect there.
+On Claude, `session-chat` also runs one plugin monitor in each session, and the
+footer shows `1 monitor`. A new session or `/reload-plugins` starts it.
 
 A registered hook does not turn a feature on. `knowledge`'s automatic recall and
 Stop nudge are opt-in. Its SessionStart snapshot detector is automatic, but is

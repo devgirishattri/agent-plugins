@@ -63,7 +63,8 @@ class QueuedHook(unittest.TestCase):
                                                 input=json.dumps(dict(hook_event_name=event, stop_hook_active=active), indent=2),
                                                 env=env, text=True, capture_output=True, timeout=5)
                         self.assertEqual(result.returncode, 0, result.stderr)
-                        if event == 'Stop' and (active or decoder == 'none'):
+                        # Claude Code drops the text after eight continuations. Codex has no such limit.
+                        if event == 'Stop' and (decoder == 'none' or (active and variable != '$PLUGIN_ROOT')):
                             self.assertEqual(result.stdout, '')
                             self.assertFalse(receipt.exists())
                         else:
