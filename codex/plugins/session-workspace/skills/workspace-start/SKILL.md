@@ -96,6 +96,6 @@ bash "$PLUGIN_ROOT/scripts/workspace.sh" start $ARGUMENTS
 
 Use `--config PATH` to pick a project file and `--no-attach` to stay in the
 current session. Use `workspace show NAME` or `workspace hide NAME` to change
-a worker’s visibility. A worker is ready for a packet after `[ready]`.
-On `[not ready]` inspect the existing pane and report any provider trust prompt.
-An agent can still be running after a timeout.
+a worker’s visibility. A `[ready]` result means the agent showed an empty input line through the configured settle window.
+On `[not ready]`, check Workspace status. Report setup and trust prompts to the user.
+Leave choices and drafts untouched. An agent can still be running after a timeout.

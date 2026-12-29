@@ -4341,6 +4341,43 @@ FRAMES = {
     "claude": "stand-in agent\n\n❯ \n",
     "menu": "Trust this folder?\n› 1. Yes, continue\n  2. No, quit\n",
     "blank": "stand-in agent is starting\n",
+    "setup": "Hook settings\n❯ Enable fixture-probe\n",
+    "trust": "Trust plugin changes?\n› Allow fixture-probe\n",
+    "draft": "› fixture-probe\n",
+    "busy": "esc to interrupt\n› \n",
+    "busy-gap": "Working \x1b[1mesc\x1b[0;2m to interrupt\x1b[0m\n\n────\n❯ \n────\n  ? for shortcuts\n",
+    "busy-space": "Working esc to interrupt\n\n\n› \n",
+    "busy-wrap": "Working (12s · esc to\n  interrupt)\n\n────\n❯ \n────\n  ⏵⏵ auto mode on (shift+tab to cycle)\n",
+    "busy-word": "Working (12s · esc to inter\n  rupt)\n\n› \n",
+    "busy-stop": "Working (12s · esc to st\nop)\n\n› \n",
+    "busy-queue": "Working esc to interrupt\n\nQueued: next task\n\n› \n",
+    "stop": "esc to stop\n› \n",
+    "approval": "Approval needed\n› \n",
+    "footer": "I updated the trust handling. Untrusted input.\n› \n\n  gpt-5 high · 95% context left\n",
+    "hint": "› \x1b[2mExplain this codebase\x1b[0m\n",
+    "bold": "\x1b[1m›\x1b[0m \x1b[2mExplain this codebase\x1b[0m\n",
+    "bold-draft": "\x1b[1m›\x1b[0m Explain this codebase\n",
+    "spaces-draft": "›    \n",
+    "older-idle": "› \n",
+    "older-draft": "›    \n",
+    "reverse": "› \x1b[7mE\x1b[0;2mxplain this codebase\x1b[0m\n",
+    "claude-hint": '❯ \x1b[2mTry "write a test"\x1b[0m\n',
+    "claude-draft": '❯ Try "write a test"\n',
+    "hint-draft": "› Explain this codebase\n",
+    "hint-color": "› \x1b[38;2;111;111;111mExplain this codebase\x1b[0m\n",
+    "unknown-hint": "❯ \x1b[2mfixture-probe\x1b[0m\n",
+    "wrong-cursor": "› \x1b[2mExplain this codebase\x1b[0m\n",
+    "boxed": "╭──────╮\n│ >    │\n╰──────╯\n",
+    "boxed-draft": "╭──────╮\n│ > hi │\n╰──────╯\n",
+    "continuation": "›\n\n  fixture-probe\n",
+    "indented": " ❯ 1. Yes\n  2. No\n",
+    "custom": "❯\n────\nrepo main\n⏵⏵ auto mode on (shift+tab to cycle)\n",
+    "wrapped": "❯\n────\n  ⏵⏵ bypass permissions on (shift+tab to\ncycle)\n",
+    "wrapped-draft": "❯\n────\n  ⏵⏵ bypass permissions on (shift+tab to\nfixture-probe\n",
+    "fast": "›\n\n  gpt-5 high fast · ~/repo name\n",
+    "other-model": "›\n\n  o3 high · ~/sample\n",
+    "old": "• Review hooks\n  trust the output.\n\n› \n",
+    "permissions": "❯ \n────\n  ⏵⏵ accept edits on (shift+tab to cycle)\n",
 }
 
 
@@ -4380,6 +4417,10 @@ while args and args[0].startswith("-"):
         args = args[1:]
 command = args[0] if args else ""
 if command == "display-message":
+    if "#{cursor_x}" in args[-1]:
+        token = pick("frames", 1, "blank")
+        print("%%7 78 0 0 %d 0" % (23 if token == "wrong-cursor" else 2))
+        sys.exit(0)
     state = pick("states", bump("n_display"), "live")
     if state == "gone":
         sys.exit(1)
@@ -4389,10 +4430,17 @@ elif command == "capture-pane":
     with open(os.path.join(state_dir, "capture.log"), "a") as handle:
         handle.write(repr(time.time()) + "\n")
     token = pick("frames", call, "blank")
+    if token.startswith("older-") and ("-T" in args or "-N" not in args):
+        sys.exit(1)
     if token == "late":
         time.sleep(0.7)
         token = "input"
-    sys.stdout.write(FRAMES[token])
+    if token == "busy-gap" and "-e" not in args:
+        sys.stdout.write("Working esc to interrupt\n\n────\n❯ \n")
+    elif token == "spaces-draft" and "-N" not in args:
+        sys.stdout.write("›\n")
+    else:
+        sys.stdout.write(FRAMES[token])
 else:
     sys.exit(1)
 EOF
@@ -4472,6 +4520,63 @@ if [ "$SWT_RD_STATUS" -eq 0 ] && [ "$SWT_RD_CAPS" -eq 1 ]; then
 else
   fail "agent ready settle: SESSION_WORKSPACE_AGENT_READY_SETTLE_MS=0 accepts the first input line (one capture)" "$(swt_ready_detail "")"
 fi
+
+# Unnumbered choices and user input can share an idle prompt glyph.
+# The steady Codex and Claude controls above and below must still pass.
+for screen in setup trust draft busy; do
+  swt_ready_run 0 0 "$screen" live
+  if [ "$SWT_RD_STATUS" -eq 1 ] && [[ "$SWT_RD_OUT" = *"$screen"* && "$SWT_RD_OUT" != *fixture-probe* ]]; then
+    pass "agent ready: $screen blocks readiness and keeps screen text private"
+  else
+    fail "agent ready: $screen must block readiness" "$(swt_ready_detail "")"
+  fi
+done
+
+for screen in stop approval footer permissions; do
+  swt_ready_run 0 0 "$screen" live
+  case "$screen" in stop|approval) expected=1 ;; *) expected=0 ;; esac
+  if [ "$SWT_RD_STATUS" -eq "$expected" ]; then
+    pass "agent ready: $screen screen"
+  else
+    fail "agent ready: $screen screen" "$(swt_ready_detail "")"
+  fi
+done
+
+# Verify the status word too. The original readiness test accepted a
+# generic unknown screen for an indented approval menu.
+for screen in hint reverse claude-hint claude-draft hint-draft hint-color unknown-hint wrong-cursor \
+              bold bold-draft busy-gap busy-space busy-wrap busy-word busy-stop busy-queue \
+              spaces-draft older-idle older-draft wrapped-draft \
+              boxed boxed-draft continuation indented custom wrapped fast other-model old hint,draft; do
+  swt_ready_run 0 0 "$screen" live
+  case "$screen" in
+    indented) expected=1; reason=setup ;;
+    busy-*) expected=1; reason=busy ;;
+    *-draft|hint-color|unknown-hint|wrong-cursor|continuation|hint,draft) expected=1; reason=draft ;;
+    *) expected=0; reason="" ;;
+  esac
+  if [ "$SWT_RD_STATUS" -eq "$expected" ] && [[ "$SWT_RD_OUT" = *"$reason"* && "$SWT_RD_OUT" != *fixture-probe* ]]; then
+    pass "agent ready: verified $screen screen"
+  else
+    fail "agent ready: verified $screen screen" "$(swt_ready_detail "")"
+  fi
+done
+
+# Retirement uses a separate, unstyled capture even when the TUI changes
+# attributes in the middle of the busy marker.
+for screen in input busy-gap; do
+  printf '%s\n' "$screen" > "$SWT_RD_STATE/frames"
+  status=0
+  output="$(SWT_READY_STATE="$SWT_RD_STATE" SWT_READY_SOCKET="$SWT_RD_DIR/bound.sock" \
+    SESSION_WORKSPACE_TMUX_SOCKET="$SWT_RD_DIR/bound.sock" PATH="$SWT_RD_DIR/bin:$PATH" \
+    python3 "$SWT_AGENT_PANE" busy --pane-id %7 --pane fixture 2>&1)" || status=$?
+  if { [ "$screen" = input ] && [ "$status" -eq 0 ]; } ||
+     { [ "$screen" = busy-gap ] && [ "$status" -eq 1 ] && [[ "$output" = *"turn is running"* ]]; }; then
+    pass "agent busy: $screen uses plain capture"
+  else
+    fail "agent busy: $screen uses plain capture" "$status $output"
+  fi
+done
 
 # 6. A pane that exits or closes during the window is reported as such.
 swt_ready_run 10 600 input live,dead

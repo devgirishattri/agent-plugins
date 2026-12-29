@@ -2965,22 +2965,46 @@ class Workers(Base):
             self.assertIn(result.returncode, (0, 4), self.out(result))
             sent = (messages / 'sent-log.tsv').read_text().splitlines()[-1].split('\t')
             self.assertEqual(sent[2:5], ['sample-master', name, 'send'])
-            self.assertEqual(sent[6], message)
+            self.assertEqual(sent[6], '[private]')
             uid, delivery = sent[1], sent[5]
             self.assertRegex(uid, r'^[0-9a-f]{16}$')
-            if delivery == 'live':
-                self.assertEqual(result.returncode, 0, self.out(result))
-                screen = self.tmux('capture-pane', '-p', '-J', '-t', self.pane(name)['id'])
-                self.assertIn('id:%s' % uid, screen)
-                self.assertIn(message, screen)
-            else:
-                self.assertIn(delivery, ('queued', 'unsubmitted'), sent)
-                self.assertEqual(result.returncode, 4 if delivery == 'unsubmitted' else 0, self.out(result))
-                queue = (messages / 'queue' / (name + '.tsv')).read_text().splitlines()
-                self.assertTrue(any(row.split('\t')[:3] == [uid, 'send', 'sample-master']
-                                    and row.split('\t')[-1] == message for row in queue), queue)
+            # Neither stand-in is a verified interactive composer. Its body
+            # stays in one bound row, independent of visibility.
+            self.assertEqual(delivery, 'queued', sent)
+            self.assertEqual(result.returncode, 0, self.out(result))
+            self.assertIn('Message id: ' + uid, result.stdout)
+            queue = (messages / 'queue' / (name + '.tsv')).read_text().splitlines()
+            self.assertEqual(len(queue), 1)
+            self.assertEqual(queue[0].split('\t')[:3], [uid, 'send', 'sample-master'])
+            self.assertEqual(queue[0].split('\t')[-1], message)
+            screen = self.tmux('capture-pane', '-p', '-J', '-t', self.pane(name)['id'])
+            self.assertNotIn(message, screen)
+            self.assertNotIn(uid, screen)
             deliveries.append(delivery)
         self.assertEqual(deliveries[0], deliveries[1], deliveries)
+
+    def test_10c_running_agent_input_readiness(self):
+        # Change only the disposable fixture's startup display. Status and
+        # startup must leave these choices untouched and omit their contents.
+        for checkout, state, screen in (
+                ('web', 'setup', r'Hook settings\n❯ Enable fixture-probe'),
+                ('vue3', 'trust', r'Trust plugin changes?\n› Allow fixture-probe')):
+            (self.root / 'bin/codex').write_text(AGENT.replace(r'stand-in agent\n\n› ', screen))
+            result = self.worker(checkout=checkout, owner='sample-master',
+                                 env=dict(self.env, SESSION_WORKSPACE_AGENT_READY_TIMEOUT='2'))
+            self.assertEqual(result.returncode, 1, self.out(result))
+            self.assertIn(state + ' prompt', self.out(result))
+            self.assertNotIn('fixture-probe', self.out(result))
+        rows = {row['pane']: row for row in json.loads(self.script('workspace-status', '--json').stdout)}
+        self.assertEqual(rows['sample-master']['readiness'], 'ready')
+        human = self.script('workspace-status').stdout
+        self.assertNotIn('fixture-probe', human + json.dumps(rows))
+        for name, state in (('sample-web-executor', 'setup'), ('sample-vue3-executor', 'trust')):
+            self.assertTrue(rows[name]['running'])
+            self.assertEqual(rows[name]['health'], 'healthy')
+            self.assertEqual(rows[name]['readiness'], state)
+            self.assertIn('readiness=' + state, human)
+            self.assertIn('fixture-probe', self.tmux('capture-pane', '-p', '-t', self.pane(name)['id']))
 
     def test_11_stale_records(self):
         r = self.worker(owner='sample-master')

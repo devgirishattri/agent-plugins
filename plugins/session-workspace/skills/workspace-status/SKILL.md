@@ -44,6 +44,12 @@ started it. A line on stderr reports a running
 Relay the line. The upgrade steps are in the
 [session-workspace guide](../session-workspace/SKILL.md#project-setup).
 
+For a running agent, check `readiness` separately from `health`.
+A `ready` snapshot shows an empty input line. Session Chat checks the composer again before typing.
+Report `setup` and `trust` prompts to the user. Never answer them.
+Wait on `busy`, preserve `draft`, and treat `unknown` as unverified.
+A running agent can still be waiting for setup. Status cannot confirm message receipt.
+
 Worker settings are recorded at launch. `inherit` means the provider
 chooses. For the orchestrator, status shows project settings. In-session
 model changes are outside this report.

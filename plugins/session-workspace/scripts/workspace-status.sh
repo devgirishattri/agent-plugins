@@ -249,6 +249,15 @@ while IFS= read -r session_json; do
     [ "$health" = "healthy" ] && [ "$launched" -eq 1 ] && running=true
 
     readiness="n/a"
+    # Only inspect a launched, managed agent. Do not expose screen text,
+    # interact with prompts, or conflate process health and input readiness.
+    if [ "$p_runtime" != shell ] && [ "$running" = true ] && [ -z "$p_port" ] && [ "$p_browser" != true ]; then
+      readiness=unknown
+      if [ "$HAVE_PY" = 1 ]; then
+        observed="$(python3 -B "$HERE/agent-pane.py" status --pane-id "$found_pane" 2>/dev/null)" || observed=""
+        case "$observed" in ready|setup|trust|busy|draft) readiness="$observed" ;; esac
+      fi
+    fi
     if printf '%s' "$PLAN_JSON" | jq -e '.schema_version == 5 or .schema_version == 6' >/dev/null && [ -n "$p_port" ] && [ "$p_browser" != "true" ]; then
       readiness="$(python3 "$HERE/service-ports.py" probe "$p_port")"
     fi
