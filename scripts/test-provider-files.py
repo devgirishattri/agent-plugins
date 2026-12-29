@@ -3,6 +3,7 @@
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -75,6 +76,34 @@ def check(root):
             f"{len(different)} recorded differences")
 
 
+def check_cache(root):
+    """Workspace runs these files from the installed plugin. Python must cache nothing there."""
+    guard = "sys.dont_write_bytecode = True"
+    runs = (["agent-pane.py", "--help"],
+            ["-c", "import runpy; runpy.run_path('idle-watch.py')['_ports_module']()"])
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
+    for tree in ("plugins", "codex/plugins"):
+        with tempfile.TemporaryDirectory() as tmp:
+            scripts = Path(tmp) / "scripts"
+            shutil.copytree(root / tree / "session-workspace/scripts", scripts)
+
+            def cached(name):
+                # Collect the cache in one place. Apple's Python never writes it next to a script.
+                cache = Path(tmp) / name
+                for run in runs:
+                    subprocess.run(["python3", "-X", f"pycache_prefix={cache}", *run], cwd=scripts,
+                                   env=env, check=True, stdout=subprocess.DEVNULL)
+                return {p.name.split(".")[0] for p in cache.rglob("*.pyc")} & {"composer", "service-ports"}
+
+            if left := cached("shipped"):
+                raise SystemExit(f"{tree}/session-workspace: Python caches {sorted(left)} in the installed plugin")
+            for file in ("agent-pane.py", "idle-watch.py"):
+                path = scripts / file
+                path.write_text(path.read_text(encoding="utf-8").replace(guard, ""), encoding="utf-8")
+            if len(cached("control")) != 2:
+                raise SystemExit("Provider file control failed to detect a Python cache")
+
+
 def controls():
     """Exercise discovery and comparison on a new pair of binary files."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -125,4 +154,5 @@ def controls():
 
 if __name__ == "__main__":
     controls()
+    check_cache(ROOT)
     print(check(ROOT))

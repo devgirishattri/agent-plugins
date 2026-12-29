@@ -18,7 +18,7 @@ Every plugin below ships for both providers at the same version number.
 | `session-chat` | 0.25.1 | Name tmux panes, send messages and filter optional task updates |
 | `session-scheduler` | 0.11.0 | Assign and review tasks, retain decisions and reserve shared resources |
 | `knowledge` | 0.10.0 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.35.3 | Manage tmux workers, services and Chrome DevTools, report usage and coordinate reviews |
+| `session-workspace` | 0.35.4 | Manage tmux workers, services and Chrome DevTools, report usage and coordinate reviews |
 | `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.4.1 | Guide users through changed controls with a live, clickable tour in a running app |
 

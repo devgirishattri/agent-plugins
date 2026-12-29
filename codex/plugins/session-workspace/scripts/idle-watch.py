@@ -90,6 +90,7 @@ import sys
 import time
 from pathlib import Path
 
+sys.dont_write_bytecode = True  # Installed files must stay as released.
 HERE = Path(__file__).resolve().parent
 WATCH_OPTION = '@session_workspace_idle_watcher'
 MARKER_PROJECT = '@session_workspace_project'

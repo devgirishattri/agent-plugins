@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — Workspace 0.35.4
+
+- Workspace no longer leaves a Python cache folder, `scripts/__pycache__`, in the
+  installed plugin when it starts or stops a worker or watches an idle service.
+  A comparison of the installed files with the release failed on this folder.
+- No settings or stored data change. To roll back, reinstall the previous version.
+
 ## Unreleased — Chat 0.25.1
 
 - A working agent gets a message after its current step again. Since 0.23.0,

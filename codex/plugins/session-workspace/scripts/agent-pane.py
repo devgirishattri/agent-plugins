@@ -50,6 +50,7 @@ import sys
 import time
 from pathlib import Path
 
+sys.dont_write_bytecode = True  # Installed files must stay as released.
 import composer
 
 TURN_RE = re.compile(r"esc to interrupt", re.IGNORECASE)
