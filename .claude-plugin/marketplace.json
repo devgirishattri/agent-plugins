@@ -86,7 +86,7 @@
     {
       "name": "session-scheduler",
       "description": "Thin file-backed task ledger for orchestrator \u2192 executor workflows. Uses session-chat (>=0.17.24) for pane-verified transport.",
-      "version": "0.10.0",
+      "version": "0.10.1",
       "author": {
         "name": "Girish Attri"
       },

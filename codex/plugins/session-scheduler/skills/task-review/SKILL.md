@@ -72,3 +72,11 @@ For a task with a verification contract, read `../task-contract/SKILL.md`.
 Contract assignment accepts only pane, id and one prompt. Review, done and block
 require `<id> --generation <N> "<note>"`; only the bound reviewer may complete.
 Force never bypasses the contract. Inspect the task first to use its generation.
+
+Only one `task-review` can dispatch for the same task at a time across both providers.
+On a busy dispatch, interrupted helper or failed metadata write, inspect task status and Chat delivery before any retry.
+A missing timestamp does not prove failure. Never resend uncertain work.
+A submitted Chat wake leaves the request queued until a recipient hook processes it.
+Use the review request ID to check receipt. The assigner's acknowledgement is separate.
+If the reviewer has left, the assigner can inspect `task-block --supersede-review` for an ordinary reviewed execution.
+A completed replacement must have its own independent verdict.

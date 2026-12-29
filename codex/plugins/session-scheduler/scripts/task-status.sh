@@ -60,7 +60,7 @@ ROW_FILTER='[.id,.status,(.meta.workflow_id // .workflow_id // "-"),(.stage // "
 VERDICT_STATE_JQ='(.notification.state // "unknown") as $st
   | if $st == "pending" then "pending (UNCONFIRMED: no outcome was recorded; the notification may or may not have been sent)"
     elif $st == "delivered" then "delivered"
-    elif $st == "queued" then "queued (durable; it arrives on the recipient'"'"'s next turn)"
+    elif $st == "queued" then "queued (durable, receipt unconfirmed)"
     elif $st == "inline-fallback" then "inline-fallback (durable dispatch failed; a bounded pointer was sent inline; a duplicate pointer is possible)"
     elif $st == "failed" then "failed (delivery not confirmed: the transport reported failure; the verdict artifact is durable)"
     elif $st == "not-required" then "not-required (no distinct assigner to notify)"
@@ -135,6 +135,8 @@ case "$MODE" in
       | (select(.review_dispatch_status != null)
           | "Review dispatch\t" + ({review_dispatch_status, review_dispatched_at} | tojson)),
         (.last_ack | objects | "Last acknowledgement\t" + ({event, target, status, at} | tojson))' "$task"
+    jq -r '.meta.review_supersession | objects
+      | "Superseded review (no approval)\t" + tojson' "$task"
     print_verdict_events "$task"
     deps=$(jq -r '(.depends_on // [])[]' "$task" 2>/dev/null)
     if [ -n "$deps" ]; then

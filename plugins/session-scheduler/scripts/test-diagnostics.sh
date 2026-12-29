@@ -205,7 +205,7 @@ mk_chat() { # mk_chat <dir> [with-helper|no-helper]
   local d="$1"
   mkdir -p "$d/scripts" "$d/.claude-plugin"
   printf '{ "name": "session-chat", "version": "0.17.24" }\n' > "$d/.claude-plugin/plugin.json"
-  cp "$CHAT_SRC/lib.sh" "$d/scripts/"
+  cp "$CHAT_SRC"/{lib,delivery,transport}.sh "$d/scripts/" || exit 1
   printf '%s\n' '#!/usr/bin/env bash' 'printf "%s" "${SESSION_CHAT_PANE_NAME:-}"' > "$d/scripts/get-my-name.sh"
   [ "${2:-with-helper}" = with-helper ] && cp "$CHAT_SRC/own-draft-check.sh" "$d/scripts/"
   cat > "$d/scripts/dispatch-to-session.sh" <<'STUB'

@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import runpy
 import stat
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -225,17 +226,113 @@ def evidence(actor, tid, mode, request, value, *rest):
     return output
 
 
+def dispatch_digest(task, request):
+    meta = task["meta"]
+    if "review_packet_sha256" in meta:
+        value = meta["review_packet_sha256"]
+        require(isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value),
+                "missing dispatch digest")
+        return value
+    # Older ledgers have no digest. Only corroborate the packet with a
+    # retained, exact-route copy in the launch-inherited private mailbox.
+    missing = "legacy request requires the original private dispatch copy in the shared mailbox"
+    mailbox = Path(os.environ.get("SESSION_CHAT_TARGET_MESSAGES_DIR", ""))
+    require(mailbox.is_absolute() and mailbox != Path("/") and mailbox.resolve() == mailbox, missing)
+    st = mailbox.stat()
+    require(stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077, missing)
+    route = f"{task['assignee']}-to-{task['reviewer']}"
+    require(route.count("-to-") == 1, missing)
+    matches = [path for path in mailbox.glob(f"*-{request}-*.md")
+               if re.fullmatch(r"[0-9]+-[0-9]+-" + request + r"-.+\.md", path.name)]
+    require(len(matches) == 1 and matches[0].name.split("-", 3)[3] == route + ".md", missing)
+    return digest(read_private(matches[0]))
+
+
+def supersede(actor, tid, request, other_id, other_request, stamp):
+    """Prepare an owner decision while task-block holds both ledger locks."""
+    reason = sys.stdin.read()
+    require(reason.strip() and not reason.startswith("--") and tid != other_id and
+            request != other_request, "distinct requests and a reason required")
+    root = Path(os.environ["SESSION_SCHEDULER_HOME"])
+
+    def load(task_id, expected, status):
+        require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", task_id), "invalid task")
+        task = json.loads(read_private(root / "tasks" / (task_id + ".json")))
+        meta = task["meta"]
+        require("contract" not in task and "review_supersession" not in meta and
+                task["id"] == task_id and task["stage"] == "execute" and task["status"] == status and
+                task["assigner"] == actor and meta["scheduler_home"] == str(root) and
+                re.fullmatch("[a-f0-9]{8,16}", expected) and meta["review_request_msg_id"] == expected and
+                meta["review_dispatch_status"] in ("queued", "delivered") and meta["review_dispatched_at"],
+                "stale or missing request")
+        roles = [task[key] for key in ("assigner", "assignee", "reviewer")]
+        require(all(re.fullmatch(r"[A-Za-z0-9_.-]+", role) for role in roles) and len(set(roles)) == 3,
+                "distinct roles required")
+        entry = task["history"][-1 if status == "review" else -2]
+        require(entry["event"] == "review" and entry["actor"] == task["assignee"] and
+                entry["note"].strip() and "(forced)" not in entry["note"], "missing executor submission")
+        packet_sha = dispatch_digest(task, expected)
+        review_packet(root, task, entry, packet_sha, None)
+        return task, entry["note"], packet_sha
+
+    old, note, packet = load(tid, request, "review")
+    new, other_note, other_packet = load(other_id, other_request, "done")
+    workflow = old["meta"]["workflow_id"]
+    require(isinstance(workflow, str) and workflow.strip() and workflow == new["meta"]["workflow_id"] and
+            old["reviewer"] != new["reviewer"] and new["reviewer"] != old["assignee"] and
+            old["meta"].get("approval_mode") == new["meta"].get("approval_mode"), "unrelated replacement")
+    entry = new["history"][-1]
+    require(entry["event"] == "done" and entry["actor"] == new["reviewer"], "missing independent verdict")
+    verdict = closing_note(root, new, entry, other_request, None)
+    require(verdict.strip() and "(forced)" not in verdict, "missing verdict")
+    if old["meta"].get("approval_mode") == "git":
+        subject = review_subject(note)
+        require(review_subject(other_note) == subject, "wrong replacement subject")
+        validate_approval(verdict, subject, other_request)
+    else:
+        require(note == other_note, "different executor evidence")
+        subject = digest(note.encode())
+
+    # Unknown inventory is never evidence of retirement. Require exactly one
+    # live owner on the same server. Refuse a retained or reused reviewer name.
+    panes = subprocess.run(["tmux", "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{@name}"],
+                           capture_output=True, check=True, timeout=5, text=True)
+    records = [re.fullmatch(r"%[0-9]+ ([01]) (.*)", row) for row in panes.stdout.splitlines()]
+    require(not panes.stderr and all(records) and
+            [row[1] for row in records if row[2] == actor] == ["0"] and
+            all(row[2] != old["reviewer"] for row in records), "original reviewer present or unknown")
+    old["meta"]["review_supersession"] = dict(
+        at=stamp, actor=actor, request=request, reviewer=old["reviewer"], packet_sha256=packet,
+        replacement_task=other_id, replacement_request=other_request, replacement_reviewer=new["reviewer"],
+        replacement_packet_sha256=other_packet, replacement_verdict_sha256=digest(verdict.encode()),
+        subject=subject, approval_granted=False)
+    old["status"] = "blocked"
+    old["updated_at"] = stamp
+    old["history"].append(dict(ts=stamp, event="blocked", actor=actor, note=reason,
+                               superseded_request=request, replacement_task=other_id,
+                               replacement_request=other_request))
+    return json.dumps(old)
+
+
 if __name__ == "__main__":
     try:
-        if sys.argv[1:2] == ["--transition"] and len(sys.argv) == 5:
+        if sys.argv[1:2] == ["--packet-digest"] and len(sys.argv) == 3:
+            # Chat strips trailing newlines and writes a single final newline.
+            print(digest(read_private(Path(sys.argv[2]).absolute()).rstrip(b"\n") + b"\n"))
+        elif sys.argv[1:2] == ["--supersede-review"] and len(sys.argv) == 8:
+            sys.stdout.write(supersede(*sys.argv[2:]))
+        elif sys.argv[1:2] == ["--transition"] and len(sys.argv) == 5:
             transition(*sys.argv[2:])
         else:
             sys.stdout.write(evidence(*sys.argv[1:]))
-    except (ValueError, AttributeError, RuntimeError, OSError, KeyError, IndexError, TypeError) as exc:
+    except (ValueError, AttributeError, RuntimeError, OSError, subprocess.SubprocessError, KeyError, IndexError, TypeError) as exc:
         detail = "Review evidence unavailable or stale."
         # Only surface our own fixed messages. Parser and filesystem diagnostics
         # can contain paths or data from the task.
         if type(exc) is ValueError and str(exc) in {
+            "legacy request requires the original private dispatch copy in the shared mailbox",
+            "missing dispatch digest",
+            "original reviewer present or unknown", "different executor evidence", "unrelated replacement",
             "stale contract packet or unsupported format", "unexpected packet header",
             "expected REVIEW <full subject digest> <checks>",
             "review packet digest changed", "expired or future approval", "changed or unlinked verdict",

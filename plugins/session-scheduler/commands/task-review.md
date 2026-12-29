@@ -35,3 +35,11 @@ If the script reports that `SESSION_SCHEDULER_HOME` is not set, stop. Stop also 
 - Transport: after the status write, this helper performs nested session-chat/tmux transport (ordinary assigner ack and reviewer dispatch, or reviewer dispatch only for a contracted task). Use existing grants. Request scoped access only if the provider requires it for this exact helper. Use one literal Bash segment. Never bypass the sandbox or change the authorized actor, route or scope.
 - Report the actual ledger state, reviewer transport outcome, and any ordinary assigner acknowledgement separately. Verify the reviewer's action through a correlated reply, their receipt or a ledger transition by the bound reviewer. Otherwise report their action as unverified.
 - For an ordinary task in `review`, a missing successful dispatch timestamp can also mean delivery succeeded and the timestamp write failed. Check the recipient or outbox before retrying and never duplicate a delivered packet. A dispatch-only retry uses the latest stored review note when present, and the supplied note otherwise. Claude prints `(original review note reused on retry)` only when it actually reuses a stored note. Never use --force to repair a notification. For contracted review, inspect and reconcile an uncertain outcome through the owner.
+
+Only one `task-review` can dispatch for the same task at a time across both providers.
+On a busy dispatch, interrupted helper or failed metadata write, inspect task status and Chat delivery before any retry.
+A missing timestamp does not prove failure. Never resend uncertain work.
+A submitted Chat wake leaves the request queued until a recipient hook processes it.
+Use the review request ID to check receipt. The assigner's acknowledgement is separate.
+If the reviewer has left, the assigner can inspect `task-block --supersede-review` for an ordinary reviewed execution.
+A completed replacement must have its own independent verdict.

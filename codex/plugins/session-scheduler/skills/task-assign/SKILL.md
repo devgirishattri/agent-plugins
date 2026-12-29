@@ -46,7 +46,7 @@ Invoke the installed helper as one literal Bash segment. Never bypass the sandbo
 
 Preserve the recorded role, recipient and authorization. Never use --force to repair transport.
 
-For a contracted task, the helper accepts only the pane, task ID and one prompt. Force never bypasses the contract. It reserves a generation before dispatch. Session-chat status 4 means the packet is queued with staged input. Involve the user only if it remains blocked. If transport reports an uncertain outcome, inspect the task and follow the assigner's reconciliation procedure. [Task contracts](../task-contract/SKILL.md)
+For a contracted task, the helper accepts only the pane, task ID and one prompt. Force never bypasses the contract. It reserves a generation before dispatch. Chat status 4 means the packet is queued and wake submission is uncertain. Check delivery with the user if blocked. Do not resend, edit input or press Enter. If transport reports an uncertain outcome, inspect the task and follow the assigner's reconciliation procedure. [Task contracts](../task-contract/SKILL.md)
 
 ## Assignments without a verification contract
 
@@ -54,9 +54,9 @@ On a hard dispatch failure, the ledger
 is still not updated, the prompt and automatic handoff file are rolled back,
 and the per-task handoff directory is removed if empty. Fix the hard transport
 cause and retry the same legal assignment. An unsubmitted dispatch (session-chat
-status 4, the packet line staged in the executor's input) is not a hard
+status 4, wake submission uncertain) is not a hard
 failure: the prompt stays, the ledger records the assignment, the output says
-`Dispatch: unsubmitted`, and a WARN names the pane. Only if still blocked, ask the user to verify and submit that message.
+`Dispatch: unsubmitted`, and a WARN names the pane. Check delivery with the user if blocked. Do not resend, edit input or press Enter.
 Do not rerun task-assign.
 
 - `--eta MINUTES` — stores `eta_at`; overdue tasks are flagged `OVERDUE` in status/board views.

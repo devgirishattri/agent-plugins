@@ -40,6 +40,12 @@ validate_task_id "$ID" || { sched_diag_emit task="$ID"; exit 1; }
 FILE=$(task_file "$ID") || exit 1
 [ -f "$FILE" ] || { echo "ERROR: Task not found: $ID" >&2; sched_diag_emit reason=sched.task.not_found task="$ID" lib=0; exit 1; }
 
+source "$SCHEDULER_SCRIPTS_DIR/review/dispatch.sh" || exit 1
+if ! review_dispatch_begin "$ID" "$FILE"; then
+  echo "ERROR: review dispatch busy or unavailable. Check task status and delivery. Do not resend." >&2
+  exit 1
+fi
+
 # Canonical review-delivery state lives under .meta so Claude and Codex can
 # safely retry one another's hand-offs. Older Codex releases wrote these keys
 # at the task root. Migrate those aliases only when the canonical key is
@@ -50,7 +56,8 @@ sched_diag_reset
 if jq -e '(.meta | type != "object") or (.meta | has("review_last_dispatch_attempt_at"))
     or (keys | any(test("^review_(prompt_file|dispatched_at|dispatch_status|dispatch_attempt_at|last_dispatch_attempt_at|dispatch_attempts|dispatch_error)$")))' "$FILE" >/dev/null; then
   task_jq_update "$FILE" '
-    (.meta | if type == "object" then . else {} end) as $meta
+    if .meta.review_supersession != null then error("a superseded review is terminal") else . end
+    | (.meta | if type == "object" then . else {} end) as $meta
     | .meta = $meta
     | .meta.review_prompt_file =
         (if (.meta | has("review_prompt_file")) then .meta.review_prompt_file
@@ -131,6 +138,7 @@ fi
 
 ASSIGNER=$(jq -r '.assigner // ""' "$FILE")
 REVIEW_DISPATCHED=0
+RV_RECOVERY="Check task-status $ID and Chat delivery. Recipient receipt is unconfirmed. Do not resend."
 if [ -n "$REVIEWER" ] && [ "$REVIEWER" != "$ACTOR" ]; then
   CHAT_ROOT=$(session_chat_root 2>/dev/null || true)
   if [ -n "$CHAT_ROOT" ]; then
@@ -194,6 +202,9 @@ if [ -n "$REVIEWER" ] && [ "$REVIEWER" != "$ACTOR" ]; then
       echo "WARN: could not write the review packet; no reviewer dispatch was attempted. Task is in review; do not replay the transition. Fix the cause and retry reviewer dispatch only." >&2
       sched_diag_emit reason=sched.review.packet_write_failed committed="$RV_COMMITTED" nfor=reviewer_request task="$ID" lib=0
     else
+    # Record the exact normalized packet with the request. Without a digest,
+    # ordinary dispatch can still proceed but supersession is disabled.
+    REVIEW_SHA=$(python3 -I -B "$SCHEDULER_SCRIPTS_DIR/review/evidence.py" --packet-digest "$REVIEW_PROMPT" 2>/dev/null) || REVIEW_SHA=""
     DISPATCH_OUTPUT=$(bash "$CHAT_ROOT/scripts/dispatch-to-session.sh" "$REVIEWER" "$REVIEW_PROMPT")
     DISPATCH_RC=$?
     REVIEW_REQUEST_ID=""
@@ -208,12 +219,11 @@ if [ -n "$REVIEWER" ] && [ "$REVIEWER" != "$ACTOR" ]; then
       [ "$DISPATCH_RC" -eq "$SESSION_CHAT_UNSUBMITTED" ] && sched_warn_unsubmitted "$REVIEWER" "review packet"
       case "$DISPATCH_RC:$DISPATCH_OUTPUT" in
         3:*|4:*) REVIEW_DISPATCH_STATUS="queued" ;;
-        *"Queued dispatch"*|*"Queued to "*) REVIEW_DISPATCH_STATUS="queued" ;;
+        *"Queued dispatch"*|*"Queued to "*|*"Submitted dispatch wake"*) REVIEW_DISPATCH_STATUS="queued" ;;
         *) REVIEW_DISPATCH_STATUS="delivered" ;;
       esac
-      [ -n "$DISPATCH_OUTPUT" ] && printf '%s\n' "$DISPATCH_OUTPUT"
       sched_diag_reset
-      task_jq_update "$FILE" --arg prompt "$REVIEW_PROMPT" --arg now "$NOW" --arg status "$REVIEW_DISPATCH_STATUS" --arg rid "$REVIEW_REQUEST_ID" \
+      review_dispatch_stamp \
         '(.meta //= {})
          | .meta.review_prompt_file=$prompt
          | .meta.review_dispatched_at=$now
@@ -221,22 +231,23 @@ if [ -n "$REVIEWER" ] && [ "$REVIEWER" != "$ACTOR" ]; then
          | .meta.review_dispatch_attempt_at=$now
          | .meta.review_dispatch_attempts=(if (.meta.review_dispatch_attempts | type) == "number" then .meta.review_dispatch_attempts + 1 else 1 end)
          | .meta.review_dispatch_error=null
+         | .meta.review_packet_sha256=(if $rid == "" or $sha == "" then null else $sha end)
          | .meta.review_request_msg_id=(if $rid == "" then null else $rid end)
          | del(.meta.review_last_dispatch_attempt_at,
                .review_prompt_file, .review_dispatched_at,
                .review_dispatch_status, .review_dispatch_attempt_at,
                .review_last_dispatch_attempt_at, .review_dispatch_attempts,
-               .review_dispatch_error)' || {
-        echo "ERROR: Review was dispatched, but its delivery metadata could not be recorded for task $ID." >&2
+               .review_dispatch_error)' --arg prompt "$REVIEW_PROMPT" --arg now "$NOW" --arg status "$REVIEW_DISPATCH_STATUS" --arg rid "$REVIEW_REQUEST_ID" --arg sha "$REVIEW_SHA" || {
+        echo "ERROR: recording review_dispatched_at FAILED for task $ID. $RV_RECOVERY" >&2
         sched_diag_emit reason=sched.review.record_failed committed="$RV_COMMITTED" nfor=reviewer_request nobs="$REVIEW_DISPATCH_STATUS" npers=unknown task="$ID" request="$REVIEW_REQUEST_ID"
         exit 1
       }
+      [ -n "$DISPATCH_OUTPUT" ] && printf '%s\n' "$DISPATCH_OUTPUT"
     else
       NOW=$(now_iso)
       DISPATCH_ERROR="session-chat dispatch failed (rc=$DISPATCH_RC)"
-      [ -n "$DISPATCH_OUTPUT" ] && printf '%s\n' "$DISPATCH_OUTPUT" >&2
       sched_diag_reset
-      task_jq_update "$FILE" --arg prompt "$REVIEW_PROMPT" --arg now "$NOW" --arg error "$DISPATCH_ERROR" \
+      review_dispatch_stamp \
         '(.meta //= {})
          | .meta.review_prompt_file=$prompt
          | del(.meta.review_dispatched_at)
@@ -244,17 +255,18 @@ if [ -n "$REVIEWER" ] && [ "$REVIEWER" != "$ACTOR" ]; then
          | .meta.review_dispatch_attempt_at=$now
          | .meta.review_dispatch_attempts=(if (.meta.review_dispatch_attempts | type) == "number" then .meta.review_dispatch_attempts + 1 else 1 end)
          | .meta.review_dispatch_error=$error
-         | .meta.review_request_msg_id=null
+         | del(.meta.review_packet_sha256) | .meta.review_request_msg_id=null
          | del(.meta.review_last_dispatch_attempt_at,
                .review_prompt_file, .review_dispatched_at,
                .review_dispatch_status, .review_dispatch_attempt_at,
                .review_last_dispatch_attempt_at, .review_dispatch_attempts,
-               .review_dispatch_error)' || {
-        echo "ERROR: Could not record the failed review dispatch for task $ID." >&2
+               .review_dispatch_error)' --arg prompt "$REVIEW_PROMPT" --arg now "$NOW" --arg error "$DISPATCH_ERROR" || {
+        echo "ERROR: Could not record the failed review dispatch for task $ID. $RV_RECOVERY" >&2
         sched_diag_emit reason=sched.review.dispatch_failed committed="$RV_COMMITTED" nfor=reviewer_request nobs=failed npers=unknown task="$ID" lib=0
         sched_diag_emit reason=sched.bookkeeping.reviewer_metadata_failed committed="$RV_COMMITTED" nfor=reviewer_request nobs=failed npers=unknown task="$ID"
         exit 1
       }
+      [ -n "$DISPATCH_OUTPUT" ] && printf '%s\n' "$DISPATCH_OUTPUT" >&2
       echo "WARN: Task moved to review, but automatic dispatch to '$REVIEWER' failed." >&2
       sched_diag_emit reason=sched.review.dispatch_failed committed="$RV_COMMITTED" nfor=reviewer_request nobs=failed npers=failed task="$ID" lib=0
     fi
@@ -263,20 +275,20 @@ if [ -n "$REVIEWER" ] && [ "$REVIEWER" != "$ACTOR" ]; then
   else
     NOW=$(now_iso)
     sched_diag_reset
-    task_jq_update "$FILE" --arg now "$NOW" \
+    review_dispatch_stamp \
       '(.meta //= {})
        | del(.meta.review_dispatched_at)
        | .meta.review_dispatch_status="failed"
        | .meta.review_dispatch_attempt_at=$now
        | .meta.review_dispatch_attempts=(if (.meta.review_dispatch_attempts | type) == "number" then .meta.review_dispatch_attempts + 1 else 1 end)
        | .meta.review_dispatch_error="session-chat unavailable"
-       | .meta.review_request_msg_id=null
+       | del(.meta.review_packet_sha256) | .meta.review_request_msg_id=null
        | del(.meta.review_last_dispatch_attempt_at,
              .review_prompt_file, .review_dispatched_at,
              .review_dispatch_status, .review_dispatch_attempt_at,
              .review_last_dispatch_attempt_at, .review_dispatch_attempts,
-             .review_dispatch_error)' || {
-      echo "ERROR: Could not record the unavailable reviewer transport for task $ID." >&2
+             .review_dispatch_error)' --arg now "$NOW" || {
+      echo "ERROR: Could not record the unavailable reviewer transport for task $ID. $RV_RECOVERY" >&2
       sched_diag_emit reason=sched.review.dispatch_failed committed="$RV_COMMITTED" nfor=reviewer_request npers=unknown task="$ID" lib=0
       sched_diag_emit reason=sched.bookkeeping.reviewer_metadata_failed committed="$RV_COMMITTED" nfor=reviewer_request npers=unknown task="$ID"
       exit 1

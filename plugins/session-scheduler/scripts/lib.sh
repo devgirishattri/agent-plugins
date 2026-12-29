@@ -610,7 +610,7 @@ EOF
       0|3|"$SESSION_CHAT_UNSUBMITTED")
         SESSION_CHAT_ACK_STATUS="dispatched"
         [ "$dc" = "$SESSION_CHAT_UNSUBMITTED" ] && sched_warn_unsubmitted "$target" "$event ack"
-        if [ "$dc" = "3" ] || [ "$dc" = "$SESSION_CHAT_UNSUBMITTED" ] || printf '%s\n' "$dack" | grep -q '^Queued dispatch to '; then
+        if [ "$dc" = "3" ] || [ "$dc" = "$SESSION_CHAT_UNSUBMITTED" ] || printf '%s\n' "$dack" | grep -qE '^(Queued dispatch to |Submitted dispatch wake )'; then
           SESSION_CHAT_ACK_OBSERVED="queued"
         else
           SESSION_CHAT_ACK_OBSERVED="delivered"
@@ -1476,15 +1476,12 @@ verdict_discard_unreferenced() {
   return 0
 }
 
-# session-chat 0.17.21+ dispatch/send status 4 ("Unsubmitted"): the text is
-# staged in the recipient's input line but was not submitted, and its durable
-# copy stays queued. That is a durable outcome, recorded as queued. Never roll
-# back a file the staged text points to and never send a fallback copy; one
-# Enter in that pane submits it.
+# Chat status 4 means the durable copy is queued and submission is
+# uncertain. Keep the file and never send a fallback copy.
 SESSION_CHAT_UNSUBMITTED=4
 # sched_warn_unsubmitted <pane> <what>: the stderr note for a status-4 result.
 sched_warn_unsubmitted() {
-  echo "WARN: the $2 to '$1' is staged in that pane's input line but was not submitted (session-chat status 4); its durable copy stays queued. Do not resend. If still blocked, tell the user \"Press Enter in pane '$1' only if the staged message matches.\"" >&2
+  echo "WARN: the $2 to '$1' remains queued (session-chat status 4). Check delivery and pane '$1' with the user. Do not resend or press Enter." >&2
 }
 
 # verdict_notify <task-id> <event-id>
@@ -1543,7 +1540,7 @@ verdict_notify() {
     sched_warn_unsubmitted "$to" "verdict notification"
     _vn_out queued; return 0
   fi
-  if [ "$dc" = "3" ] || { [ "$dc" = "0" ] && printf '%s\n' "$dout" | grep -q '^Queued dispatch to '; }; then
+  if [ "$dc" = "3" ] || { [ "$dc" = "0" ] && printf '%s\n' "$dout" | grep -qE '^(Queued dispatch to |Submitted dispatch wake )'; }; then
     _vn_out queued; return 0
   fi
   if [ "$dc" = "0" ]; then
@@ -1687,6 +1684,16 @@ task_set_status_unlocked() {
      | .updated_at = $ts
      | (if $status == "assigned" and ((.started_at // null) == null)
         then .started_at = $ts else . end)
+     | (if $status == "review" then
+          # A new review may follow a forced planning transition without
+          # reassignment. Dispatch-only retries never enter this branch.
+          del(.meta.review_request_msg_id, .meta.review_packet_sha256, .meta.review_prompt_file,
+              .meta.review_dispatched_at, .meta.review_dispatch_status, .meta.review_dispatch_error,
+              .meta.review_dispatch_attempt_at, .meta.review_last_dispatch_attempt_at, .meta.review_dispatch_attempts,
+              .review_request_msg_id, .review_packet_sha256, .review_prompt_file,
+              .review_dispatched_at, .review_dispatch_status, .review_dispatch_error,
+              .review_dispatch_attempt_at, .review_last_dispatch_attempt_at, .review_dispatch_attempts)
+        else . end)
      | .history += [{ts: $ts, event: $status, actor: $actor, note: $note}]
      | '"$VERDICT_EVENT_FILTER")
   task_write "$id" "$updated"
@@ -1944,7 +1951,8 @@ assign_created_task() {
 assignment_route() {
   local file="$1" worker="$2" reviewer="$3" stage="$4" owner="$5"
   jq -er --arg worker "$worker" --arg reviewer "$reviewer" --arg stage "$stage" --arg owner "$owner" '
-    (.meta.approval_mode == "git") as $git
+    if .meta.review_supersession != null then error("cannot reassign a superseded review") else . end
+    | (.meta.approval_mode == "git") as $git
     | (if $stage == "" then .stage else $stage end) as $next
     | if $git or ((.stage == "execute" or $next == "execute") and $reviewer != "") then
         if $next != "execute" or $reviewer == "" or $reviewer == $worker
@@ -1960,7 +1968,8 @@ check_review_transition() {
   local file="$1" status="$2" actor="$3" note="$4" event="$5" route
   case "$status" in review|done|blocked) ;; *) return 0 ;; esac
   route=$(jq -er --arg action "$status" --arg actor "$actor" '
-    if .meta.approval_mode != "git" and (.stage != "execute" or (.reviewer // "") == "")
+    if .meta.review_supersession != null then error("a superseded review is terminal")
+    elif .meta.approval_mode != "git" and (.stage != "execute" or (.reviewer // "") == "")
     then "direct"
     elif .reviewer != .assignee and .reviewer != .assigner and .assigner != .assignee and
          ((.status == "assigned" and .assignee == $actor and ($action == "review" or $action == "blocked"))

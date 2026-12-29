@@ -19,6 +19,44 @@ sched_diag_reset
 ensure_dirs || { sched_diag_emit; exit 1; }
 
 ID="${1:-}"
+# This is a ledger-only owner decision, independent of ordinary and
+# contracted reviewer verdicts. Do not let misplaced flags become a reason.
+for arg in "$@"; do
+  if [ "$arg" = --supersede-review ]; then
+    if [ "$#" != 6 ] || [ "$2" != --supersede-review ] || scheduler_force_enabled ||
+       ! validate_task_id "$ID" || ! validate_task_id "$4" || [ "$ID" = "$4" ] ||
+       ! [[ "$3" =~ ^[a-f0-9]{8,16}$ && "$5" =~ ^[a-f0-9]{8,16}$ ]]; then
+      echo "Usage: task-block.sh ID --supersede-review OLD_REQUEST NEW_TASK NEW_REQUEST 'reason'" >&2
+      exit 2
+    fi
+    KEYS=$(printf '%s\n' "$ID" "$4" | LC_ALL=C sort) || exit 1
+    # Use the same lexical lock order as batch cleanup.
+    HELD=()
+    release_review_locks() {
+      local key failed=0
+      for key in ${HELD[@]+"${HELD[@]}"}; do task_unlock "$key" || failed=1; done
+      if [ "$failed" = 1 ]; then echo 'Check task status and locks before retrying.' >&2; exit 1; fi
+    }
+    trap release_review_locks EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    while IFS= read -r key; do
+      task_lock "$key" || exit 1
+      HELD+=("$key")
+    done <<< "$KEYS"
+    STAMP=$(iso_now) || exit 1
+    [ "$(resolve_pane_actor)" = "$ACTOR" ] || exit 1
+    UPDATED=$(printf '%s' "$6" | python3 -I -B "$SCHEDULER_SCRIPTS_DIR/review/evidence.py" \
+      --supersede-review "$ACTOR" "$ID" "$3" "$4" "$5" "$STAMP") || exit 1
+    if ! task_write "$ID" "$UPDATED"; then
+      sched_diag_emit committed="$(sched_commit_state)" task="$ID"
+      exit 1
+    fi
+    echo "Blocked $ID. Review request $3 superseded by task $4 request $5. No approval granted."
+    exit 0
+  fi
+done
+
 # --note-file is parsed first (leading option only). Without it, a contracted
 # task is handed to task-contract.sh with the original arguments before any
 # write; it never returns in that case.

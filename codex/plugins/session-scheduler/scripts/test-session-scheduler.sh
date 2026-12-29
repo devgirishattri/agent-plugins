@@ -285,9 +285,24 @@ run_sender bash "$SCRIPT_DIR/tasks-clean.sh" --older-than 30d > "$TEST_HOME/clea
 
 run_sender bash "$SCRIPT_DIR/task-assign.sh" scheduler-executor "$TASK_ID" "Do the smoke task"
 [ "$(path_mode "$TEST_HOME/scheduler/prompts/$TASK_ID.md")" = "600" ] && ok || fail "assignment prompt is not mode 600"
-ASSIGN_CAPTURE=$(tmux capture-pane -J -t "$RECIPIENT" -p -S -200)
-ASSIGN_MESSAGE_FILE=$(printf '%s\n' "$ASSIGN_CAPTURE" | grep -o 'msg:[^ ]*' | tail -1 | sed 's/^msg://')
-[ -n "$ASSIGN_MESSAGE_FILE" ] && [ -f "$ASSIGN_MESSAGE_FILE" ] && ok || fail "assignment dispatch notification did not reach recipient"
+# A cat pane is not a verified composer. Inspect the real durable dispatch
+# and check that its wake was blocked without writing anything to the pane.
+queued_packet() {
+  local pane="$1" name="$2" sender="$3" expected="${4:-}" id packet
+  if tmux capture-pane -J -t "$pane" -p -S -200 | grep '[^[:space:]]' >/dev/null; then
+    return 1
+  fi
+  IFS=$'\t' read -r id packet < <(awk -F '\t' -v sender="$sender" '
+    $2 == "dispatch" && $3 == sender { id=$1; packet=$6 }
+    END { print id "\t" packet }
+  ' "$TEST_HOME/messages/queue/$name.tsv")
+  [[ "$id" =~ ^[a-f0-9]{16}$ && -f "$packet" ]] || return 1
+  [ -z "$expected" ] || [ "$id" = "$expected" ] || return 1
+  grep -F $'\tblocked\tUNKNOWN' "$TEST_HOME/messages/deliveries/$id" >/dev/null || return 1
+  printf '%s\n' "$packet"
+}
+ASSIGN_MESSAGE_FILE=$(queued_packet "$RECIPIENT" scheduler-executor scheduler-orchestrator) \
+  && ok || fail "assignment dispatch did not queue safely for the executor"
 grep "$TASK_ID" "$ASSIGN_MESSAGE_FILE" >/dev/null && ok || fail "assignment dispatch body omitted the task id"
 EXPECTED_SCHEDULER_HOME=$(cd "$TEST_HOME/scheduler" && pwd -P)
 grep -F "Shared scheduler home (provenance): $EXPECTED_SCHEDULER_HOME" "$ASSIGN_MESSAGE_FILE" >/dev/null \
@@ -596,9 +611,9 @@ grep 'Shared scheduler home (provenance):' "$TEST_HOME/scheduler/prompts/$ROUTED
 run_sender bash "$SCRIPT_DIR/task-status.sh" --by-workflow | grep 'Workflow: release-42' >/dev/null && ok || fail "workflow grouping missing"
 run_sender bash "$SCRIPT_DIR/task-status.sh" --workflow release-42 | grep "$ROUTED_ID" >/dev/null && ok || fail "workflow filter missing routed task"
 run_recipient bash "$SCRIPT_DIR/task-review.sh" "$ROUTED_ID" "commit feed123"
-REVIEW_CAPTURE=$(tmux capture-pane -J -t "$REVIEWER" -p -S -200)
-REVIEW_MESSAGE_FILE=$(printf '%s\n' "$REVIEW_CAPTURE" | grep -o 'msg:[^ ]*' | tail -1 | sed 's/^msg://')
-[ -n "$REVIEW_MESSAGE_FILE" ] && [ -f "$REVIEW_MESSAGE_FILE" ] && ok || fail "review dispatch notification did not reach reviewer"
+REVIEW_MESSAGE_FILE=$(queued_packet "$REVIEWER" scheduler-reviewer scheduler-executor \
+  "$(jq -er '.meta.review_request_msg_id' "$ROUTED_FILE")") \
+  && ok || fail "review dispatch did not queue safely for the reviewer"
 grep "$ROUTED_ID" "$REVIEW_MESSAGE_FILE" >/dev/null && ok || fail "review dispatch body omitted the task id"
 jq -e '
   (.meta.review_dispatched_at // "") != ""
@@ -913,8 +928,8 @@ jq -e --arg file "$TEST_HOME/scheduler/prompts/$PARTIAL_REVIEW_ID-ack-review.md"
 # Unsubmitted (session-chat status 4): the line is staged in the recipient's
 # input and its durable copy is queued. Assignment, reviewer dispatch and the
 # assigner ack record it as a durable (queued) outcome, keep the prompt the
-# staged line points to, send no inline copy, and name the pane to press Enter
-# in. The failstub and fallback-ack cases above are the hard-failure controls.
+# staged line points to, send no inline copy, and name the pane needing
+# attention. The failstub and fallback-ack cases above are the hard-failure controls.
 UNSUB_ROOT="$TEST_HOME/unsubmitted-stub"
 UNSUB_LOG="$TEST_HOME/unsubmitted.log"
 mkdir -p "$UNSUB_ROOT/.codex-plugin" "$UNSUB_ROOT/scripts"
@@ -934,8 +949,8 @@ if ! run_sender env SESSION_CHAT_ROOT_OVERRIDE="$UNSUB_ROOT" \
 fi
 [ "$(jq -r '.status' "$UNSUB_FILE")" = "assigned" ] && ok || fail "unsubmitted dispatch did not record the assignment"
 [ -f "$TEST_HOME/scheduler/prompts/$UNSUB_ID.md" ] && ok || fail "unsubmitted dispatch rolled back the prompt its staged line points to"
-grep -F "Press Enter in pane 'scheduler-executor'" "$TEST_HOME/unsub-assign.err" >/dev/null \
-  && ok || fail "unsubmitted assignment did not name the pane to press Enter in"
+grep -F "Check delivery and pane 'scheduler-executor'" "$TEST_HOME/unsub-assign.err" >/dev/null \
+  && ok || fail "unsubmitted assignment did not name the pane requiring attention"
 grep -F 'Dispatch: unsubmitted' "$TEST_HOME/unsub-assign.out" >/dev/null \
   && ok || fail "unsubmitted assignment summary omitted the dispatch state"
 : > "$UNSUB_LOG"
@@ -954,7 +969,7 @@ jq -e '
 ' "$UNSUB_FILE" >/dev/null && ok || fail "unsubmitted review dispatch or ack was not recorded as durable: $(jq -c '.meta' "$UNSUB_FILE")"
 [ "$(grep -c '^dispatch:' "$UNSUB_LOG")" -eq 2 ] && ok || fail "unsubmitted review did not dispatch exactly the packet and the ack"
 ! grep -q '^send:' "$UNSUB_LOG" && ok || fail "unsubmitted dispatch sent an inline fallback copy"
-grep -F "Press Enter in pane 'scheduler-reviewer'" "$TEST_HOME/unsub-review.err" >/dev/null \
+grep -F "Check delivery and pane 'scheduler-reviewer'" "$TEST_HOME/unsub-review.err" >/dev/null \
   && ok || fail "unsubmitted review did not name the reviewer pane"
 : > "$UNSUB_LOG"
 run_recipient env SESSION_CHAT_ROOT_OVERRIDE="$UNSUB_ROOT" \

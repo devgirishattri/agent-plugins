@@ -36,7 +36,7 @@ class Verdicts(unittest.TestCase):
         chat = base / 'chat'
         scripts = chat / 'scripts'
         scripts.mkdir(parents=True)
-        for name in ['lib.sh', 'own-draft-check.sh']:
+        for name in ['lib.sh', 'delivery.sh', 'transport.sh', 'own-draft-check.sh']:
             source = PROVIDERS[provider] / 'session-chat/scripts' / name
             if source.exists(): shutil.copyfile(source, scripts / name)
         for meta in ['.claude-plugin', '.codex-plugin']:

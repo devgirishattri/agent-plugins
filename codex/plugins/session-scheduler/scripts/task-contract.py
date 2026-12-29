@@ -302,11 +302,11 @@ class Store:
             out,_=process.communicate(timeout=60)
             # Request id: exactly one "Message id: <hex>" stdout line, else unknown (None).
             ids=re.findall(r'^Message id: ([a-f0-9]{8,16})$',out.decode('utf-8','replace'),re.M)
-            # Status 4 (unsubmitted): the line is staged in the pane's input and the
-            # durable copy is queued. That is a delivery; a resend would duplicate it.
+            # Status 4 means the packet is queued. Contract delivery records
+            # transport acceptance only. A resend would duplicate the packet.
             ok=process.returncode in (0,4)
             if process.returncode==4:
-                print(f"WARN: the packet to '{target}' is staged in that pane's input line but was not submitted (session-chat status 4); its durable copy stays queued. Do not resend. If still blocked, tell the user \"Press Enter in pane '{target}' only if the staged message matches.\"",file=sys.stderr)
+                print(f"WARN: the packet to '{target}' remains queued (session-chat status 4). Check delivery and pane '{target}' with the user. Do not resend or press Enter.",file=sys.stderr)
             self.message_id=ids[0] if ok and len(ids)==1 else None
             return ok
         except subprocess.TimeoutExpired: return False

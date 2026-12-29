@@ -40,6 +40,12 @@ sched_diag_reset
 validate_task_id "$ID" || { sched_diag_emit task="$ID"; exit 1; }
 task_exists "$ID" || { echo "ERROR: task '$ID' not found." >&2; sched_diag_emit reason=sched.task.not_found task="$ID" lib=0; exit 1; }
 
+source "$SCHEDULER_SCRIPTS_DIR/review/dispatch.sh" || exit 1
+if ! review_dispatch_begin "$ID" "$(task_path "$ID")"; then
+  echo "ERROR: review dispatch busy or unavailable. Check task status and delivery. Do not resend." >&2
+  exit 1
+fi
+
 ASSIGNER=$(task_get "$ID" '.assigner')
 NAME=$(task_get "$ID" '.name')
 REVIEWER=$(task_get "$ID" '.reviewer // ""')
@@ -80,7 +86,8 @@ if [ "$CURRENT" = "review" ]; then
     # authoritative); derive review_dispatch_status="delivered" when a success
     # timestamp exists but no status; then drop every root review_* alias.
     task_update "$ID" '
-      .meta = (.meta | if type == "object" then . else {} end)
+      if .meta.review_supersession != null then error("a superseded review is terminal") else . end
+      | .meta = (.meta | if type == "object" then . else {} end)
       | reduce ("review_dispatched_at","review_dispatch_status","review_dispatch_error","review_dispatch_attempt_at","review_last_dispatch_attempt_at","review_dispatch_attempts","review_prompt_file") as $k
         (.; if ((.meta | has($k)) | not) and has($k) then .meta[$k] = .[$k] else . end)
       | (if (.meta.review_dispatched_at != null) and ((.meta.review_dispatch_status // null) == null)
@@ -137,6 +144,8 @@ fi
 # when the reviewer is the actor themselves (self-review is a no-op hand-off).
 ROUTED=""
 ROUTE_WARN=""
+RV_STAMP_FAILED=0
+RV_RECOVERY="Check task-status $ID and Chat delivery. Recipient receipt is unconfirmed. Do not resend."
 if [ -n "$REVIEWER" ] && [ "$REVIEWER" != "null" ] && [ "$REVIEWER" != "$ACTOR" ]; then
   SCHED_HOME_ABS=$(abs_dir "$SCHEDULER_DIR")  # provenance only — never printed as an export
   REVIEW_PROMPT=$(prompt_path "${ID}-review")
@@ -198,6 +207,9 @@ EOF
   # _rv_attempt is typed: session_chat_dispatch returns 125 when it refused BEFORE invoking
   # the script (missing install or below the durable-inbox floor), and any other status comes
   # from the invoked script. The install is resolved once, inside that call.
+  # Record the exact normalized packet with the request. Without a digest,
+  # ordinary dispatch can still proceed but supersession is disabled.
+  REVIEW_SHA=$(python3 -I -B "$SCHEDULER_SCRIPTS_DIR/review/evidence.py" --packet-digest "$REVIEW_PROMPT" 2>/dev/null) || REVIEW_SHA=""
   _rv_out=$(session_chat_dispatch "$REVIEWER" "$REVIEW_PROMPT" 2>/dev/null)
   dc=$?
   _rv_attempt=1
@@ -215,39 +227,40 @@ EOF
       # stdout line) is recorded as queued, not delivered. So is an unsubmitted
       # one (rc 4): its durable copy is queued, and a retry would duplicate it.
       _rv_queued=0
-      if [ "$dc" = "3" ] || [ "$dc" = "$SESSION_CHAT_UNSUBMITTED" ] || printf '%s\n' "$_rv_out" | grep -q '^Queued dispatch to '; then
+      if [ "$dc" = "3" ] || [ "$dc" = "$SESSION_CHAT_UNSUBMITTED" ] || printf '%s\n' "$_rv_out" | grep -qE '^(Queued dispatch to |Submitted dispatch wake )'; then
         _rv_queued=1
       fi
       [ "$dc" = "3" ] && ROUTED="$REVIEWER (queued to durable inbox)" || ROUTED="$REVIEWER"
       if [ "$dc" = "$SESSION_CHAT_UNSUBMITTED" ]; then
-        ROUTED="$REVIEWER (unsubmitted in its input line, queued)"
+        ROUTED="$REVIEWER (wake unconfirmed, queued)"
         sched_warn_unsubmitted "$REVIEWER" "review packet"
       fi
       _rv_status=$([ "$_rv_queued" = "1" ] && echo queued || echo delivered)
       # Delivered packet: the success stamp MUST persist, or a later
       # /task-review would re-dispatch and duplicate delivery. Report loudly.
       sched_diag_reset
-      if task_update "$ID" \
+      if review_dispatch_stamp \
         'with_entries(select((.key | startswith("review_")) | not))
          | .meta.review_dispatched_at = $t
          | .meta.review_dispatch_status = $s
          | .meta.review_dispatch_error = null
          | .meta.review_prompt_file = $pf
+         | .meta.review_packet_sha256 = (if $rid == "" or $sha == "" then null else $sha end)
          | .meta.review_request_msg_id = (if $rid == "" then null else $rid end)
          | .meta.review_last_dispatch_attempt_at = $t
          | .meta.review_dispatch_attempts = ((.meta.review_dispatch_attempts // 0) + 1)' \
-        --arg t "$_rv_now" --arg s "$_rv_status" --arg pf "$REVIEW_PROMPT" --arg rid "$_rv_msg_id"; then
+        --arg t "$_rv_now" --arg s "$_rv_status" --arg pf "$REVIEW_PROMPT" --arg rid "$_rv_msg_id" --arg sha "$REVIEW_SHA"; then
         # Stamp recorded. Only a lock-release fault can remain.
         if [ "${#SCHED_DIAG_CODES[@]}" -gt 0 ]; then
           RV_DIAG1=(committed="$RV_COMMITTED" task="$ID" request="$_rv_msg_id" codes="${SCHED_DIAG_CODES[*]-}")
         fi
       else
-        ROUTE_WARN="reviewer packet was delivered to '$REVIEWER' but recording review_dispatched_at FAILED; do NOT re-run /task-review (it would duplicate delivery). Inspect $(task_path "$ID")."
+        RV_STAMP_FAILED=1
+        ROUTE_WARN="recording review_dispatched_at FAILED for task $ID. $RV_RECOVERY"
         RV_DIAG1=(reason=sched.review.record_failed committed="$RV_COMMITTED" nfor=reviewer_request nobs="$_rv_status" npers=unknown task="$ID" request="$_rv_msg_id" codes="${SCHED_DIAG_CODES[*]-}")
       fi
       ;;
     *)
-      ROUTE_WARN="reviewer dispatch to '$REVIEWER' failed (rc=$dc); task remains in review. Fix the issue (see /session-chat:panes) and re-run /task-review, or notify the reviewer manually."
       # observed is null when the dispatch script never ran (missing or too-old install).
       _rv_obs="failed"
       [ "$_rv_attempt" = 1 ] || _rv_obs=""
@@ -256,7 +269,7 @@ EOF
       # .meta.review_dispatched_at to null so a leftover root/meta success stamp
       # can never falsely suppress the retry.
       sched_diag_reset
-      if task_update "$ID" \
+      if review_dispatch_stamp \
         'with_entries(select((.key | startswith("review_")) | not))
          | .meta.review_dispatched_at = null
          | .meta.review_dispatch_status = null
@@ -264,15 +277,18 @@ EOF
          | .meta.review_last_dispatch_attempt_at = $t
          | .meta.review_dispatch_error = $e
          | .meta.review_prompt_file = $pf
-         | .meta.review_request_msg_id = null
+         | del(.meta.review_packet_sha256) | .meta.review_request_msg_id = null
          | .meta.review_dispatch_attempts = ((.meta.review_dispatch_attempts // 0) + 1)' \
         --arg t "$_rv_now" --arg e "dispatch failed rc=$dc" --arg pf "$REVIEW_PROMPT"; then
+        ROUTE_WARN="reviewer dispatch to '$REVIEWER' failed (rc=$dc); task remains in review. Fix the issue (see /session-chat:panes) and re-run /task-review, or notify the reviewer manually."
         RV_DIAG1=(reason=sched.review.dispatch_failed committed="$RV_COMMITTED" nfor=reviewer_request nobs="$_rv_obs" npers=failed task="$ID" lib=0)
         if [ "${#SCHED_DIAG_CODES[@]}" -gt 0 ]; then
           RV_DIAG2=(committed="$RV_COMMITTED" task="$ID" codes="${SCHED_DIAG_CODES[*]-}")
         fi
       else
         # The dispatch failure stands; the failed attempt could not be recorded.
+        RV_STAMP_FAILED=1
+        ROUTE_WARN="Could not record the failed review dispatch for task $ID. $RV_RECOVERY"
         RV_DIAG1=(reason=sched.review.dispatch_failed committed="$RV_COMMITTED" nfor=reviewer_request nobs="$_rv_obs" npers=unknown task="$ID" lib=0)
         RV_DIAG2=(reason=sched.bookkeeping.reviewer_metadata_failed committed="$RV_COMMITTED" nfor=reviewer_request nobs="$_rv_obs" npers=unknown task="$ID" codes="${SCHED_DIAG_CODES[*]-}")
       fi
@@ -281,15 +297,18 @@ EOF
   fi
 fi
 
-if [ "$RETRY" = "1" ]; then
-  echo "Task $ID already in review — retried reviewer dispatch (no status change)."
-else
-  echo "Task $ID moved to review."
+# A concurrent verdict or supersession can invalidate the entire summary.
+if [ "$RV_STAMP_FAILED" = 0 ]; then
+  if [ "$RETRY" = "1" ]; then
+    echo "Task $ID already in review — retried reviewer dispatch (no status change)."
+  else
+    echo "Task $ID moved to review."
+  fi
+  echo "  note: ${NOTE}${NOTE_SUFFIX}"
+  [ -n "$ROUTED" ] && echo "  routed to reviewer: $ROUTED"
+  echo
+  echo "Reviewer: approve with /task-done $ID [note], or reject with /task-block $ID <reason>."
 fi
-echo "  note: ${NOTE}${NOTE_SUFFIX}"
-[ -n "$ROUTED" ] && echo "  routed to reviewer: $ROUTED"
-echo
-echo "Reviewer: approve with /task-done $ID [note], or reject with /task-block $ID <reason>."
 [ -n "$ROUTE_WARN" ] && echo "WARN: $ROUTE_WARN" >&2
 [ "${#RV_DIAG1[@]}" -gt 0 ] && sched_diag_emit "${RV_DIAG1[@]}"
 [ "${#RV_DIAG2[@]}" -gt 0 ] && sched_diag_emit "${RV_DIAG2[@]}"

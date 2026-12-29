@@ -74,7 +74,7 @@ esac
 VERDICT_STATE_JQ='(.notification.state // "unknown") as $st
   | if $st == "pending" then "pending (UNCONFIRMED: no outcome was recorded; the notification may or may not have been sent)"
     elif $st == "delivered" then "delivered"
-    elif $st == "queued" then "queued (durable; it arrives on the recipient'"'"'s next turn)"
+    elif $st == "queued" then "queued (durable, receipt unconfirmed)"
     elif $st == "inline-fallback" then "inline-fallback (durable dispatch failed; a bounded pointer was sent inline; a duplicate pointer is possible)"
     elif $st == "failed" then "failed (delivery not confirmed: the transport reported failure; the verdict artifact is durable)"
     elif $st == "not-required" then "not-required (no distinct assigner to notify)"

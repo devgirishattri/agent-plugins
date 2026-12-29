@@ -119,7 +119,7 @@ printf '%s\n' '#!/usr/bin/env bash' 'echo "send $1" >> "$ACT_TRANSPORT_LOG"' 'ex
 # sibling session-chat tree). The current scheduler does not call them for the
 # acting pane. They are here so that a run against the original code, which
 # did, resolves a name the way that code really did.
-for act_f in lib.sh get-my-name.sh; do
+for act_f in lib.sh delivery.sh transport.sh get-my-name.sh; do
   [ -f "$ACT_SCRIPTS/../../session-chat/scripts/$act_f" ] && cp "$ACT_SCRIPTS/../../session-chat/scripts/$act_f" "$ACT_DIR/chat/scripts/"
 done
 chmod 644 "$ACT_DIR/chat/scripts"/*.sh
@@ -1972,7 +1972,7 @@ vd_chat_root() { # vd_chat_root <dir> [with-helper|no-helper]
   local d="$1"
   mkdir -p "$d/scripts" "$d/.claude-plugin"
   printf '{ "name": "session-chat", "version": "0.17.24" }\n' > "$d/.claude-plugin/plugin.json"
-  cp "$VD_CHAT_SRC/lib.sh" "$d/scripts/" 2>/dev/null
+  cp "$VD_CHAT_SRC"/{lib,delivery,transport}.sh "$d/scripts/" || exit 1
   # Identity stub: the real get-my-name.sh needs tmux; the real lib.sh (used by
   # own-draft-check.sh) honours the same SESSION_CHAT_PANE_NAME.
   printf '%s\n' '#!/usr/bin/env bash' 'printf "%s" "${SESSION_CHAT_PANE_NAME:-}"' > "$d/scripts/get-my-name.sh"
@@ -2166,7 +2166,7 @@ vd_control() { # vd_control <label>: a valid own draft completes a fresh task in
 vd_expect_refused() { # vd_expect_refused <label> [reason-regex]
   { [ "$VD_LAST_RC" != 0 ] && vd_unchanged "$VD_LAST_ID" assigned; } \
     || vd_bad="$vd_bad [$1: rc=$VD_LAST_RC status=$(jq -r .status "$(vd_tf "$VD_LAST_ID")") events=$(jq -c '.meta.verdict_events // {}' "$(vd_tf "$VD_LAST_ID")") artifacts=$(vd_artifacts "$VD_LAST_ID") out=$VD_LAST_OUT]"
-  if [ -n "${2:-}" ] && ! printf '%s' "$VD_LAST_OUT" | grep -qE "$2"; then vd_bad="$vd_bad [$1: reason mismatch: $VD_LAST_OUT]"; fi
+  if [ -n "${2:-}" ] && ! grep -qE "$2" <<< "$VD_LAST_OUT"; then vd_bad="$vd_bad [$1: reason mismatch: $VD_LAST_OUT]"; fi
 }
 # foreign pane draft
 F=$(vd_draft other-1 foreign.md "foreign body"); vd_refuse foreign "$F"; vd_expect_refused foreign 'not an eligible own draft'
@@ -2534,7 +2534,7 @@ else fail "contracted_done_block_verdict_event_notification_and_admission_digest
 # Unsubmitted (session-chat status 4): the line is staged in the recipient's
 # input and its durable copy is queued. Every scheduler path records it as a
 # durable outcome (queued), keeps the file the staged line points to, sends no
-# fallback copy, and names the pane to press Enter in. The delivered, queued
+# fallback copy, and names the pane requiring attention. The delivered, queued
 # and hard-failure cases above are the controls.
 vd_bad=""
 # task-assign: assignment recorded, prompt kept, no rollback, pane named
@@ -2543,7 +2543,7 @@ us_out=$(VD_MODE=unsubmitted4 vd master-1 task-assign.sh executor-1 "$us_id" "do
 US_F=$(vd_tf "$us_id")
 { [ "$us_rc" = 0 ] && [ "$(jq -r .status "$US_F")" = assigned ] && [ "$(jq -r .assignee "$US_F")" = executor-1 ] \
   && [ -f "$VD_HOME/prompts/$us_id.md" ] && [ "$(vd_ndisp)" = 1 ] && [ ! -e "$VD_LOG/send.log" ] \
-  && echo "$us_out" | grep -qF "Press Enter in pane 'executor-1'" && echo "$us_out" | grep -qF 'dispatch: unsubmitted'; } \
+  && echo "$us_out" | grep -qF "Check delivery and pane 'executor-1'" && echo "$us_out" | grep -qF 'dispatch: unsubmitted'; } \
   || vd_bad="$vd_bad [assign rc=$us_rc status=$(jq -r .status "$US_F") prompt=$([ -f "$VD_HOME/prompts/$us_id.md" ] && echo kept || echo gone) out=$us_out]"
 # task-review: the reviewer packet is recorded as queued with its request id, the
 # assigner ack is recorded dispatched/queued, no inline send, and a rerun does not
@@ -2554,7 +2554,7 @@ ur_out=$(VD_MODE=unsubmitted4 vd executor-1 task-review.sh "$us_id" "sha abc" 2>
   && jq -e '.meta.review_dispatch_status == "queued" and (.meta.review_dispatched_at | type) == "string" and .meta.review_request_msg_id == "dddddddddddddddd" and .meta.review_dispatch_error == null' "$US_F" >/dev/null 2>&1 \
   && jq -e '.meta.last_ack.status == "dispatched"' "$US_F" >/dev/null 2>&1 \
   && [ "$(vd_ndisp)" = 2 ] && [ ! -e "$VD_LOG/send.log" ] \
-  && echo "$ur_out" | grep -qF "Press Enter in pane 'reviewer-1'" && echo "$ur_out" | grep -qF "Press Enter in pane 'master-1'"; } \
+  && echo "$ur_out" | grep -qF "Check delivery and pane 'reviewer-1'" && echo "$ur_out" | grep -qF "Check delivery and pane 'master-1'"; } \
   || vd_bad="$vd_bad [review rc=$ur_rc meta=$(jq -c '.meta' "$US_F") dispatches=$(vd_ndisp) send=$([ -e "$VD_LOG/send.log" ] && echo yes) out=$ur_out]"
 vd_reset_log
 VD_MODE=unsubmitted4 vd executor-1 task-review.sh "$us_id" "sha abc" >/dev/null 2>&1
@@ -2564,7 +2564,7 @@ vd_reset_log; US_D=$(vd_draft reviewer-1 us-done.md "unsubmitted verdict")
 uv_out=$(VD_MODE=unsubmitted4 vd reviewer-1 task-done.sh "$us_id" --note-file "$US_D" 2>&1); uv_rc=$?
 { [ "$uv_rc" = 0 ] && [ "$(jq -r .status "$US_F")" = "done" ] \
   && [ "$(jq -r '.meta.verdict_events | to_entries[0].value.notification.state' "$US_F")" = queued ] \
-  && [ "$(vd_ndisp)" = 1 ] && [ ! -e "$VD_LOG/send.log" ] && echo "$uv_out" | grep -qF "Press Enter in pane 'master-1'"; } \
+  && [ "$(vd_ndisp)" = 1 ] && [ ! -e "$VD_LOG/send.log" ] && echo "$uv_out" | grep -qF "Check delivery and pane 'master-1'"; } \
   || vd_bad="$vd_bad [verdict rc=$uv_rc events=$(jq -c '.meta.verdict_events' "$US_F") send=$([ -e "$VD_LOG/send.log" ] && echo yes) out=$uv_out]"
 # lifecycle ack without a verdict file (task-block by the assigner): dispatched, no fallback
 ub_id=$(vd_task assigned); vd_reset_log
@@ -2578,7 +2578,7 @@ vd master-1 task-contract.sh attach "$uc_id" --spec "$VC_SPEC" >/dev/null 2>&1; 
 uc_out=$(VD_MODE=unsubmitted4 vd master-1 task-contract.sh assign executor-1 "$uc_id" "implement" 2>&1); uc_rc=$?
 { [ "$uc_rc" = 0 ] && [ "$(jq -r .status "$(vd_tf "$uc_id")")" = assigned ] \
   && jq -e '.contract.phase == "idle" and .contract.delivery == "delivered"' "$(vd_tf "$uc_id")" >/dev/null 2>&1 \
-  && echo "$uc_out" | grep -qF "Press Enter in pane 'executor-1'"; } \
+  && echo "$uc_out" | grep -qF "Check delivery and pane 'executor-1'"; } \
   || vd_bad="$vd_bad [contract assign rc=$uc_rc contract=$(jq -c '{status, phase: .contract.phase, delivery: .contract.delivery}' "$(vd_tf "$uc_id")") out=$uc_out]"
 # control: a hard failure still rolls the assignment back
 uf_id=$(vd master-1 task-new.sh "uf-task" 2>&1 | awk '/Created task:/ {print $3}')

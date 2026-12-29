@@ -289,9 +289,8 @@ Load the shared context first (form for your runtime):
 EOF
 fi
 
-# Status 4 (unsubmitted): the packet line is staged in the pane's input and its
-# durable copy is queued. That line points at the prompt file, so it is kept
-# and the assignment is recorded; only a hard failure rolls back.
+# A durable queue entry survives uncertain wake submission (status 4).
+# Keep the prompt and record the assignment. Only a hard failure rolls back.
 DISPATCH_UNSUBMITTED=0
 session_chat_dispatch "$PANE" "$PROMPT_FILE"
 DISPATCH_RC=$?
@@ -345,7 +344,7 @@ UPDATED_JSON=$(printf '%s' "$CURRENT_JSON" | jq \
   '.assignee = $assignee
    | .prompt_file = $prompt_file
    | .meta.scheduler_home = $sched_home
-   | del(.meta.review_dispatched_at, .meta.review_dispatch_status, .meta.review_dispatch_error, .meta.review_dispatch_attempt_at, .meta.review_last_dispatch_attempt_at, .meta.review_dispatch_attempts, .meta.review_prompt_file)
+   | del(.meta.review_dispatched_at, .meta.review_dispatch_status, .meta.review_dispatch_error, .meta.review_dispatch_attempt_at, .meta.review_last_dispatch_attempt_at, .meta.review_dispatch_attempts, .meta.review_prompt_file, .meta.review_request_msg_id, .meta.review_packet_sha256)
    | .meta |= (if type == "object" then with_entries(select((.key | startswith("review_")) | not)) else . end)
    | with_entries(select((.key | startswith("review_")) | not))
    | (if $eta != "" then .eta_at = $eta else . end)

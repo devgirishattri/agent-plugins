@@ -260,9 +260,8 @@ EOF
   then restore_prompt_on_failure; exit 1; fi
 fi
 
-# Status 4 (unsubmitted): the packet line is staged in the pane's input and its
-# durable copy is queued. That line points at the prompt file, so it is kept
-# and the assignment is recorded; only a hard failure rolls back.
+# A durable queue entry survives uncertain wake submission (status 4).
+# Keep the prompt and record the assignment. Only a hard failure rolls back.
 DISPATCH_UNSUBMITTED=0
 bash "$CHAT_ROOT/scripts/dispatch-to-session.sh" "$ASSIGNEE" "$PROMPT_FILE"
 DISPATCH_RC=$?
@@ -339,7 +338,7 @@ jq \
          .meta.review_prompt_file, .meta.review_dispatched_at,
          .meta.review_dispatch_status, .meta.review_dispatch_attempt_at,
          .meta.review_last_dispatch_attempt_at, .meta.review_dispatch_attempts,
-         .meta.review_dispatch_error, .meta.review_request_msg_id,
+         .meta.review_dispatch_error, .meta.review_request_msg_id, .meta.review_packet_sha256,
          .review_prompt_file, .review_dispatched_at,
          .review_dispatch_status, .review_dispatch_attempt_at,
          .review_last_dispatch_attempt_at, .review_dispatch_attempts,
