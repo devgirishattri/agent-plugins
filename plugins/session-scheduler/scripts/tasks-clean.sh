@@ -13,7 +13,8 @@
 # Per candidate task (updated_at older than the threshold): tasks/<id>.json,
 # prompts/<id>.md, prompts/<id>-review.md, prompts/<id>-ack-{done,blocked,review}.md,
 # prompts/<id>-verdict-<event>.md (+ -notice.md) for each recorded verdict event,
-# handoffs/<id>/ and locks/<id>.lock/. Exact names only — never <id>-* globs.
+# handoffs/<id>/, locks/<id>.lock/ and the drafts that crashed assignments left
+# (locks/<id>.prompt.??????). Exact names only — never <id>-* globs.
 # A candidate still referenced by a surviving task's depends_on is KEPT, so
 # cleanup never turns an assignable task into an unmet-dependency one.
 # The same run also sweeps ORPHANS: handoff dirs and known-suffix prompt files

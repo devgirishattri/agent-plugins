@@ -72,7 +72,7 @@ Legal status transitions for ordinary tasks:
 
 Every ledger write is atomic (tmp + mv). Every read-modify-write (status transitions, history, metadata, acks, durations) runs under the per-task lock `locks/<id>.lock/`. The holder acquires the lock by exclusively creating `pid` in that directory. `SESSION_SCHEDULER_LOCK_TIMEOUT_SECS` sets the wait (default 10). `SESSION_SCHEDULER_NOTE_MAX_BYTES` (default 65536) is the size limit for a `--note-file` verdict. A lock whose holder pid is dead is reclaimed. Both providers use the identical lock path, so Claude and Codex panes sharing one ledger exclude each other. The lock is never held across session-chat transport.
 
-Known limitation: two simultaneous *reassignments of the same task* still race on the prompt file. Coordinate those serially.
+Each assignment writes its own draft `locks/<id>.prompt.XXXXXX`. Under the lock the draft becomes `prompts/<id>.md`, together with the ledger record. If two assignments of one task overlap, both recipients get their text and the last recorded assignment counts. Coordinate them serially.
 
 ## Nested transport and recovery
 
@@ -186,7 +186,7 @@ Before any change, the helper checks the draft with session-chat's `own-draft-ch
 
 After the checks, the helper copies the verdict to an exclusive file `prompts/<id>-verdict-<event>.md` (mode 0600) and verifies its SHA-256. `<event>` is 16 random hex characters. One atomic ledger write then records the transition and the event `meta.verdict_events[<event>]`: transition (`done` or `blocked`), actor, `route_to` (the assigner at that time), `request_msg_id`, `generation`, artifact path, `artifact_sha256`, and `notification`. The history note is a short excerpt (at most 200 bytes of the first line) plus the artifact path and SHA-256.
 
-`request_msg_id` is the transport id of the latest review request. `/task-review` reads it from the single `Message id: <hex>` line that session-chat prints for a delivered or queued dispatch. It stores `meta.review_request_msg_id`; a contracted task stores it in the engine's review step. An older session-chat prints no such line. The value is then `null` and `/task-status` shows `unknown`. The helper never guesses it.
+`request_msg_id` is the transport id of the latest review request. `/task-review` reads it from the single `Message id: <hex>` line that session-chat prints for a delivered or queued dispatch. It stores `meta.review_request_msg_id`; a contracted task stores it in the engine's review step. An older session-chat prints no such line. The value is then `null` and `/task-status` shows `unknown`. The helper never guesses it. For a task without a contract, `meta.sent_review_requests` lists the IDs of all its requests. `/task-done` refuses an approval that names only an earlier one. An ordinary approval need not name a request.
 
 After it leaves the lock, the helper sends ONE notification to the assigner. The body starts with `[task:<id>] [event:<event>]` and the first line, then a blank line and the full verdict, then the status-check footer. The notification has no `[re:]` token, because the master never sent a request with that id. Then the helper records the outcome on that event:
 

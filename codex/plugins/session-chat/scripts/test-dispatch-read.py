@@ -39,7 +39,7 @@ class QueuedHook(unittest.TestCase):
                 "delivery_accept_reply() { :; }\n"
                 "delivery_transition() { :; }\n"
                 "ensure_messages_dir() { :; }\n"
-                "delivery_candidates() { printf 'abcdef01\\tsend\\tsample-peer\\tnow\\tqueued notice\\n'; }\n"
+                "delivery_candidates() { printf '0\\t1\\tabcdef01\\tsend\\tsample-peer\\tnow\\tqueued notice\\n'; }\n"
                 "claim_inbox_ids() { echo claimed >> \"$SESSION_CHAT_TARGET_MESSAGES_DIR/receipt\"; }\n"
                 "log_reply_ids() { :; }\narchive_message() { :; }\n"
             )

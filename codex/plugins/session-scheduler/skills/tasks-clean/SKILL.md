@@ -55,7 +55,7 @@ Include retained tasks and orphan cleanup outcomes when the helper reports them.
 
 `--older-than N` means days for a bare integer; `d`, `h`, `m`, and `s` suffixes specify units explicitly. All value-taking flags require a value. Selection includes all statuses unless narrowed by `--status`.
 
-Keep any task referenced in `depends_on` by a task outside the deletion set, reporting `kept <id> (referenced by <ids>)`. Each deleted task removes exactly `tasks/<id>.json`, `prompts/<id>.md`, `prompts/<id>-review.md`, `prompts/<id>-ack-done.md`, `prompts/<id>-ack-blocked.md`, `prompts/<id>-ack-review.md`, `handoffs/<id>/`, and `locks/<id>.lock/`. Never use task-prefix globs that could consume another task's artifacts.
+Keep any task referenced in `depends_on` by a task outside the deletion set, reporting `kept <id> (referenced by <ids>)`. Each deleted task removes exactly `tasks/<id>.json`, `prompts/<id>.md`, `prompts/<id>-review.md`, `prompts/<id>-ack-done.md`, `prompts/<id>-ack-blocked.md`, `prompts/<id>-ack-review.md`, `handoffs/<id>/`, `locks/<id>.lock/`, and a leftover assignment draft `locks/<id>.prompt.XXXXXX`. Never use task-prefix globs that could consume another task's artifacts.
 
 Cleanup preserves a surviving task’s base prompt when its name coincides with a review or acknowledgement file.
 

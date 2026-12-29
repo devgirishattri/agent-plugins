@@ -152,6 +152,16 @@ release
 [ ! -e "$lock" ]
 ''')
 
+    def test_lock_that_cannot_be_created_ends_the_wait(self):
+        # The same as a full disk or a read-only store: mkdir fails, no lock exists.
+        for provider in ("codex", "claude"):
+            with self.subTest(provider=provider):
+                self.run_case(provider, '''
+rmdir "$LOCKS_DIR"
+if acquire 2> "$SESSION_SCHEDULER_HOME/error"; then exit 2; fi
+grep -qF "$lock" "$SESSION_SCHEDULER_HOME/error"
+''')
+
     def test_release_with_inflight_reclaim_marker(self):
         for provider in ("codex", "claude"):
             with self.subTest(provider=provider):

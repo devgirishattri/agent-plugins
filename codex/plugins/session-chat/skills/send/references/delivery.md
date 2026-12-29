@@ -91,8 +91,9 @@ actionable until the ledger names its message. Every notice stays actionable for
 the agent that has the task. Without a mark or a readable ledger, a message stays
 actionable. Replies never have a mark.
 
-A batch keeps the order of the inbox. If not everything fits, actionable messages
-go first and the others stay in the inbox.
+A batch has at most 20 messages and keeps the order of the inbox. If not
+everything fits, actionable messages go first, then information, then outdated
+notices. The rest stays in the inbox.
 
 The hook shows a dispatch of up to 600 characters in full. For a longer one, it
 shows the command that reads the file and the first 200 characters. Every

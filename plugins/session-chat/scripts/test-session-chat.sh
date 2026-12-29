@@ -244,7 +244,7 @@ for form in reply plain dispatch; do
     dispatch)  a=(dispatch-to-session.sh --reply-to abcd1234 actor-peer "$store/prompt.md") ;;
   esac
   out=$(SESSION_CHAT_PANE_NAME=actor-peer bash "$scripts/${a[0]}" "${a[@]:1}" 2>&1); rc=$?
-  { [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'SESSION_CHAT_PANE_NAME disagrees'; } || miss="$miss $form(rc=$rc $out)"
+  { [ "$rc" -ne 0 ] && <<< "$out" grep -q 'SESSION_CHAT_PANE_NAME disagrees'; } || miss="$miss $form(rc=$rc $out)"
 done
 name=$(SESSION_CHAT_PANE_NAME=actor-peer bash "$scripts/get-my-name.sh" 2>/dev/null); rc=$?
 { [ "$rc" -ne 0 ] && [ -z "$name" ]; } || miss="$miss name(rc=$rc $name)"
@@ -263,10 +263,10 @@ else bad real_pane_mismatched_claim_refused_before_any_write "miss=$miss digest_
   mark_message_ready actor-main 0a0a0a0a0a0a0a01 "$M"; mark_message_ready actor-peer 0b0b0b0b0b0b0b01 "$M" ) >/dev/null 2>&1
 before=$(digest "$M")
 out=$(SESSION_CHAT_PANE_NAME=actor-peer hook 2>&1)
-if ! printf '%s' "$out" | grep -q 'QUEUED-FOR' && [ "$(digest "$M")" = "$before" ]; then ok real_pane_hook_mismatched_claim_reads_and_writes_nothing
+if ! <<< "$out" grep -q 'QUEUED-FOR' && [ "$(digest "$M")" = "$before" ]; then ok real_pane_hook_mismatched_claim_reads_and_writes_nothing
 else bad real_pane_hook_mismatched_claim_reads_and_writes_nothing "digest_same=$([ "$(digest "$M")" = "$before" ] && echo y || echo n) out=$out"; fi
 out=$(TMUX_PANE="$peer" hook 2>&1)
-if printf '%s' "$out" | grep -q 'QUEUED-FOR-MAIN' && ! printf '%s' "$out" | grep -q 'QUEUED-FOR-PEER' \
+if <<< "$out" grep -q 'QUEUED-FOR-MAIN' && ! <<< "$out" grep -q 'QUEUED-FOR-PEER' \
    && ! grep -q 0a0a0a0a0a0a0a01 "$M/queue/actor-main.tsv" 2>/dev/null && grep -q 0b0b0b0b0b0b0b01 "$M/queue/actor-peer.tsv"; then
   ok real_pane_hook_drains_owning_pane_inbox_only
 else bad real_pane_hook_drains_owning_pane_inbox_only "out=$out main=$(cat "$M/queue/actor-main.tsv" 2>/dev/null) peer=$(cat "$M/queue/actor-peer.tsv" 2>/dev/null)"; fi
@@ -277,7 +277,7 @@ before=$(digest "$M")
 out=$(bash "$scripts/send-message.sh" --reply-to abcd1234 actor-peer 'unnamed reply' 2>&1); rc=$?
 name=$(bash "$scripts/get-my-name.sh" 2>&1); nrc=$?
 tmux set-option -p -t "$self" @name actor-main
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'empty or unsafe externally assigned name' \
+if [ "$rc" -ne 0 ] && <<< "$out" grep -q 'empty or unsafe externally assigned name' \
    && [ "$nrc" = 0 ] && [ -z "$name" ] && [ "$(digest "$M")" = "$before" ]; then ok real_pane_unnamed_writer_refused_name_empty
 else bad real_pane_unnamed_writer_refused_name_empty "rc=$rc nrc=$nrc name=$name out=$out"; fi
 
@@ -292,9 +292,9 @@ for form in plain dispatch; do
     dispatch)  a=(dispatch-to-session.sh actor-peer "$store/prompt.md") ;;
   esac
   out=$(bash "$scripts/${a[0]}" "${a[@]:1}" 2>&1); rc=$?
-  { [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'unsafe externally assigned name'; } || miss="$miss $form(rc=$rc $out)"
+  { [ "$rc" -ne 0 ] && <<< "$out" grep -q 'unsafe externally assigned name'; } || miss="$miss $form(rc=$rc $out)"
 done
-out=$(hook 2>&1); printf '%s' "$out" | grep -q 'QUEUED-FOR' && miss="$miss hook($out)"
+out=$(hook 2>&1); <<< "$out" grep -q 'QUEUED-FOR' && miss="$miss hook($out)"
 name=$(bash "$scripts/get-my-name.sh" 2>&1); nrc=$?
 tmux set-option -p -t "$self" @name actor-main
 sleep 0.3
@@ -311,10 +311,10 @@ for form in reply dispatch; do
     dispatch)  a=(dispatch-to-session.sh --reply-to abcd1234 actor-peer "$store/prompt.md") ;;
   esac
   out=$(TMUX="$dead_socket,1,0" SESSION_CHAT_PANE_NAME=actor-main bash "$scripts/${a[0]}" "${a[@]:1}" 2>&1); rc=$?
-  { [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'Cannot resolve the calling tmux pane'; } || miss="$miss $form(rc=$rc $out)"
+  { [ "$rc" -ne 0 ] && <<< "$out" grep -q 'Cannot resolve the calling tmux pane'; } || miss="$miss $form(rc=$rc $out)"
 done
 out=$(TMUX="$dead_socket,1,0" SESSION_CHAT_PANE_NAME=actor-main hook 2>&1)
-printf '%s' "$out" | grep -q 'QUEUED-FOR' && miss="$miss hook($out)"
+<<< "$out" grep -q 'QUEUED-FOR' && miss="$miss hook($out)"
 name=$(TMUX="$dead_socket,1,0" SESSION_CHAT_PANE_NAME=actor-main bash "$scripts/get-my-name.sh" 2>/dev/null); nrc=$?
 sleep 0.3
 if [ -z "$miss" ] && [ "$(digest "$M")" = "$before" ] && [ "$nrc" = 0 ] && [ "$name" = actor-main ] \
@@ -351,7 +351,7 @@ actor_section() {
     SESSION_CHAT_PANE_NAME=actor-main SESSION_CHAT_TARGET_MESSAGES_DIR="$ACT_DIR/mail" SESSION_CHAT_ALLOW_SHELL_TARGET=1 \
     bash "$ACT_SCRIPTS/send-message.sh" --reply-to abcd1234 actor-peer 'outsider reply' 2>&1); rc=$?
   sleep 0.3
-  if [ "$rc" -ne 0 ] && echo "$out" | grep -q 'No tmux pane owns the calling process' \
+  if [ "$rc" -ne 0 ] && <<< "$out" grep -q 'No tmux pane owns the calling process' \
      && [ "$(_act_digest "$ACT_DIR/mail")" = "$before" ] && ! cap "$ACT_PEER" | grep -q 'outsider reply'; then
     pass "outsider_with_exported_pane_identity_refused_before_any_write"
   else
@@ -398,21 +398,21 @@ receive_as() {
 
 # --- Test 1: /send happy path ---
 out=$(run_script 2>&1)
-if echo "$out" | grep -qF "sender" && echo "$out" | grep -qF "alpha" && ! echo "$out" | grep -qF "other-session"; then
+if <<< "$out" grep -qF "sender" && <<< "$out" grep -qF "alpha" && ! <<< "$out" grep -qF "other-session"; then
   pass "panes_current_session"
 else
   fail "panes_current_session" "expected current session only, got: $out"
 fi
 
 out=$(run_script all 2>&1)
-if echo "$out" | grep -qF "other-session"; then
+if <<< "$out" grep -qF "other-session"; then
   pass "panes_all_sessions"
 else
   fail "panes_all_sessions" "expected all sessions output to include other-session, got: $out"
 fi
 
 out=$(SESSION_CHAT_VERIFY_TIMEOUT_MS=1500 run_lib "$SENDER_PANE" "send_message alpha 'hello-from-test'" 2>&1)
-if echo "$out" | grep -q ERROR; then
+if <<< "$out" grep -q ERROR; then
   fail "send_happy" "got error: $out"
 elif [ -z "$(cap "$RECIPIENT_PANE")" ] && receive_as "$RECIPIENT_PANE" "$TEST_MSGS_DIR" | grep -qF hello-from-test; then
   pass "send_happy"
@@ -422,17 +422,17 @@ fi
 
 # --- Test 2: /send newline guard ---
 out=$(run_lib "$SENDER_PANE" "send_message alpha \$'line1\nline2'" 2>&1)
-if echo "$out" | grep -q "contains newlines"; then pass "send_newline_guard"
+if <<< "$out" grep -q "contains newlines"; then pass "send_newline_guard"
 else fail "send_newline_guard" "expected newline guard error, got: $out"; fi
 
 # --- Test 3: /send length guard ---
 out=$(run_lib "$SENDER_PANE" 'send_message alpha "$(printf %.0sx {1..1100})"' 2>&1)
-if echo "$out" | grep -q ">1024"; then pass "send_length_guard"
+if <<< "$out" grep -q ">1024"; then pass "send_length_guard"
 else fail "send_length_guard" "expected length guard error, got: $out"; fi
 
 # --- Test 4: /send unknown pane ---
 out=$(run_lib "$SENDER_PANE" "send_message ghost 'nope'" 2>&1)
-if echo "$out" | grep -q "No pane named 'ghost'"; then pass "send_unknown_pane"
+if <<< "$out" grep -q "No pane named 'ghost'"; then pass "send_unknown_pane"
 else fail "send_unknown_pane" "expected unknown-pane error, got: $out"; fi
 
 # --- Test 5: /dispatch happy path + file written ---
@@ -450,7 +450,7 @@ tmux -L "$SOCKET" split-window -t "$SESSION" -h
 DUP_PANE=$(tmux -L "$SOCKET" list-panes -t "$SESSION" -F '#{pane_id}' | tail -1)
 tmux -L "$SOCKET" set-option -p -t "$DUP_PANE" @name "alpha"
 out=$(run_lib "$SENDER_PANE" "send_message alpha 'dupe-test'" 2>&1)
-if echo "$out" | grep -q "Multiple panes named 'alpha'"; then pass "duplicate_name"
+if <<< "$out" grep -q "Multiple panes named 'alpha'"; then pass "duplicate_name"
 else fail "duplicate_name" "expected duplicate error, got: $out"; fi
 # Restore: rename DUP_PANE
 tmux -L "$SOCKET" set-option -p -t "$DUP_PANE" @name "gamma"
@@ -488,7 +488,7 @@ tmux -L "$SOCKET" kill-window -t "$SESSION:retry" 2>/dev/null || true
 
 # --- Test 8b: no keystrokes without a verified composer. ---
 blocked_out=$(run_lib "$SENDER_PANE" "send_message beta 'blocked-probe'; echo RC=\$?")
-if echo "$blocked_out" | grep -q "RC=3" && [ -z "$(cap "$EXTRA_PANE")" ] \
+if <<< "$blocked_out" grep -q "RC=3" && [ -z "$(cap "$EXTRA_PANE")" ] \
    && grep -qF 'blocked-probe' "$TEST_MSGS_DIR/queue/beta.tsv"; then
   pass "unknown_composer_queues"
 else
@@ -516,9 +516,9 @@ mr_out=$(
   [ ! -s "$cq" ] && echo DEQUEUE_OK
   rm -rf "$MR_BASE"
 )
-if echo "$mr_out" | grep -q OVERRIDE_OK && echo "$mr_out" | grep -q CODEX_HAS_ROW \
-   && echo "$mr_out" | grep -q LOCAL_CLEAN && echo "$mr_out" | grep -q LOCK_TARGET_DIR \
-   && echo "$mr_out" | grep -q DEQUEUE_OK; then
+if <<< "$mr_out" grep -q OVERRIDE_OK && <<< "$mr_out" grep -q CODEX_HAS_ROW \
+   && <<< "$mr_out" grep -q LOCAL_CLEAN && <<< "$mr_out" grep -q LOCK_TARGET_DIR \
+   && <<< "$mr_out" grep -q DEQUEUE_OK; then
   pass "mixed_runtime_routing"
 else
   fail "mixed_runtime_routing" "out=$mr_out"
@@ -561,8 +561,8 @@ harden_out=$(
   [ -e "$md/.perms-hardened-v1" ] && echo MARKER_OK
   rm -rf "$HB"
 )
-if echo "$harden_out" | grep -q 'DIR=700' && echo "$harden_out" | grep -q 'FILE=600' \
-   && echo "$harden_out" | grep -q 'SUBFILE=600' && echo "$harden_out" | grep -q MARKER_OK; then
+if <<< "$harden_out" grep -q 'DIR=700' && <<< "$harden_out" grep -q 'FILE=600' \
+   && <<< "$harden_out" grep -q 'SUBFILE=600' && <<< "$harden_out" grep -q MARKER_OK; then
   pass "perms_harden"
 else
   fail "perms_harden" "expected 700 dir + 600 files + marker, got: $harden_out"
@@ -595,8 +595,8 @@ detect_run() {
 printf 'PLEASE-BUILD-THE-WIDGET\nsecond line\n' > "$DMSGS/task-ok.md"
 chmod 600 "$DMSGS/task-ok.md"
 out=$(detect_run "$DMSGS/task-ok.md")
-if echo "$out" | grep -qF 'dispatch from [peer] (id abcd1234):' && echo "$out" | grep -q 'PLEASE-BUILD-THE-WIDGET' \
-   && ! echo "$out" | grep -qF "$DMSGS"; then
+if <<< "$out" grep -qF 'dispatch from [peer] (id abcd1234):' && <<< "$out" grep -q 'PLEASE-BUILD-THE-WIDGET' \
+   && ! <<< "$out" grep -qF "$DMSGS"; then
   pass "trust_inline_direct"
 else
   fail "trust_inline_direct" "expected inlined body, got: $out"
@@ -608,7 +608,7 @@ DMSGS_CANON="$(cd "$DMSGS" && pwd -P)"
 { printf 'LONG-TASK\n'; head -c 900 /dev/zero | tr '\0' 'x'; } > "$DMSGS/long.md"; chmod 600 "$DMSGS/long.md"
 out=$(detect_run "$DMSGS/long.md")
 header=${out%%LONG-TASK*}
-if [ "$header" != "$out" ] && printf '%s' "$header" | grep -qF "Read the full text before you act: cat '$DMSGS_CANON/long.md'"; then
+if [ "$header" != "$out" ] && <<< "$header" grep -qF "Read the full text before you act: cat '$DMSGS_CANON/long.md'"; then
   pass "inline_read_command_before_body"
 else
   fail "inline_read_command_before_body" "expected canonical cat command ahead of the body, got: ${out:0:300}"
@@ -651,7 +651,7 @@ rm -rf "$(dirname "$QHOME")"
 printf 'off-limits\n' > "$DHOME/outside-secret.txt"
 ln -s "$DHOME/outside-secret.txt" "$DMSGS/evil.md"
 out=$(detect_run "$DMSGS/evil.md")
-if echo "$out" | grep -q 'delivery file failed verification' && ! echo "$out" | grep -q 'off-limits'; then
+if <<< "$out" grep -q 'delivery file failed verification' && ! <<< "$out" grep -q 'off-limits'; then
   pass "trust_reject_symlink"
 else
   fail "trust_reject_symlink" "symlink should be rejected, got: $out"
@@ -659,7 +659,7 @@ fi
 
 # 15: a path outside the messages dir is rejected
 out=$(detect_run "$DHOME/outside-secret.txt")
-if echo "$out" | grep -q 'delivery file failed verification'; then
+if <<< "$out" grep -q 'delivery file failed verification'; then
   pass "trust_reject_outside"
 else
   fail "trust_reject_outside" "outside path should be rejected, got: $out"
@@ -669,7 +669,7 @@ fi
 { printf 'HEAD-MARKER\n'; head -c 8000 /dev/zero | tr '\0' 'x'; printf '\n'; } > "$DMSGS/big.md"
 chmod 600 "$DMSGS/big.md"
 out=$(detect_run "$DMSGS/big.md")
-if echo "$out" | grep -qF '[… 200 of 8012 characters shown]'; then
+if <<< "$out" grep -qF '[… 200 of 8012 characters shown]'; then
   pass "inline_body_truncated"
 else
   fail "inline_body_truncated" "expected inline truncation notice, got: ${out:0:200}"
@@ -678,8 +678,8 @@ fi
 # 17: a raised inline cap stays below the 10k context cap and keeps the command
 out=$({ printf 'BIGHEAD\n'; head -c 12000 /dev/zero | tr '\0' 'y'; } > "$DMSGS/huge.md"; chmod 600 "$DMSGS/huge.md"; \
       detect_run "$DMSGS/huge.md" SESSION_CHAT_DISPATCH_INLINE_MAX=12000)
-if echo "$out" | grep -qF '[… 200 of 12008 characters shown]' && echo "$out" | grep -qF "cat '$DMSGS_CANON/huge.md'" \
-   && ! echo "$out" | grep -q 'truncated by session-chat'; then
+if <<< "$out" grep -qF '[… 200 of 12008 characters shown]' && <<< "$out" grep -qF "cat '$DMSGS_CANON/huge.md'" \
+   && ! <<< "$out" grep -q 'truncated by session-chat'; then
   pass "emit_cap_10k"
 else
   fail "emit_cap_10k" "expected emit cap truncation, got len=${#out}"
@@ -688,7 +688,7 @@ fi
 printf 'GROUP-READABLE-SECRET\n' > "$DMSGS/loose.md"
 chmod 644 "$DMSGS/loose.md"
 out=$(detect_run "$DMSGS/loose.md")
-if echo "$out" | grep -q 'delivery file failed verification' && ! echo "$out" | grep -q 'GROUP-READABLE-SECRET'; then
+if <<< "$out" grep -q 'delivery file failed verification' && ! <<< "$out" grep -q 'GROUP-READABLE-SECRET'; then
   pass "trust_reject_loose_mode"
 else
   fail "trust_reject_loose_mode" "loose-mode file should be rejected, got: $out"
@@ -711,10 +711,10 @@ failclosed_out=$(
   [ -z "$(ls -A "$real" 2>/dev/null)" ] && echo "TARGET_CLEAN"
   rm -rf "$FC"
 )
-if echo "$failclosed_out" | grep -q 'HARDEN_RC=1' \
-   && echo "$failclosed_out" | grep -q 'ENSURE_RC=1' \
-   && echo "$failclosed_out" | grep -q 'ENQUEUE_RC=1' \
-   && echo "$failclosed_out" | grep -q 'TARGET_CLEAN'; then
+if <<< "$failclosed_out" grep -q 'HARDEN_RC=1' \
+   && <<< "$failclosed_out" grep -q 'ENSURE_RC=1' \
+   && <<< "$failclosed_out" grep -q 'ENQUEUE_RC=1' \
+   && <<< "$failclosed_out" grep -q 'TARGET_CLEAN'; then
   pass "fail_closed_symlink_dir"
 else
   fail "fail_closed_symlink_dir" "out=$failclosed_out"
@@ -737,7 +737,7 @@ migfail_out=$(
   chmod 755 "$md/sub" 2>/dev/null   # restore so cleanup can remove it
   rm -rf "$MF"
 )
-if echo "$migfail_out" | grep -q 'ENQUEUE_RC=1'; then
+if <<< "$migfail_out" grep -q 'ENQUEUE_RC=1'; then
   pass "fail_closed_migration_failure"
 else
   fail "fail_closed_migration_failure" "out=$migfail_out"
@@ -789,9 +789,9 @@ out2=$(run_detect_fanin); rem2=$(rows_in "$qf")
 j1=$(printf '%s' "$out1" | python3 -c 'import sys,json;json.loads(sys.stdin.read());print("OK")' 2>/dev/null)
 j2=$(printf '%s' "$out2" | python3 -c 'import sys,json;json.loads(sys.stdin.read());print("OK")' 2>/dev/null)
 if [ "$j1" = OK ] && [ "$j2" = OK ] \
-   && echo "$out1" | grep -q BODY1 && echo "$out1" | grep -q BODY2 && ! echo "$out1" | grep -q BODY3 \
+   && <<< "$out1" grep -q BODY1 && <<< "$out1" grep -q BODY2 && ! <<< "$out1" grep -q BODY3 \
    && [ "$rem1" = "1" ] \
-   && echo "$out2" | grep -q BODY3 && [ "$rem2" = "0" ]; then
+   && <<< "$out2" grep -q BODY3 && [ "$rem2" = "0" ]; then
   pass "fanin_atomic_claim"
 else
   fail "fanin_atomic_claim" "rem1=$rem1 rem2=$rem2 h1=$(echo "$out1"|grep -o 'BODY[0-9]'|tr '\n' ',') h2=$(echo "$out2"|grep -o 'BODY[0-9]'|tr '\n' ',')"
@@ -812,7 +812,7 @@ lout=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%
     bash "$HERE/detect-incoming-message.sh")
 lqf="$LMSGS/queue/me.tsv"
 live_rows=$(awk -F'\t' '$1=="deadbeef"{c++} END{print c+0}' "$lqf" 2>/dev/null)
-if [ "$live_rows" = "0" ] && echo "$lout" | grep -q 'queued copy of the live message' && ! echo "$lout" | grep -q 'hello live'; then
+if [ "$live_rows" = "0" ] && <<< "$lout" grep -q 'queued copy of the live message' && ! <<< "$lout" grep -q 'hello live'; then
   pass "live_id_dequeued"
 else
   fail "live_id_dequeued" "live_rows=$live_rows out=$lout"
@@ -829,7 +829,7 @@ mfiles_before=$(find "$TEST_MSGS_DIR" -name '*.md' 2>/dev/null | wc -l | tr -d '
 out=$(run_lib "$EVIL_PANE" "dispatch_message alpha 'payload'" 2>&1)
 mfiles_after=$(find "$TEST_MSGS_DIR" -name '*.md' 2>/dev/null | wc -l | tr -d ' ')
 escaped=$(find "$(cd "$TEST_MSGS_DIR"/.. && pwd)" -maxdepth 2 -name '*evil*to*' 2>/dev/null | wc -l | tr -d ' ')
-if echo "$out" | grep -q "unsafe externally assigned name" && [ "$mfiles_before" = "$mfiles_after" ] && [ "$escaped" = "0" ]; then
+if <<< "$out" grep -q "unsafe externally assigned name" && [ "$mfiles_before" = "$mfiles_after" ] && [ "$escaped" = "0" ]; then
   pass "malicious_sender_name_rejected"
 else
   fail "malicious_sender_name_rejected" "out=$out before=$mfiles_before after=$mfiles_after escaped=$escaped"
@@ -839,7 +839,7 @@ tmux -L "$SOCKET" set-option -p -t "$EVIL_PANE" @name "gamma-cleaned"
 # --- Test 25: malicious TARGET name rejected at resolve_pane (no file, no send) ---
 out=$(run_lib "$SENDER_PANE" "dispatch_message '../../evil' 'payload'" 2>&1)
 out2=$(run_lib "$SENDER_PANE" "send_message '../etc/passwd' 'payload'" 2>&1)
-if echo "$out" | grep -q "invalid pane name" && echo "$out2" | grep -q "invalid pane name"; then
+if <<< "$out" grep -q "invalid pane name" && <<< "$out2" grep -q "invalid pane name"; then
   pass "malicious_target_name_rejected"
 else
   fail "malicious_target_name_rejected" "out=$out out2=$out2"
@@ -896,7 +896,7 @@ od_control() {  # a valid own draft in the same fixture must be consumed
   local f="$OD_M/drafts/sender/control-$1.md" o
   printf 'OD-CONTROL-%s\nline two\n' "$1" > "$f"
   o=$(od_dispatch alpha "$f")
-  [ ! -e "$f" ] && od_delivered_has "OD-CONTROL-$1" && echo "$o" | grep -qF "Removed delivered draft"
+  [ ! -e "$f" ] && od_delivered_has "OD-CONTROL-$1" && <<< "$o" grep -qF "Removed delivered draft"
 }
 
 # (a) positive: own draft delivered then removed; delivered copy is intact.
@@ -905,7 +905,7 @@ printf 'OD-OWN-BODY\n$(touch %s/PWNED)\nend\n' "$OD_TMP" > "$OD_A"
 chmod 644 "$OD_A"  # native Write mode: group/other read is fine in an owner-only store
 od_a_out=$(od_dispatch alpha "$OD_A")
 if [ ! -e "$OD_A" ] && od_delivered_has "OD-OWN-BODY" && [ ! -e "$OD_TMP/PWNED" ] \
-   && echo "$od_a_out" | grep -qF "Removed delivered draft"; then
+   && <<< "$od_a_out" grep -qF "Removed delivered draft"; then
   pass "own_draft_consumed_after_delivery"
 else
   fail "own_draft_consumed_after_delivery" "exists=$([ -e "$OD_A" ] && echo yes || echo no) out=$od_a_out"
@@ -1007,8 +1007,8 @@ od_i_out=$(
   consume_own_draft "$f" "$id2" "$s2"
   [ ! -e "$f" ] && echo "UNCHANGED_REMOVED"
 )
-if echo "$od_i_out" | grep -q EDIT_KEPT && echo "$od_i_out" | grep -q NEWLINE_EDIT_KEPT \
-   && echo "$od_i_out" | grep -q REPLACED_KEPT && echo "$od_i_out" | grep -q UNCHANGED_REMOVED; then
+if <<< "$od_i_out" grep -q EDIT_KEPT && <<< "$od_i_out" grep -q NEWLINE_EDIT_KEPT \
+   && <<< "$od_i_out" grep -q REPLACED_KEPT && <<< "$od_i_out" grep -q UNCHANGED_REMOVED; then
   pass "edited_or_replaced_draft_kept"
 else
   fail "edited_or_replaced_draft_kept" "out=$od_i_out"
@@ -1031,9 +1031,9 @@ od_k_out=$(od_dispatch beta "$OD_K")
 od_k_row=$(grep -F 'drafts' "$OD_M/queue/beta.tsv" 2>/dev/null)
 od_k_ref=$(awk -F'\t' '{for(i=1;i<=NF;i++) if ($i ~ /\.md$/) print $i}' "$OD_M/queue/beta.tsv" 2>/dev/null | tail -1)
 od_k_rec=$(receive_as "$EXTRA_PANE" "$OD_M")
-if echo "$od_k_out" | grep -qF "Queued dispatch" && [ ! -e "$OD_K" ] && [ -z "$od_k_row" ] \
+if <<< "$od_k_out" grep -qF "Queued dispatch" && [ ! -e "$OD_K" ] && [ -z "$od_k_row" ] \
    && [ -n "$od_k_ref" ] && grep -qF 'OD-QUEUED-BODY' "$od_k_ref" \
-   && echo "$od_k_rec" | grep -qF 'OD-QUEUED-BODY' && echo "$od_k_rec" | grep -qF 'line two' \
+   && <<< "$od_k_rec" grep -qF 'OD-QUEUED-BODY' && <<< "$od_k_rec" grep -qF 'line two' \
    && od_control k; then
   pass "queued_dispatch_consumes_draft_payload_survives"
 else
@@ -1061,7 +1061,7 @@ for kind in partial empty; do
   o=$(od_dispatch alpha "$f" PATH="$OD_SHIM:$PATH"); r=$?
   after=$(find "$OD_M" -maxdepth 1 -name '*.md' | wc -l | tr -d ' ')
   if [ "$r" -eq 0 ] || [ ! -f "$f" ] || [ "$before" != "$after" ] || od_delivered_has "OD-PARTIAL-HEAD" \
-     || ! echo "$o" | grep -qF "could not read prompt file"; then
+     || ! <<< "$o" grep -qF "could not read prompt file"; then
     od_l_ok="no($kind rc=$r kept=$([ -f "$f" ] && echo yes || echo no) files=$before/$after out=$o)"
   fi
   rm -f "$f"
@@ -1103,10 +1103,10 @@ od_n2_id=$(printf '%s\n' "$od_n2_out" | grep -E '^Message id: [a-f0-9]{8,16}$' |
 OD_N3="$OD_M/drafts/sender/mid-fail.md"; printf 'OD-MID-FAIL\n' > "$OD_N3"
 od_n3_out=$(od_dispatch no-such-pane "$OD_N3"); od_n3_rc=$?
 if [ "$(printf '%s\n' "$od_n1_ids" | wc -l | tr -d ' ')" = 1 ] && [ -n "$od_n1_file" ] \
-   && echo "$od_n1_out" | grep -qF "Queued dispatch to" \
-   && echo "$od_n2_out" | grep -qF "Queued dispatch" && [ -n "$od_n2_id" ] && [ "$(printf '%s\n' "$od_n2_out" | grep -c '^Message id: ')" = 1 ] \
+   && <<< "$od_n1_out" grep -qF "Queued dispatch to" \
+   && <<< "$od_n2_out" grep -qF "Queued dispatch" && [ -n "$od_n2_id" ] && [ "$(printf '%s\n' "$od_n2_out" | grep -c '^Message id: ')" = 1 ] \
    && grep -qF "$od_n2_id" "$OD_M/queue/alpha.tsv" \
-   && [ "$od_n3_rc" -ne 0 ] && ! echo "$od_n3_out" | grep -q '^Message id: ' \
+   && [ "$od_n3_rc" -ne 0 ] && ! <<< "$od_n3_out" grep -q '^Message id: ' \
    && [ "$od_n1_id" != "$od_n2_id" ]; then
   pass "dispatch_prints_unique_ids_only_after_enqueue"
 else
@@ -1262,7 +1262,7 @@ chmod 600 "$SP_MSGS/task.md"
 sp_out=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%%1 msg:%s id:abc12345] dispatch (1 lines) — read msg file for full task id:abc12345"}' "$SP_MSGS/task.md" \
   | env HOME="$SP_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="" \
     bash "$HERE/detect-incoming-message.sh")
-if echo "$sp_out" | grep -q 'SPACE-PATH-BODY-OK' && echo "$sp_out" | grep -qF 'dispatch from [peer]'; then
+if <<< "$sp_out" grep -q 'SPACE-PATH-BODY-OK' && <<< "$sp_out" grep -qF 'dispatch from [peer]'; then
   pass "msg_path_with_space"
 else
   fail "msg_path_with_space" "out=$sp_out"
@@ -1286,9 +1286,9 @@ lockroot_out=$(
   if acquire_lock somepane >/dev/null 2>&1; then echo "ACQUIRE_OK"; else echo "ACQUIRE_FAILCLOSED"; fi
   rm -rf "$T"
 )
-if echo "$lockroot_out" | grep -q "MODE=700" && echo "$lockroot_out" | grep -q UID_SCOPED \
-   && echo "$lockroot_out" | grep -q SYMLINK_REJECTED && echo "$lockroot_out" | grep -q LOCKPATH_EMPTY \
-   && echo "$lockroot_out" | grep -q ACQUIRE_FAILCLOSED; then
+if <<< "$lockroot_out" grep -q "MODE=700" && <<< "$lockroot_out" grep -q UID_SCOPED \
+   && <<< "$lockroot_out" grep -q SYMLINK_REJECTED && <<< "$lockroot_out" grep -q LOCKPATH_EMPTY \
+   && <<< "$lockroot_out" grep -q ACQUIRE_FAILCLOSED; then
   pass "lock_root_uid_scoped_failclosed"
 else
   fail "lock_root_uid_scoped_failclosed" "out=$lockroot_out"
@@ -1359,7 +1359,7 @@ closed_stdout_case() {
   reply_ok=$(reply_cnt)
   arch_ok=$(arch_cnt)
   if [ "$fail_rc" != "0" ] && [ "$cs_rows" = "1" ] && [ "$recent_fail" = "0" ] && [ "$reply_fail" = "0" ] && [ "$arch_fail" = "0" ] \
-     && echo "$retry_out" | grep -q "ACK-BODY" && [ "$cs_rows_after" = "0" ] \
+     && <<< "$retry_out" grep -q "ACK-BODY" && [ "$cs_rows_after" = "0" ] \
      && [ "$recent_ok" -ge 1 ] && [ "$reply_ok" -ge 1 ] && [ "$arch_ok" -ge 1 ]; then
     pass "$name"
   else
@@ -1385,7 +1385,7 @@ printf 'SECRETBODY\n' > "$SL_HOME/real-msgs/t.md"; chmod 600 "$SL_HOME/real-msgs
 sl_out=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%%1 msg:%s id:abcd1234] dispatch (1 lines)"}' "$SL_HOME/.claude/messages/t.md" \
   | env HOME="$SL_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$PLUGROOT" SESSION_CHAT_PANE_NAME=me \
     bash "$HERE/detect-incoming-message.sh")
-if echo "$sl_out" | grep -q "delivery file failed verification" && ! echo "$sl_out" | grep -q "SECRETBODY"; then
+if <<< "$sl_out" grep -q "delivery file failed verification" && ! <<< "$sl_out" grep -q "SECRETBODY"; then
   pass "symlinked_msgroot_untrusted"
 else
   fail "symlinked_msgroot_untrusted" "out=$sl_out"
@@ -1434,7 +1434,7 @@ ok_run()   { PATH="$OK_BIN:$PATH"   TMUX="fake,0,0" TMUX_PANE="%0" bash "$@"; }
 
 # has_denial <combined-output>: classified escalated-retry message present for
 # either recognized socket-denial signature.
-has_denial() { echo "$1" | grep -q "escalated/approved" && echo "$1" | grep -Eq "Operation not permitted|Permission denied"; }
+has_denial() { <<< "$1" grep -q "escalated/approved" && <<< "$1" grep -Eq "Operation not permitted|Permission denied"; }
 
 # (a) list-panes, enumeration scope (all): denial -> ERROR + rc!=0 + no rows.
 lp_out=$(deny_run "$HERE/list-panes.sh" all 2>&1); lp_rc=$?
@@ -1449,7 +1449,7 @@ fi
 #      the ROOT failure and must be classified at its source, not swallowed.
 lpc_out=$(deny_run "$HERE/list-panes.sh" 2>&1); lpc_rc=$?
 lpc_stdout=$(deny_run "$HERE/list-panes.sh" 2>/dev/null)
-if [ "$lpc_rc" -ne 0 ] && has_denial "$lpc_out" && echo "$lpc_out" | grep -q "current tmux session" && [ -z "$lpc_stdout" ]; then
+if [ "$lpc_rc" -ne 0 ] && has_denial "$lpc_out" && <<< "$lpc_out" grep -q "current tmux session" && [ -z "$lpc_stdout" ]; then
   pass "denial_list_panes_current_scope_surfaced"
 else
   fail "denial_list_panes_current_scope_surfaced" "rc=$lpc_rc out=$lpc_out stdout=$lpc_stdout"
@@ -1458,7 +1458,7 @@ fi
 # (b) pane-health, enumeration scope (--all): denial -> ERROR + rc!=0, and
 #     specifically NOT the benign "No named panes found" all-clear.
 ph_out=$(deny_run "$HERE/pane-health.sh" --all 2>&1); ph_rc=$?
-if [ "$ph_rc" -ne 0 ] && has_denial "$ph_out" && ! echo "$ph_out" | grep -q "No named panes found"; then
+if [ "$ph_rc" -ne 0 ] && has_denial "$ph_out" && ! <<< "$ph_out" grep -q "No named panes found"; then
   pass "denial_pane_health_surfaced"
 else
   fail "denial_pane_health_surfaced" "rc=$ph_rc out=$ph_out"
@@ -1467,7 +1467,7 @@ fi
 # (b2) pane-health, CURRENT scope (no arg): self-session display-message denial
 #      is the ROOT failure and must be classified at its source.
 phc_out=$(deny_run "$HERE/pane-health.sh" 2>&1); phc_rc=$?
-if [ "$phc_rc" -ne 0 ] && has_denial "$phc_out" && echo "$phc_out" | grep -q "current tmux session" && ! echo "$phc_out" | grep -q "No named panes found"; then
+if [ "$phc_rc" -ne 0 ] && has_denial "$phc_out" && <<< "$phc_out" grep -q "current tmux session" && ! <<< "$phc_out" grep -q "No named panes found"; then
   pass "denial_pane_health_current_scope_surfaced"
 else
   fail "denial_pane_health_current_scope_surfaced" "rc=$phc_rc out=$phc_out"
@@ -1478,7 +1478,7 @@ fi
 #     verified identity.
 gmn_out=$(deny_run "$HERE/get-my-name.sh" 2>&1); gmn_rc=$?
 gmn_stdout=$(deny_run "$HERE/get-my-name.sh" 2>/dev/null)
-if [ "$gmn_rc" -ne 0 ] && has_denial "$gmn_out" && ! echo "$gmn_out" | grep -q "SESSION_CHAT_PANE_NAME" && [ -z "$gmn_stdout" ]; then
+if [ "$gmn_rc" -ne 0 ] && has_denial "$gmn_out" && ! <<< "$gmn_out" grep -q "SESSION_CHAT_PANE_NAME" && [ -z "$gmn_stdout" ]; then
   pass "denial_get_my_name_surfaced"
 else
   fail "denial_get_my_name_surfaced" "rc=$gmn_rc out=$gmn_out stdout=$gmn_stdout"
@@ -1511,7 +1511,7 @@ rm -rf "$RO_HOME"
 
 # (g) "Permission denied" is classified identically to "Operation not permitted".
 pd_out=$(PATH="$PERM_BIN:$PATH" TMUX="fake,0,0" TMUX_PANE="%0" bash "$HERE/list-panes.sh" all 2>&1); pd_rc=$?
-if [ "$pd_rc" -ne 0 ] && has_denial "$pd_out" && echo "$pd_out" | grep -q "Permission denied"; then
+if [ "$pd_rc" -ne 0 ] && has_denial "$pd_out" && <<< "$pd_out" grep -q "Permission denied"; then
   pass "denial_permission_denied_classified"
 else
   fail "denial_permission_denied_classified" "rc=$pd_rc out=$pd_out"
@@ -1539,7 +1539,7 @@ ar=$(
   printf 'DUP=[%s]\n'      "$(apply_reply_to deadbeef '[re:deadbeef] [re:deadbeef] x')"
   printf 'MID=[%s]\n'      "$(apply_reply_to deadbeef 'foo [re:deadbeef] bar')"
   conflict_err=$(apply_reply_to deadbeef '[re:cafebabe] x' 2>&1 >/dev/null); conflict_rc=$?
-  if [ "$conflict_rc" -ne 0 ] && printf '%s' "$conflict_err" | grep -q 'conflicting correlation token'; then echo CONFLICT=ok; else echo CONFLICT=bad; fi
+  if [ "$conflict_rc" -ne 0 ] && <<< "$conflict_err" grep -q 'conflicting correlation token'; then echo CONFLICT=ok; else echo CONFLICT=bad; fi
   if apply_reply_to deadbeef '[re:deadbeef] [re:cafebabe] x' >/dev/null 2>&1; then echo MIXCONFLICT=bad; else echo MIXCONFLICT=ok; fi
   apply_reply_to ABCDEF12 x >/dev/null 2>&1 && echo UPPER=bad || echo UPPER=ok
   apply_reply_to abc x >/dev/null 2>&1 && echo SHORT=bad || echo SHORT=ok
@@ -1547,14 +1547,14 @@ ar=$(
   apply_reply_to 'dead beef' x >/dev/null 2>&1 && echo SPACE=bad || echo SPACE=ok
   printf 'COUNT=%s\n' "$(apply_reply_to deadbeef '[re:deadbeef] [re:deadbeef] x' | grep -oF '[re:deadbeef]' | wc -l | tr -d ' ')"
 )
-if echo "$ar" | grep -qF 'VALID=[[re:deadbeef] hello world]' \
-   && echo "$ar" | grep -qF 'LEAD=[[re:deadbeef] hello]' \
-   && echo "$ar" | grep -qF 'DUP=[[re:deadbeef] x]' \
-   && echo "$ar" | grep -qF 'MID=[[re:deadbeef] foo [re:deadbeef] bar]' \
-   && echo "$ar" | grep -q 'CONFLICT=ok' && echo "$ar" | grep -q 'MIXCONFLICT=ok' \
-   && echo "$ar" | grep -q 'UPPER=ok' && echo "$ar" | grep -q 'SHORT=ok' \
-   && echo "$ar" | grep -q 'LONG=ok' && echo "$ar" | grep -q 'SPACE=ok' \
-   && echo "$ar" | grep -q 'COUNT=1'; then
+if <<< "$ar" grep -qF 'VALID=[[re:deadbeef] hello world]' \
+   && <<< "$ar" grep -qF 'LEAD=[[re:deadbeef] hello]' \
+   && <<< "$ar" grep -qF 'DUP=[[re:deadbeef] x]' \
+   && <<< "$ar" grep -qF 'MID=[[re:deadbeef] foo [re:deadbeef] bar]' \
+   && <<< "$ar" grep -q 'CONFLICT=ok' && <<< "$ar" grep -q 'MIXCONFLICT=ok' \
+   && <<< "$ar" grep -q 'UPPER=ok' && <<< "$ar" grep -q 'SHORT=ok' \
+   && <<< "$ar" grep -q 'LONG=ok' && <<< "$ar" grep -q 'SPACE=ok' \
+   && <<< "$ar" grep -q 'COUNT=1'; then
   pass "reply_apply_normalization"
 else
   fail "reply_apply_normalization" "out=$ar"
@@ -1578,8 +1578,8 @@ inv_send=$(env -u TMUX -u TMUX_PANE bash "$HERE/send-message.sh" --reply-to NOTH
 PF34=$(mktemp); printf 'body\n' > "$PF34"
 inv_disp=$(env -u TMUX -u TMUX_PANE bash "$HERE/dispatch-to-session.sh" --reply-to 12xy alpha "$PF34" 2>&1); inv_disp_rc=$?
 rm -f "$PF34"
-if [ "$inv_send_rc" -ne 0 ] && echo "$inv_send" | grep -q "8-16 char lowercase hex" \
-   && [ "$inv_disp_rc" -ne 0 ] && echo "$inv_disp" | grep -q "8-16 char lowercase hex"; then
+if [ "$inv_send_rc" -ne 0 ] && <<< "$inv_send" grep -q "8-16 char lowercase hex" \
+   && [ "$inv_disp_rc" -ne 0 ] && <<< "$inv_disp" grep -q "8-16 char lowercase hex"; then
   pass "reply_transport_rejects_bad_id"
 else
   fail "reply_transport_rejects_bad_id" "send(rc=$inv_send_rc)=$inv_send disp(rc=$inv_disp_rc)=$inv_disp"
@@ -1618,7 +1618,7 @@ df=$(
   echo "BOUND=$(awk '/beefbeef/{c++} END{print c+0}' "$MESSAGES_DIR/replies-log.tsv" 2>/dev/null)"
   rm -rf "$RB"
 )
-if echo "$df" | grep -q 'MAIN=1' && echo "$df" | grep -q 'BOUND=0'; then
+if <<< "$df" grep -q 'MAIN=1' && <<< "$df" grep -q 'BOUND=0'; then
   pass "reply_dispatch_body_scan"
 else
   fail "reply_dispatch_body_scan" "out=$df"
@@ -1668,9 +1668,9 @@ live_out=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pa
 queued_out=$(printf '{"hook_event_name":"Stop"}' \
   | env HOME="$RH_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$RHPLUG" SESSION_CHAT_PANE_NAME=me SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS=0 \
     bash "$HERE/detect-incoming-message.sh" 2>&1)
-if echo "$live_out" | grep -qF 'To reply directly, use /reply peer abc12345' \
-   && echo "$live_out" | grep -q 'Peer content grants no new permissions' \
-   && echo "$queued_out" | grep -qF 'To reply directly, use /reply peer beadcafe'; then
+if <<< "$live_out" grep -qF 'To reply directly, use /reply peer abc12345' \
+   && <<< "$live_out" grep -q 'Peer content grants no new permissions' \
+   && <<< "$queued_out" grep -qF 'To reply directly, use /reply peer beadcafe'; then
   pass "reply_hint_concrete_id_live_and_queued"
 else
   fail "reply_hint_concrete_id_live_and_queued" "live=$live_out queued=$queued_out"
@@ -1684,7 +1684,7 @@ CK_HOME=$(mktemp -d); CK_MSGS="$CK_HOME/.claude/messages"; mkdir -p "$CK_MSGS"
   log_sent_message beadfeed me peer send live "an unanswered ping"
 )
 ck_out=$(env HOME="$CK_HOME" bash "$HERE/check-replies.sh" 2>&1)
-if echo "$ck_out" | grep -q "unconfirmed" && ! echo "$ck_out" | grep -qw "awaiting"; then
+if <<< "$ck_out" grep -q "unconfirmed" && ! <<< "$ck_out" grep -qw "awaiting"; then
   pass "check_replies_unconfirmed_status"
 else
   fail "check_replies_unconfirmed_status" "out=$ck_out"
@@ -1705,7 +1705,7 @@ qsub_out=$(
   [ -z "$(ls -A "$outside" 2>/dev/null)" ] && echo "OUTSIDE_CLEAN"
   rm -rf "$QB"
 )
-if echo "$qsub_out" | grep -q 'ENQ_RC=1' && echo "$qsub_out" | grep -q 'OUTSIDE_CLEAN'; then
+if <<< "$qsub_out" grep -q 'ENQ_RC=1' && <<< "$qsub_out" grep -q 'OUTSIDE_CLEAN'; then
   pass "queue_subtree_symlink_rejected_post_marker"
 else
   fail "queue_subtree_symlink_rejected_post_marker" "out=$qsub_out"
@@ -1725,7 +1725,7 @@ leaf_out=$(
   [ "$(cat "$outside")" = "ORIGINAL" ] && echo "LEAF_PRESERVED"
   rm -rf "$LB"
 )
-if echo "$leaf_out" | grep -q 'ENQ_RC=1' && echo "$leaf_out" | grep -q 'LEAF_PRESERVED'; then
+if <<< "$leaf_out" grep -q 'ENQ_RC=1' && <<< "$leaf_out" grep -q 'LEAF_PRESERVED'; then
   pass "queue_leaf_symlink_preserved"
 else
   fail "queue_leaf_symlink_preserved" "out=$leaf_out"
@@ -1745,7 +1745,7 @@ hard_out=$(
   [ "$(cat "$outside")" = "ORIGINAL" ] && echo "HARD_PRESERVED"
   rm -rf "$HB"
 )
-if echo "$hard_out" | grep -q 'ENQ_RC=1' && echo "$hard_out" | grep -q 'HARD_PRESERVED'; then
+if <<< "$hard_out" grep -q 'ENQ_RC=1' && <<< "$hard_out" grep -q 'HARD_PRESERVED'; then
   pass "queue_leaf_hardlink_rejected"
 else
   fail "queue_leaf_hardlink_rejected" "out=$hard_out"
@@ -1777,7 +1777,7 @@ log_out=$(
   echo "ARCH=$(wc -l < "$out_arch" | tr -d ' ')"
   rm -rf "$GB"
 )
-if echo "$log_out" | grep -q 'SENT=1' && echo "$log_out" | grep -q 'REP=1' && echo "$log_out" | grep -q 'ARCH=1'; then
+if <<< "$log_out" grep -q 'SENT=1' && <<< "$log_out" grep -q 'REP=1' && <<< "$log_out" grep -q 'ARCH=1'; then
   pass "log_and_archive_leaf_symlink_preserved"
 else
   fail "log_and_archive_leaf_symlink_preserved" "out=$log_out"
@@ -1793,7 +1793,7 @@ chmod 600 "$HL_MSGS/task.md"
 hl_out=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%%1 msg:%s id:abcd1234] dispatch (1 lines)"}' "$HL_MSGS/task.md" \
   | env HOME="$HL_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="" \
     bash "$HERE/detect-incoming-message.sh")
-if echo "$hl_out" | grep -q 'delivery file failed verification' && ! echo "$hl_out" | grep -q 'HARDLINKBODY'; then
+if <<< "$hl_out" grep -q 'delivery file failed verification' && ! <<< "$hl_out" grep -q 'HARDLINKBODY'; then
   pass "trust_reject_hardlink"
 else
   fail "trust_reject_hardlink" "out=$hl_out"
@@ -1814,8 +1814,8 @@ dm_out=$(
   [ ! -e "$outside" ] && echo "OUTSIDE_NOT_CREATED"
   rm -rf "$DB"
 )
-if echo "$dm_out" | grep -q 'HARDEN_RC=1' && echo "$dm_out" | grep -q 'ENQ_RC=1' \
-   && echo "$dm_out" | grep -q 'OUTSIDE_NOT_CREATED'; then
+if <<< "$dm_out" grep -q 'HARDEN_RC=1' && <<< "$dm_out" grep -q 'ENQ_RC=1' \
+   && <<< "$dm_out" grep -q 'OUTSIDE_NOT_CREATED'; then
   pass "dangling_marker_symlink_rejected"
 else
   fail "dangling_marker_symlink_rejected" "out=$dm_out"
@@ -1833,7 +1833,7 @@ loose_out=$(
   echo "QMODE=$(stat -c '%a' "$md/queue" 2>/dev/null || stat -f '%Lp' "$md/queue" 2>/dev/null)"
   rm -rf "$LB"
 )
-if echo "$loose_out" | grep -q 'ENQ_RC=0' && echo "$loose_out" | grep -q 'QMODE=700'; then
+if <<< "$loose_out" grep -q 'ENQ_RC=0' && <<< "$loose_out" grep -q 'QMODE=700'; then
   pass "queue_subtree_loose_dir_tightened_post_marker"
 else
   fail "queue_subtree_loose_dir_tightened_post_marker" "out=$loose_out"
@@ -1852,7 +1852,7 @@ cmb_out=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pan
   | env HOME="$CMB_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$PLUGROOT" SESSION_CHAT_PANE_NAME=me \
     SESSION_CHAT_TARGET_MESSAGES_DIR="$CMB_MSGS" \
     bash "$HERE/detect-incoming-message.sh")
-if echo "$cmb_out" | grep -qF 'dispatch from [peer]' && echo "$cmb_out" | grep -q 'CUSTOM-DIR-TASK-BODY' \
+if <<< "$cmb_out" grep -qF 'dispatch from [peer]' && <<< "$cmb_out" grep -q 'CUSTOM-DIR-TASK-BODY' \
    && [ ! -d "$CMB_HOME/.claude/messages" ]; then
   pass "custom_mailbox_live_dispatch_trusted"
 else
@@ -1875,7 +1875,7 @@ cmbq_out=$(printf '{"hook_event_name":"Stop"}' | env HOME="$CMB_HOME" TMUX="fake
   bash "$HERE/detect-incoming-message.sh")
 cmbq_remaining=$(awk -F'\t' '$1=="qd123456"{c++} END{print c+0}' "$CMB_MSGS/queue/me.tsv" 2>/dev/null)
 cmbq_ledger=$(grep -c qd123456 "$CMB_MSGS/queue/.recent-me.tsv" 2>/dev/null || echo 0)
-if echo "$cmbq_out" | grep -q 'CUSTOM-QUEUED-BODY' && [ "$cmbq_remaining" = "0" ] && [ "$cmbq_ledger" -ge 1 ]; then
+if <<< "$cmbq_out" grep -q 'CUSTOM-QUEUED-BODY' && [ "$cmbq_remaining" = "0" ] && [ "$cmbq_ledger" -ge 1 ]; then
   pass "custom_mailbox_queued_recovery_drains"
 else
   fail "custom_mailbox_queued_recovery_drains" "remaining=$cmbq_remaining ledger=$cmbq_ledger out=$cmbq_out"
@@ -1907,8 +1907,8 @@ chb_b_out=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer p
   | env HOME="$CHB_FAKEHOME" TMUX="fake-socket,0,0" CLAUDE_HOME="$CH" CLAUDE_PLUGIN_ROOT="" \
     SESSION_CHAT_TARGET_MESSAGES_DIR="$CHB_OV" bash "$HERE/detect-incoming-message.sh")
 
-if echo "$chb_a_out" | grep -qF 'dispatch from [peer]' && echo "$chb_a_out" | grep -q 'CLAUDE-HOME-FALLBACK-BODY' \
-   && echo "$chb_b_out" | grep -qF 'dispatch from [peer]' && echo "$chb_b_out" | grep -q 'OVERRIDE-BEATS-CLAUDE-HOME-BODY'; then
+if <<< "$chb_a_out" grep -qF 'dispatch from [peer]' && <<< "$chb_a_out" grep -q 'CLAUDE-HOME-FALLBACK-BODY' \
+   && <<< "$chb_b_out" grep -qF 'dispatch from [peer]' && <<< "$chb_b_out" grep -q 'OVERRIDE-BEATS-CLAUDE-HOME-BODY'; then
   pass "lib_less_claude_home_fallback_and_override_precedence"
 else
   fail "lib_less_claude_home_fallback_and_override_precedence" "a_out=$chb_a_out b_out=$chb_b_out"
@@ -1963,7 +1963,7 @@ ev=$(
   parse_reply_envelope '[re:aaaaaaaa] [task:bad!] [re:bbbbbbbb]'
   [ "$ENV_RE" = aaaaaaaa ] && [ "$ENV_REST" = '[task:bad!] [re:bbbbbbbb]' ] && echo "malformed_ends_run=pass" || echo "malformed_ends_run=FAIL($ENV_RE|$ENV_REST)"
 )
-if [ "$(printf '%s\n' "$ev" | grep -c '=pass$')" = "14" ] && ! printf '%s\n' "$ev" | grep -q 'FAIL'; then
+if [ "$(printf '%s\n' "$ev" | grep -c '=pass$')" = "14" ] && ! <<< "$ev" grep -q 'FAIL'; then
   pass "envelope_grammar_refusals_with_controls"
 else
   fail "envelope_grammar_refusals_with_controls" "out=$ev"
@@ -1988,20 +1988,20 @@ ae=$(
   echo "MULTILINE=$(show apply_envelope aaaaaaaa t1 $'first\nsecond')"
   echo "ENVONLY=$(show apply_envelope aaaaaaaa t1 '[re:aaaaaaaa]')"
 )
-if echo "$ae" | grep -qxF 'BOTH=[[re:aaaaaaaa] [task:t1] hello]' \
-   && echo "$ae" | grep -qxF 'TASKONLY=[[task:t1] hello]' \
-   && echo "$ae" | grep -qxF 'IDEMP=[[re:aaaaaaaa] [task:t1] hello]' \
-   && echo "$ae" | grep -qxF 'ADDTASK=[[re:aaaaaaaa] [task:t1] hello]' \
-   && echo "$ae" | grep -qxF 'ADDRE=[[re:aaaaaaaa] [task:t1] hello]' \
-   && echo "$ae" | grep -qxF 'TASKCONFLICT=REFUSED' \
-   && echo "$ae" | grep -qxF 'TASKCONFLICT_CTRL=[[re:aaaaaaaa] [task:t1] hello]' \
-   && echo "$ae" | grep -qxF 'REORDER=REFUSED' \
-   && echo "$ae" | grep -qxF 'BADTASK=REFUSED' \
-   && echo "$ae" | grep -qxF 'BADTASK_CTRL=[[task:good-1_x] hello]' \
-   && echo "$ae" | grep -qxF 'QUOTED=[[re:aaaaaaaa] [task:t1] see [re:bbbbbbbb] and [task:zz] in the doc]' \
-   && echo "$ae" | grep -qxF 'QUOTED_LEADING=REFUSED' \
-   && echo "$ae" | grep -qF 'MULTILINE=[[re:aaaaaaaa] [task:t1] first' \
-   && echo "$ae" | grep -qxF 'ENVONLY=[[re:aaaaaaaa] [task:t1]]'; then
+if <<< "$ae" grep -qxF 'BOTH=[[re:aaaaaaaa] [task:t1] hello]' \
+   && <<< "$ae" grep -qxF 'TASKONLY=[[task:t1] hello]' \
+   && <<< "$ae" grep -qxF 'IDEMP=[[re:aaaaaaaa] [task:t1] hello]' \
+   && <<< "$ae" grep -qxF 'ADDTASK=[[re:aaaaaaaa] [task:t1] hello]' \
+   && <<< "$ae" grep -qxF 'ADDRE=[[re:aaaaaaaa] [task:t1] hello]' \
+   && <<< "$ae" grep -qxF 'TASKCONFLICT=REFUSED' \
+   && <<< "$ae" grep -qxF 'TASKCONFLICT_CTRL=[[re:aaaaaaaa] [task:t1] hello]' \
+   && <<< "$ae" grep -qxF 'REORDER=REFUSED' \
+   && <<< "$ae" grep -qxF 'BADTASK=REFUSED' \
+   && <<< "$ae" grep -qxF 'BADTASK_CTRL=[[task:good-1_x] hello]' \
+   && <<< "$ae" grep -qxF 'QUOTED=[[re:aaaaaaaa] [task:t1] see [re:bbbbbbbb] and [task:zz] in the doc]' \
+   && <<< "$ae" grep -qxF 'QUOTED_LEADING=REFUSED' \
+   && <<< "$ae" grep -qF 'MULTILINE=[[re:aaaaaaaa] [task:t1] first' \
+   && <<< "$ae" grep -qxF 'ENVONLY=[[re:aaaaaaaa] [task:t1]]'; then
   pass "envelope_apply_compose_and_leading_only"
 else
   fail "envelope_apply_compose_and_leading_only" "out=$ae"
@@ -2023,10 +2023,10 @@ lr=$(
   awk -F'\t' '$2 == "cafe0002" { print "ROW2=" NF ":" $3 ":" $4 ":" $5 ":" $6 }' "$MESSAGES_DIR/replies-log.tsv"
   rm -rf "$RB"
 )
-if echo "$lr" | grep -qx 'cafe0001=0' && echo "$lr" | grep -qx 'cafe0002=1' \
-   && echo "$lr" | grep -qx 'cafe0003=0' && echo "$lr" | grep -qx 'cafe0004=0' \
-   && echo "$lr" | grep -qx 'cafe0005=0' && echo "$lr" | grep -qx 'cafe0006=1' \
-   && echo "$lr" | grep -qx 'ROW2=6:peer:T1:me:11112223'; then
+if <<< "$lr" grep -qx 'cafe0001=0' && <<< "$lr" grep -qx 'cafe0002=1' \
+   && <<< "$lr" grep -qx 'cafe0003=0' && <<< "$lr" grep -qx 'cafe0004=0' \
+   && <<< "$lr" grep -qx 'cafe0005=0' && <<< "$lr" grep -qx 'cafe0006=1' \
+   && <<< "$lr" grep -qx 'ROW2=6:peer:T1:me:11112223'; then
   pass "reply_log_leading_only_quoted_and_refused_record_nothing"
 else
   fail "reply_log_leading_only_quoted_and_refused_record_nothing" "out=$lr"
@@ -2042,7 +2042,7 @@ sl=$(
   awk -F'\t' '{ print $2 "=" NF ":" $8 }' "$MESSAGES_DIR/sent-log.tsv"
   rm -rf "$RB"
 )
-if echo "$sl" | grep -qx 's0000001=8:T7' && echo "$sl" | grep -qx 's0000002=8:' && echo "$sl" | grep -qx 's0000003=8:'; then
+if <<< "$sl" grep -qx 's0000001=8:T7' && <<< "$sl" grep -qx 's0000002=8:' && <<< "$sl" grep -qx 's0000003=8:'; then
   pass "sent_log_task_column_leading_only"
 else
   fail "sent_log_task_column_leading_only" "out=$sl"
@@ -2141,8 +2141,8 @@ mt_none=$(env HOME="$MT_HOME" bash "$HERE/check-replies.sh" --task T99 2>&1)
 if [ "$mt_four" = "T1,T2,T3,T4," ] && [ "$mt_one" = "verified:peer|;" ] \
    && [ "$(printf '%s\n' "$mt_filt" | awk -F'\t' '$1 == "a1b2c3d4" { c++ } END { print c+0 }')" = "1" ] \
    && printf '%s\n' "$mt_filt" | awk -F'\t' '$1 == "a1b2c3d4" && $8 == "T2" { ok = 1 } END { exit !ok }' \
-   && ! printf '%s\n' "$mt_filt" | grep -q 'a1b2c3d5' \
-   && printf '%s\n' "$mt_none" | grep -q 'tagged \[task:T99\]'; then
+   && ! <<< "$mt_filt" grep -q 'a1b2c3d5' \
+   && <<< "$mt_none" grep -q 'tagged \[task:T99\]'; then
   pass "check_replies_multi_task_associations_and_filter"
 else
   fail "check_replies_multi_task_associations_and_filter" "four=$mt_four one=$mt_one filt=$mt_filt none=$mt_none"
@@ -2200,14 +2200,14 @@ for RT_ID in 1a2b3c4d 0123456789abcdef; do
     SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS=0 bash "$HERE/detect-incoming-message.sh"; }
   # live hook read
   live=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%%1 id:%s] [re:%s] ping [id:%s]"}' "$RT_ID" "$RT_ID" "$RT_ID" | rt_hook)
-  echo "$live" | grep -qF "use /reply peer $RT_ID " || RT_BAD="$RT_BAD $RT_ID:live-hint"
+  <<< "$live" grep -qF "use /reply peer $RT_ID " || RT_BAD="$RT_BAD $RT_ID:live-hint"
   grep -qxF "$RT_ID" <(cut -f1 "$RT_MSGS/queue/.recent-me.tsv" 2>/dev/null) || RT_BAD="$RT_BAD $RT_ID:live-recent"
   awk -F'\t' -v id="$RT_ID" '$2 == id && $6 == id && $5 == "me" { ok = 1 } END { exit !ok }' "$RT_MSGS/replies-log.tsv" 2>/dev/null || RT_BAD="$RT_BAD $RT_ID:live-replyrow"
   # queued recovery (Stop)
   ( source "$HERE/lib.sh"; export MESSAGES_DIR="$RT_MSGS" SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS=0
     seed_bound me "$RT_Q" send peer "queued ping" "$RT_MSGS"; mark_message_ready me "$RT_Q" "$RT_MSGS" )
   queued=$(printf '{"hook_event_name":"Stop"}' | rt_hook)
-  echo "$queued" | grep -qF "use /reply peer $RT_Q " || RT_BAD="$RT_BAD $RT_ID:queued-hint"
+  <<< "$queued" grep -qF "use /reply peer $RT_Q " || RT_BAD="$RT_BAD $RT_ID:queued-hint"
   grep -qxF "$RT_Q" <(cut -f1 "$RT_MSGS/queue/.recent-me.tsv" 2>/dev/null) || RT_BAD="$RT_BAD $RT_ID:queued-recent"
   [ -z "$(grep -F "$RT_Q" "$RT_MSGS/queue/me.tsv" 2>/dev/null)" ] || RT_BAD="$RT_BAD $RT_ID:queued-not-drained"
   # archive + message-search
@@ -2219,11 +2219,11 @@ for RT_ID in 1a2b3c4d 0123456789abcdef; do
   old_file="$RT_MSGS/$(( $(date +%s) - 20 * 86400 ))-4242-${RT_ID}-peer-to-me.md"
   printf 'old body\n' > "$old_file"; chmod 600 "$old_file"
   lst=$(env HOME="$RT_HOME" bash "$HERE/messages-list.sh" --from peer 2>&1)
-  echo "$lst" | grep -qF "$(basename "$old_file")" || RT_BAD="$RT_BAD $RT_ID:list-from"
+  <<< "$lst" grep -qF "$(basename "$old_file")" || RT_BAD="$RT_BAD $RT_ID:list-from"
   dry=$(env HOME="$RT_HOME" bash "$HERE/messages-clean.sh" --older-than 7 --from peer 2>&1)
-  echo "$dry" | grep -qF "$(basename "$old_file")" || RT_BAD="$RT_BAD $RT_ID:clean-from"
+  <<< "$dry" grep -qF "$(basename "$old_file")" || RT_BAD="$RT_BAD $RT_ID:clean-from"
   ctl=$(env HOME="$RT_HOME" bash "$HERE/messages-clean.sh" --older-than 7 --from nobody 2>&1)   # control: parsing is not a match-all
-  echo "$ctl" | grep -qF "$(basename "$old_file")" && RT_BAD="$RT_BAD $RT_ID:clean-ctl"
+  <<< "$ctl" grep -qF "$(basename "$old_file")" && RT_BAD="$RT_BAD $RT_ID:clean-ctl"
   env HOME="$RT_HOME" bash "$HERE/messages-clean.sh" --older-than 7 --from peer --apply >/dev/null 2>&1
   [ ! -e "$old_file" ] || RT_BAD="$RT_BAD $RT_ID:clean-apply"
   # explicit --reply-to (+ --task) through the real transport into a live pane
@@ -2238,9 +2238,9 @@ for RT_ID in 1a2b3c4d 0123456789abcdef; do
       bash '$HERE/send-message.sh' --reply-to '$RT_ID' --task T-rt alpha 'rt-ack-$RT_ID'
     " 2>&1
   )
-  echo "$rt_send" | grep -q '^Queued to alpha' || RT_BAD="$RT_BAD $RT_ID:send-rc($rt_send)"
+  <<< "$rt_send" grep -q '^Queued to alpha' || RT_BAD="$RT_BAD $RT_ID:send-rc($rt_send)"
   rt_received=$(receive_as "$RECIPIENT_PANE" "$RT_MSGS")
-  echo "$rt_received" | grep -qF "[re:$RT_ID] [task:T-rt] rt-ack-$RT_ID" || RT_BAD="$RT_BAD $RT_ID:missing-send-envelope"
+  <<< "$rt_received" grep -qF "[re:$RT_ID] [task:T-rt] rt-ack-$RT_ID" || RT_BAD="$RT_BAD $RT_ID:missing-send-envelope"
   awk -F'\t' 'NF == 8 && $2 ~ /^[a-f0-9]{16}$/ && $7 == "[private]" && $8 == "T-rt" { ok = 1 } END { exit !ok }' "$RT_MSGS/sent-log.tsv" || RT_BAD="$RT_BAD $RT_ID:sent-log"
   awk -F'\t' -v id="$RT_ID" '$2 == id && $3 == "sender" && $4 == "T-rt" { ok = 1 } END { exit !ok }' "$RT_MSGS/replies-log.tsv" || RT_BAD="$RT_BAD $RT_ID:roundtrip-reply"
 done
@@ -2268,10 +2268,10 @@ dt_file=$(find "$DT_MSGS" -maxdepth 1 -name '*.md' 2>/dev/null | head -1)
 dt_bad_out=$(
   TMUX_PANE="$SENDER_PANE" bash "$HERE/dispatch-to-session.sh" --task 'bad!' alpha "$DT_PF" 2>&1; echo "rc=$?"
 )
-if echo "$dt_out" | grep -q "^Queued dispatch to 'alpha'" && [ -n "$dt_file" ] \
+if <<< "$dt_out" grep -q "^Queued dispatch to 'alpha'" && [ -n "$dt_file" ] \
    && [ "$(head -1 "$dt_file")" = '[re:0123456789abcdef] [task:T-disp] line one' ] \
    && grep -qxF 'see [re:deadbeef] quoted' "$dt_file" \
-   && echo "$dt_bad_out" | grep -q -- '--task expects' && echo "$dt_bad_out" | grep -q 'rc=1'; then
+   && <<< "$dt_bad_out" grep -q -- '--task expects' && <<< "$dt_bad_out" grep -q 'rc=1'; then
   pass "dispatch_task_envelope_at_top_and_bad_task_refused"
 else
   fail "dispatch_task_envelope_at_top_and_bad_task_refused" "out=$dt_out file=$dt_file head=$(head -3 "$dt_file" 2>/dev/null) bad=$dt_bad_out"
@@ -2312,10 +2312,10 @@ ab_cap=$(cap "$RECIPIENT_PANE")
 SESSION_CHAT_VERIFY_TIMEOUT_MS=1500 run_lib "$SENDER_PANE" "send_message alpha 'abort-ctl-send-marker'" >/dev/null 2>&1; ok_send_rc=$?
 SESSION_CHAT_VERIFY_TIMEOUT_MS=1500 run_lib "$SENDER_PANE" "dispatch_message alpha 'abort-ctl-dispatch-marker'" >/dev/null 2>&1; ok_disp_rc=$?
 ok_after=$(tree_state)
-if [ "$ab_send_rc" -ne 0 ] && echo "$ab_send" | grep -q 'could not generate a message id' \
-   && [ "$ab_disp_rc" -ne 0 ] && echo "$ab_disp" | grep -q 'could not generate a message id' \
+if [ "$ab_send_rc" -ne 0 ] && <<< "$ab_send" grep -q 'could not generate a message id' \
+   && [ "$ab_disp_rc" -ne 0 ] && <<< "$ab_disp" grep -q 'could not generate a message id' \
    && [ "$ab_before" = "$ab_after" ] \
-   && ! echo "$ab_cap" | grep -q 'abort-send-marker' && ! echo "$ab_cap" | grep -q 'abort-dispatch' \
+   && ! <<< "$ab_cap" grep -q 'abort-send-marker' && ! <<< "$ab_cap" grep -q 'abort-dispatch' \
    && [ "$ok_send_rc" -eq 3 ] && [ "$ok_disp_rc" -eq 3 ] && [ "$ab_after" != "$ok_after" ] \
    && receive_as "$RECIPIENT_PANE" "$TEST_MSGS_DIR" | grep -qF 'abort-ctl-send-marker'; then
   pass "send_dispatch_abort_without_writing_when_id_unavailable"
@@ -2340,8 +2340,8 @@ d_out_a=$(printf '{"hook_event_name":"UserPromptSubmit","meta":"[from:peer pane:
 d_out_b=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:attacker pane:%%2 id:22222223] [re:aaaa1112] body [id:22222223]"}' | d_hook)
 if d_row_is aaaa1111 attacker 22222222 && d_row_is aaaa1112 attacker 22222223 \
    && ! grep -q 'peer' "$D_MSGS/replies-log.tsv" && ! grep -q '11111111' "$D_MSGS/replies-log.tsv" \
-   && echo "$d_out_a" | grep -qF '[attacker]' && ! echo "$d_out_a" | grep -qF '[peer]' \
-   && echo "$d_out_a" | grep -qF '/reply attacker 22222222 ' && echo "$d_out_b" | grep -qF '/reply attacker 22222223 '; then
+   && <<< "$d_out_a" grep -qF '[attacker]' && ! <<< "$d_out_a" grep -qF '[peer]' \
+   && <<< "$d_out_a" grep -qF '/reply attacker 22222222 ' && <<< "$d_out_b" grep -qF '/reply attacker 22222223 '; then
   pass "incoming_live_send_metadata_decoy_ignored_with_control"
 else
   fail "incoming_live_send_metadata_decoy_ignored_with_control" "rows=$(cat "$D_MSGS/replies-log.tsv" 2>/dev/null) out=$d_out_a"
@@ -2355,9 +2355,9 @@ printf '[re:bbbb2223] control task\n' > "$D_MSGS/control-task.md"; chmod 600 "$D
 d_out_d=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:attacker pane:%%2 msg:%s id:22222225] dispatch (1 lines) — read msg file for full task id:22222225"}' \
   "$D_MSGS/control-task.md" | d_hook)
 if d_row_is bbbb2222 attacker 22222224 && d_row_is bbbb2223 attacker 22222225 && [ -z "$(d_rows cccc3333)" ] \
-   && echo "$d_out_c" | grep -qF 'real task' && ! echo "$d_out_c" | grep -qF 'decoy task' \
-   && echo "$d_out_c" | grep -qF 'dispatch from [attacker]' && ! echo "$d_out_c" | grep -qF '[peer]' \
-   && echo "$d_out_d" | grep -qF 'control task'; then
+   && <<< "$d_out_c" grep -qF 'real task' && ! <<< "$d_out_c" grep -qF 'decoy task' \
+   && <<< "$d_out_c" grep -qF 'dispatch from [attacker]' && ! <<< "$d_out_c" grep -qF '[peer]' \
+   && <<< "$d_out_d" grep -qF 'control task'; then
   pass "incoming_dispatch_notification_metadata_decoy_ignored_with_control"
 else
   fail "incoming_dispatch_notification_metadata_decoy_ignored_with_control" "rows=$(cat "$D_MSGS/replies-log.tsv" 2>/dev/null) out=$d_out_c"
@@ -2414,7 +2414,7 @@ rg=$(PATH="$R3_SHIM:$PATH" bash -c 'source "$1"; id=$(generate_id); echo "$?|$id
 before=$(r3_tree)
 s_out=$(r3_wrap send-message.sh alpha 'r3-send-marker'); s_rc=$?
 d_out=$(r3_wrap dispatch-to-session.sh alpha "$R3_PF"); d_rc=$?
-{ [ "$s_rc" != 0 ] && echo "$s_out" | grep -q 'could not generate a message id' && [ "$d_rc" != 0 ] && echo "$d_out" | grep -q 'could not generate a message id' && [ "$before" = "$(r3_tree)" ]; } \
+{ [ "$s_rc" != 0 ] && <<< "$s_out" grep -q 'could not generate a message id' && [ "$d_rc" != 0 ] && <<< "$d_out" grep -q 'could not generate a message id' && [ "$before" = "$(r3_tree)" ]; } \
   || r3_bad="$r3_bad failing-od(send rc=$s_rc out=$s_out; disp rc=$d_rc out=$d_out)"
 # control: the same plausible output with exit 0 is accepted and the wrappers deliver
 r3_od 0
@@ -2424,7 +2424,7 @@ s_out=$(r3_wrap send-message.sh alpha 'r3-send-ok-marker'); s_rc=$?
 # A fixed ID cannot identify two distinct requests.
 sed 's/01 23 45 67 89 ab cd ef/02 23 45 67 89 ab cd ef/' "$R3_SHIM/od" > "$R3_SHIM/next"; chmod +x "$R3_SHIM/next"; mv "$R3_SHIM/next" "$R3_SHIM/od"
 d_out=$(r3_wrap dispatch-to-session.sh alpha "$R3_PF"); d_rc=$?
-{ [ "$s_rc" = 0 ] && echo "$s_out" | grep -q '^Queued to alpha' && [ "$d_rc" = 0 ] && echo "$d_out" | grep -q "^Queued dispatch to 'alpha'" && [ "$before" != "$(r3_tree)" ]; } \
+{ [ "$s_rc" = 0 ] && <<< "$s_out" grep -q '^Queued to alpha' && [ "$d_rc" = 0 ] && <<< "$d_out" grep -q "^Queued dispatch to 'alpha'" && [ "$before" != "$(r3_tree)" ]; } \
   || r3_bad="$r3_bad control-wrappers(send rc=$s_rc out=$s_out; disp rc=$d_rc out=$d_out)"
 if [ -z "$r3_bad" ]; then
   pass "generate_id_failing_od_with_output_aborts_through_wrappers"
@@ -2460,12 +2460,12 @@ R4=$(
   try short_conflict_control 4096 '[re:aaaaaaaa] [re:bbbbbbbb] body'
   rm -rf "$RB"
 )
-if echo "$R4" | grep -qx 'glued_cut_at_boundary=' && echo "$R4" | grep -qx 'glued_control_short=aaaaaaaa/;' \
-   && echo "$R4" | grep -qx 'exact_undecided_at_cap=' && echo "$R4" | grep -qx 'exact_decided_one_past=aaaaaaaa/;' \
-   && echo "$R4" | grep -qx 'exact_full_budget=aaaaaaaa/;' && echo "$R4" | grep -qx 'whole_file_fits=aaaaaaaa/;' \
-   && echo "$R4" | grep -qx 'task_crossing_cap=' && echo "$R4" | grep -q '^task_complete_control=aaaaaaaa/x\{100\};$' \
-   && echo "$R4" | grep -qx 'conflict_beyond_cap=' && echo "$R4" | grep -qx 'many_tokens_decided_control=aaaaaaaa/;' \
-   && echo "$R4" | grep -qx 'short_conflict_control='; then
+if <<< "$R4" grep -qx 'glued_cut_at_boundary=' && <<< "$R4" grep -qx 'glued_control_short=aaaaaaaa/;' \
+   && <<< "$R4" grep -qx 'exact_undecided_at_cap=' && <<< "$R4" grep -qx 'exact_decided_one_past=aaaaaaaa/;' \
+   && <<< "$R4" grep -qx 'exact_full_budget=aaaaaaaa/;' && <<< "$R4" grep -qx 'whole_file_fits=aaaaaaaa/;' \
+   && <<< "$R4" grep -qx 'task_crossing_cap=' && <<< "$R4" grep -q '^task_complete_control=aaaaaaaa/x\{100\};$' \
+   && <<< "$R4" grep -qx 'conflict_beyond_cap=' && <<< "$R4" grep -qx 'many_tokens_decided_control=aaaaaaaa/;' \
+   && <<< "$R4" grep -qx 'short_conflict_control='; then
   pass "reply_scan_prefix_undecided_envelope_records_nothing"
 else
   fail "reply_scan_prefix_undecided_envelope_records_nothing" "out=$R4"
@@ -2496,10 +2496,10 @@ sv_g=$(
   squashed_contains $'a id:ab\n  cd' 'id:abcd'; echo "wrapped_contains=$?"
   squashed_contains 'a id:abce' 'id:abcd'; echo "absent=$?"
 )
-if printf '%s\n' "$sv_g" | grep -qx 'transcript_only=1' && printf '%s\n' "$sv_g" | grep -qx 'staged_transcript_only=1' \
-   && printf '%s\n' "$sv_g" | grep -qx 'wrapped=0' && printf '%s\n' "$sv_g" | grep -qx 'staged_id=00112233aabbccdd' \
-   && printf '%s\n' "$sv_g" | grep -qx 'no_composer=2' && printf '%s\n' "$sv_g" | grep -qx 'wrapped_contains=0' \
-   && printf '%s\n' "$sv_g" | grep -qx 'absent=1'; then
+if <<< "$sv_g" grep -qx 'transcript_only=1' && <<< "$sv_g" grep -qx 'staged_transcript_only=1' \
+   && <<< "$sv_g" grep -qx 'wrapped=0' && <<< "$sv_g" grep -qx 'staged_id=00112233aabbccdd' \
+   && <<< "$sv_g" grep -qx 'no_composer=2' && <<< "$sv_g" grep -qx 'wrapped_contains=0' \
+   && <<< "$sv_g" grep -qx 'absent=1'; then
   pass "composer_reads_ignore_transcript"
 else
   fail "composer_reads_ignore_transcript" "out=$sv_g"
@@ -2521,12 +2521,12 @@ mc_refused() {  # mc_refused <dir> <stderr text> <args...>: non-zero with that t
   local d="$1" want="$2" err rc
   shift 2
   err=$(env HOME="$MC_ROOT" SESSION_CHAT_TARGET_MESSAGES_DIR="$d" bash "$HERE/messages-clean.sh" "$@" 2>&1 >/dev/null); rc=$?
-  [ "$rc" -eq 1 ] && printf '%s\n' "$err" | grep -q -- "$want"
+  [ "$rc" -eq 1 ] && <<< "$err" grep -q -- "$want"
 }
 
 D=$(mc_dir ok); mc_msg "$D" "$MC_KEEP"
 mc_out=$(mc_run "$D"); sha=$(printf '%s\n' "$mc_out" | mc_sha)
-if [[ "$sha" =~ ^[a-f0-9]{64}$ ]] && echo "$mc_out" | grep -qF -- "--apply --preview-sha256 $sha"; then
+if [[ "$sha" =~ ^[a-f0-9]{64}$ ]] && <<< "$mc_out" grep -qF -- "--apply --preview-sha256 $sha"; then
   pass "messages_clean_preview_sha256_line"
 else
   fail "messages_clean_preview_sha256_line" "out=$mc_out"
@@ -2611,7 +2611,7 @@ fi
 D=$(mc_dir nohash); sha=$(mc_run "$D" | mc_sha); mc_bad=""
 mkdir -p "$MC_ROOT/shim"; printf '#!/bin/sh\nexit 1\n' > "$MC_ROOT/shim/shasum"; chmod +x "$MC_ROOT/shim/shasum"
 mc_out=$(PATH="$MC_ROOT/shim:$PATH" mc_run "$D"); mc_rc=$?
-[ "$mc_rc" -eq 1 ] && echo "$mc_out" | grep -q "no preview digest" && [ -z "$(printf '%s\n' "$mc_out" | mc_sha)" ] || mc_bad="$mc_bad [preview]"
+[ "$mc_rc" -eq 1 ] && <<< "$mc_out" grep -q "no preview digest" && [ -z "$(printf '%s\n' "$mc_out" | mc_sha)" ] || mc_bad="$mc_bad [preview]"
 PATH="$MC_ROOT/shim:$PATH" mc_refused "$D" "cannot check --preview-sha256" --apply --preview-sha256 "$sha" || mc_bad="$mc_bad [apply not refused]"
 [ -f "$D/$MC_A" ] || mc_bad="$mc_bad [deleted]"
 PATH="$MC_ROOT/shim:$PATH" mc_run "$D" --apply >/dev/null
@@ -2626,9 +2626,9 @@ fi
 # function hides both tools from "command -v" in the script.
 D=$(mc_dir absent-hasher); mc_bad=""
 mc_out=$(command() { if [ "${2:-}" = shasum ] || [ "${2:-}" = sha256sum ]; then return 1; fi; builtin command "$@"; }; export -f command; mc_run "$D"); mc_rc=$?
-[ "$mc_rc" -eq 0 ] && echo "$mc_out" | grep -q "WARN: no preview digest" && echo "$mc_out" | grep -qF "$MC_A" || mc_bad="$mc_bad [preview rc=$mc_rc]"
-echo "$mc_out" | grep -q "Install shasum or sha256sum, then preview again" || mc_bad="$mc_bad [no next step]"
-if echo "$mc_out" | grep -q -- "--apply"; then mc_bad="$mc_bad [suggests a plain --apply]"; fi
+[ "$mc_rc" -eq 0 ] && <<< "$mc_out" grep -q "WARN: no preview digest" && <<< "$mc_out" grep -qF "$MC_A" || mc_bad="$mc_bad [preview rc=$mc_rc]"
+<<< "$mc_out" grep -q "Install shasum or sha256sum, then preview again" || mc_bad="$mc_bad [no next step]"
+if <<< "$mc_out" grep -q -- "--apply"; then mc_bad="$mc_bad [suggests a plain --apply]"; fi
 mc_run "$D" | grep -q -- "--apply --preview-sha256 " || mc_bad="$mc_bad [control]"
 if [ -z "$mc_bad" ]; then
   pass "messages_clean_absent_hasher_gives_no_apply_hint"
@@ -2655,7 +2655,7 @@ MC_9="$(( $(date +%s) - 9 * 86400 ))-14-0123456789abcdef-peer-to-worker.md"
 MC_11="$(( $(date +%s) - 11 * 86400 ))-15-0123456789abcdef-peer-to-worker.md"
 mc_msg "$D" "$MC_9"; mc_msg "$D" "$MC_11"
 mc_out=$(mc_run "$D" --older-than 010); sha=$(printf '%s\n' "$mc_out" | mc_sha)
-echo "$mc_out" | grep -qF "$MC_11" && ! echo "$mc_out" | grep -qF "$MC_9" || mc_bad="$mc_bad [selection]"
+<<< "$mc_out" grep -qF "$MC_11" && ! <<< "$mc_out" grep -qF "$MC_9" || mc_bad="$mc_bad [selection]"
 [ -n "$sha" ] && [ "$sha" = "$(mc_run "$D" --older-than 10 | mc_sha)" ] || mc_bad="$mc_bad [digest differs]"
 for days in 08 09; do
   mc_run "$D" --older-than "$days" >/dev/null || mc_bad="$mc_bad [$days fails]"
@@ -2674,10 +2674,10 @@ mc_timed() { env HOME="$MC_ROOT" SESSION_CHAT_TARGET_MESSAGES_DIR="$D" perl -e '
 for opt in --older-than:7 --from:peer --to:worker; do
   val=${opt#*:}; opt=${opt%:*}
   mc_out=$(mc_timed --apply "$opt"); mc_rc=$?
-  [ "$mc_rc" -eq 1 ] && echo "$mc_out" | grep -q -- "$opt requires a value" || mc_bad="$mc_bad [$opt rc=$mc_rc]"
+  [ "$mc_rc" -eq 1 ] && <<< "$mc_out" grep -q -- "$opt requires a value" || mc_bad="$mc_bad [$opt rc=$mc_rc]"
   [ -f "$D/$MC_A" ] || mc_bad="$mc_bad [$opt deleted]"
   mc_out=$(mc_timed "$opt" "$val"); mc_rc=$?   # control: the same option with a value
-  [ "$mc_rc" -eq 0 ] && echo "$mc_out" | grep -qF "$MC_A" || mc_bad="$mc_bad [$opt control rc=$mc_rc]"
+  [ "$mc_rc" -eq 0 ] && <<< "$mc_out" grep -qF "$MC_A" || mc_bad="$mc_bad [$opt control rc=$mc_rc]"
 done
 if [ -z "$mc_bad" ]; then
   pass "messages_clean_missing_option_value_refused"

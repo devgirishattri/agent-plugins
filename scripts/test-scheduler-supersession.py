@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -35,6 +36,8 @@ DISPATCH = r'''case "${SESSION_CHAT_TASK_NOTICE:-}" in  # Chat accepts a mark on
   *" $2") printf '%s %s\n' "$1" "${SESSION_CHAT_TASK_NOTICE%% *}" >> "$HOME/notices" ;;
 esac
 [ "$1 ${PAUSE_OWNER:-}" != 'owner 1' ] || bash "$HOME/wait-for-owner" owner || exit 1
+[ -z "${CRASH:-}" ] || kill -KILL 0
+[ -z "${READ_ONLY:-}" ] || chmod 500 "$HOME/$READ_ONLY"
 if [ "$1" = first ]; then
   printf '%s\n' "${PAUSE_DISPATCH:-normal}" >> "$HOME/wakes"
   if [ -n "${PAUSE_DISPATCH:-}" ]; then
@@ -93,7 +96,7 @@ esac
     def run_task(self, actor, helper, *args, reviewer='gone', scripts=None, **env):
         return subprocess.run(['bash', str((scripts or self.scripts) / f'task-{helper}.sh'), *args],
                               env=dict(self.env, TEST_ACTOR=actor, REVIEWER=reviewer, **env),
-                              timeout=45, capture_output=True, text=True)
+                              timeout=45, capture_output=True, text=True, start_new_session='CRASH' in env)
 
     def ok(self, result):
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -339,6 +342,46 @@ esac
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('route changed during delivery', result.stderr)
         self.assertEqual(self.old.read_bytes(), before)
+        self.assertFalse((self.root / 'prompts/original.md').exists())
+        self.assertEqual(list((self.root / 'locks').glob('*.prompt.*')), [])
+
+    def test_submission_during_a_reassignment_stays(self):
+        self.old.write_text(json.dumps(dict(
+            id='original', status='assigned', name='Sample', assigner='owner', assignee='second', reviewer='first',
+            meta={}, history=[dict(event='assigned', actor='owner', note='go')])))
+        self.old.chmod(0o600)
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            job = pool.submit(self.run_task, 'owner', 'assign', 'worker', 'original', 'newer text')
+            try:
+                self.await_pause(job, 'assignment')
+                self.ok(self.run_task('second', 'review', 'original', 'ready'))
+                before = self.old.read_bytes()
+            finally:
+                (self.root / 'resume').touch()
+            self.assertIn('task changed to review', job.result().stderr)
+        self.assertEqual(self.old.read_bytes(), before)
+        self.assertFalse((self.root / 'prompts/original.md').exists())
+
+    def test_reviewer_changed_during_a_reassignment(self):
+        for reviewer in ('first', None):
+            for name in ('assignment.ready', 'resume'):
+                (self.root / name).unlink(missing_ok=True)
+            self.old.write_text(json.dumps(dict(
+                id='original', stage='execute', status='assigned', name='Sample', assigner='owner', assignee='worker',
+                reviewer=reviewer, meta={}, history=[dict(event='assigned', actor='owner', note='go')])))
+            self.old.chmod(0o600)
+            with self.subTest(reviewer=reviewer), concurrent.futures.ThreadPoolExecutor(1) as pool:
+                job = pool.submit(self.run_task, 'owner', 'assign', 'worker', 'original', '--force', '--prompt', 'slow')
+                try:
+                    self.await_pause(job, 'assignment')
+                    self.ok(self.run_task('owner', 'assign', 'second', 'original', '--reviewer', 'worker',
+                                          '--force', '--prompt', 'fast'))
+                    before = self.old.read_bytes()
+                finally:
+                    (self.root / 'resume').touch()
+                self.assertIn('route changed during delivery', job.result().stderr)
+                self.assertEqual(self.old.read_bytes(), before)
+                self.assertIn('fast', (self.root / 'prompts/original.md').read_text())
 
     def test_overlapping_assignments_name_their_messages(self):
         self.prepare()
@@ -356,6 +399,45 @@ esac
         # The helper gives no ID for the message to worker, so none is recorded.
         self.assertEqual([entry.get('message', '') for entry in record['history'][-2:]], [NEW, ''])
         self.assertNotIn('message', record['history'][-1])
+        # The first assignment finished last. The saved prompt is the recorded one.
+        saved = Path(record['prompt_file']).read_text()
+        self.assertIn('slow', saved)
+        self.assertNotIn('fast', saved)
+        self.assertEqual(list((self.root / 'locks').glob('*.prompt.*')), [])
+
+    def test_broken_assignment_keeps_the_recorded_prompt(self):
+        self.prepare()
+        (self.root / 'resume').touch()
+        saved = self.root / 'prompts/original.md'
+        saved.write_text('recorded')
+        before = self.old.read_bytes()
+        assign = 'assign', 'worker', 'original', '--force', '--prompt', 'new'
+        # After the transport, the store refuses the ledger record or the prompt.
+        for folder in ('tasks', 'prompts'):
+            failed = self.run_task('owner', *assign, READ_ONLY=folder)
+            (self.root / folder).chmod(0o700)
+            self.assertNotEqual(failed.returncode, 0, folder)
+            self.assertEqual([self.old.read_bytes(), saved.read_text()], [before, 'recorded'], folder)
+        crashed = self.run_task('owner', *assign, CRASH='1')
+        self.assertEqual(crashed.returncode, -signal.SIGKILL)
+        self.assertEqual(saved.read_text(), 'recorded')
+        draft, = (self.root / 'locks').glob('original.prompt.*')
+        self.assertIn('new', draft.read_text())
+        # Other commands accept the draft. Cleanup removes it with its task, but
+        # not the lock of a task whose name also matches.
+        record = json.loads(self.old.read_text())
+        other = self.root / 'tasks/original.prompt.a.json'
+        now = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+        other.write_text(json.dumps(dict(record, id='original.prompt.a', updated_at=now)))
+        other.chmod(0o600)
+        holder = self.root / 'locks/original.prompt.a.lock/pid'
+        holder.parent.mkdir(mode=0o700)
+        holder.write_text(str(os.getpid()))
+        self.old.write_text(json.dumps(dict(record, updated_at='2020-01-01T00:00:00Z')))
+        self.ok(self.run_task('owner', 'status', 'original'))
+        self.ok(subprocess.run(['bash', str(self.scripts / 'tasks-clean.sh'), '--older-than', '30', '--apply'],
+                               env=self.env, timeout=45, capture_output=True, text=True))
+        self.assertEqual([path.exists() for path in (self.old, saved, draft, holder)], [False] * 3 + [True])
 
     def test_forced_plan_review_binds_fresh_request(self):
         self.prepare(stage='plan')

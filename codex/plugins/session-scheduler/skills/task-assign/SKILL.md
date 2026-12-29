@@ -50,8 +50,8 @@ For a contracted task, the helper accepts only the pane, task ID and one prompt.
 
 ## Assignments without a verification contract
 
-On a hard dispatch failure, the ledger
-is still not updated, the prompt and automatic handoff file are rolled back,
+On a hard dispatch failure, the ledger and the prompt file
+are not updated, the automatic handoff file is rolled back,
 and the per-task handoff directory is removed if empty. Fix the hard transport
 cause and retry the same legal assignment. An unsubmitted dispatch (session-chat
 status 4, wake submission uncertain) is not a hard
@@ -69,7 +69,7 @@ Do not rerun task-assign.
 
 Auto records `meta.handoff_file` and `meta.handoff_home`, clearing prior context keys. Explicit NAME records `meta.context` and `meta.context_home`, clearing prior handoff keys. The command prints `handoff: <absolute path>` for auto and `context: NAME` for explicit context. Assignment metadata and status are persisted together under the per-task lock. Value-taking flags require a value.
 
-Reassignment without `--context` clears all four attachment keys: `meta.context`, `meta.context_home`, `meta.handoff_file`, and `meta.handoff_home`. Locks cover ledger read-modify-write operations only, not transport; simultaneous assignments to the same task can race prompt writes and rollback, so coordinate assignments to each task serially.
+Reassignment without `--context` clears all four attachment keys: `meta.context`, `meta.context_home`, `meta.handoff_file`, and `meta.handoff_home`. Locks cover ledger read-modify-write operations only, not transport. If two assignments of one task overlap, both recipients get their text and the last recorded assignment counts, so coordinate assignments to each task serially.
 
 An ordinary prerequisite normally needs status `done`. A contracted prerequisite always needs valid admission, including when the dependent task uses `--force`.
 Report the task ID, assignee, and observed assignment or precise session-chat error.

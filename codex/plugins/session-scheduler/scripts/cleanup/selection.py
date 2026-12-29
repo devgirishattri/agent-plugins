@@ -132,6 +132,11 @@ def selection(root, duration, threshold, status):
         for event in events:
             if re.fullmatch(r"[a-f0-9]{16}", event):
                 prompts.update((f"{key}-verdict-{event}", f"{key}-verdict-{event}-notice"))
+        # Drafts of crashed assignments. The lock of a task named <key>.prompt.a
+        # also matches, but it is a folder.
+        for path in (root / "locks").glob(key + ".prompt.??????"):
+            if path.is_file():
+                walk(path, entries)
 
     survivors = tasks.keys() - targets.keys()
     for path in visible(root / "prompts", ".md"):

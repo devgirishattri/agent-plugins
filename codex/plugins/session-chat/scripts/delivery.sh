@@ -355,17 +355,46 @@ delivery_outdated() {
     [[ "$past" =~ ^[a-zA-Z0-9_.:\ -]+$ ]] && printf '%s\n' "$past"
 }
 
-# Print ID, type, sender, class and payload. Only the class "now" may wake an
-# agent or continue its turn. "quiet" is the choice of the sender. "past" names
-# the new state of a task that moved on.
+# The full check of a row starts many processes. So first read all records in one
+# pass, and keep the rows that wait for this instance. Print the rank and the place
+# before each. Rank 0 can need action. Rank 1 is quiet and comes last. This only
+# sorts and skips. It prints at the end, because a reader that stops early must not
+# end the inbox reader while that holds the lock.
+_delivery_waiting() {
+  D_RECORDS="$MESSAGES_DIR/deliveries/" D_INSTANCE="$1" awk -F'\t' '
+    $1 ~ /^[a-zA-Z0-9_-]+$/ {
+      file = ENVIRON["D_RECORDS"] $1; state = reason = ""
+      while ((getline line < file) > 0) {
+        split(line, field, /\t+/)
+        if (state == "") {
+          if (field[2] != ENVIRON["D_INSTANCE"]) break
+          state = field[7]
+        }
+        else if (field[2] ~ /^(emitting|received|held|pending|confirmed|superseded)$/) state = field[2]
+        else if (field[2] ~ /^(staged|submitted|blocked|uncertain)$/) reason = field[3]
+      }
+      close(file)
+      if (state != "pending") next
+      if (reason == "quiet") quiet[++q] = "1\t" NR "\t" $0
+      else active[++a] = "0\t" NR "\t" $0
+    }
+    END {
+      for (i = 1; i <= a; i++) print active[i]
+      for (i = 1; i <= q; i++) print quiet[i]
+    }' 2>/dev/null
+}
+
+# Print rank, place, ID, type, sender, class and payload. Only the class "now" may
+# wake an agent or continue its turn. "quiet" is the choice of the sender. "past"
+# names the new state of a task that moved on.
 delivery_candidates() {
-  local recipient="$1" instance="$2" id type from payload class past seen=""
+  local recipient="$1" instance="$2" rank place id type from payload class past seen=""
   [ -n "$instance" ] || return 0
   if declare -F peek_inbox >/dev/null; then
     peek_inbox "" "$recipient"
   else
     inbox_candidates "" "$recipient"
-  fi | while IFS=$'\t' read -r id type from payload; do
+  fi | _delivery_waiting "$instance" | while IFS=$'\t' read -r rank place id type from payload; do
     case " $seen " in *" $id "*) continue ;; esac
     _delivery_read "$MESSAGES_DIR" "$id" &&
       [ "$D_TO" = "$recipient" ] && [ "$D_TARGET" = "$instance" ] &&
@@ -379,8 +408,8 @@ delivery_candidates() {
     seen="$seen $id"
     class=now
     [ "$D_REASON" != quiet ] || class=quiet
-    if past=$(delivery_outdated "$id"); then class="past $past"; fi
-    printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$type" "$from" "$class" "$payload"
+    if [ -n "$D_TASK" ] && past=$(delivery_outdated "$id"); then class="past $past"; fi
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$rank" "$place" "$id" "$type" "$from" "$class" "$payload" 2>/dev/null || break
   done
 }
 

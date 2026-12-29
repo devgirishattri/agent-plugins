@@ -280,8 +280,22 @@ exit 0
                 self.run_helper(f,'reviewer','task-block.sh',task,'revise')
                 self.run_helper(f,'master','task-assign.sh','executor',task,'revised work')
                 self.assertIsNone(self.data(f,task)['meta'].get('review_request_msg_id'))
+                assigned=self.task_path(f,task).read_bytes()
                 self.run_helper(f,'executor','task-review.sh',task,'ready',extra={'PROBE_ID_OUTPUT':'Message id: '+'b'*16})
                 self.assertEqual(self.data(f,task)['meta']['review_request_msg_id'],'b'*16)
+                # An approval of the first request must not close the second one.
+                review=self.task_path(f,task).read_bytes()
+                draft=self.draft(f,b'Approve\nInspected request '+b'a'*16)
+                for late in (['APPROVE sample '+'a'*16+' inspected'],['--note-file',str(draft)]):
+                    refused=self.run_helper(f,'reviewer','task-done.sh',task,*late,ok=False)
+                    self.assertNotEqual(refused.returncode,0)
+                    self.assertIn('the current request is '+'b'*16,refused.stderr)
+                    self.assertEqual(self.task_path(f,task).read_bytes(),review)
+                # Every other note closes the task as before.
+                for start,actor,note in [(review,'reviewer','inspected'),(assigned,'executor','fixed the findings of '+'a'*16),
+                                         (review,'reviewer','b'*16+' fixes the findings of '+'a'*16)]:
+                    self.task_path(f,task).write_bytes(start)
+                    self.run_helper(f,actor,'task-done.sh',task,note)
 
     def test_request_id_is_stdout_only_and_unknown_on_ambiguous_output(self):
         for provider in PROVIDERS:

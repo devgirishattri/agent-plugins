@@ -614,7 +614,7 @@ for h in $HELPERS; do
     [ "$h" = task-review.sh ] && TARGS=(sha) || TARGS=(why)
     RUN_ENV=(DG_D_boss1="$mode" DG_HOOK_boss1="$ROOT/hook-lock.sh" DG_LOCK_ID="$TID" SESSION_SCHEDULER_LOCK_TIMEOUT_SECS=1); run worker1 "$h" "$TID" "${TARGS[@]}"
     ck "$h $mode rc unchanged" [ "$RC" = 0 ]
-    ckx "$h $mode lock text unchanged" 'printf "%s" "$ERR" | grep -q "could not lock task $TID"'
+    ckx "$h $mode lock text unchanged" '<<< "$ERR" grep -q "could not lock task $TID"'
     dg_n 1; dg_expect 1 sched.bookkeeping.last_ack_failed bookkeeping notify partial true
     dg_notif 1 assigner_ack "$mode" unknown; dg_also 1 sched.lock.timeout
     ck "$h $mode no last_ack recorded" [ "$(jq -r '.meta.last_ack // "none"' "$(tf "$TID")")" = none ]
@@ -637,7 +637,7 @@ for h in task-done.sh task-block.sh; do
   ckx "$h event id" '[[ "$(dgf 1 .event)" =~ ^[a-f0-9]{16}$ ]]'
   ck "$h event matches ledger" [ "$(dgf 1 .event)" = "$(jq -r '.meta.verdict_events | keys[0]' "$(tf "$TID")")" ]
   ck "$h state failed" [ "$(jq -r '.meta.verdict_events | to_entries[0].value.notification.state' "$(tf "$TID")")" = failed ]
-  ckx "$h partial WARN" 'printf "%s" "$ERR" | grep -q "partial success"'; human_first
+  ckx "$h partial WARN" '<<< "$ERR" grep -q "partial success"'; human_first
   ck "$h one dispatch + one inline attempt" [ "$(tcount dispatch boss1)" = 1 ]
   ck "$h send" [ "$(tcount send boss1)" = 1 ]
   vnew
@@ -662,7 +662,7 @@ for h in task-done.sh task-block.sh; do
   ck "$h rc" [ "$RC" = 0 ]; dg_n 1
   dg_expect 1 sched.notify.record_failed verdict_event notify partial true; dg_notif 1 verdict_event delivered pending; dg_also 1 sched.lock.timeout
   ck "$h state stays pending" [ "$(jq -r '.meta.verdict_events | to_entries[0].value.notification.state' "$(tf "$TID")")" = pending ]
-  ckx "$h WARN text" 'printf "%s" "$ERR" | grep -q "could not record the notification outcome"'
+  ckx "$h WARN text" '<<< "$ERR" grep -q "could not record the notification outcome"'
   release_locks
   # primary failure + failed record: first fault wins, the record failure is secondary
   vnew
@@ -727,14 +727,14 @@ for _r in "$CHAT_NF_OLD" "$CHAT_NF_SENT"; do
 done
 vnew; CHAT_USE="$CHAT_NF_OLD"; run rev1 task-done.sh "$TID" --note-file "$DRAFT"
 ck "old rc" [ "$RC" = 1 ]; dg_n 1; dg_expect 1 sched.note_file.checker_unavailable verdict_event validate refused false; human_first; nf_untouched
-ckx "old: names the floor and the found version" 'printf "%s" "$ERR" | grep -q ">= 0.17.24" && printf "%s" "$ERR" | grep -q "0.17.23"'
+ckx "old: names the floor and the found version" '<<< "$ERR" grep -q ">= 0.17.24" && <<< "$ERR" grep -q "0.17.23"'
 ck "old: the checker never ran" [ ! -e "$FX/log/checker-ran" ]
 vnew; CHAT_USE="$CHAT_NF_SENT"; run rev1 task-done.sh "$TID" --note-file "$DRAFT"
 ck "sentinel control: a supported install does invoke the checker" [ -e "$FX/log/checker-ran" ]
 rm -f "$FX/log/checker-ran"
 vnew; CHAT_USE="$CHAT_NF_UNK"; run rev1 task-done.sh "$TID" --note-file "$DRAFT"
 ck "unknown rc" [ "$RC" = 1 ]; dg_n 1; dg_expect 1 sched.note_file.checker_unavailable verdict_event validate refused false; human_first; nf_untouched
-ckx "unknown: says so" 'printf "%s" "$ERR" | grep -q "unknown version"'
+ckx "unknown: says so" '<<< "$ERR" grep -q "unknown version"'
 vnew; CHAT_USE="$CHAT_NF_OLD"; RUN_ENV=(SESSION_SCHEDULER_SKIP_VERSION_CHECK=1); run rev1 task-block.sh "$TID" --note-file "$DRAFT"
 ck "override rc" [ "$RC" = 1 ]; dg_n 1; dg_expect 1 sched.note_file.checker_unavailable verdict_event validate refused false; human_first; nf_untouched
 ck "override: the checker never ran" [ ! -e "$FX/log/checker-ran" ]
@@ -773,7 +773,7 @@ vnew
 printf 'x' > "$FX/msgs/drafts/other1/foreign.md"
 run rev1 task-done.sh "$TID" --note-file "$FX/msgs/drafts/other1/foreign.md"
 ck "real checker rc1 (foreign draft)" [ "$RC" = 1 ]; dg_n 1; dg_expect 1 sched.note_file.check_failed verdict_event validate refused false; human_first; nf_untouched
-ckx "human text unchanged (still says not an eligible own draft)" 'printf "%s" "$ERR" | grep -q "not an eligible own draft"'
+ckx "human text unchanged (still says not an eligible own draft)" '<<< "$ERR" grep -q "not an eligible own draft"'
 for rc in 1 2 127 130; do
   vnew; CHAT_USE="$CHAT_CHK"; RUN_ENV=(DG_CHK_RC="$rc"); run rev1 task-done.sh "$TID" --note-file "$DRAFT"
   ck "stub rc $rc" [ "$RC" = 1 ]; dg_n 1; dg_expect 1 sched.note_file.check_failed verdict_event validate refused false; nf_untouched
@@ -829,7 +829,7 @@ ck "retry sent no assigner ack" [ "$(tcount dispatch boss1)" = 1 ]
 run worker1 task-review.sh "$TID" "sha1"; ck "retry control rc" [ "$RC" = 0 ]; dg_none
 ck "retry stamped delivered" [ "$(rv_meta "$TID" review_dispatch_status)" = delivered ]
 run worker1 task-review.sh "$TID" "sha1"; ck "duplicate suppressed rc" [ "$RC" = 0 ]; dg_none
-ckx "duplicate suppression text" 'printf "%s" "$OUT" | grep -q "Not re-dispatching"'
+ckx "duplicate suppression text" '<<< "$OUT" grep -q "Not re-dispatching"'
 finish "diag_review_dispatch_failed_retry_committed_false_with_controls"
 
 # Reviewer dispatch ok but the success stamp cannot be recorded (lock held by the dispatch hook).
@@ -839,7 +839,7 @@ RUN_ENV=(DG_HOOK_rev1="$ROOT/hook-lock.sh" DG_LOCK_ID="$TID" SESSION_SCHEDULER_L
 ck rc [ "$RC" = 0 ]
 dg_n 1; dg_expect 1 sched.review.record_failed reviewer_request notify partial true; dg_notif 1 reviewer_request delivered unknown; dg_also 1 sched.lock.timeout
 ck "request id" [ "$(dgf 1 .request)" = aaaaaaaaaaaaaaaa ]
-ckx "existing WARN kept" 'printf "%s" "$ERR" | grep -q "recording review_dispatched_at FAILED"'
+ckx "existing WARN kept" '<<< "$ERR" grep -q "recording review_dispatched_at FAILED"'
 release_locks
 mk_task assigned rev1; run worker1 task-review.sh "$TID" "sha1"; ck "control rc" [ "$RC" = 0 ]; dg_none
 finish "diag_review_record_failed_with_control"
@@ -880,10 +880,10 @@ mkdir "$FX/home/prompts/$TID-review.md"
 run worker1 task-review.sh "$TID" "sha1"
 ck rc [ "$RC" = 0 ]; ck "status review" [ "$(status_of "$TID")" = review ]
 dg_n 1; dg_expect 1 sched.review.packet_write_failed reviewer_request notify partial true; dg_notif 1 reviewer_request null null; human_first
-ckx "WARN says not to replay" 'printf "%s" "$ERR" | grep -q "do NOT replay the transition"'
+ckx "WARN says not to replay" '<<< "$ERR" grep -q "do NOT replay the transition"'
 ck "no reviewer dispatch" [ "$(tcount dispatch rev1)" = 0 ]; ck "assigner ack sent once" [ "$(tcount dispatch boss1)" = 1 ]
 ck "no dispatch stamp" [ "$(rv_meta "$TID" review_dispatched_at)" = null ]
-ckx "summary still printed" 'printf "%s" "$OUT" | grep -q "Task $TID moved to review"'
+ckx "summary still printed" '<<< "$OUT" grep -q "Task $TID moved to review"'
 # retry after fixing the cause: dispatch-only (no new ack), committed false semantics on a repeat fault
 rmdir "$FX/home/prompts/$TID-review.md"
 run worker1 task-review.sh "$TID" "sha1"; ck "retry rc" [ "$RC" = 0 ]; dg_none
@@ -1005,7 +1005,7 @@ ck "contract fixture is in review" [ "$(status_of "$CID")" = review ]
 # (a) preflight refusal on the contracted task: checker refuses the foreign draft
 run rev1 task-done.sh "$CID" --generation 1 --note-file "$CT_FOREIGN"
 ck "preflight rc" [ "$RC" = 1 ]; dg_none
-ckx "preflight text unchanged" 'printf "%s" "$ERR" | grep -q "not an eligible own draft"'
+ckx "preflight text unchanged" '<<< "$ERR" grep -q "not an eligible own draft"'
 # (b) engine refusal: stale generation reaches the engine and is refused there
 run rev1 task-done.sh "$CID" --generation 2 --note-file "$CT_OWN"
 ck "engine refusal rc" [ "$RC" != 0 ]; dg_none
@@ -1036,7 +1036,7 @@ ck "no DIAG without a serializer" [ "$(dg_count)" = 0 ]
 mk_task assigned rev1
 RUN_ENV=(DG_JQ_FAIL_CN=1 DG_D_boss1=fail DG_S_boss1=fail); run worker1 task-done.sh "$TID" ok
 ck "partial success rc 0" [ "$RC" = 0 ]; ck "committed" [ "$(status_of "$TID")" = "done" ]
-ckx "partial WARN kept" 'printf "%s" "$ERR" | grep -q "partial success"'; ck "no DIAG" [ "$(dg_count)" = 0 ]
+ckx "partial WARN kept" '<<< "$ERR" grep -q "partial success"'; ck "no DIAG" [ "$(dg_count)" = 0 ]
 finish "diag_serializer_unavailable_preserves_rc_and_output_with_control"
 
 # ================================================================= PRIVACY ===
@@ -1050,7 +1050,7 @@ ck rc [ "$RC" = 0 ]; dg_n 1; dg_expect 1 sched.notify.failed assigner_ack notify
 ckx "no note text in DIAG" '! dg_lines | grep -q "$SECRET"'
 ckx "no fixture path in DIAG" '! dg_lines | grep -q "$FX"'
 ckx "no path separator in DIAG" '! dg_lines | sed "s#diag/1##" | grep -q "/"'
-ckx "forged DIAG never reaches stderr" '! printf "%s\n" "$ERR" | grep -q "forged"'
+ckx "forged DIAG never reaches stderr" '! <<< "$ERR" grep -q "forged"'
 run worker1 task-done.sh $'bad\nid' x
 dg_n 1; ck "newline id: null task" [ "$(dgf 1 .task)" = null ]
 ck "newline id: DIAG is one physical line" [ "$(dg_lines | wc -l | tr -d ' ')" = 1 ]
@@ -1116,15 +1116,15 @@ r1_case() { # r1_case <helper> <status-after-publication> <args...>
   ck "$h: rc preserved (1)" [ "$RC" = 1 ]
   ck "$h: the ledger really holds the new status" [ "$(status_of "$TID")" = "$st" ]
   dg_n 1; dg_expect 1 sched.ledger.write_failed transition transition failed null
-  ckx "$h: neutral text, no false no-commit claim" 'printf "%s" "$ERR" | grep -q "result unconfirmed" && ! printf "%s" "$ERR" | grep -q "NOT marked\|NOT moved"'
-  ckx "$h: the ledger error line says unconfirmed" 'printf "%s" "$ERR" | grep -q "could not be confirmed"'
+  ckx "$h: neutral text, no false no-commit claim" '<<< "$ERR" grep -q "result unconfirmed" && ! <<< "$ERR" grep -q "NOT marked\|NOT moved"'
+  ckx "$h: the ledger error line says unconfirmed" '<<< "$ERR" grep -q "could not be confirmed"'
   ck "$h: no notification was attempted" [ "$(tcount dispatch boss1)" = 0 ]
   # before publication: the mv fails with the staged file still present => proven false
   mk_task assigned rev1
   RUN_ENV=(DG_MV_FAIL=1); run worker1 "$h" "$TID" "$@"
   ck "$h: before-publication rc" [ "$RC" = 1 ]; ck "$h: before-publication unchanged" [ "$(status_of "$TID")" = "assigned" ]
   dg_n 1; dg_expect 1 sched.ledger.write_failed transition transition failed false
-  ckx "$h: before-publication keeps the NOT-committed text" 'printf "%s" "$ERR" | grep -q "NOT marked\|NOT moved"'
+  ckx "$h: before-publication keeps the NOT-committed text" '<<< "$ERR" grep -q "NOT marked\|NOT moved"'
   # unaffected control
   mk_task assigned rev1; run worker1 "$h" "$TID" "$@"
   ck "$h: control rc" [ "$RC" = 0 ]; dg_none; ck "$h: control status" [ "$(status_of "$TID")" = "$st" ]
@@ -1142,7 +1142,7 @@ ck "rc 1" [ "$RC" = 1 ]; ck "ledger done" [ "$(status_of "$TID")" = "done" ]
 ck "event really recorded pending" [ "$(jq -r '.meta.verdict_events | to_entries[0].value.notification.state' "$(tf "$TID")")" = pending ]
 ckx "artifact kept" 'ls "$FX/home/prompts/" | grep -q "^$TID-verdict-"'
 dg_n 1; dg_expect 1 sched.ledger.write_failed transition transition failed null
-ckx "neutral text" 'printf "%s" "$ERR" | grep -q "result unconfirmed"'
+ckx "neutral text" '<<< "$ERR" grep -q "result unconfirmed"'
 mk_task review rev1; mk_draft rev1 d-r1b.md "r1 body"; run rev1 task-done.sh "$TID" --note-file "$DRAFT"
 ck "control rc" [ "$RC" = 0 ]; dg_none
 finish "r1_unconfirmed_publication_note_file_transition_event_kept"
@@ -1158,13 +1158,13 @@ for h in task-done.sh task-block.sh; do
   ck "$h the ledger really says delivered" [ "$(jq -r '.meta.verdict_events | to_entries[0].value.notification.state' "$(tf "$TID")")" = delivered ]
   dg_n 1; dg_expect 1 sched.notify.record_failed verdict_event notify partial true; dg_notif 1 verdict_event delivered unknown
   dg_also 1 sched.ledger.write_failed
-  ckx "$h neutral text" 'printf "%s" "$ERR" | grep -q "could not confirm the notification outcome"'
+  ckx "$h neutral text" '<<< "$ERR" grep -q "could not confirm the notification outcome"'
   # failure BEFORE publication: the event provably stays pending
   mk_task review rev1; mk_draft rev1 d-r1p.md "outcome body"
   RUN_ENV=(DG_MV_FAIL="$n"); run rev1 "$h" "$TID" --note-file "$DRAFT"
   dg_n 1; dg_expect 1 sched.notify.record_failed verdict_event notify partial true; dg_notif 1 verdict_event delivered pending
   ck "$h before-publication: state really pending" [ "$(jq -r '.meta.verdict_events | to_entries[0].value.notification.state' "$(tf "$TID")")" = pending ]
-  ckx "$h before-publication keeps the pending text" 'printf "%s" "$ERR" | grep -q "it stays .pending."'
+  ckx "$h before-publication keeps the pending text" '<<< "$ERR" grep -q "it stays .pending."'
   # unaffected control
   mk_task review rev1; mk_draft rev1 d-r1c.md "outcome body"; run rev1 "$h" "$TID" --note-file "$DRAFT"
   ck "$h control rc" [ "$RC" = 0 ]; dg_none

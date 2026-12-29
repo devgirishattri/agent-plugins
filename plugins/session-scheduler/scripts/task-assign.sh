@@ -155,6 +155,7 @@ elif [ -n "$CONTEXT" ]; then
 fi
 
 NAME=$(task_get "$ID" '.name')
+REVIEWER_OVERRIDE="$REVIEWER"
 [ -n "$REVIEWER" ] || REVIEWER=$(task_get "$ID" '.reviewer // empty')
 ROUTE=$(assignment_route "$(task_path "$ID")" "$PANE" "$REVIEWER" "$STAGE" "$ASSIGNER") || exit 1
 PROMPT_FILE=$(prompt_path "$ID")
@@ -171,36 +172,25 @@ CTX_HOME_ABS=""
 HANDOFF_FILE_ABS=""
 [ "$AUTO_CONTEXT" = "1" ] && HANDOFF_FILE_ABS="$HANDOFF_HOME_ABS/$ID/$HANDOFF_NONCE.md"
 
-# If the prompt file already exists (reassignment), back it up so we can
-# restore it on dispatch failure; if it's new, delete it on dispatch failure.
-PROMPT_BACKUP=""
-HAD_PROMPT=0
-if [ -f "$PROMPT_FILE" ]; then
-  HAD_PROMPT=1
-  PROMPT_BACKUP="${PROMPT_FILE}.bak.$$"
-  if ! cp "$PROMPT_FILE" "$PROMPT_BACKUP"; then
-    echo "ERROR: could not back up existing prompt file $PROMPT_FILE; aborting." >&2
-    exit 1
-  fi
-fi
-
-restore_prompt_on_failure() {
-  if [ "$HAD_PROMPT" -eq 1 ]; then
-    mv "$PROMPT_BACKUP" "$PROMPT_FILE" 2>/dev/null
-  else
-    rm -f "$PROMPT_FILE"
-  fi
+# Assignments of one task can overlap, so each writes its own draft. Under the
+# task lock the draft becomes the task prompt, together with the ledger record.
+# It waits in locks/, because the store check refuses files that vanish elsewhere.
+PROMPT_DRAFT=$(mktemp "$LOCKS_DIR/$ID.prompt.XXXXXX") || exit 1
+DISPATCHED=0
+discard_assignment() {
+  rm -f "$PROMPT_DRAFT"
   # A handoff generated for THIS assignment is an artifact of a dispatch that
   # never landed; remove it (and the per-task dir if we created it) so a
   # rolled-back assign leaves nothing behind.
-  if [ "$AUTO_CONTEXT" = "1" ]; then
+  if [ "$DISPATCHED" = 0 ] && [ "$AUTO_CONTEXT" = "1" ]; then
     rm -f "$HANDOFF_FILE" 2>/dev/null
     [ "$HANDOFF_DIR_PREEXISTED" -eq 0 ] && rmdir "$HANDOFF_TASK_DIR" 2>/dev/null
   fi
 }
+trap discard_assignment EXIT
 
 # Build the executor prompt with task header + reply instructions.
-cat > "$PROMPT_FILE" <<EOF
+cat > "$PROMPT_DRAFT" <<EOF
 Task ${ID}: ${NAME}
 
 ${PROMPT_TEXT}
@@ -212,7 +202,7 @@ $(assignment_instructions "$ROUTE" "$ID")
 EOF
 
 if [ -n "$REVIEWER" ]; then
-  cat >> "$PROMPT_FILE" <<EOF
+  cat >> "$PROMPT_DRAFT" <<EOF
 
 Reviewer: ${REVIEWER} — on /task-review this task is auto-dispatched to them for audit.
 EOF
@@ -225,7 +215,6 @@ fi
 # identical sections).
 if [ "$AUTO_CONTEXT" = "1" ]; then
   if ! mkdir -p "$HANDOFF_TASK_DIR" 2>/dev/null; then
-    restore_prompt_on_failure
     echo "ERROR: could not create handoff dir $HANDOFF_TASK_DIR." >&2
     exit 1
   fi
@@ -259,13 +248,12 @@ each assignment writes a new file.
 ${PROMPT_TEXT}
 EOF
   then
-    restore_prompt_on_failure
     echo "ERROR: could not write handoff file $HANDOFF_FILE." >&2
     exit 1
   fi
   chmod 600 "$HANDOFF_FILE" 2>/dev/null || true
 
-  cat >> "$PROMPT_FILE" <<EOF
+  cat >> "$PROMPT_DRAFT" <<EOF
 
 ## Handoff
 Auto handoff (read it first): ${HANDOFF_FILE_ABS}
@@ -275,7 +263,7 @@ EOF
 fi
 
 if [ -n "$CONTEXT_DIR" ]; then
-  cat >> "$PROMPT_FILE" <<EOF
+  cat >> "$PROMPT_DRAFT" <<EOF
 
 ## Context
 Shared context home (provenance): ${CTX_HOME_ABS}
@@ -294,17 +282,16 @@ fi
 # The caller already has its own work, so a self-assignment sends no message.
 DISPATCH_UNSUBMITTED=0 DISPATCH_RC=0 DISPATCH_OUT=""
 if [ "$PANE" != "$ASSIGNER" ]; then
-  DISPATCH_OUT=$(session_chat_dispatch "$PANE" "$PROMPT_FILE" "$ID:assigned"); DISPATCH_RC=$?
+  DISPATCH_OUT=$(session_chat_dispatch "$PANE" "$PROMPT_DRAFT" "$ID:assigned"); DISPATCH_RC=$?
   [ -z "$DISPATCH_OUT" ] || printf '%s\n' "$DISPATCH_OUT"
 fi
 if [ "$DISPATCH_RC" = "$SESSION_CHAT_UNSUBMITTED" ]; then
   DISPATCH_UNSUBMITTED=1
 elif [ "$DISPATCH_RC" != 0 ]; then
-  restore_prompt_on_failure
-  echo "ERROR: session-chat dispatch to '$PANE' failed; ledger NOT updated, prompt file rolled back." >&2
+  echo "ERROR: session-chat dispatch to '$PANE' failed; ledger and prompt file NOT updated." >&2
   exit 1
 fi
-[ -n "$PROMPT_BACKUP" ] && rm -f "$PROMPT_BACKUP"
+DISPATCHED=1
 
 # Compute eta_at (now + N minutes) via epoch math; portable across BSD/GNU date.
 ETA_AT=""
@@ -327,9 +314,16 @@ if ! contract_legacy_guard "$ID" "$CURRENT_JSON"; then
   echo "ERROR: dispatch already happened but task $ID gained a verification contract; the ledger was NOT updated. Reconcile with task-contract.sh." >&2
   exit 1
 fi
-if [ "$ROUTE" != "$(assignment_route "$(task_path "$ID")" "$PANE" "$REVIEWER" "$STAGE" "$ASSIGNER")" ]; then
+if [ "$ROUTE" != "$(assignment_route "$(task_path "$ID")" "$PANE" "$REVIEWER" "$STAGE" "$ASSIGNER")" ] \
+   || [ "$REVIEWER" != "${REVIEWER_OVERRIDE:-$(task_get "$ID" '.reviewer // empty')}" ]; then
   task_unlock "$ID"
   echo "ERROR: review route changed during delivery of $ID. Inspect the recipient and task before retrying." >&2
+  exit 1
+fi
+CURRENT_STATUS=$(task_get "$ID" '.status')
+if ! transition_allowed "$CURRENT_STATUS" "assigned" && ! scheduler_force_enabled; then
+  task_unlock "$ID"
+  echo "ERROR: dispatch succeeded but task changed to $CURRENT_STATUS; assignment not committed." >&2
   exit 1
 fi
 UPDATED_JSON=$(printf '%s' "$CURRENT_JSON" | jq \
@@ -361,9 +355,10 @@ UPDATED_JSON=$(printf '%s' "$CURRENT_JSON" | jq \
       else del(.meta.context, .meta.context_home, .meta.handoff_file, .meta.handoff_home) end)
    | (if $reviewer != "" then .reviewer = $reviewer else . end)
    | (if $workflow != "" then .meta.workflow_id = $workflow else . end)')
-if ! task_write "$ID" "$UPDATED_JSON"; then
+if ! task_write "$ID" "$UPDATED_JSON" || ! mv -f "$PROMPT_DRAFT" "$PROMPT_FILE"; then
+  task_write "$ID" "$CURRENT_JSON" 2>/dev/null
   task_unlock "$ID"
-  echo "ERROR: dispatch succeeded but ledger update failed for $ID. Inspect $(task_path "$ID")." >&2
+  echo "ERROR: dispatch succeeded but ledger or prompt update failed for $ID. Inspect $(task_path "$ID")." >&2
   exit 1
 fi
 if ! task_set_status_unlocked "$ID" "assigned" "$ASSIGNER" "dispatched to $PANE" "" "$(dispatch_message_id "$DISPATCH_OUT")"; then

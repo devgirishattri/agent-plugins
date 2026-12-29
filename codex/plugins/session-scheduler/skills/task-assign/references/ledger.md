@@ -63,7 +63,7 @@ Permission-denied PID checks count as alive.
 The private `locks/` directory is outside the vetted content subtrees.
 Codex publishes ordinary assignment metadata and status together under this lock. Claude publishes metadata and status separately while holding the same lock. New task files are written atomically.
 
-Reassignment without `--context` clears all four attachment keys: `meta.context`, `meta.context_home`, `meta.handoff_file`, and `meta.handoff_home`. Locks cover ledger read-modify-write operations only, not transport; simultaneous assignments to the same task can race prompt writes and rollback, so coordinate assignments to each task serially.
+Reassignment without `--context` clears all four attachment keys: `meta.context`, `meta.context_home`, `meta.handoff_file`, and `meta.handoff_home`. Locks cover ledger read-modify-write operations only, not transport. Each assignment writes its own draft `locks/<id>.prompt.XXXXXX`. Under the lock the draft becomes `prompts/<id>.md`, together with the ledger record. If two assignments of one task overlap, both recipients get their text and the last recorded assignment counts, so coordinate assignments to each task serially.
 
 ## Scope
 

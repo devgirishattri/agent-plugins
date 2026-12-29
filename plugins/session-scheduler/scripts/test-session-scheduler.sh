@@ -175,7 +175,7 @@ before=$(digest "$SESSION_SCHEDULER_HOME"); miss=""
 refused() {  # refused <label> <expected stderr/stdout text> <command...>
   local label="$1" want="$2" out rc; shift 2
   out=$("$@" 2>&1); rc=$?
-  { [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q -- "$want"; } || miss="$miss $label(rc=$rc $out)"
+  { [ "$rc" -ne 0 ] && <<< "$out" grep -q -- "$want"; } || miss="$miss $label(rc=$rc $out)"
 }
 for op in review done block; do
   refused "$op" 'SESSION_CHAT_PANE_NAME disagrees' env SESSION_CHAT_PANE_NAME=sched-executor bash "$scripts/task-$op.sh" "$id" "spoofed $op"
@@ -187,7 +187,7 @@ refused contract.py 'cannot verify the calling tmux pane' env SESSION_CHAT_PANE_
 # control: the same engine call from the verified pane gets PAST the identity
 # gate (it then stops on the missing contract, not on identity).
 cout=$(python3 "$scripts/task-contract.py" reconcile "$id" --generation 1 --note control 2>&1)
-printf '%s' "$cout" | grep -q 'cannot verify the calling tmux pane' && miss="$miss contract-control($cout)"
+<<< "$cout" grep -q 'cannot verify the calling tmux pane' && miss="$miss contract-control($cout)"
 if [ -z "$miss" ] && [ "$(digest "$SESSION_SCHEDULER_HOME")" = "$before" ]; then ok real_pane_mismatched_claim_refused_before_any_write
 else bad real_pane_mismatched_claim_refused_before_any_write "miss=$miss digest_same=$([ "$(digest "$SESSION_SCHEDULER_HOME")" = "$before" ] && echo y || echo n)"; fi
 
@@ -196,7 +196,7 @@ tmux set-option -p -u -t "$self" @name
 before=$(digest "$SESSION_SCHEDULER_HOME")
 out=$(bash "$scripts/task-done.sh" "$id" "unnamed" 2>&1); rc=$?
 tmux set-option -p -t "$self" @name sched-reviewer
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'empty or unsafe externally assigned name' \
+if [ "$rc" -ne 0 ] && <<< "$out" grep -q 'empty or unsafe externally assigned name' \
    && [ "$(digest "$SESSION_SCHEDULER_HOME")" = "$before" ]; then ok real_pane_unnamed_verdict_refused
 else bad real_pane_unnamed_verdict_refused "rc=$rc out=$out"; fi
 
@@ -211,7 +211,7 @@ mine=$(bash "$scripts/task-status.sh" --mine 2>&1); mrc=$?
 fb=$(env TMUX="$dead_socket,1,0" SESSION_CHAT_PANE_NAME=build.review bash "$scripts/task-status.sh" --mine 2>&1); frc=$?
 tmux set-option -p -t "$self" @name sched-reviewer
 if [ "$rc" = 0 ] && [ "$(jq -r '.history[-1].actor' "$(tf "$did")")" = build.review ] && [ -n "$own" ] \
-   && [ "$mrc" = 0 ] && printf '%s' "$mine" | grep -q "$own" && [ "$frc" = 0 ] && printf '%s' "$fb" | grep -q "$own"; then
+   && [ "$mrc" = 0 ] && <<< "$mine" grep -q "$own" && [ "$frc" = 0 ] && <<< "$fb" grep -q "$own"; then
   ok real_pane_dotted_name_is_a_verified_actor_and_read_only_name
 else bad real_pane_dotted_name_is_a_verified_actor_and_read_only_name "rc=$rc out=$out mrc=$mrc mine=$mine frc=$frc fb=$fb"; fi
 
@@ -226,7 +226,7 @@ refused assign 'Cannot resolve the calling tmux pane' "${dead[@]}" bash "$script
 refused contract.sh 'cannot verify the calling tmux pane' "${dead[@]}" bash "$scripts/task-contract.sh" reconcile "$id" --generation 1 --note unreachable
 same=$([ "$(digest "$SESSION_SCHEDULER_HOME")" = "$before" ] && echo y || echo n)
 mine=$("${dead[@]}" bash "$scripts/task-status.sh" --mine 2>&1); mrc=$?
-if [ -z "$miss" ] && [ "$same" = y ] && [ "$mrc" = 0 ] && printf '%s' "$mine" | grep -q "$nid"; then
+if [ -z "$miss" ] && [ "$same" = y ] && [ "$mrc" = 0 ] && <<< "$mine" grep -q "$nid"; then
   ok real_pane_unreachable_tmux_refuses_writers_status_mine_falls_back
 else bad real_pane_unreachable_tmux_refuses_writers_status_mine_falls_back "miss=$miss digest_same=$same mrc=$mrc mine=$mine"; fi
 printf '%s\n' "$id" > "$store/assigned-id"
@@ -271,7 +271,7 @@ else
   sa_before=$(act_digest)
   sa_done=$("${act_env[@]}" bash "$ACT_SCRIPTS/task-done.sh" "$ACT_ID" "standalone verdict" 2>&1); sa_done_rc=$?
   if [ "$sa_rc" = 0 ] && [ "$(jq -r '.assigner' "$ACT_DIR/ledger/tasks/$SA_ID.json" 2>/dev/null)" = "?" ] \
-     && [ "$sa_done_rc" -ne 0 ] && echo "$sa_done" | grep -q 'Cannot resolve the calling tmux pane' && [ "$(act_digest)" = "$sa_before" ]; then
+     && [ "$sa_done_rc" -ne 0 ] && <<< "$sa_done" grep -q 'Cannot resolve the calling tmux pane' && [ "$(act_digest)" = "$sa_before" ]; then
     pass "standalone_new_is_anonymous_and_verdict_is_refused"
   else
     fail "standalone_new_is_anonymous_and_verdict_is_refused" "new_rc=$sa_rc out=$sa_out done_rc=$sa_done_rc done=$sa_done"
@@ -281,10 +281,10 @@ else
   os_env=("${act_env[@]}" TMUX="$(act_tmux display-message -p '#{socket_path}'),0,0" TMUX_PANE="$ACT_MAIN" SESSION_CHAT_PANE_NAME=sched-reviewer)
   for os_op in review "done" block; do
     os_out=$("${os_env[@]}" bash "$ACT_SCRIPTS/task-$os_op.sh" "$ACT_ID" "outsider $os_op" 2>&1); os_rc=$?
-    { [ "$os_rc" -ne 0 ] && echo "$os_out" | grep -q 'No tmux pane owns the calling process'; } || os_bad="$os_bad [$os_op rc=$os_rc $os_out]"
+    { [ "$os_rc" -ne 0 ] && <<< "$os_out" grep -q 'No tmux pane owns the calling process'; } || os_bad="$os_bad [$os_op rc=$os_rc $os_out]"
   done
   os_out=$("${os_env[@]}" bash "$ACT_SCRIPTS/task-new.sh" "outsider new" 2>&1); os_rc=$?
-  { [ "$os_rc" -ne 0 ] && echo "$os_out" | grep -q 'No tmux pane owns the calling process'; } || os_bad="$os_bad [new rc=$os_rc $os_out]"
+  { [ "$os_rc" -ne 0 ] && <<< "$os_out" grep -q 'No tmux pane owns the calling process'; } || os_bad="$os_bad [new rc=$os_rc $os_out]"
   if [ -z "$os_bad" ] && [ "$(act_digest)" = "$os_before" ]; then
     pass "outsider_with_exported_pane_identity_refused_before_any_write"
   else
@@ -357,7 +357,7 @@ fi
 
 # Fresh offset-bearing timestamps must never be treated as ancient by cleanup.
 out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/tasks-clean.sh" --older-than 30 2>&1)
-if [ -f "$SESSION_SCHEDULER_HOME/tasks/$ID.json" ] && echo "$out" | grep -q "Nothing to clean"; then
+if [ -f "$SESSION_SCHEDULER_HOME/tasks/$ID.json" ] && <<< "$out" grep -q "Nothing to clean"; then
   pass "tasks_clean_preserves_fresh_offset_timestamp"
 else
   fail "tasks_clean_preserves_fresh_offset_timestamp" "fresh task was selected; out=$out"
@@ -380,7 +380,7 @@ else fail "task_status_single" "json check failed: $out"; fi
 
 # --- Test 4: task-status active filter ---
 out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-status.sh" 2>&1)
-if echo "$out" | grep -qF "$ID"; then pass "task_status_active"
+if <<< "$out" grep -qF "$ID"; then pass "task_status_active"
 else fail "task_status_active" "id not in active view: $out"; fi
 
 # --- Test 5: task-done updates ledger + durably acks the assigner via dispatch (happy path) ---
@@ -443,7 +443,7 @@ warn_count=$(echo "$out" | grep -cF "WARN: durable ack dispatch to 'test-orchest
 if [ "$rc" -eq 0 ] && [ "$status" = "done" ] && [ "$ack_status" = "inline-fallback" ] \
    && [ "$ack_file" = "$expected_ack_file" ] && [ -f "$expected_ack_file" ] \
    && [ "$warn_count" = "1" ] \
-   && ! echo "$out" | grep -qF "partial success"; then
+   && ! <<< "$out" grep -qF "partial success"; then
   pass "ack_inline_fallback"
 else
   fail "ack_inline_fallback" "rc=$rc status=$status ack_status=$ack_status warn_count=$warn_count out=$out"
@@ -453,7 +453,7 @@ fi
 jq '.updated_at = "2020-01-01T00:00:00Z"' "$SESSION_SCHEDULER_HOME/tasks/$ID.json" > "$SESSION_SCHEDULER_HOME/tasks/$ID.json.tmp" \
   && mv "$SESSION_SCHEDULER_HOME/tasks/$ID.json.tmp" "$SESSION_SCHEDULER_HOME/tasks/$ID.json"
 out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/tasks-clean.sh" --older-than 0 --status "done" 2>&1)
-if echo "$out" | grep -q "DRY-RUN" && echo "$out" | grep -qF "$ID"; then pass "tasks_clean_dry_run"
+if <<< "$out" grep -q "DRY-RUN" && <<< "$out" grep -qF "$ID"; then pass "tasks_clean_dry_run"
 else fail "tasks_clean_dry_run" "no dry-run match; out=$out"; fi
 
 # --- Test 8: tasks-clean --apply actually deletes ---
@@ -466,8 +466,8 @@ else fail "tasks_clean_apply" "file still present; out=$out"; fi
 # must report the dispatch script OK via the -f/-r contract, not warn about it.
 doc_out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/scheduler-doctor.sh" 2>&1)
 doc_rc=$?
-if [ "$doc_rc" -eq 0 ] && echo "$doc_out" | grep -q "dispatch script: OK" \
-   && ! echo "$doc_out" | grep -qE "dispatch script.*(missing|not readable|not executable)"; then
+if [ "$doc_rc" -eq 0 ] && <<< "$doc_out" grep -q "dispatch script: OK" \
+   && ! <<< "$doc_out" grep -qE "dispatch script.*(missing|not readable|not executable)"; then
   pass "scheduler_doctor"
 else
   fail "scheduler_doctor" "rc=$doc_rc out=$doc_out"
@@ -475,7 +475,7 @@ fi
 
 # --- Test 10: invalid task id rejected ---
 out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-status.sh" "bad/id" 2>&1 || true)
-if echo "$out" | grep -q "invalid task id"; then
+if <<< "$out" grep -q "invalid task id"; then
   pass "invalid_id_rejected"
 else
   fail "invalid_id_rejected" "did not reject bad id; out=$out"
@@ -487,7 +487,7 @@ ID3=$(echo "$out" | awk '/Created task:/ {print $3}')
 out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-done.sh" "$ID3" "premature" 2>&1)
 rc=$?
 status=$(jq -r '.status' "$SESSION_SCHEDULER_HOME/tasks/$ID3.json")
-if [ "$rc" -ne 0 ] && [ "$status" = "created" ] && echo "$out" | grep -q "illegal status transition"; then
+if [ "$rc" -ne 0 ] && [ "$status" = "created" ] && <<< "$out" grep -q "illegal status transition"; then
   pass "illegal_transition_rejected"
 else
   fail "illegal_transition_rejected" "rc=$rc status=$status out=$out"
@@ -497,7 +497,7 @@ fi
 out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-done.sh" "$ID3" --force "override" 2>&1)
 status=$(jq -r '.status' "$SESSION_SCHEDULER_HOME/tasks/$ID3.json")
 hist_note=$(jq -r '.history[-1].note' "$SESSION_SCHEDULER_HOME/tasks/$ID3.json")
-if [ "$status" = "done" ] && echo "$hist_note" | grep -q "forced"; then
+if [ "$status" = "done" ] && <<< "$hist_note" grep -q "forced"; then
   pass "forced_transition"
 else
   fail "forced_transition" "status=$status note=$hist_note out=$out"
@@ -530,7 +530,7 @@ ID5=$(echo "$out" | awk '/Created task:/ {print $3}')
 SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-assign.sh" worker-1 "$ID5" "work" >/dev/null 2>&1
 out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-review.sh" "$ID5" 2>&1)
 rc=$?
-if [ "$rc" -ne 0 ] && echo "$out" | grep -q "note required\|Usage"; then
+if [ "$rc" -ne 0 ] && <<< "$out" grep -q "note required\|Usage"; then
   pass "review_note_required"
 else
   fail "review_note_required" "rc=$rc out=$out"
@@ -545,7 +545,7 @@ deps_stored=$(jq -r '.depends_on[0] // empty' "$SESSION_SCHEDULER_HOME/tasks/$GA
 out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-assign.sh" worker-1 "$GATED" "gated work" 2>&1)
 rc=$?
 status=$(jq -r '.status' "$SESSION_SCHEDULER_HOME/tasks/$GATED.json")
-if [ "$deps_stored" = "$DEP" ] && [ "$rc" -ne 0 ] && [ "$status" = "created" ] && echo "$out" | grep -q "unmet dependencies" && echo "$out" | grep -qF "$DEP"; then
+if [ "$deps_stored" = "$DEP" ] && [ "$rc" -ne 0 ] && [ "$status" = "created" ] && <<< "$out" grep -q "unmet dependencies" && <<< "$out" grep -qF "$DEP"; then
   # complete the dependency, then the assign must succeed
   SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-assign.sh" worker-1 "$DEP" "dep work" >/dev/null 2>&1
   SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-done.sh" "$DEP" "dep done" >/dev/null 2>&1
@@ -563,7 +563,7 @@ fi
 # --- Test 16: --depends-on rejects nonexistent task id ---
 out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-new.sh" "bad-deps" --depends-on "no-such-task-id" 2>&1)
 rc=$?
-if [ "$rc" -ne 0 ] && echo "$out" | grep -q "does not exist"; then
+if [ "$rc" -ne 0 ] && <<< "$out" grep -q "does not exist"; then
   pass "depends_on_missing_rejected"
 else
   fail "depends_on_missing_rejected" "rc=$rc out=$out"
@@ -600,7 +600,7 @@ jq '.eta_at = "2020-01-01T00:00:00Z"' "$SESSION_SCHEDULER_HOME/tasks/$BLK_ETA_ID
   && mv "$SESSION_SCHEDULER_HOME/tasks/$BLK_ETA_ID.json.tmp" "$SESSION_SCHEDULER_HOME/tasks/$BLK_ETA_ID.json"
 blk_status=$(jq -r '.status' "$SESSION_SCHEDULER_HOME/tasks/$BLK_ETA_ID.json")
 blk_row=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-status.sh" --all 2>&1 | grep -F "$BLK_ETA_ID")
-if [ "$blk_status" = "blocked" ] && [ -n "$blk_row" ] && ! echo "$blk_row" | grep -q "OVERDUE"; then
+if [ "$blk_status" = "blocked" ] && [ -n "$blk_row" ] && ! <<< "$blk_row" grep -q "OVERDUE"; then
   pass "blocked_suppresses_overdue"
 else
   fail "blocked_suppresses_overdue" "status=$blk_status row=$blk_row"
@@ -618,11 +618,11 @@ fi
 
 # --- Test 19: task-board renders groups + totals ---
 out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-board.sh" 2>&1)
-if echo "$out" | grep -q "Stage: execute" \
-  && echo "$out" | grep -q "Stage: (none)" \
-  && echo "$out" | grep -qF "$ETA_ID" \
-  && echo "$out" | grep -q "OVERDUE" \
-  && echo "$out" | grep -qE '[0-9]+ active: .*assigned'; then
+if <<< "$out" grep -q "Stage: execute" \
+  && <<< "$out" grep -q "Stage: (none)" \
+  && <<< "$out" grep -qF "$ETA_ID" \
+  && <<< "$out" grep -q "OVERDUE" \
+  && <<< "$out" grep -qE '[0-9]+ active: .*assigned'; then
   pass "task_board_renders"
 else
   fail "task_board_renders" "board output missing pieces; out=$out"
@@ -630,7 +630,7 @@ fi
 
 # --- Test 20: task-status --by-stage groups output ---
 out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-status.sh" --by-stage 2>&1)
-if echo "$out" | grep -q "Stage: execute" && echo "$out" | grep -qF "$ETA_ID"; then
+if <<< "$out" grep -q "Stage: execute" && <<< "$out" grep -qF "$ETA_ID"; then
   pass "task_status_by_stage"
 else
   fail "task_status_by_stage" "by-stage output missing pieces; out=$out"
@@ -656,7 +656,7 @@ fi
 # --- Test 22: --context with missing snapshot errors before any side effects ---
 out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" SESSION_CONTEXT_HOME="$CTX_DIR" bash "$HERE/task-assign.sh" worker-1 "$ID3" --force --context no_such_ctx "work" 2>&1)
 rc=$?
-if [ "$rc" -ne 0 ] && echo "$out" | grep -q "not found"; then
+if [ "$rc" -ne 0 ] && <<< "$out" grep -q "not found"; then
   pass "context_missing_rejected"
 else
   fail "context_missing_rejected" "rc=$rc out=$out"
@@ -671,7 +671,7 @@ ctx_reject_detail=""
 for bad in ctx-1 Ctx_1 _ctx1 ctx1_ ctx__1; do
   out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" SESSION_CONTEXT_HOME="$CTX_DIR" bash "$HERE/task-assign.sh" worker-1 "$ID3" --force --context "$bad" "work" 2>&1)
   rc=$?
-  if [ "$rc" -eq 0 ] || ! echo "$out" | grep -q "canonical snake_case"; then
+  if [ "$rc" -eq 0 ] || ! <<< "$out" grep -q "canonical snake_case"; then
     ctx_reject_ok=no
     ctx_reject_detail="$ctx_reject_detail [$bad rc=$rc out=$out]"
   fi
@@ -734,7 +734,7 @@ LV_ID=$(echo "$out" | awk '/Created task:/ {print $3}')
 out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" SESSION_CHAT_ROOT_OVERRIDE="$LOW_STUB" bash "$HERE/task-assign.sh" worker-1 "$LV_ID" "work" 2>&1)
 rc=$?
 status=$(jq -r '.status' "$SESSION_SCHEDULER_HOME/tasks/$LV_ID.json")
-if [ "$rc" -ne 0 ] && [ "$status" = "created" ] && echo "$out" | grep -q "below the required"; then
+if [ "$rc" -ne 0 ] && [ "$status" = "created" ] && <<< "$out" grep -q "below the required"; then
   pass "version_floor_block"
 else
   fail "version_floor_block" "rc=$rc status=$status out=$out"
@@ -755,7 +755,7 @@ RR_ID=$(echo "$out" | awk '/Created task:/ {print $3}')
 SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-assign.sh" worker-1 "$RR_ID" --reviewer auditor "reviewable work" >/dev/null 2>&1
 reviewer=$(jq -r '.reviewer // empty' "$SESSION_SCHEDULER_HOME/tasks/$RR_ID.json")
 out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-review.sh" "$RR_ID" "commit cafe1234" 2>&1)
-if [ "$reviewer" = "auditor" ] && echo "$out" | grep -q "routed to reviewer: auditor" \
+if [ "$reviewer" = "auditor" ] && <<< "$out" grep -q "routed to reviewer: auditor" \
    && [ -f "$SESSION_SCHEDULER_HOME/prompts/$RR_ID-review.md" ] \
    && grep -q "Review requested" "$SESSION_SCHEDULER_HOME/prompts/$RR_ID-review.md"; then
   pass "reviewer_routing"
@@ -773,8 +773,8 @@ wa_wf=$(jq -r '.meta.workflow_id // empty' "$SESSION_SCHEDULER_HOME/tasks/$WA_ID
 filt=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-status.sh" --workflow flow1 2>&1)
 grp=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-status.sh" --by-workflow 2>&1)
 if [ "$wa_wf" = "flow1" ] \
-   && echo "$filt" | grep -qF "$WA_ID" && echo "$filt" | grep -qF "$WB_ID" \
-   && echo "$grp" | grep -q "Workflow: flow1"; then
+   && <<< "$filt" grep -qF "$WA_ID" && <<< "$filt" grep -qF "$WB_ID" \
+   && <<< "$grp" grep -q "Workflow: flow1"; then
   pass "workflow_grouping"
 else
   fail "workflow_grouping" "wa_wf=$wa_wf filt=$filt grp=$grp"
@@ -821,7 +821,7 @@ if [ "$ac_rc" = "0" ] && [ -f "$ho_file" ] && [ "$(dirname "$ho_file")" = "$ho_e
    && grep -q "^- stage: execute" "$ho_file" && grep -q "^- status before assignment: created" "$ho_file" \
    && grep -q "Auto handoff (read it first): $ho_file" "$SESSION_SCHEDULER_HOME/prompts/$AC_ID.md" \
    && ! grep -q "context-load" "$SESSION_SCHEDULER_HOME/prompts/$AC_ID.md" \
-   && echo "$out" | grep -q "handoff:  $ho_file"; then
+   && <<< "$out" grep -q "handoff:  $ho_file"; then
   pass "context_auto_scheduler_owned"
 else
   fail "context_auto_scheduler_owned" "rc=$ac_rc file=$ho_file home=$ho_home ctx=$ho_ctx name_ok=$ho_name_ok perms=$ho_perms decoy=$decoy_count out=$out"
@@ -903,7 +903,7 @@ out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" SESSION_CHAT_ROOT_OVERRID
 rv_status=$(jq -r '.status' "$SESSION_SCHEDULER_HOME/tasks/$RVF_ID.json")
 rv_packet="$SESSION_SCHEDULER_HOME/prompts/$RVF_ID-review.md"
 if [ "$rv_status" = "review" ] && [ ! -f "$SENTINEL" ] \
-   && echo "$out" | grep -q "WARN" \
+   && <<< "$out" grep -q "WARN" \
    && grep -q "Original assignment" "$rv_packet" 2>/dev/null \
    && grep -q "THIS-ORIGINAL-BODY" "$rv_packet" 2>/dev/null; then
   pass "reviewer_dispatch_fail_no_downgrade"
@@ -923,9 +923,9 @@ st1=$(jq -r '.status' "$SESSION_SCHEDULER_HOME/tasks/$RTR_ID.json")
 out2=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-review.sh" "$RTR_ID" "sha1" 2>&1)
 st2=$(jq -r '.status' "$SESSION_SCHEDULER_HOME/tasks/$RTR_ID.json")
 if [ "$st1" = "review" ] && [ "$st2" = "review" ] \
-   && echo "$out1" | grep -q "WARN" \
-   && echo "$out2" | grep -q "routed to reviewer: auditor" \
-   && ! echo "$out2" | grep -q "illegal status transition"; then
+   && <<< "$out1" grep -q "WARN" \
+   && <<< "$out2" grep -q "routed to reviewer: auditor" \
+   && ! <<< "$out2" grep -q "illegal status transition"; then
   pass "reviewer_dispatch_retry"
 else
   fail "reviewer_dispatch_retry" "st1=$st1 st2=$st2 out2=$out2"
@@ -965,10 +965,10 @@ raf_status=$(jq -r '.status' "$SESSION_SCHEDULER_HOME/tasks/$RAF_ID.json")
 raf_ack_status=$(jq -r '.meta.last_ack.status // empty' "$SESSION_SCHEDULER_HOME/tasks/$RAF_ID.json")
 raf_hist_count=$(jq -r '[.history[] | select(.event=="review")] | length' "$SESSION_SCHEDULER_HOME/tasks/$RAF_ID.json")
 if [ "$raf_status" = "review" ] && [ "$raf_ack_status" = "failed" ] && [ "$raf_hist_count" = "1" ] \
-   && echo "$out" | grep -qF "durable ack to assigner" \
-   && echo "$out" | grep -qF "Reviewer routing proceeds independently" \
-   && echo "$out" | grep -qF "stays in review" \
-   && echo "$out" | grep -qF "reviewer dispatch to 'auditor' failed"; then
+   && <<< "$out" grep -qF "durable ack to assigner" \
+   && <<< "$out" grep -qF "Reviewer routing proceeds independently" \
+   && <<< "$out" grep -qF "stays in review" \
+   && <<< "$out" grep -qF "reviewer dispatch to 'auditor' failed"; then
   pass "review_ack_failed_reviewer_routing_independent"
 else
   fail "review_ack_failed_reviewer_routing_independent" "status=$raf_status ack_status=$raf_ack_status hist=$raf_hist_count out=$out"
@@ -1053,10 +1053,10 @@ af_ack_file=$(jq -r '.meta.last_ack.file // empty' "$SESSION_SCHEDULER_HOME/task
 if [ "$rc" -eq 0 ] && [ "$af_status" = "done" ] && [ "$af_ack_status" = "failed" ] \
    && [ -f "$af_ack_file" ] \
    && grep -qF "task $AF_ID (ack-fail-done) done by worker-actor — finished" "$af_ack_file" \
-   && echo "$out" | grep -qF "partial success" \
-   && echo "$out" | grep -qF "durable ack" \
-   && echo "$out" | grep -qF "Do NOT rerun task-done" \
-   && echo "$out" | grep -qF "use --force to repair"; then
+   && <<< "$out" grep -qF "partial success" \
+   && <<< "$out" grep -qF "durable ack" \
+   && <<< "$out" grep -qF "Do NOT rerun task-done" \
+   && <<< "$out" grep -qF "use --force to repair"; then
   pass "task_done_partial_success_warning"
 else
   fail "task_done_partial_success_warning" "rc=$rc status=$af_status ack_status=$af_ack_status ack_file=$af_ack_file out=$out"
@@ -1073,10 +1073,10 @@ ab_ack_file=$(jq -r '.meta.last_ack.file // empty' "$SESSION_SCHEDULER_HOME/task
 if [ "$rc" -eq 0 ] && [ "$ab_status" = "blocked" ] && [ "$ab_ack_status" = "failed" ] \
    && [ -f "$ab_ack_file" ] \
    && grep -qF "task $AB_ID (ack-fail-block) BLOCKED by worker-actor: upstream denied" "$ab_ack_file" \
-   && echo "$out" | grep -qF "partial success" \
-   && echo "$out" | grep -qF "durable ack" \
-   && echo "$out" | grep -qF "Do NOT rerun task-block" \
-   && echo "$out" | grep -qF "use --force to repair"; then
+   && <<< "$out" grep -qF "partial success" \
+   && <<< "$out" grep -qF "durable ack" \
+   && <<< "$out" grep -qF "Do NOT rerun task-block" \
+   && <<< "$out" grep -qF "use --force to repair"; then
   pass "task_block_partial_success_warning"
 else
   fail "task_block_partial_success_warning" "rc=$rc status=$ab_status ack_status=$ab_ack_status ack_file=$ab_ack_file out=$out"
@@ -1137,7 +1137,7 @@ mig_out=$(
     echo "FILE=$(stat -c '%a' "$H/tasks/legacy.json" 2>/dev/null || stat -f '%Lp' "$H/tasks/legacy.json" 2>/dev/null)"
   fi
 )
-if echo "$mig_out" | grep -q RC0 && echo "$mig_out" | grep -q "DIR=700" && echo "$mig_out" | grep -q "FILE=600"; then
+if <<< "$mig_out" grep -q RC0 && <<< "$mig_out" grep -q "DIR=700" && <<< "$mig_out" grep -q "FILE=600"; then
   pass "ensure_dirs_migrates_legacy"
 else
   fail "ensure_dirs_migrates_legacy" "out=$mig_out"
@@ -1147,7 +1147,7 @@ fi
 REAL="$TMP/sr-real"; mkdir -p "$REAL"
 LNK="$TMP/sr-link"; ln -s "$REAL" "$LNK"
 out=$(SESSION_SCHEDULER_HOME="$LNK" bash "$HERE/task-new.sh" "x" 2>&1); rc=$?
-if [ "$rc" -ne 0 ] && echo "$out" | grep -q "symlink"; then
+if [ "$rc" -ne 0 ] && <<< "$out" grep -q "symlink"; then
   pass "reject_symlink_root"
 else
   fail "reject_symlink_root" "rc=$rc out=$out"
@@ -1157,7 +1157,7 @@ fi
 NST="$TMP/nested-task"; mkdir -p "$NST/tasks" "$NST/prompts"
 ln -s /etc/hosts "$NST/tasks/evil.json"
 out=$(SESSION_SCHEDULER_HOME="$NST" bash "$HERE/task-status.sh" --all 2>&1); rc=$?
-if [ "$rc" -ne 0 ] && echo "$out" | grep -q "nested symlink"; then
+if [ "$rc" -ne 0 ] && <<< "$out" grep -q "nested symlink"; then
   pass "reject_nested_task_symlink"
 else
   fail "reject_nested_task_symlink" "rc=$rc out=$out"
@@ -1167,7 +1167,7 @@ fi
 NSP="$TMP/nested-prompt"; mkdir -p "$NSP/tasks" "$NSP/prompts"
 ln -s /etc/hosts "$NSP/prompts/evil.md"
 out=$(SESSION_SCHEDULER_HOME="$NSP" bash "$HERE/task-status.sh" --all 2>&1); rc=$?
-if [ "$rc" -ne 0 ] && echo "$out" | grep -q "nested symlink"; then
+if [ "$rc" -ne 0 ] && <<< "$out" grep -q "nested symlink"; then
   pass "reject_nested_prompt_symlink"
 else
   fail "reject_nested_prompt_symlink" "rc=$rc out=$out"
@@ -1178,7 +1178,7 @@ SPC="$TMP/special"; mkdir -p "$SPC/tasks" "$SPC/prompts"
 mkfifo "$SPC/tasks/pipe" 2>/dev/null
 if [ -p "$SPC/tasks/pipe" ]; then
   out=$(SESSION_SCHEDULER_HOME="$SPC" bash "$HERE/task-status.sh" --all 2>&1); rc=$?
-  if [ "$rc" -ne 0 ] && echo "$out" | grep -q "special"; then
+  if [ "$rc" -ne 0 ] && <<< "$out" grep -q "special"; then
     pass "reject_special_file"
   else
     fail "reject_special_file" "rc=$rc out=$out"
@@ -1207,8 +1207,8 @@ SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-assign.sh" wor
 out1=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-review.sh" "$RND_ID" "sha-A" 2>&1)
 disp1=$(jq -r '.meta.review_dispatched_at // ""' "$SESSION_SCHEDULER_HOME/tasks/$RND_ID.json")
 out2=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-review.sh" "$RND_ID" "sha-A" 2>&1)
-if echo "$out1" | grep -q "routed to reviewer: auditor" && [ -n "$disp1" ] && [ "$disp1" != "null" ] \
-   && echo "$out2" | grep -q "Not re-dispatching" && ! echo "$out2" | grep -q "routed to reviewer"; then
+if <<< "$out1" grep -q "routed to reviewer: auditor" && [ -n "$disp1" ] && [ "$disp1" != "null" ] \
+   && <<< "$out2" grep -q "Not re-dispatching" && ! <<< "$out2" grep -q "routed to reviewer"; then
   pass "review_no_duplicate_dispatch"
 else
   fail "review_no_duplicate_dispatch" "disp1=$disp1 out1=$out1 out2=$out2"
@@ -1269,7 +1269,7 @@ cerr2=$(jq -r '.meta.review_dispatch_error // "null"' "$sa_f")
 hist2=$(jq -r '[.history[] | select(.event=="review")] | length' "$sa_f")
 root_aliases=$(jq -r '[.review_dispatched_at,.review_dispatch_status,.review_dispatch_error,.review_dispatch_attempt_at,.review_last_dispatch_attempt_at,.review_dispatch_attempts,.review_prompt_file] | map(select(. != null)) | length' "$sa_f")
 if [ "$st1" = "review" ] && [ "$canon1" = "null" ] && [ "$hist1" = "1" ] \
-   && echo "$out" | grep -q "routed to reviewer: auditor" \
+   && <<< "$out" grep -q "routed to reviewer: auditor" \
    && [ "$canon2" != "null" ] && [ "$cstatus2" != "null" ] && [ "$cerr2" = "null" ] \
    && [ "$root_aliases" = "0" ] && [ "$hist2" = "1" ]; then
   pass "review_upgrade_sequence"
@@ -1296,7 +1296,7 @@ lo_attempts=$(jq -r '.meta.review_dispatch_attempts // "null"' "$lo_f")
 lo_pf=$(jq -r '.meta.review_prompt_file // "null"' "$lo_f")
 lo_root=$(jq -r '[.review_dispatched_at,.review_dispatch_status,.review_dispatch_error,.review_dispatch_attempt_at,.review_last_dispatch_attempt_at,.review_dispatch_attempts,.review_prompt_file] | map(select(. != null)) | length' "$lo_f")
 hist_after=$(jq -r '[.history[] | select(.event=="review")] | length' "$lo_f")
-if echo "$out" | grep -q "Not re-dispatching" && ! echo "$out" | grep -q "routed to reviewer" \
+if <<< "$out" grep -q "Not re-dispatching" && ! <<< "$out" grep -q "routed to reviewer" \
    && [ "$lo_canon" = "2026-05-05T00:00:00Z" ] && [ "$lo_status" = "queued" ] \
    && [ "$lo_attempts" = "3" ] && [ "$lo_pf" = "/legacy/pf.md" ] \
    && [ "$lo_root" = "0" ] && [ "$hist_after" = "$hist_before" ]; then
@@ -1314,7 +1314,7 @@ jq 'del(.meta.review_dispatched_at, .meta.review_dispatch_status) | .status="rev
 out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$HERE/task-review.sh" "$LD_ID" "sha4" 2>&1)
 ld_status=$(jq -r '.meta.review_dispatch_status // "null"' "$ld_f")
 ld_root=$(jq -r '[.review_dispatched_at,.review_dispatch_status] | map(select(. != null)) | length' "$ld_f")
-if echo "$out" | grep -q "Not re-dispatching" && [ "$ld_status" = "delivered" ] && [ "$ld_root" = "0" ]; then
+if <<< "$out" grep -q "Not re-dispatching" && [ "$ld_status" = "delivered" ] && [ "$ld_root" = "0" ]; then
   pass "review_legacy_derives_delivered"
 else
   fail "review_legacy_derives_delivered" "status=$ld_status root=$ld_root out=$out"
@@ -1341,7 +1341,7 @@ SESSION_SCHEDULER_HOME="$CLEAN_HOME" SESSION_CHAT_ROOT_OVERRIDE="$TMP/session-ch
 jq '.updated_at = "2020-01-01T00:00:00+05:30"' "$CLEAN_HOME/tasks/$C_OLD.json" > "$CLEAN_HOME/tasks/$C_OLD.json.tmp" && mv "$CLEAN_HOME/tasks/$C_OLD.json.tmp" "$CLEAN_HOME/tasks/$C_OLD.json"
 dry=$(SESSION_SCHEDULER_HOME="$CLEAN_HOME" bash "$HERE/tasks-clean.sh" --older-than 7 2>&1)
 SESSION_SCHEDULER_HOME="$CLEAN_HOME" bash "$HERE/tasks-clean.sh" --older-than 7 --apply >/dev/null 2>&1
-if echo "$dry" | grep -q "DRY-RUN: would delete 1 task" \
+if <<< "$dry" grep -q "DRY-RUN: would delete 1 task" \
    && [ ! -e "$CLEAN_HOME/tasks/$C_OLD.json" ] && [ ! -e "$CLEAN_HOME/prompts/$C_OLD.md" ] \
    && [ ! -e "$CLEAN_HOME/prompts/$C_OLD-ack-done.md" ] && [ ! -e "$CLEAN_HOME/prompts/$C_OLD-ack-review.md" ] \
    && [ ! -e "$CLEAN_HOME/handoffs/$C_OLD" ] \
@@ -1361,7 +1361,7 @@ dry=$(SESSION_SCHEDULER_HOME="$CLEAN_HOME" bash "$HERE/tasks-clean.sh" --older-t
 # Control: once the dependent is deleted too, the prerequisite goes.
 jq '.updated_at = "2020-01-01T00:00:00+05:30"' "$CLEAN_HOME/tasks/$C_DEP.json" > "$CLEAN_HOME/tasks/$C_DEP.json.tmp" && mv "$CLEAN_HOME/tasks/$C_DEP.json.tmp" "$CLEAN_HOME/tasks/$C_DEP.json"
 SESSION_SCHEDULER_HOME="$CLEAN_HOME" bash "$HERE/tasks-clean.sh" --older-than 7 --apply >/dev/null 2>&1
-if echo "$dry" | grep -q "kept $C_PRE (referenced by $C_DEP)" && echo "$dry" | grep -q "Nothing to clean" \
+if <<< "$dry" grep -q "kept $C_PRE (referenced by $C_DEP)" && <<< "$dry" grep -q "Nothing to clean" \
    && [ ! -e "$CLEAN_HOME/tasks/$C_PRE.json" ] && [ ! -e "$CLEAN_HOME/tasks/$C_DEP.json" ]; then
   pass "clean_keeps_referenced_prerequisite"
 else
@@ -1376,7 +1376,7 @@ touch -t 202001010000 "$CLEAN_HOME/handoffs/ghost" "$CLEAN_HOME/prompts/ghost.md
 : > "$CLEAN_HOME/prompts/fresh-orphan.md"        # orphan but NEW — must survive
 dry=$(SESSION_SCHEDULER_HOME="$CLEAN_HOME" bash "$HERE/tasks-clean.sh" --older-than 7 2>&1)
 SESSION_SCHEDULER_HOME="$CLEAN_HOME" bash "$HERE/tasks-clean.sh" --older-than 7 --apply >/dev/null 2>&1
-if echo "$dry" | grep -q "Orphans (no task JSON, older than 7d): 3" \
+if <<< "$dry" grep -q "Orphans (no task JSON, older than 7d): 3" \
    && [ ! -e "$CLEAN_HOME/handoffs/ghost" ] && [ ! -e "$CLEAN_HOME/prompts/ghost.md" ] && [ ! -e "$CLEAN_HOME/prompts/ghost-review.md" ] \
    && [ -f "$CLEAN_HOME/prompts/$C_SIB-ack-done.md" ] && [ -f "$CLEAN_HOME/prompts/fresh-orphan.md" ]; then
   pass "clean_orphan_sweep"
@@ -1404,7 +1404,7 @@ rm -rf "$LOCK_HOME/locks/$L_ID.lock"
 mkdir -p "$LOCK_HOME/locks/$L_ID.lock"; printf '%s\n' "999999" > "$LOCK_HOME/locks/$L_ID.lock/pid"
 SESSION_SCHEDULER_HOME="$LOCK_HOME" bash "$HERE/task-block.sh" "$L_ID" "reclaimed" >/dev/null 2>&1
 l_status=$(jq -r '.status' "$LOCK_HOME/tasks/$L_ID.json")
-if [ "$l_count" = "12" ] && [ "$l_rc" != "0" ] && echo "$l_blocked" | grep -q "could not lock task" \
+if [ "$l_count" = "12" ] && [ "$l_rc" != "0" ] && <<< "$l_blocked" grep -q "could not lock task" \
    && [ "$l_status" = "blocked" ] && [ ! -e "$LOCK_HOME/locks/$L_ID.lock" ]; then
   pass "task_lock_serializes_and_reclaims"
 else
@@ -1461,7 +1461,7 @@ SESSION_SCHEDULER_HOME="$RN_HOME" SESSION_CHAT_ROOT_OVERRIDE="$TMP/rn-fail" bash
 rn_retry=$(SESSION_SCHEDULER_HOME="$RN_HOME" SESSION_CHAT_ROOT_OVERRIDE="$TMP/rn-ok" bash "$HERE/task-review.sh" "$RN_ID" "retry typo note" 2>&1)
 if grep -q "Note (e.g. commit SHA): sha-original-1234" "$RN_HOME/prompts/$RN_ID-review.md" \
    && ! grep -q "retry typo note" "$RN_HOME/prompts/$RN_ID-review.md" \
-   && echo "$rn_retry" | grep -q "note: sha-original-1234 (original review note reused on retry)" \
+   && <<< "$rn_retry" grep -q "note: sha-original-1234 (original review note reused on retry)" \
    && [ "$(jq -r '.meta.review_dispatch_status' "$RN_HOME/tasks/$RN_ID.json")" = "delivered" ]; then
   pass "review_retry_reuses_original_note"
 else
@@ -1483,9 +1483,9 @@ m_out=$(SESSION_SCHEDULER_HOME="$MINE_HOME" SESSION_CHAT_ROOT_OVERRIDE="$TMP/min
 M_CREATOR=$(echo "$m_out" | awk '/Created task:/ {print $3}')
 mine=$(SESSION_SCHEDULER_HOME="$MINE_HOME" SESSION_CHAT_ROOT_OVERRIDE="$TMP/mine-stub" bash "$HERE/task-status.sh" --mine 2>&1)
 pending=$(SESSION_SCHEDULER_HOME="$MINE_HOME" SESSION_CHAT_ROOT_OVERRIDE="$TMP/mine-stub" bash "$HERE/task-status.sh" --pending 2>&1)
-if echo "$mine" | grep -q "$M_ASSIGNEE" && echo "$mine" | grep -q "$M_REVIEWER" && echo "$mine" | grep -q "$M_CREATOR" \
-   && ! echo "$mine" | grep -q "$M_OTHER" && echo "$mine" | grep -q "3 task(s) shown" \
-   && ! echo "$pending" | grep -q "$M_ASSIGNEE" && echo "$pending" | grep -q "3 task(s) shown"; then
+if <<< "$mine" grep -q "$M_ASSIGNEE" && <<< "$mine" grep -q "$M_REVIEWER" && <<< "$mine" grep -q "$M_CREATOR" \
+   && ! <<< "$mine" grep -q "$M_OTHER" && <<< "$mine" grep -q "3 task(s) shown" \
+   && ! <<< "$pending" grep -q "$M_ASSIGNEE" && <<< "$pending" grep -q "3 task(s) shown"; then
   pass "status_mine_all_roles_pending_created_only"
 else
   fail "status_mine_all_roles_pending_created_only" "mine=$mine pending=$pending"
@@ -1495,9 +1495,9 @@ fi
 f_out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" timeout 5 bash "$HERE/task-assign.sh" worker-1 "$AC_ID" --eta 2>&1); f1=$?
 g_out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" timeout 5 bash "$HERE/task-new.sh" "flagless" --stage 2>&1); f2=$?
 h_out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" timeout 5 bash "$HERE/tasks-clean.sh" --older-than 2>&1); f3=$?
-if [ "$f1" = "1" ] && echo "$f_out" | grep -q -- "--eta requires a value" \
-   && [ "$f2" = "1" ] && echo "$g_out" | grep -q -- "--stage requires a value" \
-   && [ "$f3" = "1" ] && echo "$h_out" | grep -q -- "--older-than requires a value"; then
+if [ "$f1" = "1" ] && <<< "$f_out" grep -q -- "--eta requires a value" \
+   && [ "$f2" = "1" ] && <<< "$g_out" grep -q -- "--stage requires a value" \
+   && [ "$f3" = "1" ] && <<< "$h_out" grep -q -- "--older-than requires a value"; then
   pass "flags_missing_value_error"
 else
   fail "flags_missing_value_error" "rc=$f1/$f2/$f3 out=$f_out | $g_out | $h_out"
@@ -1515,8 +1515,8 @@ ro_out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$STUBLIB/task-ne
 # Control: the same copy with the real lib succeeds.
 printf '%s\n' "source \"$HERE/lib.sh\"" > "$STUBLIB/lib.sh"
 ok_out=$(SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" bash "$STUBLIB/task-new.sh" "writable" 2>&1); ok_rc=$?
-if [ "$ro_rc" != "0" ] && ! echo "$ro_out" | grep -q "Created task:" && echo "$ro_out" | grep -q "task NOT created" \
-   && [ "$ok_rc" = "0" ] && echo "$ok_out" | grep -q "Created task:"; then
+if [ "$ro_rc" != "0" ] && ! <<< "$ro_out" grep -q "Created task:" && <<< "$ro_out" grep -q "task NOT created" \
+   && [ "$ok_rc" = "0" ] && <<< "$ok_out" grep -q "Created task:"; then
   pass "task_new_fails_closed_on_write_error"
 else
   fail "task_new_fails_closed_on_write_error" "rc=$ro_rc out=$ro_out ctrl_rc=$ok_rc"
@@ -1560,7 +1560,7 @@ JF_AFTER=$(cksum < "$JF_FILE")
 # Control: the same copy with the real lib performs the transition.
 printf '%s\n' "source \"$HERE/lib.sh\"" > "$JQLIB/lib.sh"
 SESSION_SCHEDULER_HOME="$SESSION_SCHEDULER_HOME" SESSION_CHAT_ROOT_OVERRIDE="$TMP/no-chat" SCHED_FIXTURE_PANE_NAME=test-orchestrator bash "$JQLIB/task-block.sh" "$JF_ID" "control" >/dev/null 2>&1
-if [ -n "$JF_ID" ] && [ "$jf_rc" != 0 ] && [ "$JF_BEFORE" = "$JF_AFTER" ] && echo "$jf_out" | grep -q "NOT marked blocked" \
+if [ -n "$JF_ID" ] && [ "$jf_rc" != 0 ] && [ "$JF_BEFORE" = "$JF_AFTER" ] && <<< "$jf_out" grep -q "NOT marked blocked" \
    && [ "$(jq -r '.status' "$JF_FILE")" = "blocked" ]; then
   pass "status_flip_jq_failure_preserves_task"
 else
@@ -1626,7 +1626,7 @@ fi
 mv "$CT_DIR/task-contract.sh" "$CT_DIR/task-contract.sh.off"
 out=$(ct task-done.sh "$CR_ID" --force "closing anyway" 2>&1); ne_rc=$?
 mv "$CT_DIR/task-contract.sh.off" "$CT_DIR/task-contract.sh"
-if [ "$ne_rc" = 2 ] && echo "$out" | grep -q "task-contract.sh is not installed" \
+if [ "$ne_rc" = 2 ] && <<< "$out" grep -q "task-contract.sh is not installed" \
    && [ "$CR_BEFORE" = "$(cksum < "$CT_HOME/tasks/$CR_ID.json")" ]; then
   pass "contract_without_engine_fails_closed"
 else
@@ -1644,8 +1644,8 @@ GL_AFTER=$(cksum < "$CT_HOME/tasks/$GL_ID.json")
 GC_ID=$(ct_new "guard-control")
 gc_out=$(SESSION_SCHEDULER_HOME="$CT_HOME" bash -c \
   'source "$1"; task_set_status "$2" blocked tester ok; a=$?; task_update "$2" ".name = \"x\""; b=$?; echo "rc=$a/$b"' g "$CT_DIR/lib.sh" "$GC_ID" 2>&1)
-if echo "$gl_out" | grep -q "rc=1/1" && echo "$gl_out" | grep -q "has a verification contract" \
-   && [ "$GL_BEFORE" = "$GL_AFTER" ] && echo "$gc_out" | grep -q "rc=0/0"; then
+if <<< "$gl_out" grep -q "rc=1/1" && <<< "$gl_out" grep -q "has a verification contract" \
+   && [ "$GL_BEFORE" = "$GL_AFTER" ] && <<< "$gc_out" grep -q "rc=0/0"; then
   pass "contract_legacy_writers_refuse_under_lock"
 else
   fail "contract_legacy_writers_refuse_under_lock" "contracted=$gl_out control=$gc_out"
@@ -1668,7 +1668,7 @@ mv "$CT_DIR/task-contract.sh" "$CT_DIR/task-contract.sh.off"
 dp_noengine=$(SESSION_SCHEDULER_HOME="$CT_HOME" bash -c 'source "$1"; unadmitted_contract_deps "$2"' g "$CT_DIR/lib.sh" "$DP_ID" 2>&1)
 mv "$CT_DIR/task-contract.sh.off" "$CT_DIR/task-contract.sh"
 rm -f "$CT_STATE/$DP_DEP"
-if [ -n "$DP_ID" ] && [ "$dp_rc" != 0 ] && echo "$dp_out" | grep -q "closed-unadmitted" && [ "$dp_status" = "created" ] \
+if [ -n "$DP_ID" ] && [ "$dp_rc" != 0 ] && <<< "$dp_out" grep -q "closed-unadmitted" && [ "$dp_status" = "created" ] \
    && [ -z "$dp_ok" ] && [ "$dp_missing" = "$DP_DEP (invalid)" ] && [ "$dp_noengine" = "$DP_DEP (invalid)" ]; then
   pass "contract_dependency_requires_admission_even_forced"
 else
@@ -1693,7 +1693,7 @@ done
 jq '.depends_on = []' "$CT_HOME/tasks/$DP_ID.json" > "$CT_HOME/tasks/$DP_ID.json.tmp" && mv "$CT_HOME/tasks/$DP_ID.json.tmp" "$CT_HOME/tasks/$DP_ID.json"
 cl_out=$(ct tasks-clean.sh --older-than 30 --apply 2>&1); cl_rc=$?
 if [ "$cl_rc" = 0 ] && [ -f "$CT_HOME/tasks/$DP_DEP.json" ] && [ ! -e "$CT_HOME/tasks/$GC_ID.json" ] \
-   && echo "$cl_out" | grep -q "kept $DP_DEP (verification contract retained)" && [ -z "$(ls -A "$CT_HOME/locks")" ]; then
+   && <<< "$cl_out" grep -q "kept $DP_DEP (verification contract retained)" && [ -z "$(ls -A "$CT_HOME/locks")" ]; then
   pass "contract_tasks_survive_cleanup"
 else
   fail "contract_tasks_survive_cleanup" "rc=$cl_rc out=$cl_out locks=$(ls -A "$CT_HOME/locks")"
@@ -1701,7 +1701,7 @@ fi
 
 # 54: doctor reports contracted tasks closed without admission.
 dr_out=$(SESSION_SCHEDULER_HOME="$CT_HOME" bash "$CT_DIR/scheduler-doctor.sh" 2>&1)
-if echo "$dr_out" | grep -q "contracts: .*contracted task" && echo "$dr_out" | grep -q "closed-unadmitted"; then
+if <<< "$dr_out" grep -q "contracts: .*contracted task" && <<< "$dr_out" grep -q "closed-unadmitted"; then
   pass "contract_doctor_reports_unadmitted"
 else
   fail "contract_doctor_reports_unadmitted" "$(echo "$dr_out" | grep -A4 contracts)"
@@ -1727,8 +1727,8 @@ l_status=$(SESSION_SCHEDULER_HOME="$ID_HOME" bash "$HERE/task-status.sh" "$LEG_I
 n_id2=$(id_new "fmt-task-2" | awk '/Created task:/ {print $3}')
 if [[ "$n_id" =~ ^task-[0-9]+-[a-f0-9]{8}$ ]] && [[ "$n_id2" =~ ^task-[0-9]+-[a-f0-9]{8}$ ]] && [ "$n_id" != "$n_id2" ] \
    && [ -f "$ID_HOME/tasks/$n_id.json" ] && [ "$(jq -r .id "$ID_HOME/tasks/$n_id.json")" = "$n_id" ] \
-   && [ "$n_status_rc" = 0 ] && echo "$n_status" | grep -qF "$n_id" \
-   && [ "$l_status_rc" = 0 ] && echo "$l_status" | grep -q "legacy-8hex"; then
+   && [ "$n_status_rc" = 0 ] && <<< "$n_status" grep -qF "$n_id" \
+   && [ "$l_status_rc" = 0 ] && <<< "$l_status" grep -q "legacy-8hex"; then
   pass "task_id_format_epoch_hex_and_legacy_ids_valid"
 else
   fail "task_id_format_epoch_hex_and_legacy_ids_valid" "id=$n_id id2=$n_id2 status_rc=$n_status_rc legacy_rc=$l_status_rc out=$n_out"
@@ -1742,7 +1742,7 @@ for variant in 'exit 1' 'printf " de ad\n"' 'printf " zz zz zz zz\n"' 'printf " 
   before=$(id_count)
   v_out=$(PATH="$ID_SHIM:$PATH" id_new "no-urandom"); v_rc=$?
   after=$(id_count)
-  { [ "$v_rc" != 0 ] && ! echo "$v_out" | grep -q 'Created task:' && echo "$v_out" | grep -q 'could not generate a task id' && [ "$before" = "$after" ]; } \
+  { [ "$v_rc" != 0 ] && ! <<< "$v_out" grep -q 'Created task:' && <<< "$v_out" grep -q 'could not generate a task id' && [ "$before" = "$after" ]; } \
     || ur_bad="$ur_bad [$variant rc=$v_rc before=$before after=$after out=$v_out]"
 done
 # control: a well-formed shim output is accepted (the refusals above are not a blanket failure)
@@ -1763,7 +1763,7 @@ done
 [ ! -e "$NO_OD/od" ] || ur_bad="$ur_bad [no-od fixture still has od]"
 nb=$(id_count)
 no_out=$(SESSION_SCHEDULER_HOME="$ID_HOME" PATH="$NO_OD" "$BASH" "$HERE/task-new.sh" "no-od" 2>&1); no_rc=$?
-{ [ "$no_rc" != 0 ] && echo "$no_out" | grep -q 'could not generate a task id' && [ "$(id_count)" = "$nb" ]; } || ur_bad="$ur_bad [no-od rc=$no_rc out=$no_out]"
+{ [ "$no_rc" != 0 ] && <<< "$no_out" grep -q 'could not generate a task id' && [ "$(id_count)" = "$nb" ]; } || ur_bad="$ur_bad [no-od rc=$no_rc out=$no_out]"
 rm_shim
 if [ -z "$ur_bad" ]; then
   pass "task_new_fails_closed_without_urandom"
@@ -1781,17 +1781,17 @@ rm -f "$COL_FILE"
 printf 'PRE-EXISTING-SENTINEL\n' > "$COL_FILE"
 ex_bad=""
 c1_out=$(PATH="$ID_SHIM:$PATH" id_new "collides"); c1_rc=$?
-{ [ "$c1_rc" != 0 ] && ! echo "$c1_out" | grep -q 'Created task:' && echo "$c1_out" | grep -q 'already exists' \
+{ [ "$c1_rc" != 0 ] && ! <<< "$c1_out" grep -q 'Created task:' && <<< "$c1_out" grep -q 'already exists' \
   && [ "$(cat "$COL_FILE")" = "PRE-EXISTING-SENTINEL" ]; } || ex_bad="$ex_bad [file rc=$c1_rc out=$c1_out content=$(cat "$COL_FILE")]"
 # symlink at the path: refused, and nothing is created through it
 rm -f "$COL_FILE"; ln -s "$TMP/symlink-victim.json" "$COL_FILE"
 c2_out=$(PATH="$ID_SHIM:$PATH" id_new "collides-symlink"); c2_rc=$?
-{ [ "$c2_rc" != 0 ] && ! echo "$c2_out" | grep -q 'Created task:' && [ -L "$COL_FILE" ] && [ ! -e "$TMP/symlink-victim.json" ]; } \
+{ [ "$c2_rc" != 0 ] && ! <<< "$c2_out" grep -q 'Created task:' && [ -L "$COL_FILE" ] && [ ! -e "$TMP/symlink-victim.json" ]; } \
   || ex_bad="$ex_bad [symlink rc=$c2_rc out=$c2_out victim=$([ -e "$TMP/symlink-victim.json" ] && echo created || echo none)]"
 # control: free path -> created with exactly this id and valid JSON
 rm -f "$COL_FILE"
 c3_out=$(PATH="$ID_SHIM:$PATH" id_new "no-collision"); c3_rc=$?
-{ [ "$c3_rc" = 0 ] && echo "$c3_out" | grep -q "Created task: $COL_ID" && [ "$(jq -r .name "$COL_FILE")" = "no-collision" ]; } \
+{ [ "$c3_rc" = 0 ] && <<< "$c3_out" grep -q "Created task: $COL_ID" && [ "$(jq -r .name "$COL_FILE")" = "no-collision" ]; } \
   || ex_bad="$ex_bad [control rc=$c3_rc out=$c3_out]"
 # a second creation of the same id after the control is now refused, original intact
 PATH="$ID_SHIM:$PATH" id_new "collides-again" >/dev/null; c4_rc=$?
@@ -1805,8 +1805,8 @@ lw=$(SESSION_SCHEDULER_HOME="$ID_HOME" bash -c '
   echo "AFTER_CREATE=$(jq -r .v "$(task_path "$id")")"
   task_write "$id" "{\"id\":\"$id\",\"v\":3}"; echo "UPDATE=$?"
   echo "AFTER_UPDATE=$(jq -r .v "$(task_path "$id")")"' _ "$HERE/lib.sh")
-{ echo "$lw" | grep -qx 'FIRST=0' && echo "$lw" | grep -qx 'SECOND=1' && echo "$lw" | grep -qx 'AFTER_CREATE=1' \
-  && echo "$lw" | grep -qx 'UPDATE=0' && echo "$lw" | grep -qx 'AFTER_UPDATE=3'; } || ex_bad="$ex_bad [lib $lw]"
+{ <<< "$lw" grep -qx 'FIRST=0' && <<< "$lw" grep -qx 'SECOND=1' && <<< "$lw" grep -qx 'AFTER_CREATE=1' \
+  && <<< "$lw" grep -qx 'UPDATE=0' && <<< "$lw" grep -qx 'AFTER_UPDATE=3'; } || ex_bad="$ex_bad [lib $lw]"
 if [ -z "$ex_bad" ]; then
   pass "task_new_exclusive_create_refuses_collision"
 else
@@ -1821,12 +1821,12 @@ od_shim 'printf " de ad be ef\n"; exit 1'
 before=$(id_count)
 r3a_out=$(PATH="$ID_SHIM:$PATH" id_new "failing-od"); r3a_rc=$?
 lg=$(PATH="$ID_SHIM:$PATH" bash -c 'source "$1"; id=$(generate_task_id); echo "$?|$id"' _ "$HERE/lib.sh")
-{ [ "$r3a_rc" != 0 ] && ! echo "$r3a_out" | grep -q 'Created task:' && echo "$r3a_out" | grep -q 'could not generate a task id' \
+{ [ "$r3a_rc" != 0 ] && ! <<< "$r3a_out" grep -q 'Created task:' && <<< "$r3a_out" grep -q 'could not generate a task id' \
   && [ "$(id_count)" = "$before" ] && [ "$lg" = "1|" ]; } || r3s_bad="$r3s_bad [failing-od rc=$r3a_rc out=$r3a_out lib=$lg]"
 od_shim 'printf " de ad be ef\n"; exit 0'
 r3b_out=$(PATH="$ID_SHIM:$PATH" id_new "ok-od"); r3b_rc=$?
 lg=$(PATH="$ID_SHIM:$PATH" bash -c 'source "$1"; id=$(generate_task_id); echo "$?|$id"' _ "$HERE/lib.sh")
-{ [ "$r3b_rc" = 0 ] && echo "$r3b_out" | grep -qE 'Created task: task-[0-9]+-deadbeef$' && [[ "$lg" =~ ^0\|task-[0-9]+-deadbeef$ ]]; } \
+{ [ "$r3b_rc" = 0 ] && <<< "$r3b_out" grep -qE 'Created task: task-[0-9]+-deadbeef$' && [[ "$lg" =~ ^0\|task-[0-9]+-deadbeef$ ]]; } \
   || r3s_bad="$r3s_bad [control rc=$r3b_rc out=$r3b_out lib=$lg]"
 rm_shim
 if [ -z "$r3s_bad" ]; then
@@ -1884,7 +1884,7 @@ r5_invariant() {
     [ "$(r5_nlink "$f")" = 1 ] || { echo "nlink=$(r5_nlink "$f")"; return 1; }
     jq -e --arg id "$R5_ID" 'type == "object" and .id == $id' "$f" >/dev/null 2>&1 || { echo "partial-or-invalid-json(size=$(wc -c < "$f" | tr -d ' '))"; return 1; }
     out=$(SESSION_SCHEDULER_HOME="$home" python3 -B "$HERE/task-contract.py" inspect "$R5_ID" 2>&1)
-    echo "$out" | grep -q 'missing or unsupported contract' || { echo "contract-reader: $out"; return 1; }
+    <<< "$out" grep -q 'missing or unsupported contract' || { echo "contract-reader: $out"; return 1; }
   fi
   SESSION_SCHEDULER_HOME="$home" bash "$HERE/task-status.sh" --all >/dev/null 2>&1 || { echo "task-status-failed"; return 1; }
   return 0
@@ -1903,18 +1903,18 @@ print(subprocess.run(sys.argv[1:], start_new_session=True, stdout=subprocess.DEV
   # recovery: a plain creation afterwards still works when the id is not taken (a stale lock is reclaimed)
   if [ ! -e "$th/tasks/$R5_ID.json" ]; then
     rec=$(PATH="$ID_SHIM:$PATH" SESSION_SCHEDULER_HOME="$th" bash "$HERE/task-new.sh" "recovers" 2>&1) \
-      && echo "$rec" | grep -q 'Created task:' || r5_bad="$r5_bad [$boundary: recovery failed: $rec]"
+      && <<< "$rec" grep -q 'Created task:' || r5_bad="$r5_bad [$boundary: recovery failed: $rec]"
   fi
 done
 # control: the same trap loaded but never armed (no R5_CRASH_AT) = uninstrumented normal creation
 th=$(r5_home)
 nc_out=$(PATH="$ID_SHIM:$PATH" SESSION_SCHEDULER_HOME="$th" bash "$HERE/task-new.sh" "normal" 2>&1); nc_rc=$?
-{ [ "$nc_rc" = 0 ] && echo "$nc_out" | grep -q "Created task: $R5_ID" && r5_invariant "$th" >/dev/null && [ "$(jq -r .name "$th/tasks/$R5_ID.json")" = normal ] \
+{ [ "$nc_rc" = 0 ] && <<< "$nc_out" grep -q "Created task: $R5_ID" && r5_invariant "$th" >/dev/null && [ "$(jq -r .name "$th/tasks/$R5_ID.json")" = normal ] \
   && [ "$(r5_tmp_count "$th")" = 0 ] && [ ! -e "$th/locks/$R5_ID.lock" ]; } || r5_bad="$r5_bad [normal creation rc=$nc_rc out=$nc_out]"
 # forced collision: refused, existing bytes identical, no temp, lock released (file, symlink and directory forms)
 cp "$th/tasks/$R5_ID.json" "$th/before.json"
 co_out=$(PATH="$ID_SHIM:$PATH" SESSION_SCHEDULER_HOME="$th" bash "$HERE/task-new.sh" "collides" 2>&1); co_rc=$?
-{ [ "$co_rc" != 0 ] && echo "$co_out" | grep -q 'already exists' && ! echo "$co_out" | grep -q 'Created task:' && cmp -s "$th/tasks/$R5_ID.json" "$th/before.json" \
+{ [ "$co_rc" != 0 ] && <<< "$co_out" grep -q 'already exists' && ! <<< "$co_out" grep -q 'Created task:' && cmp -s "$th/tasks/$R5_ID.json" "$th/before.json" \
   && [ "$(r5_tmp_count "$th")" = 0 ] && [ ! -e "$th/locks/$R5_ID.lock" ]; } || r5_bad="$r5_bad [collision rc=$co_rc out=$co_out]"
 rm -f "$th/tasks/$R5_ID.json"; ln -s "$th/elsewhere.json" "$th/tasks/$R5_ID.json"
 PATH="$ID_SHIM:$PATH" SESSION_SCHEDULER_HOME="$th" bash "$HERE/task-new.sh" "collides-symlink" >/dev/null 2>&1; cs_rc=$?
@@ -1927,7 +1927,7 @@ lh=$(r5_home); mkdir -p "$lh/tasks" "$lh/locks"; chmod 700 "$lh" "$lh/tasks" "$l
 printf '{"id":"lib-col","keep":true}\n' > "$lh/tasks/lib-col.json"; cp "$lh/tasks/lib-col.json" "$lh/lib-before.json"
 lc_out=$(SESSION_SCHEDULER_HOME="$lh" bash -c 'source "$1"; task_write lib-col "{\"id\":\"lib-col\",\"keep\":false}" create' _ "$HERE/lib.sh" 2>&1); lc_rc=$?
 SESSION_SCHEDULER_HOME="$lh" bash -c 'source "$1"; task_write lib-free "{\"id\":\"lib-free\"}" create' _ "$HERE/lib.sh" >/dev/null 2>&1; lf_rc=$?
-{ [ "$lc_rc" != 0 ] && echo "$lc_out" | grep -q 'already exists' && cmp -s "$lh/tasks/lib-col.json" "$lh/lib-before.json" && [ "$(r5_tmp_count "$lh")" = 0 ] \
+{ [ "$lc_rc" != 0 ] && <<< "$lc_out" grep -q 'already exists' && cmp -s "$lh/tasks/lib-col.json" "$lh/lib-before.json" && [ "$(r5_tmp_count "$lh")" = 0 ] \
   && [ ! -e "$lh/locks/lib-col.lock" ] && [ "$lf_rc" = 0 ] && [ "$(r5_nlink "$lh/tasks/lib-free.json")" = 1 ] && jq -e '.id == "lib-free"' "$lh/tasks/lib-free.json" >/dev/null 2>&1; } \
   || r5_bad="$r5_bad [lib collision rc=$lc_rc out=$lc_out free_rc=$lf_rc]"
 # concurrent creators of the SAME id: exactly one wins, its bytes survive, the loser fails cleanly
@@ -2071,7 +2071,7 @@ VD_N="$VD_LOG/dispatch-1.md"
   && ! grep -qF "task-status $VD_ID" "$VD_N" && ! grep -qF '[re:' "$VD_N" && [ ! -e "$VD_LOG/send.log" ] || vd_bad="$vd_bad [notification body: $(head -3 "$VD_N")]"
 [ ! -e "$VD_ROOT/PWNED" ] || vd_bad="$vd_bad [body executed]"
 # the draft was consumed after the commit
-[ ! -e "$VD_DRAFT" ] && echo "$vd_done_out" | grep -qF "Removed delivered draft" || vd_bad="$vd_bad [draft not consumed: $vd_done_out]"
+[ ! -e "$VD_DRAFT" ] && <<< "$vd_done_out" grep -qF "Removed delivered draft" || vd_bad="$vd_bad [draft not consumed: $vd_done_out]"
 # a rerun of task-done is refused as today: no replay, no second event or notification
 vd_reset_log; VD_DRAFT2=$(vd_draft reviewer-1 done-2.md "second try")
 vd reviewer-1 task-done.sh "$VD_ID" --note-file "$VD_DRAFT2" >/dev/null 2>&1; vd_rr=$?
@@ -2131,14 +2131,14 @@ hf_ptr=$(cat "$VD_LOG/send.log" 2>/dev/null)
 { [ "$hf_rc" = 0 ] && [ "$(jq -r .status "$VD_F")" = "done" ] && [ "$(jq -r ".meta.verdict_events[\"$VD_EV\"].notification.state" "$VD_F")" = inline-fallback ] \
   && [ "$(wc -l < "$VD_LOG/send.log" | tr -d ' ')" = 1 ] && [ "$(printf '%s' "$hf_ptr" | wc -c | tr -d ' ')" -le 300 ] \
   && [[ "$hf_ptr" == "[task:$VD_ID] [event:$VD_EV] LongLine-é"* ]] && [[ "$hf_ptr" == *" — full verdict recorded: task-status $VD_ID" ]] \
-  && ! printf '%s' "$hf_ptr" | grep -qF 'body continues' && echo "$hf_out" | grep -qi 'duplicate pointer is possible' && [ ! -e "$VD_DRAFT" ]; } \
+  && ! <<< "$hf_ptr" grep -qF 'body continues' && <<< "$hf_out" grep -qi 'duplicate pointer is possible' && [ ! -e "$VD_DRAFT" ]; } \
   || vd_bad="$vd_bad [pointer rc=$hf_rc state=$(jq -c '.meta.verdict_events' "$VD_F") ptr=$hf_ptr out=$hf_out]"
 VD_ID=$(vd_task review); vd_reset_log
 VD_DRAFT=$(vd_draft reviewer-1 hardfail2.md "both transports fail")
 hf2_out=$(VD_MODE=fail VD_SEND_RC=1 vd reviewer-1 task-done.sh "$VD_ID" --note-file "$VD_DRAFT" 2>&1); hf2_rc=$?
 VD_F=$(vd_tf "$VD_ID")
 { [ "$hf2_rc" = 0 ] && [ "$(jq -r .status "$VD_F")" = "done" ] && [ "$(jq -r '.meta.verdict_events | to_entries[0].value.notification.state' "$VD_F")" = failed ] \
-  && echo "$hf2_out" | grep -q 'partial success' && echo "$hf2_out" | grep -q 'Do NOT rerun task-done'; } \
+  && <<< "$hf2_out" grep -q 'partial success' && <<< "$hf2_out" grep -q 'Do NOT rerun task-done'; } \
   || vd_bad="$vd_bad [both-fail rc=$hf2_rc out=$hf2_out]"
 if [ -z "$vd_bad" ]; then pass "verdict_hard_dispatch_failure_bounded_pointer_fallback"
 else fail "verdict_hard_dispatch_failure_bounded_pointer_fallback" "$vd_bad"; fi
@@ -2211,7 +2211,7 @@ vd_bad=""
 id=$(vd_task assigned); vd_reset_log
 D=$(vd_draft reviewer-1 old-chat.md "verdict for an old chat")
 old_out=$(VD_CHAT_USE="$VD_CHAT_NOHELPER" vd reviewer-1 task-done.sh "$id" --note-file "$D" 2>&1); old_rc=$?
-{ [ "$old_rc" != 0 ] && echo "$old_out" | grep -q 'own-draft-check.sh' && echo "$old_out" | grep -qi 'newer session-chat' && echo "$old_out" | grep -q 'not read' \
+{ [ "$old_rc" != 0 ] && <<< "$old_out" grep -q 'own-draft-check.sh' && <<< "$old_out" grep -qi 'newer session-chat' && <<< "$old_out" grep -q 'not read' \
   && vd_unchanged "$id" assigned && [ -f "$D" ]; } || vd_bad="$vd_bad [old chat rc=$old_rc out=$old_out]"
 ctl_out=$(vd reviewer-1 task-done.sh "$id" --note-file "$D" 2>&1); ctl_rc=$?
 { [ "$ctl_rc" = 0 ] && [ "$(vd_artifacts "$id")" = 1 ] && [ ! -e "$D" ]; } || vd_bad="$vd_bad [current chat control rc=$ctl_rc out=$ctl_out]"
@@ -2232,8 +2232,8 @@ for fl_case in old unknown override; do
     unknown)  fl_out=$(VD_CHAT_USE="$UNKV_CHAT" vd reviewer-1 task-done.sh "$id" --note-file "$D" 2>&1); fl_rc=$?; fl_want='unknown version' ;;
     override) fl_out=$(VD_CHAT_USE="$OLDV_CHAT" SESSION_SCHEDULER_SKIP_VERSION_CHECK=1 vd reviewer-1 task-block.sh "$id" --note-file "$D" 2>&1); fl_rc=$?; fl_want='0.17.23' ;;
   esac
-  { [ "$fl_rc" != 0 ] && echo "$fl_out" | grep -q '>= 0.17.24' && echo "$fl_out" | grep -q "$fl_want" && echo "$fl_out" | grep -q 'not read' \
-    && echo "$fl_out" | grep -q 'sched.note_file.checker_unavailable' && vd_unchanged "$id" assigned && [ -f "$D" ] && [ "$(vd_artifacts "$id")" = 0 ]; } \
+  { [ "$fl_rc" != 0 ] && <<< "$fl_out" grep -q '>= 0.17.24' && <<< "$fl_out" grep -q "$fl_want" && <<< "$fl_out" grep -q 'not read' \
+    && <<< "$fl_out" grep -q 'sched.note_file.checker_unavailable' && vd_unchanged "$id" assigned && [ -f "$D" ] && [ "$(vd_artifacts "$id")" = 0 ]; } \
     || vd_bad="$vd_bad [floor/$fl_case rc=$fl_rc out=$fl_out]"
   rm -f "$D"
 done
@@ -2248,9 +2248,9 @@ for fl_root in "$OLDV_CHAT" "$VD_CHAT"; do
   fl_out=$(SESSION_SCHEDULER_HOME="$VD_HOME" SESSION_CHAT_ROOT_OVERRIDE="$fl_root" SESSION_CHAT_PANE_NAME=reviewer-1 SESSION_CHAT_TARGET_MESSAGES_DIR="$VD_MSGS" \
     bash -c 'source "$1"; verdict_consume_draft "$2" "$3" "$4"' fl "$VD_SCRIPTS/lib.sh" "$D" "$fl_ident" "$fl_sum" 2>&1)
   if [ "$fl_root" = "$OLDV_CHAT" ]; then
-    { [ -f "$D" ] && echo "$fl_out" | grep -q 'NOTE: kept draft (session-chat cleanup helper unavailable)'; } || vd_bad="$vd_bad [floor/consume-old out=$fl_out]"
+    { [ -f "$D" ] && <<< "$fl_out" grep -q 'NOTE: kept draft (session-chat cleanup helper unavailable)'; } || vd_bad="$vd_bad [floor/consume-old out=$fl_out]"
   else
-    { [ ! -e "$D" ] && echo "$fl_out" | grep -q 'Removed delivered draft'; } || vd_bad="$vd_bad [floor/consume-control out=$fl_out]"
+    { [ ! -e "$D" ] && <<< "$fl_out" grep -q 'Removed delivered draft'; } || vd_bad="$vd_bad [floor/consume-control out=$fl_out]"
   fi
   rm -f "$D"
 done
@@ -2275,7 +2275,7 @@ for variant in edited replaced; do
   D=$(vd_draft reviewer-1 "mut-$variant.md" "verdict $variant")
   if [ "$variant" = edited ]; then mut_out=$(VD_MUTATE="$D" vd reviewer-1 task-done.sh "$id" --note-file "$D" 2>&1); mut_rc=$?
   else mut_out=$(VD_REPLACE="$D" vd reviewer-1 task-done.sh "$id" --note-file "$D" 2>&1); mut_rc=$?; fi
-  { [ "$mut_rc" = 0 ] && [ -f "$D" ] && echo "$mut_out" | grep -q 'NOTE: kept draft' && [ "$(jq -r .status "$(vd_tf "$id")")" = "done" ] \
+  { [ "$mut_rc" = 0 ] && [ -f "$D" ] && <<< "$mut_out" grep -q 'NOTE: kept draft' && [ "$(jq -r .status "$(vd_tf "$id")")" = "done" ] \
     && [ "$(jq -r '.meta.verdict_events | to_entries[0].value.notification.state' "$(vd_tf "$id")")" = delivered ] \
     && grep -qF "verdict $variant" "$VD_LOG/dispatch-1.md" && [ "$(vd_sha "$(jq -r '.meta.verdict_events | to_entries[0].value.artifact' "$(vd_tf "$id")")")" = "$(printf 'verdict %s' "$variant" | shasum -a 256 | awk '{print $1}')" ]; } \
     || vd_bad="$vd_bad [$variant rc=$mut_rc kept=$([ -f "$D" ] && echo yes || echo no) out=$mut_out]"
@@ -2322,7 +2322,7 @@ D=$(vd_draft reviewer-1 unknown-r.md "verdict with unknown request"); vd_reset_l
 vd reviewer-1 task-done.sh "$id" --note-file "$D" >/dev/null 2>&1
 unk_st=$(vd master-1 task-status.sh "$id" 2>&1)
 { [ "$(jq -c '.meta.verdict_events | to_entries[0].value.request_msg_id' "$(vd_tf "$id")")" = null ] \
-  && echo "$unk_st" | grep -q 'request: unknown'; } || vd_bad="$vd_bad [unknown request not recorded/displayed]"
+  && <<< "$unk_st" grep -q 'request: unknown'; } || vd_bad="$vd_bad [unknown request not recorded/displayed]"
 if [ -z "$vd_bad" ]; then pass "task_review_records_request_message_id_or_null"
 else fail "task_review_records_request_message_id_or_null" "$vd_bad"; fi
 
@@ -2393,7 +2393,7 @@ for boundary in before-save after-save before-outcome; do
       else [ "$disp" = 1 ] || vd_bad="$vd_bad [before-outcome: expected exactly one dispatch before the crash, got '$disp']"; fi
       # task-status reports it truthfully (unconfirmed) and never writes
       before=$(vd_tree_sum); st=$(vd master-1 task-status.sh "$id" 2>&1); st_all=$(vd master-1 task-status.sh --all 2>&1); after=$(vd_tree_sum)
-      { echo "$st" | grep -q 'UNCONFIRMED' && echo "$st" | grep -q 'notification: pending' && echo "$st_all" | grep -q 'pending (unconfirmed)' && [ "$before" = "$after" ]; } \
+      { <<< "$st" grep -q 'UNCONFIRMED' && <<< "$st" grep -q 'notification: pending' && <<< "$st_all" grep -q 'pending (unconfirmed)' && [ "$before" = "$after" ]; } \
         || vd_bad="$vd_bad [$boundary: status view not truthful/observational: $(echo "$st" | grep -i notification)]"
       # no replay: a rerun is refused as today; no second event, notification or kept artifact
       vd_n0=$(vd_ndisp)
@@ -2419,14 +2419,14 @@ id=$(vd_task review); vd_reset_log; D=$(vd_draft reviewer-1 status-view.md $'STA
 vd reviewer-1 task-done.sh "$id" --note-file "$D" >/dev/null 2>&1
 F=$(vd_tf "$id"); ev=$(jq -r '.meta.verdict_events | keys[0]' "$F"); art="$VD_HOME/prompts/$id-verdict-$ev.md"; sha=$(vd_sha "$art")
 before=$(vd_tree_sum); st=$(vd master-1 task-status.sh "$id" 2>&1); after=$(vd_tree_sum)
-{ echo "$st" | grep -qF "event $ev: done by reviewer-1" && echo "$st" | grep -qF "request: aaaaaaaaaaaaaaaa" && echo "$st" | grep -qF "artifact: $art sha256:$sha" \
-  && echo "$st" | grep -qF "notification: delivered" && echo "$st" | grep -qF "second body line" && echo "$st" | grep -qF "SHA-256 verified" && [ "$before" = "$after" ]; } \
+{ <<< "$st" grep -qF "event $ev: done by reviewer-1" && <<< "$st" grep -qF "request: aaaaaaaaaaaaaaaa" && <<< "$st" grep -qF "artifact: $art sha256:$sha" \
+  && <<< "$st" grep -qF "notification: delivered" && <<< "$st" grep -qF "second body line" && <<< "$st" grep -qF "SHA-256 verified" && [ "$before" = "$after" ]; } \
   || vd_bad="$vd_bad [status view: $st]"
 all=$(vd master-1 task-status.sh --all 2>&1)
-echo "$all" | grep -qE "^  $id	$ev	done	request:aaaaaaaaaaaaaaaa	notification:delivered" || vd_bad="$vd_bad [--all event row missing]"
+<<< "$all" grep -qE "^  $id	$ev	done	request:aaaaaaaaaaaaaaaa	notification:delivered" || vd_bad="$vd_bad [--all event row missing]"
 printf 'tampered\n' >> "$art"
 st2=$(vd master-1 task-status.sh "$id" 2>&1)
-{ ! echo "$st2" | grep -qF "second body line" && echo "$st2" | grep -q 'body not shown'; } || vd_bad="$vd_bad [tampered artifact body was shown]"
+{ ! <<< "$st2" grep -qF "second body line" && <<< "$st2" grep -q 'body not shown'; } || vd_bad="$vd_bad [tampered artifact body was shown]"
 if [ -z "$vd_bad" ]; then pass "task_status_shows_verdict_events_observationally"
 else fail "task_status_shows_verdict_events_observationally" "$vd_bad"; fi
 
@@ -2506,7 +2506,7 @@ jq -e --arg ev "$VC_EV" --arg sha "$(vd_sha "$VC_ART" 2>/dev/null)" '.meta.verdi
 [ "$(jq -r '[.history[] | select(.event == "admitted")] | length' "$VC_F")" = 1 ] && [ "$(vc_digest_ok "$VC_F")" = True ] \
   && [ "$(jq -r '.history | length' "$VC_F")" = "$(( $(printf '%s' "$VC_HIST_BEFORE" | jq 'length') + 1 ))" ] \
   && [ "$(vd master-1 task-contract.sh inspect "$VC_ID" 2>/dev/null | jq -r .state)" = admitted ] || vd_bad="$vd_bad [admission digest changed or inspect not admitted]"
-echo "$(jq -r '.history[-1].note' "$VC_F")" | grep -q "^CONTRACT verdict line one (verdict $VC_ART sha256:" || vd_bad="$vd_bad [contracted history note]"
+<<< "$(jq -r '.history[-1].note' "$VC_F")" grep -q "^CONTRACT verdict line one (verdict $VC_ART sha256:" || vd_bad="$vd_bad [contracted history note]"
 # a rerun on the admitted task is refused as today (no replay), nothing more is sent
 vd_reset_log; D2=$(vd_draft reviewer-1 ct-done2.md "second"); vd reviewer-1 task-done.sh "$VC_ID" --generation 1 --note-file "$D2" >/dev/null 2>&1; rr=$?
 { [ "$rr" != 0 ] && [ "$(jq -r '.meta.verdict_events | length' "$VC_F")" = 1 ] && [ "$(vd_artifacts "$VC_ID")" = 1 ] && [ ! -e "$VD_LOG/dispatch.log" ] && [ "$(vc_digest_ok "$VC_F")" = True ]; } || vd_bad="$vd_bad [contracted rerun replayed rc=$rr]"
@@ -2541,7 +2541,7 @@ us_out=$(VD_MODE=unsubmitted4 vd master-1 task-assign.sh executor-1 "$us_id" "do
 US_F=$(vd_tf "$us_id")
 { [ "$us_rc" = 0 ] && [ "$(jq -r .status "$US_F")" = assigned ] && [ "$(jq -r .assignee "$US_F")" = executor-1 ] \
   && [ -f "$VD_HOME/prompts/$us_id.md" ] && [ "$(vd_ndisp)" = 1 ] && [ ! -e "$VD_LOG/send.log" ] \
-  && echo "$us_out" | grep -qF "Check delivery and pane 'executor-1'" && echo "$us_out" | grep -qF 'dispatch: unsubmitted'; } \
+  && <<< "$us_out" grep -qF "Check delivery and pane 'executor-1'" && <<< "$us_out" grep -qF 'dispatch: unsubmitted'; } \
   || vd_bad="$vd_bad [assign rc=$us_rc status=$(jq -r .status "$US_F") prompt=$([ -f "$VD_HOME/prompts/$us_id.md" ] && echo kept || echo gone) out=$us_out]"
 # task-review: the reviewer packet is recorded as queued with its request id, no
 # inline send, and a rerun does not dispatch again. The reviewer has the request,
@@ -2552,7 +2552,7 @@ ur_out=$(VD_MODE=unsubmitted4 vd executor-1 task-review.sh "$us_id" "sha abc" 2>
   && jq -e '.meta.review_dispatch_status == "queued" and (.meta.review_dispatched_at | type) == "string" and .meta.review_request_msg_id == "dddddddddddddddd" and .meta.review_dispatch_error == null' "$US_F" >/dev/null 2>&1 \
   && jq -e '.meta.last_ack == null' "$US_F" >/dev/null 2>&1 \
   && [ "$(vd_ndisp)" = 1 ] && [ ! -e "$VD_LOG/send.log" ] \
-  && echo "$ur_out" | grep -qF "Check delivery and pane 'reviewer-1'" && ! echo "$ur_out" | grep -qF "master-1"; } \
+  && <<< "$ur_out" grep -qF "Check delivery and pane 'reviewer-1'" && ! <<< "$ur_out" grep -qF "master-1"; } \
   || vd_bad="$vd_bad [review rc=$ur_rc meta=$(jq -c '.meta' "$US_F") dispatches=$(vd_ndisp) send=$([ -e "$VD_LOG/send.log" ] && echo yes) out=$ur_out]"
 vd_reset_log
 VD_MODE=unsubmitted4 vd executor-1 task-review.sh "$us_id" "sha abc" >/dev/null 2>&1
@@ -2562,7 +2562,7 @@ vd_reset_log; US_D=$(vd_draft reviewer-1 us-done.md "unsubmitted verdict")
 uv_out=$(VD_MODE=unsubmitted4 vd reviewer-1 task-done.sh "$us_id" --note-file "$US_D" 2>&1); uv_rc=$?
 { [ "$uv_rc" = 0 ] && [ "$(jq -r .status "$US_F")" = "done" ] \
   && [ "$(jq -r '.meta.verdict_events | to_entries[0].value.notification.state' "$US_F")" = queued ] \
-  && [ "$(vd_ndisp)" = 1 ] && [ ! -e "$VD_LOG/send.log" ] && echo "$uv_out" | grep -qF "Check delivery and pane 'master-1'"; } \
+  && [ "$(vd_ndisp)" = 1 ] && [ ! -e "$VD_LOG/send.log" ] && <<< "$uv_out" grep -qF "Check delivery and pane 'master-1'"; } \
   || vd_bad="$vd_bad [verdict rc=$uv_rc events=$(jq -c '.meta.verdict_events' "$US_F") send=$([ -e "$VD_LOG/send.log" ] && echo yes) out=$uv_out]"
 # lifecycle ack without a verdict file (task-block by the assigner): dispatched, no fallback
 ub_id=$(vd_task assigned); vd_reset_log
@@ -2576,7 +2576,7 @@ vd master-1 task-contract.sh attach "$uc_id" --spec "$VC_SPEC" >/dev/null 2>&1; 
 uc_out=$(VD_MODE=unsubmitted4 vd master-1 task-contract.sh assign executor-1 "$uc_id" "implement" 2>&1); uc_rc=$?
 { [ "$uc_rc" = 0 ] && [ "$(jq -r .status "$(vd_tf "$uc_id")")" = assigned ] \
   && jq -e '.contract.phase == "idle" and .contract.delivery == "delivered"' "$(vd_tf "$uc_id")" >/dev/null 2>&1 \
-  && echo "$uc_out" | grep -qF "Check delivery and pane 'executor-1'"; } \
+  && <<< "$uc_out" grep -qF "Check delivery and pane 'executor-1'"; } \
   || vd_bad="$vd_bad [contract assign rc=$uc_rc contract=$(jq -c '{status, phase: .contract.phase, delivery: .contract.delivery}' "$(vd_tf "$uc_id")") out=$uc_out]"
 # control: a hard failure still rolls the assignment back
 uf_id=$(vd master-1 task-new.sh "uf-task" 2>&1 | awk '/Created task:/ {print $3}')
@@ -2675,8 +2675,8 @@ S=$(vd_draft reviewer-1 r3-big.md "$(printf 'x%.0s' $(seq 1 200))"); rm -f "$VS_
 vd_refuse oversize_noread "$S" SESSION_SCHEDULER_NOTE_MAX_BYTES=100 "PATH=$VS_SHIM:$PATH"
 vd_expect_refused oversize_noread 'larger than the limit of 100'
 [ ! -e "$VS_MARK" ] || vd_bad="$vd_bad [oversize draft was hashed ($(wc -l < "$VS_MARK" | tr -d ' ') call(s))]"
-echo "$VD_LAST_OUT" | grep -q 'was not read' && vd_bad="$vd_bad [stale 'was not read' claim]"
-echo "$VD_LAST_OUT" | grep -q 'not hashed or copied' || vd_bad="$vd_bad [claim text missing]"
+<<< "$VD_LAST_OUT" grep -q 'was not read' && vd_bad="$vd_bad [stale 'was not read' claim]"
+<<< "$VD_LAST_OUT" grep -q 'not hashed or copied' || vd_bad="$vd_bad [claim text missing]"
 [ -f "$S" ] || vd_bad="$vd_bad [draft removed]"
 rm -f "$VS_MARK"; id=$(vd_task assigned); vd_reset_log
 ( export SESSION_SCHEDULER_NOTE_MAX_BYTES=200 "PATH=$VS_SHIM:$PATH"; vd reviewer-1 task-done.sh "$id" --note-file "$S" ) >/dev/null 2>&1; s_rc=$?
@@ -2701,8 +2701,8 @@ done
 G=$(vd_draft reviewer-1 grow.md "growing verdict")
 vd_refuse grow_during_hash "$G" "VD_GROW=$G" "PATH=$VG_SHIM:$PATH"
 vd_expect_refused grow_during_hash 'changed while it was being checked'
-echo "$VD_LAST_OUT" | grep -q 'not hashed' && vd_bad="$vd_bad [grow case claims not hashed]"
-echo "$VD_LAST_OUT" | grep -q 'was read but not copied' || vd_bad="$vd_bad [grow case lacks read-but-not-copied text]"
+<<< "$VD_LAST_OUT" grep -q 'not hashed' && vd_bad="$vd_bad [grow case claims not hashed]"
+<<< "$VD_LAST_OUT" grep -q 'was read but not copied' || vd_bad="$vd_bad [grow case lacks read-but-not-copied text]"
 [ -f "$G" ] || vd_bad="$vd_bad [grown draft removed]"
 G2=$(vd_draft reviewer-1 grow-control.md "steady verdict"); id=$(vd_task assigned); vd_reset_log
 ( export "PATH=$VG_SHIM:$PATH"; vd reviewer-1 task-done.sh "$id" --note-file "$G2" ) >/dev/null 2>&1; g_rc=$?
@@ -2719,11 +2719,11 @@ id=$(vd_task review); vd_reset_log; D=$(vd_draft reviewer-1 r5-fail.md "verdict 
 VD_MODE=fail VD_SEND_RC=1 vd reviewer-1 task-done.sh "$id" --note-file "$D" >/dev/null 2>&1
 [ -f "$VD_LOG/dispatch-1.md" ] && grep -qF 'verdict after transport failure' "$VD_LOG/dispatch-1.md" || vd_bad="$vd_bad [stub did not perform its side effect]"
 st=$(vd master-1 task-status.sh "$id" 2>&1)
-{ echo "$st" | grep -q 'notification: failed (delivery not confirmed' && echo "$st" | grep -q 'verdict artifact is durable' && ! echo "$st" | grep -qi 'not delivered'; } || vd_bad="$vd_bad [failed wording: $(echo "$st" | grep notification:)]"
+{ <<< "$st" grep -q 'notification: failed (delivery not confirmed' && <<< "$st" grep -q 'verdict artifact is durable' && ! <<< "$st" grep -qi 'not delivered'; } || vd_bad="$vd_bad [failed wording: $(echo "$st" | grep notification:)]"
 id=$(vd_task review); vd_reset_log; D=$(vd_draft reviewer-1 r5-ok.md "delivered verdict")
 vd reviewer-1 task-done.sh "$id" --note-file "$D" >/dev/null 2>&1
 st=$(vd master-1 task-status.sh "$id" 2>&1)
-{ echo "$st" | grep -q 'notification: delivered$' && ! echo "$st" | grep -q 'delivery not confirmed'; } || vd_bad="$vd_bad [delivered control wording: $(echo "$st" | grep notification:)]"
+{ <<< "$st" grep -q 'notification: delivered$' && ! <<< "$st" grep -q 'delivery not confirmed'; } || vd_bad="$vd_bad [delivered control wording: $(echo "$st" | grep notification:)]"
 if [ -z "$vd_bad" ]; then pass "task_status_failed_notification_never_claims_non_delivery"
 else fail "task_status_failed_notification_never_claims_non_delivery" "$vd_bad"; fi
 
@@ -2753,7 +2753,7 @@ vd_bad=""
 for script in task-done.sh task-block.sh; do
   id=$(vd_task assigned); vd_reset_log; D=$(vd_draft reviewer-1 "c2-$script.md" "c2 verdict")
   out=$(vd reviewer-1 "$script" "$id" --generation 1 --note-file "$D" 2>&1); rc=$?
-  { [ "$rc" != 0 ] && echo "$out" | grep -q 'applies only to a task with a verification contract' && vd_unchanged "$id" assigned && [ -f "$D" ]; } || vd_bad="$vd_bad [$script refusal rc=$rc out=$out]"
+  { [ "$rc" != 0 ] && <<< "$out" grep -q 'applies only to a task with a verification contract' && vd_unchanged "$id" assigned && [ -f "$D" ]; } || vd_bad="$vd_bad [$script refusal rc=$rc out=$out]"
   out=$(vd reviewer-1 "$script" "$id" --note-file "$D" 2>&1); rc=$?
   { [ "$rc" = 0 ] && [ "$(vd_artifacts "$id")" = 1 ] && [ ! -e "$D" ]; } || vd_bad="$vd_bad [$script control rc=$rc out=$out]"
 done
@@ -2850,9 +2850,9 @@ for op in "done" block; do
     # task-status is truthful and observational
     before=$(vd_tree_sum); st=$(vd master-1 task-status.sh "$id" 2>&1); after=$(vd_tree_sum)
     if [ "$want_state" = pending ]; then
-      { echo "$st" | grep -q 'UNCONFIRMED' && echo "$st" | grep -q 'notification: pending'; } || vd_bad="$vd_bad [$op/$boundary: status does not show unconfirmed]"
+      { <<< "$st" grep -q 'UNCONFIRMED' && <<< "$st" grep -q 'notification: pending'; } || vd_bad="$vd_bad [$op/$boundary: status does not show unconfirmed]"
     else
-      { echo "$st" | grep -q 'notification: delivered' && ! echo "$st" | grep -q 'UNCONFIRMED'; } || vd_bad="$vd_bad [$op/$boundary: status wording after recorded outcome]"
+      { <<< "$st" grep -q 'notification: delivered' && ! <<< "$st" grep -q 'UNCONFIRMED'; } || vd_bad="$vd_bad [$op/$boundary: status wording after recorded outcome]"
     fi
     [ "$before" = "$after" ] || vd_bad="$vd_bad [$op/$boundary: task-status wrote]"
     # no replay: the rerun is refused, nothing more is sent, event/artifact/state unchanged
@@ -2880,13 +2880,13 @@ actor_section
 EMPTY_HOME="$TMP/empty-scheduler"
 mkdir -p "$EMPTY_HOME/tasks"
 out=$(SESSION_SCHEDULER_HOME="$EMPTY_HOME" bash "$HERE/tasks-clean.sh" 2>&1); rc=$?
-if [ "$rc" -eq 0 ] && echo "$out" | grep -q "Nothing to clean"; then pass "tasks_clean_empty_ledger"
+if [ "$rc" -eq 0 ] && <<< "$out" grep -q "Nothing to clean"; then pass "tasks_clean_empty_ledger"
 else fail "tasks_clean_empty_ledger" "rc=$rc out=$out"; fi
 out=$(SESSION_SCHEDULER_HOME="$EMPTY_HOME" bash "$HERE/task-board.sh" 2>&1); rc=$?
-if [ "$rc" -eq 0 ] && echo "$out" | grep -q "No active tasks"; then pass "task_board_empty_ledger"
+if [ "$rc" -eq 0 ] && <<< "$out" grep -q "No active tasks"; then pass "task_board_empty_ledger"
 else fail "task_board_empty_ledger" "rc=$rc out=$out"; fi
 out=$(SESSION_SCHEDULER_HOME="$EMPTY_HOME" bash "$HERE/task-status.sh" --board 2>&1); rc=$?
-if [ "$rc" -eq 0 ] && echo "$out" | grep -q "No active tasks"; then pass "task_status_board_empty_ledger"
+if [ "$rc" -eq 0 ] && <<< "$out" grep -q "No active tasks"; then pass "task_status_board_empty_ledger"
 else fail "task_status_board_empty_ledger" "rc=$rc out=$out"; fi
 
 # --- Preview digest: --apply --preview-sha256 deletes only the previewed list ---
@@ -2905,12 +2905,12 @@ pd_refused() {  # pd_refused <home> <stderr text> <args...>: non-zero with that 
   local h="$1" want="$2" err rc
   shift 2
   err=$(SESSION_SCHEDULER_HOME="$h" bash "$HERE/tasks-clean.sh" --older-than 30 "$@" 2>&1 >/dev/null); rc=$?
-  [ "$rc" -eq 1 ] && printf '%s\n' "$err" | grep -q -- "$want"
+  [ "$rc" -eq 1 ] && <<< "$err" grep -q -- "$want"
 }
 
 H=$(pd_home pd-ok); pd_task "$H" keep "$PD_NEW"; pd_old_orphan "$H" gone-orphan
 out=$(pd_run "$H"); sha=$(printf '%s\n' "$out" | pd_sha)
-if [[ "$sha" =~ ^[a-f0-9]{64}$ ]] && echo "$out" | grep -qF -- "--apply --preview-sha256 $sha"; then
+if [[ "$sha" =~ ^[a-f0-9]{64}$ ]] && <<< "$out" grep -qF -- "--apply --preview-sha256 $sha"; then
   pass "tasks_clean_preview_sha256_line"
 else fail "tasks_clean_preview_sha256_line" "out=$out"; fi
 out=$(pd_run "$H" --apply --preview-sha256 "$sha"); rc=$?
@@ -2979,7 +2979,7 @@ else fail "tasks_clean_legacy_apply_without_digest" "rc=$rc out=$out"; fi
 H=$(pd_home pd-nohash); sha=$(pd_run "$H" | pd_sha); pd_bad=""
 mkdir -p "$TMP/pd-shim"; printf '#!/bin/sh\nexit 1\n' > "$TMP/pd-shim/shasum"; chmod +x "$TMP/pd-shim/shasum"
 out=$(PATH="$TMP/pd-shim:$PATH" pd_run "$H"); pd_rc=$?
-[ "$pd_rc" -eq 1 ] && echo "$out" | grep -q "no preview digest" && [ -z "$(printf '%s\n' "$out" | pd_sha)" ] || pd_bad="$pd_bad [preview]"
+[ "$pd_rc" -eq 1 ] && <<< "$out" grep -q "no preview digest" && [ -z "$(printf '%s\n' "$out" | pd_sha)" ] || pd_bad="$pd_bad [preview]"
 PATH="$TMP/pd-shim:$PATH" pd_refused "$H" "cannot check --preview-sha256" --apply --preview-sha256 "$sha" || pd_bad="$pd_bad [apply not refused]"
 [ -f "$H/tasks/a.json" ] || pd_bad="$pd_bad [deleted]"
 PATH="$TMP/pd-shim:$PATH" pd_run "$H" --apply >/dev/null
@@ -2992,9 +2992,9 @@ else fail "tasks_clean_digest_without_working_hasher" "bad=$pd_bad"; fi
 # function hides both tools from "command -v" in the script.
 H=$(pd_home pd-absent-hasher); pd_bad=""
 out=$(command() { if [ "${2:-}" = shasum ] || [ "${2:-}" = sha256sum ]; then return 1; fi; builtin command "$@"; }; export -f command; pd_run "$H"); pd_rc=$?
-[ "$pd_rc" -eq 0 ] && echo "$out" | grep -q "WARN: no preview digest" && echo "$out" | grep -q "a.json" || pd_bad="$pd_bad [preview rc=$pd_rc]"
-echo "$out" | grep -q "Install shasum or sha256sum, then preview again" || pd_bad="$pd_bad [no next step]"
-if echo "$out" | grep -q -- "--apply"; then pd_bad="$pd_bad [suggests a plain --apply]"; fi
+[ "$pd_rc" -eq 0 ] && <<< "$out" grep -q "WARN: no preview digest" && <<< "$out" grep -q "a.json" || pd_bad="$pd_bad [preview rc=$pd_rc]"
+<<< "$out" grep -q "Install shasum or sha256sum, then preview again" || pd_bad="$pd_bad [no next step]"
+if <<< "$out" grep -q -- "--apply"; then pd_bad="$pd_bad [suggests a plain --apply]"; fi
 pd_run "$H" | grep -q -- "--apply --preview-sha256 " || pd_bad="$pd_bad [control]"
 if [ -z "$pd_bad" ]; then pass "tasks_clean_absent_hasher_gives_no_apply_hint"
 else fail "tasks_clean_absent_hasher_gives_no_apply_hint" "bad=$pd_bad"; fi
@@ -3054,7 +3054,7 @@ pd_task "$H" eleven "$(jq -rn 'now - 11 * 86400 | floor | todate')"
 pd_dec() { SESSION_SCHEDULER_HOME="$H" bash "$HERE/tasks-clean.sh" "$@" 2>&1; }
 pd_bad=""
 out=$(pd_dec --older-than 010); sha=$(printf '%s\n' "$out" | pd_sha)
-echo "$out" | grep -qF "eleven.json" && ! echo "$out" | grep -qF "nine.json" || pd_bad="$pd_bad [selection]"
+<<< "$out" grep -qF "eleven.json" && ! <<< "$out" grep -qF "nine.json" || pd_bad="$pd_bad [selection]"
 [ -n "$sha" ] && [ "$sha" = "$(pd_dec --older-than 10 | pd_sha)" ] || pd_bad="$pd_bad [digest differs]"
 for days in 08 09; do
   pd_dec --older-than "$days" >/dev/null || pd_bad="$pd_bad [$days fails]"
@@ -3095,7 +3095,7 @@ for mode in digest bare preview; do
     bare) PATH="$PD_JQ:$PATH" pd_refused "$H" "$pd_lookup" --apply || pd_bad="$pd_bad [$mode not refused]" ;;
     preview)
       out=$(PATH="$PD_JQ:$PATH" pd_run "$H"); rc=$?
-      [ "$rc" -eq 1 ] && echo "$out" | grep -qF "$pd_lookup" || pd_bad="$pd_bad [$mode rc=$rc]"
+      [ "$rc" -eq 1 ] && <<< "$out" grep -qF "$pd_lookup" || pd_bad="$pd_bad [$mode rc=$rc]"
       [ -z "$(printf '%s\n' "$out" | pd_sha)" ] || pd_bad="$pd_bad [$mode printed a digest]" ;;
   esac
   [ ! -e "$PD_JQ/armed" ] || pd_bad="$pd_bad [$mode shim unused]"
@@ -3229,7 +3229,7 @@ for case in handoff current orphan forged control; do
   if [ "$case" = control ]; then
     [ "$rc" -eq 0 ] && pd_gone "$H" || pd_bad="$pd_bad [control rc=$rc out=$out]"
   else
-    [ "$rc" -eq 1 ] && echo "$out" | grep -q "selection changed" || pd_bad="$pd_bad [$case not refused rc=$rc out=$out]"
+    [ "$rc" -eq 1 ] && <<< "$out" grep -q "selection changed" || pd_bad="$pd_bad [$case not refused rc=$rc out=$out]"
     if [ "$case" = forged ]; then
       [ -f "$H/tasks/a.json" ] && [ -f "$H/prompts/a.md" ] && [ -f "$H/handoffs/a/one.md" ] && [ -f "$H/handoffs/a/late.md" ] \
         || pd_bad="$pd_bad [$case deleted]"
@@ -3247,7 +3247,7 @@ pd_bad=""
 H=$(pd_full pd-timeout); pd_task "$H" b "$PD_OLD"; sha=$(pd_run "$H" | pd_sha)
 pd_hold "$H" b
 out=$(SESSION_SCHEDULER_LOCK_TIMEOUT_SECS=1 pd_run "$H" --apply --preview-sha256 "$sha"); rc=$?
-[ "$rc" -eq 1 ] && echo "$out" | grep -qF "could not take the lock of task b. Nothing was deleted. Try again later." \
+[ "$rc" -eq 1 ] && <<< "$out" grep -qF "could not take the lock of task b. Nothing was deleted. Try again later." \
   || pd_bad="$pd_bad [not refused rc=$rc out=$out]"
 pd_intact "$H" && [ -f "$H/tasks/b.json" ] || pd_bad="$pd_bad [deleted]"
 [ ! -e "$H/locks/a.lock" ] || pd_bad="$pd_bad [lock of a left]"
@@ -3261,7 +3261,7 @@ pd_no_locks "$H" || pd_bad="$pd_bad [control lock left]"
 H=$(pd_full pd-timeout-bare); pd_task "$H" b "$PD_OLD"
 pd_hold "$H" b
 out=$(SESSION_SCHEDULER_LOCK_TIMEOUT_SECS=1 pd_run "$H" --apply); rc=$?
-[ "$rc" -eq 0 ] && echo "$out" | grep -qF "kept b: its task lock could not be taken" && [ -f "$H/tasks/b.json" ] && pd_gone "$H" \
+[ "$rc" -eq 0 ] && <<< "$out" grep -qF "kept b: its task lock could not be taken" && [ -f "$H/tasks/b.json" ] && pd_gone "$H" \
   || pd_bad="$pd_bad [legacy rc=$rc out=$out]"
 pd_release "$H" b
 BG_PIDS=()

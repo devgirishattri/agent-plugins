@@ -35,9 +35,10 @@ case "${1:-}" in
     if kill -0 "$main" 2>/dev/null; then
       inbox="$MESSAGES_DIR/queue/$label.tsv"
       [ -s "$inbox" ] || exit 0
-      # Only a complete checksum can skip the look. xargs splits a long list.
+      # Only a complete checksum can skip the look. xargs splits a long list. A
+      # missing record counts with the error text of cat, which then ends with 1.
       INBOX_ROWS=$(set -o pipefail; { { echo $(($(date +%s) / 60)) && cat "$inbox" &&
-        cut -f1 "$inbox" | grep -xE '[a-f0-9]{8,16}' | (cd "$MESSAGES_DIR/deliveries" && xargs cat); } |
+        cut -f1 "$inbox" | grep -xE '[a-f0-9]{8,16}' | (cd "$MESSAGES_DIR/deliveries" && xargs sh -c 'cat "$@" 2>&1; [ $? -le 1 ]' sh); } |
         cksum; } 2>/dev/null) || INBOX_ROWS=""
       [ "${INBOX_ROWS:-none}" != "$seen" ] || exit 0
     fi ;;
@@ -48,6 +49,7 @@ esac
 # text. A Stop that ends a continued turn also reads the inbox. Each row is
 # reserved before output, so it can continue a turn only once.
 decode_hook_event() {
+  local subagent='"agent_id"[[:space:]]*:[[:space:]]*"[^"]'
   if command -v jq >/dev/null 2>&1; then
     jq -js '
       select(length == 1) | .[0] | select(type == "object" and (.agent_id // "") == "")
@@ -70,13 +72,14 @@ elif event in ("Stop", "PostToolBatch", "PostToolUse"):
     sys.stdout.write(event)'
   elif [ "${1:-}" = UserPromptSubmit ]; then
     # The registered event suffices to drain the queue. The live paste stays
-    # in the user's prompt when a JSON decoder is unavailable.
-    printf '%s' UserPromptSubmit
+    # in the user's prompt when a JSON decoder is unavailable. A prompt text
+    # cannot contain the field of a subagent, because JSON escapes its quotes.
+    [[ "$HOOK_INPUT" =~ $subagent ]] || printf '%s' UserPromptSubmit
   elif [ "${1:-}" = Stop ] && command -v perl >/dev/null 2>&1; then
     # Minimal installations can still read the event with core JSON::PP.
     perl -MJSON::PP -0777 -ne '
       my $event = decode_json($_);
-      print "Stop" if ($event->{hook_event_name} // "") eq "Stop";'
+      print "Stop" if ($event->{agent_id} // "") eq "" && ($event->{hook_event_name} // "") eq "Stop";'
   else
     return 1
   fi
@@ -111,7 +114,8 @@ json_escape() {
   if command -v python3 >/dev/null 2>&1; then
     printf '%s' "$1" | python3 -c 'import json, sys; print(json.dumps(sys.stdin.read(), ensure_ascii=False)[1:-1])'
   else
-    printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/	/\\t/g' | tr '\n\r' '  '
+    printf '%s' "$1" | LC_ALL=C sed 's/\\/\\\\/g; s/"/\\"/g; s/	/\\t/g' | LC_ALL=C tr '\n\r' '  ' |
+      LC_ALL=C tr -d '\001-\037'
   fi
 }
 
@@ -457,21 +461,25 @@ if [ -n "$s_name" ] && { [ "$HAVE_LIB" != 1 ] || delivery_legacy_live "$MY_NAME"
   fi
 fi
 
-# Print each row with its place in the inbox. Actionable rows come first, so that
-# the others cannot take their space. Alone, the others wait for the next prompt.
+# Print at most 20 rows, each with its place in the inbox. Each row starts many
+# processes, and a hook has 60 seconds. Actionable rows come first, then quiet ones,
+# then outdated ones. Without an actionable row, the others wait for the next prompt.
 actionable_first() {
-  local row class later="" found=0 n=0
-  while IFS= read -r row; do
-    n=$((n + 1))
-    IFS=$'\t' read -r _ _ _ class _ <<< "$row"
-    if [ "$class" = now ]; then
-      found=1
-      printf '%s\t%s\n' "$n" "$row"
+  local rank row class later="" show=0 n=0
+  [ "$HOOK_EVENT" != UserPromptSubmit ] || show=1
+  while IFS=$'\t' read -r rank row; do
+    IFS=$'\t' read -r _ _ _ _ class _ <<< "$row"
+    if [ "$rank" = 1 ]; then  # Only quiet rows follow.
+      [ "$show" = 1 ] || return 0
+    elif [ "$class" = now ]; then
+      show=1
     else
-      later="$later$n"$'\t'"$row"$'\n'
+      later="$later$row"$'\n'
+      continue
     fi
+    printf '%s\n' "$row" 2>/dev/null && [ $((n += 1)) -lt 20 ] || return 0
   done < <(delivery_candidates "$MY_NAME" "$MY_INSTANCE")
-  if [ "$found" = 1 ] || [ "$HOOK_EVENT" = UserPromptSubmit ]; then printf '%s' "$later"; fi
+  [ "$show" = 0 ] || printf '%s' "$later" | head -n $((20 - n))
 }
 
 # Render a bounded snapshot. A competing hook or owner action can
@@ -491,7 +499,7 @@ select_inbox_batch() {
     SELECTION_FULL=0
     while IFS=$'\t' read -r qat qid qtype qfrom qclass qpayload; do
       [ -z "$qid" ] && continue
-      [ "$SELECTION_FULL" = "0" ] || continue
+      [ "$SELECTION_FULL" = "0" ] || break
       before=("${LINES[@]}")
       add_row "$qtype" "$qfrom" "$qid" "$qpayload" "$qclass" "$qat"
       candidate_context=$(build_hook_context) || exit 1

@@ -157,6 +157,26 @@ fi'''
         (home / f'tasks/{task}.json').write_text(json.dumps(dict(
             id=task, status=status, assignee=owner, history=history, meta={}, **contract)))
 
+    def only(self, *more):
+        """Limit the hooks to basic tools and these."""
+        tools = self.root / 'tools'
+        shutil.rmtree(tools, ignore_errors=True)
+        tools.mkdir()
+        for name in ('awk basename bash cat chmod cksum cut dirname env grep head iconv id ln mkdir mktemp mv od ps '
+                     'readlink rm rmdir sed sh sleep stat tail touch tr uname wc xargs').split() + list(more):
+            (tools / name).symlink_to(shutil.which(name))
+        self.env['PATH'] = f'{self.root}{os.pathsep}{tools}'
+
+    def copy(self, uid, numbers):
+        """Add copies of a waiting message. Return their records."""
+        row = next(line for line in self.queue.read_text().splitlines(True) if line.startswith(uid))
+        records = [self.mail / f'deliveries/{number:016x}' for number in numbers]
+        with self.queue.open('a') as inbox:
+            for record in records:
+                inbox.write(row.replace(uid, record.name))
+                shutil.copy2(self.mail / 'deliveries' / uid, record)
+        return records
+
     def test_working_agent_gets_a_message_after_its_step(self):
         self.assertEqual(self.step(), '', 'no inbox yet')
         self.send(OLD, 'change-the-plan')
@@ -226,13 +246,13 @@ fi'''
         self.assertGreater(calls(), 1, 'the first step looks at the new row')
         self.assertEqual(self.step(), '')
         self.assertEqual(calls(), 1, 'the next step leaves early')
-        # Without one of the records, the checksum is incomplete and every step looks.
+        # A missing record is part of the checksum, so the next step leaves early again.
         rows = self.queue.read_text()
         self.queue.write_text(rows + rows.replace(OLD, OTHER))
-        for _ in range(2):
+        for seen_before in (False, True):
             calls()
             self.assertEqual(self.step(), '')
-            self.assertGreater(calls(), 1)
+            self.assertEqual(calls() == 1, seen_before)
         self.queue.write_text(rows)
         self.send(NEW, 'review-this')
         self.status(NEW, '--hold')
@@ -270,16 +290,53 @@ fi'''
         self.send(NEW, 'review-this')
         self.assertIn('review-this', self.hook(event=event, through=small))
 
+    def test_large_backlog_stays_fast(self):
+        self.hook(wake='start')
+        self.send(OTHER, 'old-notice', notice='task-7:review:1')
+        self.ledger('task-7', 'worker', 'assigned', 'review', 'done')
+        self.copy(OTHER, range(20))
+        self.send(OLD, 'for-later', quiet=True)
+        copies = self.copy(OLD, range(20, 1000))
+        # One record is missing. Some are for an earlier session of the pane.
+        copies[0].unlink()
+        for record in copies[1:100]:
+            record.write_text(record.read_text().replace(':100:', ':99:'))
+        start = time.monotonic()
+        self.assertEqual(self.step(), '')
+        self.assertTrue((self.root / 'seen%2').read_text(), 'a missing record does not prevent the mark')
+        self.send(NEW, 'do-this')
+        shown = self.step()
+        self.assertIn('do-this', shown)
+        self.assertIn('for-later', shown)
+        self.assertNotIn('task-7', shown, 'outdated notices come last')
+        self.assertEqual(self.queue.read_text().count('\n'), 1003 - 20, 'one batch')
+        self.assertLess(time.monotonic() - start, 60, 'the time limit of one hook')
+
+    def test_more_messages_than_a_pipe_holds(self):
+        # The hook stopped reading, and the inbox reader ended with the lock.
+        self.send(OLD, 'read-this' + 'x' * 1500)
+        self.copy(OLD, range(80))
+        for _ in range(2):
+            self.assertIn('read-this', self.hook())
+        self.assertEqual(list((self.mail / 'queue/.locks').iterdir()), [])
+
     def test_steps_without_jq(self):
-        tools = self.root / 'tools'
-        tools.mkdir()
-        for name in ('awk basename bash cat chmod cksum cut dirname env grep head id ln mkdir mktemp mv od ps python3 '
-                     'readlink rm rmdir sed sleep stat tail touch tr uname wc xargs').split():
-            (tools / name).symlink_to(shutil.which(name))
         self.send(OLD, 'first')
-        self.env['PATH'] = f'{self.root}{os.pathsep}{tools}'
+        self.only('python3')
         self.assertEqual(self.step(agent_id='worker-1'), '')
         self.assertIn('first', self.step())
+
+    def test_subagent_without_jq_and_python(self):
+        for uid, decoder in ((OLD, ['perl']), (NEW, [])):
+            with self.subTest(decoder=decoder):
+                self.send(uid, 'for-the-main-agent')
+                path = self.env['PATH']
+                self.only(*decoder)
+                for event in ('UserPromptSubmit', 'Stop'):
+                    self.assertEqual(self.hook(event=dict(hook_event_name=event, agent_id='0', prompt='x')), '')
+                prompt = dict(hook_event_name='UserPromptSubmit', prompt='What is "agent_id": "x"?')
+                self.assertIn('for-the-main-agent', self.hook(event=dict(hook_event_name='Stop') if decoder else prompt))
+                self.env['PATH'] = path
 
     def test_quiet_messages_wait_for_the_next_prompt(self):
         self.env['COPY_MODE'] = '0'
@@ -328,18 +385,21 @@ fi'''
         self.assertIn('second-note', self.hook(wake='continue'))
 
     def test_text_at_the_limit_without_python(self):
-        tools = self.root / 'tools'
-        tools.mkdir()
-        for name in ('awk basename bash cat chmod cut dirname env grep head iconv id jq ln mkdir mktemp mv od ps '
-                     'readlink rm rmdir sed sleep stat tail touch tr uname wc').split():
-            (tools / name).symlink_to(shutil.which(name))
         self.dispatch(OLD, 'a' * 600 + '\n')
         self.dispatch(NEW, 'b' * 601 + '\n')
-        self.env['PATH'] = f'{self.root}{os.pathsep}{tools}'
+        self.only('jq')
         shown = self.hook()
         self.assertIn('a' * 600, shown)
         self.assertNotIn('b' * 201, shown)
         self.assertIn('200 of 601 characters shown', shown)
+
+    def test_control_characters_without_python(self):
+        text = '\x1b[31mred\x1b[0m\x07 "quoted" back\\slash\x01\x1f end'
+        self.dispatch(OLD, text)
+        self.send(NEW, text)
+        self.only('jq')
+        shown = json.loads(self.hook())['reason']
+        self.assertEqual(shown.count('[31mred[0m "quoted" back\\slash end'), 2)
 
     def test_notice_of_a_task_that_moved_on(self):
         self.dispatch(OLD, 'start-the-work', notice='task-7:assigned')
@@ -384,7 +444,7 @@ fi'''
         for number, (mark, owner, events, _) in enumerate(cases, 10):
             self.ledger(f'task-{number}', owner, *events.split(), message=f'{number:016x}')
             self.dispatch(f'{number:016x}', f'body-{number}', notice=f'task-{number}:{mark}')
-        shown = self.hook()
+        shown = self.hook() + self.hook(wake='continue')  # two batches
         for number, (mark, _, events, line) in enumerate(cases, 10):
             with self.subTest(mark=mark, events=events):
                 self.assertEqual(f'body-{number}' in shown, line is None)

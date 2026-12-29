@@ -144,35 +144,20 @@ CONTEXT_HOME_ABS=""
 if [ -n "$CONTEXT" ] && [ "$CONTEXT" != "auto" ]; then
   CONTEXT_HOME_ABS=$(absolute_existing_dir "$CONTEXT_DIR") || exit 1
 fi
-# If the prompt file already exists (reassignment), back it up so we can
-# restore it on dispatch failure; if it is new, delete it on dispatch failure.
-PROMPT_BACKUP=""
-HAD_PROMPT=0
-if [ -f "$PROMPT_FILE" ]; then
-  HAD_PROMPT=1
-  PROMPT_BACKUP="${PROMPT_FILE}.bak.$$"
-  cp "$PROMPT_FILE" "$PROMPT_BACKUP" || {
-    [ -n "$AUTO_CONTEXT_FILE" ] && rm -f "$AUTO_CONTEXT_FILE"
-    echo "ERROR: Could not back up existing prompt file $PROMPT_FILE; aborting." >&2
-    exit 1
-  }
-fi
-
-restore_prompt_on_failure() {
-  [ "${PROMPT_RESTORED:-0}" = 0 ] || return 0
-  PROMPT_RESTORED=1
-  if [ "$HAD_PROMPT" -eq 1 ]; then
-    mv "$PROMPT_BACKUP" "$PROMPT_FILE" 2>/dev/null
-  else
-    rm -f "$PROMPT_FILE"
-  fi
+# Assignments of one task can overlap, so each writes its own draft. Under the
+# task lock the draft becomes the task prompt, together with the ledger record.
+# It waits in locks/, because the store check refuses files that vanish elsewhere.
+PROMPT_DRAFT=$(mktemp "$LOCKS_DIR/$ID.prompt.XXXXXX") || exit 1
+discard_assignment() {
+  rm -f "$PROMPT_DRAFT"
+  [ "$DISPATCH_SUCCEEDED" = 0 ] || return 0
   [ -n "$AUTO_CONTEXT_FILE" ] && rm -f "$AUTO_CONTEXT_FILE"
   [ -n "$AUTO_CONTEXT_FILE" ] && rmdir "$(dirname "$AUTO_CONTEXT_FILE")" 2>/dev/null || true
   [ -n "${HANDOFF_TASK_DIR:-}" ] && rmdir "$HANDOFF_TASK_DIR" 2>/dev/null || true
 }
 
 DISPATCH_SUCCEEDED=0
-trap '[ "$DISPATCH_SUCCEEDED" = 1 ] || restore_prompt_on_failure' EXIT
+trap discard_assignment EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -191,7 +176,6 @@ if [ "$CONTEXT" = "auto" ]; then
   if ! (set -o noclobber; : > "$AUTO_CONTEXT_FILE") 2>/dev/null; then
     echo "ERROR: refusing existing handoff path: $AUTO_CONTEXT_FILE" >&2
     AUTO_CONTEXT_FILE=""
-    restore_prompt_on_failure
     exit 1
   fi
   if ! cat > "$AUTO_CONTEXT_FILE" <<EOF
@@ -218,12 +202,11 @@ $PROMPT
 EOF
   then
     echo "ERROR: could not create never overwritten handoff: $AUTO_CONTEXT_FILE" >&2
-    restore_prompt_on_failure
     exit 1
   fi
 fi
 
-if ! cat > "$PROMPT_FILE" <<EOF
+if ! cat > "$PROMPT_DRAFT" <<EOF
 Task ID: $ID
 Task Name: $TASK_NAME
 Assigned To: $ASSIGNEE
@@ -237,21 +220,20 @@ $(packet_contract_block "$SCHEDULER_HOME_ABS")
 $(assignment_instructions "$ROUTE" "$ID")
 EOF
 then
-  restore_prompt_on_failure
   exit 1
 fi
 
 if [ "$CONTEXT" = "auto" ]; then
-  if ! cat >> "$PROMPT_FILE" <<EOF
+  if ! cat >> "$PROMPT_DRAFT" <<EOF
 
 ## Handoff
 Auto handoff (read it first): $AUTO_CONTEXT_FILE
 It lives under the shared scheduler home above; the same inherited-environment
 contract applies. Read the file directly — it is not a knowledge context snapshot.
 EOF
-  then restore_prompt_on_failure; exit 1; fi
+  then exit 1; fi
 elif [ -n "$CONTEXT" ]; then
-  if ! cat >> "$PROMPT_FILE" <<EOF
+  if ! cat >> "$PROMPT_DRAFT" <<EOF
 
 ## Context
 Shared context home (provenance): $CONTEXT_HOME_ABS
@@ -259,7 +241,7 @@ Load the shared context first with either provider form:
 Codex:  \$knowledge:context-load $CONTEXT
 Claude: /knowledge:context-load $CONTEXT
 EOF
-  then restore_prompt_on_failure; exit 1; fi
+  then exit 1; fi
 fi
 
 # A durable queue entry survives uncertain wake submission (status 4).
@@ -267,18 +249,16 @@ fi
 # The caller already has its own work, so a self-assignment sends no message.
 DISPATCH_UNSUBMITTED=0 DISPATCH_RC=0 DISPATCH_OUT=""
 if [ "$OWN_TASK" != 1 ]; then
-  DISPATCH_OUT=$(SESSION_CHAT_TASK_NOTICE="$ID:assigned $PROMPT_FILE" bash "$CHAT_ROOT/scripts/dispatch-to-session.sh" "$ASSIGNEE" "$PROMPT_FILE"); DISPATCH_RC=$?
+  DISPATCH_OUT=$(SESSION_CHAT_TASK_NOTICE="$ID:assigned $PROMPT_DRAFT" bash "$CHAT_ROOT/scripts/dispatch-to-session.sh" "$ASSIGNEE" "$PROMPT_DRAFT"); DISPATCH_RC=$?
   [ -z "$DISPATCH_OUT" ] || printf '%s\n' "$DISPATCH_OUT"
 fi
 if [ "$DISPATCH_RC" = "$SESSION_CHAT_UNSUBMITTED" ]; then
   DISPATCH_UNSUBMITTED=1
 elif [ "$DISPATCH_RC" != 0 ]; then
-  restore_prompt_on_failure
-  echo "ERROR: session-chat dispatch to '$ASSIGNEE' failed; ledger NOT updated, prompt file rolled back." >&2
+  echo "ERROR: session-chat dispatch to '$ASSIGNEE' failed; ledger and prompt file NOT updated." >&2
   exit 1
 fi
 DISPATCH_SUCCEEDED=1
-[ -n "$PROMPT_BACKUP" ] && rm -f "$PROMPT_BACKUP"
 
 # Compute eta_at (now + N minutes) via epoch math; portable across BSD/GNU date.
 ETA_AT=""
@@ -291,12 +271,15 @@ fi
 # prior cycle's transport metadata so a later failed review can be retried even
 # after an earlier review was successfully dispatched and then rejected.
 lock_task_for_command "$ID" || exit 1
+# The lock replaced the exit trap. A rejected assignment still drops its draft.
+trap 'discard_assignment; release_task_lock "$ID" || true' EXIT
 [ -f "$FILE" ] || { echo "ERROR: dispatch succeeded but task disappeared: $ID" >&2; exit 1; }
 if jq -e 'has("contract")' "$FILE" >/dev/null; then
   echo "ERROR: contracted task changed during legacy dispatch; reconcile delivery before retrying." >&2
   exit 1
 fi
-if [ "$ROUTE" != "$(assignment_route "$FILE" "$ASSIGNEE" "$REVIEWER" "$STAGE" "$ASSIGNER")" ]; then
+if [ "$ROUTE" != "$(assignment_route "$FILE" "$ASSIGNEE" "$REVIEWER" "$STAGE" "$ASSIGNER")" ] \
+   || [ "$REVIEWER" != "${REVIEWER_OVERRIDE:-$(jq -r '.reviewer // empty' "$FILE")}" ]; then
   echo "ERROR: review route changed during delivery of $ID. Inspect the recipient and task before retrying." >&2
   exit 1
 fi
@@ -305,6 +288,7 @@ if ! transition_allowed "$CURRENT_STATUS" assigned && ! scheduler_force_enabled;
   echo "ERROR: dispatch succeeded but task changed to $CURRENT_STATUS; assignment not committed." >&2
   exit 1
 fi
+RECORDED=$(cat "$FILE") || exit 1
 jq \
   --arg assignee "$ASSIGNEE" \
   --arg assigner "$ASSIGNER" \
@@ -350,6 +334,11 @@ jq \
          .review_last_dispatch_attempt_at, .review_dispatch_attempts,
          .review_dispatch_error, .review_request_msg_id)' \
   "$FILE" | write_json_atomic "$FILE" || exit 1
+if ! mv -f "$PROMPT_DRAFT" "$PROMPT_FILE"; then
+  printf '%s\n' "$RECORDED" | write_json_atomic "$FILE"
+  echo "ERROR: dispatch succeeded but the prompt could not be saved; assignment not committed." >&2
+  exit 1
+fi
 
 echo "Assigned task $ID to $ASSIGNEE"
 [ -n "$STAGE" ]   && echo "Stage: $STAGE"

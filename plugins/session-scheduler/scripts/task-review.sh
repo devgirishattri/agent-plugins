@@ -232,6 +232,7 @@ EOF
          | .meta.review_prompt_file = $pf
          | .meta.review_packet_sha256 = (if $rid == "" or $sha == "" then null else $sha end)
          | .meta.review_request_msg_id = (if $rid == "" then null else $rid end)
+         | (if $rid == "" then . else .meta.sent_review_requests += [$rid] end)
          | .meta.review_last_dispatch_attempt_at = $t
          | .meta.review_dispatch_attempts = ((.meta.review_dispatch_attempts // 0) + 1)' \
         --arg t "$_rv_now" --arg s "$_rv_status" --arg pf "$REVIEW_PROMPT" --arg rid "$_rv_msg_id" --arg sha "$REVIEW_SHA"; then

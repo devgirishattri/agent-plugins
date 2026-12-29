@@ -829,10 +829,15 @@ handoff_dir() {
 # (never an <id>-* glob: ids may contain hyphens, so a glob for task "a" would
 # also match task "a-b"'s files). tasks-clean removes exactly this set.
 task_prompt_artifacts() {
-  local id="$1" suffix
+  local id="$1" suffix draft
   prompt_path "$id"
   for suffix in review ack-done ack-blocked ack-review; do
     prompt_path "${id}-${suffix}"
+  done
+  # Drafts of crashed assignments. The lock of a task named <id>.prompt.a also
+  # matches, but it is a folder.
+  for draft in "$LOCKS_DIR/$id".prompt.??????; do
+    [ ! -f "$draft" ] || printf '%s\n' "$draft"
   done
 }
 
@@ -1976,7 +1981,7 @@ assignment_route() {
 
 # Run under the task lock. Force never replaces independent review.
 check_review_transition() {
-  local file="$1" status="$2" actor="$3" note="$4" event="$5" route
+  local file="$1" status="$2" actor="$3" note="$4" event="$5" route verdict late
   case "$status" in review|done|blocked) ;; *) return 0 ;; esac
   route=$(jq -er --arg action "$status" --arg actor "$actor" '
     if .meta.review_supersession != null then error("a superseded review is terminal")
@@ -1993,6 +1998,18 @@ check_review_transition() {
   if [ "$route" = git ] && [ "$status" != blocked ]; then
     printf '%s' "$note" | python3 -I -B "$SCHEDULER_SCRIPTS_DIR/review/evidence.py" \
       --transition "$file" "$status" "$event" || { _sched_diag_note sched.transition.illegal; return 1; }
+  elif [ "$status" = "done" ]; then
+    # An ordinary approval need not name its request. If it names only an
+    # earlier request of this task, it must not close the current one.
+    verdict=$(jq -r '.artifact // empty' <<< "$event")
+    late=$(printf '%s\n' "$note" | cat - ${verdict:+"$verdict"} | jq -Rrs --slurpfile task "$file" '
+      . as $text | $task[0] | select(.status == "review") | .meta.review_request_msg_id as $now
+      | select(($now != null and ($text | contains($now))) | not)
+      | first(.meta.sent_review_requests[]? | select(. as $id | $text | contains($id)))
+      | "ERROR: this verdict names review request \(.), but the current request is \($now // "unknown"). Review the current request before you repeat the verdict without the old ID."')
+    if [ -n "$late" ]; then
+      echo "$late" >&2; _sched_diag_note sched.transition.illegal; return 1
+    fi
   fi
 }
 

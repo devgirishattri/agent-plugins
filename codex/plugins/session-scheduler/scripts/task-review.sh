@@ -255,6 +255,7 @@ if [ -n "$REVIEWER" ] && [ "$REVIEWER" != "$ACTOR" ]; then
          | .meta.review_dispatch_error=null
          | .meta.review_packet_sha256=(if $rid == "" or $sha == "" then null else $sha end)
          | .meta.review_request_msg_id=(if $rid == "" then null else $rid end)
+         | (if $rid == "" then . else .meta.sent_review_requests+=[$rid] end)
          | del(.meta.review_last_dispatch_attempt_at,
                .review_prompt_file, .review_dispatched_at,
                .review_dispatch_status, .review_dispatch_attempt_at,

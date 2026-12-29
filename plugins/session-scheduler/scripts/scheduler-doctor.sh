@@ -14,7 +14,7 @@ echo "scheduler dir:  $SCHEDULER_DIR"
 echo "tasks dir:      $TASKS_DIR ($(ls -1 "$TASKS_DIR" 2>/dev/null | wc -l | tr -d ' ') task(s))"
 echo "prompts dir:    $PROMPTS_DIR ($(ls -1 "$PROMPTS_DIR" 2>/dev/null | wc -l | tr -d ' ') prompt(s))"
 echo "handoffs dir:   $HANDOFFS_DIR ($(ls -1 "$HANDOFFS_DIR" 2>/dev/null | wc -l | tr -d ' ') task dir(s))"
-echo "locks dir:      $LOCKS_DIR ($(ls -1 "$LOCKS_DIR" 2>/dev/null | wc -l | tr -d ' ') held)"
+echo "locks dir:      $LOCKS_DIR ($(find "$LOCKS_DIR" -maxdepth 1 -name '*.lock' 2>/dev/null | wc -l | tr -d ' ') held)"
 echo
 
 # Display only: the verified pane name, or the inherited name when tmux cannot

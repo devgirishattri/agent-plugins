@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased — Scheduler 0.11.1
+
+- Overlapping assignments of one task no longer mix their texts. Before, the
+  ledger could record one assignment while the saved prompt, and later the review
+  packet, held the text of the other. Each assignment now writes its own draft in
+  `locks/`. Under the task lock the draft becomes `prompts/<id>.md`, together with
+  the ledger record. If another assignment changed the reviewer in the meantime,
+  the slower one is refused. Both providers need this version for the full effect.
+- A failed, refused or crashed assignment leaves the recorded prompt unchanged. On
+  Claude, a task that went to review during the transport also keeps its assignee
+  and its review request. `tasks-clean` removes a draft that a crash left, together
+  with its task.
+- `task-done` refuses an ordinary approval that names only an earlier review
+  request of the task. The message names the current request. An approval without
+  a request ID still works, and `task-block` accepts every reason. The ledger
+  lists the sent requests in the new field `meta.sent_review_requests`. It does
+  not know requests from before the update.
+- A Codex command no longer waits forever for a task lock that it cannot create:
+  folder gone, disk full or read-only file system. It stops after
+  `SESSION_SCHEDULER_LOCK_TIMEOUT_SECS`, like Claude.
+- Other stored formats do not change. To roll back, reinstall the previous version.
+
+## Unreleased — Chat 0.25.2
+
+- A large inbox no longer slows an agent down or blocks it. Chat now sorts all
+  waiting messages in one pass and checks only those that it can show. Before, a
+  hook with many waiting messages could reach its limit of 60 seconds. On Claude,
+  more than about 64 KB of waiting messages also left the hook waiting for its own
+  lock, so it delivered nothing.
+- One batch has at most 20 messages. The others follow after the next step or with
+  the next prompt.
+- Without `python3`, a message with terminal colors or other control characters no
+  longer breaks the hook output. Chat drops these characters and keeps the text.
+- Without `jq` and `python3`, a subagent no longer takes a message from its parent.
+- Settings and stored data do not change. To roll back, reinstall the previous
+  version.
+
 ## Unreleased — Workspace 0.35.4
 
 - Workspace no longer leaves a Python cache folder, `scripts/__pycache__`, in the
