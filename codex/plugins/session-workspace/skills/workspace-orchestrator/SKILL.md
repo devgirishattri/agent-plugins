@@ -139,6 +139,9 @@ start, reuse or stop.
    a running on-demand pane only after its confirmed stop. Never repurpose an
    always-on pane. Report a cap, `[held]` or `[limit]`.
 
+Messages reach you between your steps. If you only wait for a worker, end your
+turn, or keep each wait to about one minute.
+
 Wait for `[ready]`. Never dispatch work twice. Pass only new scope, constraints
 and relevant evidence. Never widen a stop, use `--force`, clear a queue or
 lock, or stop another owner's worker, the lead, a user's session or a shared

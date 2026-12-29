@@ -34,6 +34,12 @@ a request that is still queued when the agent is idle. On Codex, the sender
 runs `codex queue` for the session that the recipient's last hook recorded.
 A Codex session without a prompt yet still needs a readable input line.
 
+Codex can run a session that starts with plain `codex` or `codex resume` in its
+shared background server. The hooks of that session run outside its pane, so it
+cannot read its messages. Start it with `codex --no-daemon` or
+`codex --no-daemon resume <id>`. Workspace panes are not affected, because
+Workspace starts Codex with `-c` settings, and Codex then runs in the pane.
+
 A draft containing only spaces can look empty when the cursor is at Home.
 
 A request can arrive after the recipient's `Stop` hook reads the inbox but

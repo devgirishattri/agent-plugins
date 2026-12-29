@@ -283,7 +283,7 @@ _sw_launch_pane() {
     fi
   elif [ "$has_command" -eq 1 ]; then
     while IFS= read -r a; do
-      [ -n "$a" ] && argv+=("$a")
+      argv+=("$a")
     done < <(printf '%s' "$command_json" | jq -r '.[]')
   fi
 
@@ -523,11 +523,11 @@ _sw_ensure_session() {
   # The caller prints a "would-create" line per pane.
   [ "$DRY_RUN" -eq 0 ] || return 0
 
-  local start_dir
+  local start_dir initial_window
   start_dir="$(printf '%s' "$session_json" | jq -r '(.panes[0].cwd // empty)')"
   local new_args=(-d -s "$session_name")
   [ -n "$start_dir" ] && new_args+=(-c "$start_dir")
-  if ! tmux new-session "${new_args[@]}" 2>/dev/null; then
+  if ! initial_window="$(tmux new-session "${new_args[@]}" -P -F '#{window_id} #{window_index}' 2>/dev/null)"; then
     echo "ERROR: failed to create session \"$session_name\"" >&2
     return 1
   fi
@@ -537,6 +537,12 @@ _sw_ensure_session() {
   # (correctly, but uselessly) refuse to touch it as "unmanaged" forever.
   if ! sw_set_session_markers "$session_name" "$PROJECT_ID" "$session_id"; then
     echo "ERROR: created session \"$session_name\" but could not write its managed markers" >&2
+    return 1
+  fi
+  # tmux starts at base-index. Move only the window new-session just made.
+  if [ "${initial_window#* }" != "$window_index" ] &&
+     ! tmux move-window -s "=$session_name:${initial_window% *}" -t "=$session_name:$window_index"; then
+    echo "ERROR: could not move the initial window of \"$session_name\" to index $window_index" >&2
     return 1
   fi
 }
@@ -952,20 +958,12 @@ _sw_process_session() {
     fi
 
     if [ -z "$pane_id" ]; then
-      # NOTE: this is NOT the "optional pane, cwd unavailable" case — that is
-      # handled and `continue`d above (skip_unresolved="true"). Reaching here
-      # with optional="true" means the cwd resolved just fine; the slot is
-      # simply missing a pane (usually a failed split — see SLOT_SPLIT_ERR),
-      # which is a real failure regardless of the pane's optional flag.
-      # Conflating the two here previously let a failed split on an optional
-      # pane report as a benign "skipped" and never increment
-      # SW_FAILED_SLOTS, so a topology that came up short of its plan could
-      # still print [started] for every pane it DID make and exit 0.
-      local slot_reason="${SLOT_SPLIT_ERR[$slot_idx]:-no pane slot available}"
+      # A preview never attempts a split. On apply even an optional pane
+      # must get a slot once its cwd has resolved.
       if [ "$DRY_RUN" -eq 1 ]; then
-        _sw_report "would-fail" "$session_name" "$pane_name" "$slot_reason"
-        SW_FAILED_SLOTS=$((SW_FAILED_SLOTS + 1))
+        _sw_report "would-create" "$session_name" "$pane_name" "missing pane"
       else
+        local slot_reason="${SLOT_SPLIT_ERR[$slot_idx]:-no pane slot available}"
         _sw_report "failed" "$session_name" "$pane_name" "$slot_reason"
         SW_FAILED_SLOTS=$((SW_FAILED_SLOTS + 1))
       fi

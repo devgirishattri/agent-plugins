@@ -59,6 +59,27 @@ _km_init_target() {
 }
 
 target=$(_km_init_target) || exit $?
+# The checks below compare path prefixes, so make a relative store absolute.
+# Python does this because the folder may not exist yet, so cd cannot. As in
+# the kernel, ".." leaves the real folder behind a symlink. Other symlinks stay
+# in the path, so the bootstrap checks still refuse them.
+case "$target" in
+  /*) : ;;
+  *)
+    target=$(python3 -I -c '
+import os, sys
+path = os.getcwd()
+for part in sys.argv[1].split("/"):
+    if part == "..":
+        if not os.path.isdir(path):
+            sys.exit("ERROR: cannot resolve the store path, not a folder: " + path)
+        path = os.path.dirname(os.path.realpath(path))
+    elif part not in ("", "."):
+        path = os.path.join(path, part)
+os.write(1, os.fsencode(path))
+' "$target") || exit 3
+    ;;
+esac
 
 if [ "$apply" -eq 0 ]; then
   echo "target: $target"

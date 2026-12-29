@@ -47,7 +47,7 @@ NO_SERVICES=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --config) CONFIG_OVERRIDE="${2:-}"; shift 2 ;;
+    --config) sw_require_value "$@"; CONFIG_OVERRIDE="$2"; shift 2 ;;
     --apply) APPLY_FLAG=1; shift ;;
     --adopt) ADOPT_FLAG=1; shift ;;
     --confirmed) CONFIRMED_FLAG=1; shift ;;

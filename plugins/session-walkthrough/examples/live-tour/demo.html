@@ -311,6 +311,8 @@
     if (menu.hidden) openMenu(); else closeMenu();
   });
   document.addEventListener('click', function (event) {
+    var tour = $('session-walkthrough-tour-root');
+    if (tour && tour.contains(event.target)) return;
     if (!menu.hidden && !menu.contains(event.target)) closeMenu();
   });
   document.addEventListener('keydown', function (event) { if (event.key === 'Escape') closeMenu(); });

@@ -56,7 +56,7 @@ fi
 
 printf 'invalid context name\n' > "$TMP/invalid-context-name.md"
 out=$(SESSION_CONTEXT_HOME="$TMP/name-store" bash "$HERE/save-context.sh" bad-name "$TMP/invalid-context-name.md" 2>&1); rc=$?
-if [ "$rc" -ne 0 ] && echo "$out" | grep -q "canonical snake_case"; then
+if [ "$rc" -ne 0 ] && <<< "$out" grep -q "canonical snake_case"; then
   pass "context_name_requires_snake_case"
 else
   fail "context_name_requires_snake_case" "rc=$rc out=$out"
@@ -67,7 +67,7 @@ mkdir -p "$STRICT_NAME_STORE/.history"
 printf 'legacy hyphen\n' > "$STRICT_NAME_STORE/legacy-name.md"
 out=$(SESSION_CONTEXT_HOME="$STRICT_NAME_STORE" bash "$HERE/list-contexts.sh" 2>&1)
 rc=$?
-if [ "$rc" -ne 0 ] && echo "$out" | grep -q "canonical snake_case"; then
+if [ "$rc" -ne 0 ] && <<< "$out" grep -q "canonical snake_case"; then
   pass "context_store_rejects_legacy_snapshot_names"
 else
   fail "context_store_rejects_legacy_snapshot_names" "rc=$rc out=$out"
@@ -76,7 +76,7 @@ rm -f "$STRICT_NAME_STORE/legacy-name.md"
 printf 'legacy history\n' > "$STRICT_NAME_STORE/.history/Legacy.20260710-000000Z.md"
 out=$(SESSION_CONTEXT_HOME="$STRICT_NAME_STORE" bash "$HERE/list-contexts.sh" 2>&1)
 rc=$?
-if [ "$rc" -ne 0 ] && echo "$out" | grep -q "canonical snake_case"; then
+if [ "$rc" -ne 0 ] && <<< "$out" grep -q "canonical snake_case"; then
   pass "context_store_rejects_legacy_history_names"
 else
   fail "context_store_rejects_legacy_history_names" "rc=$rc out=$out"
@@ -125,9 +125,9 @@ harden_out=$(
   fi
   rm -rf "$B"
 )
-if echo "$harden_out" | grep -q "RC0" && echo "$harden_out" | grep -q "STORE=700" \
-   && echo "$harden_out" | grep -q "HIST=700" && echo "$harden_out" | grep -q "FILE=600" \
-   && echo "$harden_out" | grep -q "HFILE=600" && echo "$harden_out" | grep -q "AUTO=600"; then
+if <<< "$harden_out" grep -q "RC0" && <<< "$harden_out" grep -q "STORE=700" \
+   && <<< "$harden_out" grep -q "HIST=700" && <<< "$harden_out" grep -q "FILE=600" \
+   && <<< "$harden_out" grep -q "HFILE=600" && <<< "$harden_out" grep -q "AUTO=600"; then
   pass "harden_migrates_legacy_modes"
 else
   fail "harden_migrates_legacy_modes" "out=$harden_out"
@@ -142,7 +142,7 @@ reject_out=$(
   harden_existing_contexts_dir "$B/store" >/dev/null 2>&1 && echo NESTED_ACCEPT || echo NESTED_REJECT
   rm -rf "$B"
 )
-if echo "$reject_out" | grep -q "ROOT_REJECT" && echo "$reject_out" | grep -q "NESTED_REJECT"; then
+if <<< "$reject_out" grep -q "ROOT_REJECT" && <<< "$reject_out" grep -q "NESTED_REJECT"; then
   pass "harden_rejects_symlinks"
 else
   fail "harden_rejects_symlinks" "out=$reject_out"
@@ -156,7 +156,7 @@ printf '# v2\n' > "$RMHOME/.history/rmproj.20200102-000000Z.md"
 printf '# other\n' > "$RMHOME/other.md"
 printf '# ov1\n' > "$RMHOME/.history/other.20200101-000000Z.md"
 out=$(SESSION_CONTEXT_HOME="$RMHOME" bash "$REMOVE_SCRIPT" rmproj 2>&1); rc=$?
-if [ "$rc" -eq 2 ] && echo "$out" | grep -q "REFUSED" && [ -f "$RMHOME/rmproj.md" ]; then
+if [ "$rc" -eq 2 ] && <<< "$out" grep -q "REFUSED" && [ -f "$RMHOME/rmproj.md" ]; then
   pass "remove_refuses_without_confirmed"
 else
   fail "remove_refuses_without_confirmed" "rc=$rc out=$out"
@@ -167,7 +167,7 @@ out=$(SESSION_CONTEXT_HOME="$RMHOME" bash "$REMOVE_SCRIPT" rmproj --confirmed 2>
 hist_left=$(ls "$RMHOME/.history/rmproj."*.md 2>/dev/null | wc -l | tr -d ' ')
 if [ "$rc" -eq 0 ] && [ ! -f "$RMHOME/rmproj.md" ] && [ "$hist_left" = "0" ] \
    && [ -f "$RMHOME/other.md" ] && [ -f "$RMHOME/.history/other.20200101-000000Z.md" ] \
-   && echo "$out" | grep -q "3 file(s) deleted"; then
+   && <<< "$out" grep -q "3 file(s) deleted"; then
   pass "remove_confirmed_deletes_snapshot_and_history"
 else
   fail "remove_confirmed_deletes_snapshot_and_history" "rc=$rc hist_left=$hist_left out=$out"
@@ -186,7 +186,7 @@ shape_out=$(
   echo "UNCHANGED=$([ "$before" = "$after" ] && echo yes || echo no)"
   rm -rf "$B"
 )
-if echo "$shape_out" | grep -q REJECT && echo "$shape_out" | grep -q "UNCHANGED=yes"; then
+if <<< "$shape_out" grep -q REJECT && <<< "$shape_out" grep -q "UNCHANGED=yes"; then
   pass "store_shape_reject_no_chmod"
 else
   fail "store_shape_reject_no_chmod" "out=$shape_out"
@@ -198,7 +198,7 @@ printf '# v1' > "$ORPH/.history/gone.20200101-000000Z.md"
 printf '# v2' > "$ORPH/.history/gone.20200102-000000Z.md"
 out=$(SESSION_CONTEXT_HOME="$ORPH" bash "$REMOVE_SCRIPT" gone --confirmed 2>&1); rc=$?
 left=$(ls "$ORPH/.history/gone."*.md 2>/dev/null | wc -l | tr -d ' ')
-if [ "$rc" -eq 0 ] && [ "$left" = "0" ] && echo "$out" | grep -q "orphaned history"; then
+if [ "$rc" -eq 0 ] && [ "$left" = "0" ] && <<< "$out" grep -q "orphaned history"; then
   pass "remove_orphan_history"
 else
   fail "remove_orphan_history" "rc=$rc left=$left out=$out"
@@ -206,7 +206,7 @@ fi
 
 # --- Test 14: removal errors only when NEITHER snapshot nor history exists ---
 out=$(SESSION_CONTEXT_HOME="$ORPH" bash "$REMOVE_SCRIPT" totally_absent --confirmed 2>&1); rc=$?
-if [ "$rc" -ne 0 ] && echo "$out" | grep -q "No current or archived context snapshot"; then
+if [ "$rc" -ne 0 ] && <<< "$out" grep -q "No current or archived context snapshot"; then
   pass "remove_errors_when_nothing_exists"
 else
   fail "remove_errors_when_nothing_exists" "rc=$rc out=$out"
@@ -214,7 +214,7 @@ fi
 
 # --- Test 14b: remove rejects an unexpected extra operand (capability boundary) ---
 out=$(SESSION_CONTEXT_HOME="$ORPH" bash "$REMOVE_SCRIPT" rmproj extra --confirmed 2>&1); rc=$?
-if [ "$rc" -ne 0 ] && echo "$out" | grep -q "unexpected argument"; then
+if [ "$rc" -ne 0 ] && <<< "$out" grep -q "unexpected argument"; then
   pass "remove_rejects_extra_operand"
 else
   fail "remove_rejects_extra_operand" "rc=$rc out=$out"
@@ -250,7 +250,7 @@ else
   fail "remove_dry_run_lists_and_keeps_files" "pre_ok=$pre_ok rc=$rc still_ok=$still_ok out=$out"
 fi
 out=$(SESSION_CONTEXT_HOME="$DRY" bash "$REMOVE_SCRIPT" rmproj --confirmed 2>&1); rc=$?
-if [ "$rc" -eq 0 ] && echo "$out" | grep -q "3 file(s) deleted" && [ ! -e "$DRY/rmproj.md" ] \
+if [ "$rc" -eq 0 ] && <<< "$out" grep -q "3 file(s) deleted" && [ ! -e "$DRY/rmproj.md" ] \
    && [ ! -e "$DRY/.history/rmproj.20200101-000000Z.md" ] && [ ! -e "$DRY/.history/rmproj.20200102-000000Z.md" ] \
    && [ -f "$DRY/other.md" ] && [ -f "$DRY/.history/other.20200101-000000Z.md" ]; then
   pass "remove_dry_run_count_matches_confirmed"
@@ -264,10 +264,10 @@ printf '# v1' > "$DORPH/.history/gone.20200101-000000Z.md"
 printf '# v2' > "$DORPH/.history/gone.20200102-000000Z.md"
 DORPHP="$(cd "$DORPH" && pwd -P)"
 out=$(SESSION_CONTEXT_HOME="$DORPH" bash "$REMOVE_SCRIPT" gone --dry-run 2>&1); rc=$?
-if [ "$rc" -eq 0 ] && echo "$out" | grep -qF "Orphaned history for 'gone' (no current snapshot)." \
-   && echo "$out" | grep -qxF "$DORPHP/.history/gone.20200101-000000Z.md" \
-   && echo "$out" | grep -qxF "$DORPHP/.history/gone.20200102-000000Z.md" \
-   && echo "$out" | grep -qF "Would delete 2 file(s)." \
+if [ "$rc" -eq 0 ] && <<< "$out" grep -qF "Orphaned history for 'gone' (no current snapshot)." \
+   && <<< "$out" grep -qxF "$DORPHP/.history/gone.20200101-000000Z.md" \
+   && <<< "$out" grep -qxF "$DORPHP/.history/gone.20200102-000000Z.md" \
+   && <<< "$out" grep -qF "Would delete 2 file(s)." \
    && [ "$(printf '%s\n' "$out" | tail -n 1)" = "Would delete 2 file(s)." ] \
    && [ "$(printf '%s\n' "$out" | sed -n '3p')" = "Orphaned history for 'gone' (no current snapshot)." ] \
    && [ -f "$DORPH/.history/gone.20200101-000000Z.md" ] && [ -f "$DORPH/.history/gone.20200102-000000Z.md" ]; then
@@ -278,7 +278,7 @@ fi
 # Control: a name WITH a current snapshot does not print the orphan notice.
 DRY2="$TMP/drystore2"; mkdir -p "$DRY2"; printf '# s\n' > "$DRY2/present.md"
 out=$(SESSION_CONTEXT_HOME="$DRY2" bash "$REMOVE_SCRIPT" present --dry-run 2>&1); rc=$?
-if [ "$rc" -eq 0 ] && ! echo "$out" | grep -q "Orphaned history" && echo "$out" | grep -qF "Would delete 1 file(s)."; then
+if [ "$rc" -eq 0 ] && ! <<< "$out" grep -q "Orphaned history" && <<< "$out" grep -qF "Would delete 1 file(s)."; then
   pass "remove_dry_run_orphan_notice_control"
 else
   fail "remove_dry_run_orphan_notice_control" "rc=$rc out=$out"
@@ -293,8 +293,8 @@ chmod 755 "$DABS" "$DABS/.history"
 before="$(mode_of "$DABS") $(mode_of "$DABS/.history") $(mode_of "$DABS/keepme.md") $(mode_of "$DABS/.history/keepme.20200101-000000Z.md")"
 out=$(SESSION_CONTEXT_HOME="$DABS" bash "$REMOVE_SCRIPT" nosuchname --dry-run 2>&1); rc=$?
 after="$(mode_of "$DABS") $(mode_of "$DABS/.history") $(mode_of "$DABS/keepme.md") $(mode_of "$DABS/.history/keepme.20200101-000000Z.md")"
-if [ "$rc" -eq 1 ] && echo "$out" | grep -q "No current or archived context snapshot found for 'nosuchname'" \
-   && echo "$out" | grep -q "Available snapshots:" && echo "$out" | grep -qx "keepme" \
+if [ "$rc" -eq 1 ] && <<< "$out" grep -q "No current or archived context snapshot found for 'nosuchname'" \
+   && <<< "$out" grep -q "Available snapshots:" && <<< "$out" grep -qx "keepme" \
    && [ "$before" = "755 755 644 644" ] && [ "$before" = "$after" ]; then
   pass "remove_dry_run_absent_name_lists_available_no_chmod"
 else
@@ -304,7 +304,7 @@ fi
 # and its dry-run leaves the 0644 snapshot and 0755 dirs untouched too.
 out=$(SESSION_CONTEXT_HOME="$DABS" bash "$REMOVE_SCRIPT" keepme --dry-run 2>&1); rc=$?
 after="$(mode_of "$DABS") $(mode_of "$DABS/.history") $(mode_of "$DABS/keepme.md") $(mode_of "$DABS/.history/keepme.20200101-000000Z.md")"
-if [ "$rc" -eq 0 ] && echo "$out" | grep -qF "Would delete 2 file(s)." && [ "$after" = "$before" ]; then
+if [ "$rc" -eq 0 ] && <<< "$out" grep -qF "Would delete 2 file(s)." && [ "$after" = "$before" ]; then
   pass "remove_dry_run_present_snapshot_no_chmod"
 else
   fail "remove_dry_run_present_snapshot_no_chmod" "rc=$rc before=$before after=$after out=$out"
@@ -325,8 +325,8 @@ MX="$TMP/mxstore"; mkdir -p "$MX"; printf '# s\n' > "$MX/mxproj.md"
 for order in "--dry-run --confirmed" "--confirmed --dry-run"; do
   # shellcheck disable=SC2086
   out=$(SESSION_CONTEXT_HOME="$MX" bash "$REMOVE_SCRIPT" mxproj $order 2>/dev/null); rc=$?
-  if [ "$rc" -eq 1 ] && echo "$out" | grep -qF "ERROR: Usage: remove-context.sh <project-name> (--dry-run | --confirmed)" \
-     && echo "$out" | grep -qF "List available snapshots with the context-list command." \
+  if [ "$rc" -eq 1 ] && <<< "$out" grep -qF "ERROR: Usage: remove-context.sh <project-name> (--dry-run | --confirmed)" \
+     && <<< "$out" grep -qF "List available snapshots with the context-list command." \
      && [ -f "$MX/mxproj.md" ]; then
     pass "remove_dry_run_confirmed_exclusive ($order)"
   else
@@ -335,7 +335,7 @@ for order in "--dry-run --confirmed" "--confirmed --dry-run"; do
 done
 # Control: either flag alone is accepted for the same store.
 out=$(SESSION_CONTEXT_HOME="$MX" bash "$REMOVE_SCRIPT" mxproj --dry-run 2>&1); rc=$?
-if [ "$rc" -eq 0 ] && ! echo "$out" | grep -q "ERROR: Usage" && echo "$out" | grep -qF "Would delete 1 file(s)."; then
+if [ "$rc" -eq 0 ] && ! <<< "$out" grep -q "ERROR: Usage" && <<< "$out" grep -qF "Would delete 1 file(s)."; then
   pass "remove_dry_run_alone_accepted_control"
 else
   fail "remove_dry_run_alone_accepted_control" "rc=$rc out=$out"
@@ -348,20 +348,20 @@ printf '# a1\n' > "$BND/.history/rmproj.20200101-000000Z.md"
 printf '# b\n' > "$BND/rmproj_two.md"
 printf '# b1\n' > "$BND/.history/rmproj_two.20200101-000000Z.md"
 out=$(SESSION_CONTEXT_HOME="$BND" bash "$REMOVE_SCRIPT" rmproj --dry-run 2>&1); rc=$?
-if [ "$rc" -eq 0 ] && ! echo "$out" | grep -q "rmproj_two" && echo "$out" | grep -qF "Would delete 2 file(s)."; then
+if [ "$rc" -eq 0 ] && ! <<< "$out" grep -q "rmproj_two" && <<< "$out" grep -qF "Would delete 2 file(s)."; then
   pass "remove_dry_run_exact_name_boundary"
 else
   fail "remove_dry_run_exact_name_boundary" "rc=$rc out=$out"
 fi
 # Control: the sibling name is itself previewable (its own files are matched).
 out=$(SESSION_CONTEXT_HOME="$BND" bash "$REMOVE_SCRIPT" rmproj_two --dry-run 2>&1); rc=$?
-if [ "$rc" -eq 0 ] && echo "$out" | grep -q "rmproj_two.md" && echo "$out" | grep -qF "Would delete 2 file(s)."; then
+if [ "$rc" -eq 0 ] && <<< "$out" grep -q "rmproj_two.md" && <<< "$out" grep -qF "Would delete 2 file(s)."; then
   pass "remove_dry_run_boundary_sibling_control"
 else
   fail "remove_dry_run_boundary_sibling_control" "rc=$rc out=$out"
 fi
 out=$(SESSION_CONTEXT_HOME="$BND" bash "$REMOVE_SCRIPT" rmproj --confirmed 2>&1); rc=$?
-if [ "$rc" -eq 0 ] && echo "$out" | grep -q "2 file(s) deleted" && [ ! -e "$BND/rmproj.md" ] \
+if [ "$rc" -eq 0 ] && <<< "$out" grep -q "2 file(s) deleted" && [ ! -e "$BND/rmproj.md" ] \
    && [ -f "$BND/rmproj_two.md" ] && [ -f "$BND/.history/rmproj_two.20200101-000000Z.md" ]; then
   pass "remove_confirmed_leaves_sibling_name"
 else
@@ -373,7 +373,7 @@ for bad in "Bad.Name" "../x"; do
   NOSTORE="$TMP/nostore-${#bad}"
   out=$(SESSION_CONTEXT_HOME="$NOSTORE" bash "$REMOVE_SCRIPT" "$bad" --dry-run 2>&1); rc=$?
   # The validator's own error must be what rejected it (not a parser error).
-  if [ "$rc" -ne 0 ] && [ ! -e "$NOSTORE" ] && echo "$out" | grep -q "canonical snake_case"; then
+  if [ "$rc" -ne 0 ] && [ ! -e "$NOSTORE" ] && <<< "$out" grep -q "canonical snake_case"; then
     pass "remove_dry_run_invalid_name_no_store ($bad)"
   else
     fail "remove_dry_run_invalid_name_no_store ($bad)" "rc=$rc exists=$([ -e "$NOSTORE" ] && echo yes || echo no) out=$out"
@@ -383,7 +383,7 @@ done
 # (documented, accepted), proving the no-directory assertion above can fail.
 NOSTORE="$TMP/nostore-valid"
 out=$(SESSION_CONTEXT_HOME="$NOSTORE" bash "$REMOVE_SCRIPT" valid_name --dry-run 2>&1); rc=$?
-if [ "$rc" -eq 1 ] && [ -d "$NOSTORE" ] && echo "$out" | grep -q "(none)"; then
+if [ "$rc" -eq 1 ] && [ -d "$NOSTORE" ] && <<< "$out" grep -q "(none)"; then
   pass "remove_dry_run_valid_name_bootstraps_store_control"
 else
   fail "remove_dry_run_valid_name_bootstraps_store_control" "rc=$rc out=$out"
@@ -396,7 +396,7 @@ printf '# s\n' > "$UNK/rmproj.md"
 printf '# h\n' > "$UNK/.history/rmproj.20200101-000000Z.md"
 for mode_flag in "--dry-run" "--confirmed"; do
   out=$(SESSION_CONTEXT_HOME="$UNK" bash "$REMOVE_SCRIPT" rmproj --bogus "$mode_flag" 2>&1); rc=$?
-  if [ "$rc" -eq 1 ] && echo "$out" | grep -qF "ERROR: unknown option '--bogus'." \
+  if [ "$rc" -eq 1 ] && <<< "$out" grep -qF "ERROR: unknown option '--bogus'." \
      && [ -f "$UNK/rmproj.md" ] && [ -f "$UNK/.history/rmproj.20200101-000000Z.md" ]; then
     pass "remove_rejects_unknown_option ($mode_flag)"
   else
@@ -405,7 +405,7 @@ for mode_flag in "--dry-run" "--confirmed"; do
 done
 # Control: without the bogus option the same fixture previews fine (exit 0).
 out=$(SESSION_CONTEXT_HOME="$UNK" bash "$REMOVE_SCRIPT" rmproj --dry-run 2>&1); rc=$?
-if [ "$rc" -eq 0 ] && echo "$out" | grep -qF "Would delete 2 file(s)." && ! echo "$out" | grep -q "unknown option"; then
+if [ "$rc" -eq 0 ] && <<< "$out" grep -qF "Would delete 2 file(s)." && ! <<< "$out" grep -q "unknown option"; then
   pass "remove_unknown_option_fixture_control"
 else
   fail "remove_unknown_option_fixture_control" "rc=$rc out=$out"
@@ -569,7 +569,7 @@ printf '%s\n' "$$" > "$BAD_RECLAIM_STORE/.knowledge-context.lock/pid"
 chmod 600 "$BAD_RECLAIM_STORE/.knowledge-context.lock/pid"
 mkdir -m 755 "$BAD_RECLAIM_STORE/.knowledge-context.lock/.reclaim"
 bad_reclaim_out=$(SESSION_CONTEXT_HOME="$BAD_RECLAIM_STORE" bash "$HERE/list-contexts.sh" 2>&1); bad_reclaim_rc=$?
-if [ "$bad_reclaim_rc" -ne 0 ] && echo "$bad_reclaim_out" | grep -q "reclaim claim must be mode 700"; then
+if [ "$bad_reclaim_rc" -ne 0 ] && <<< "$bad_reclaim_out" grep -q "reclaim claim must be mode 700"; then
   pass "loose_reclaim_claim_rejected"
 else
   fail "loose_reclaim_claim_rejected" "rc=$bad_reclaim_rc out=$bad_reclaim_out"
@@ -629,8 +629,8 @@ xr_residue=$(find "$XR_STORE" -mindepth 1 \( -name '.knowledge-context.lock' -o 
 xr_sibling=$(find "${XR_STORE}.knowledge-context-stale."* -maxdepth 0 -print -quit 2>/dev/null)
 chmod 755 "$XR_PARENT"
 if [ "$xr_rc1" -eq 0 ] && [ "$xr_rc2" -eq 0 ] \
-   && echo "$xr_out1" | grep -qF "proj_xr" \
-   && echo "$xr_out2" | grep -qF "proj_xr" \
+   && <<< "$xr_out1" grep -qF "proj_xr" \
+   && <<< "$xr_out2" grep -qF "proj_xr" \
    && grep -qF "survives lock turnover" "$XR_STORE/proj_xr.md" \
    && [ "$xr_parent_before" = "$xr_parent_after" ] \
    && [ -z "$xr_residue" ] && [ -z "$xr_sibling" ]; then
@@ -652,7 +652,7 @@ printf '%s\n' "$orph_dead" > "$ORPHAN_Q/pid"
 chmod 600 "$ORPHAN_Q/pid"
 mkdir -m 700 "$ORPHAN_Q/.reclaim"
 orph_out=$(SESSION_CONTEXT_HOME="$ORPHAN_STORE" bash "$HERE/list-contexts.sh" 2>&1); orph_rc=$?
-if [ "$orph_rc" -eq 0 ] && echo "$orph_out" | grep -qF "proj_orphan" \
+if [ "$orph_rc" -eq 0 ] && <<< "$orph_out" grep -qF "proj_orphan" \
    && [ ! -e "$ORPHAN_Q" ] \
    && [ ! -e "$ORPHAN_STORE/.knowledge-context.lock" ]; then
   pass "orphaned_quarantine_swept_under_lock"
@@ -666,7 +666,7 @@ mkdir -m 700 "$EVIL_STORE"
 mkdir -m 700 "$TMP/evil-target"
 ln -s "$TMP/evil-target" "$EVIL_STORE/.knowledge-context-stale.12345"
 evil_out=$(SESSION_CONTEXT_HOME="$EVIL_STORE" bash "$HERE/list-contexts.sh" 2>&1); evil_rc=$?
-if [ "$evil_rc" -ne 0 ] && echo "$evil_out" | grep -q "quarantine cannot be a symbolic link" \
+if [ "$evil_rc" -ne 0 ] && <<< "$evil_out" grep -q "quarantine cannot be a symbolic link" \
    && [ -e "$TMP/evil-target" ] && [ -L "$EVIL_STORE/.knowledge-context-stale.12345" ]; then
   pass "quarantine_symlink_rejected_not_followed"
 else
@@ -676,8 +676,8 @@ fi
 # --- Test 21: unset SESSION_CONTEXT_HOME fails closed with inherited/relaunch guidance ---
 unset_out=$(env -u SESSION_CONTEXT_HOME bash "$HERE/list-contexts.sh" 2>&1); unset_rc=$?
 if [ "$unset_rc" -ne 0 ] \
-   && echo "$unset_out" | grep -q "inherited" \
-   && echo "$unset_out" | grep -q "relaunch"; then
+   && <<< "$unset_out" grep -q "inherited" \
+   && <<< "$unset_out" grep -q "relaunch"; then
   pass "unset_home_fails_closed_with_relaunch_guidance"
 else
   fail "unset_home_fails_closed_with_relaunch_guidance" "rc=$unset_rc out=$unset_out"

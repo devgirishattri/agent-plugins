@@ -26,6 +26,6 @@ Rules:
 - `SETUP` and `TRUST` need user attention. Never accept a dialog. `HIDDEN` means copy mode or a pane behind a zoomed pane. `HIDDEN`, `BUSY`, `MOVING`, `SYNCHRONIZED` and `UNKNOWN` block input. `UNKNOWN` can also mean that `python3` is missing.
 - For `UNCERTAIN` or a Wake-ID, check [delivery history](../references/delivery.md). The original sender can confirm a clear composer. After that sender retires, the exact recipient can also use `--confirm-clear` on that ID after verifying empty input. This sends no keys and leaves receipt unchanged.
 - Flag a `Location` that differs from the intended repository or worktree.
-- Backlog `ready/total` counts time-eligible rows, including held requests. `ok(backlog)` does not establish receipt.
+- Backlog `ready/total` counts time-eligible rows, including held requests. `ok(backlog)` does not establish receipt. Messages for an earlier pane with the same name are not included. A line below the table gives their number.
 - `STALE(pid)` means the recorded PID is no longer live. A subsequent send can reclaim a lock with a recorded dead PID. `STALE(?)` means the PID is missing or unreadable and leaves ownership unresolved.
 - With no arguments, the check covers the current session. Pass a name to check one pane. Pass `--all` for every session.

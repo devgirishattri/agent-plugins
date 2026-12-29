@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # delete-all-sessions.sh - Bulk-delete every Codex session for ONE project path.
-# Usage: delete-all-sessions.sh --plan|--confirmed [project-path]
+# Usage: delete-all-sessions.sh --plan [project-path]
+#        delete-all-sessions.sh --confirmed --preview-sha256 HASH [project-path]
 #   No project-path arg: uses the current working directory's project.
 # SAFETY:
 #   - Scoped to one project path; refuses "all"/global wipes.
@@ -11,13 +12,33 @@ set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 CONFIRMATION="${1:-}"
-FILTER="${2:-$(pwd)}"
 
-if [ "$#" -gt 2 ] || { [ "$CONFIRMATION" != "--confirmed" ] && [ "$CONFIRMATION" != "--plan" ]; }; then
-    echo "CANCELLED: Explicit final confirmation is required before bulk deletion."
-    echo "Only run this helper with --confirmed after the user answers the final confirmation question affirmatively."
+usage() {
+    echo "CANCELLED: Explicit final confirmation is required before bulk deletion." >&2
+    echo "Preview with --plan. After confirmation use --confirmed --preview-sha256 HASH for the same project." >&2
     exit 2
-fi
+}
+
+case "$CONFIRMATION" in
+    --plan|--confirmed) shift ;;
+    *) usage ;;
+esac
+FILTER=""
+PREVIEW_SHA=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --preview-sha256)
+            [ "$CONFIRMATION" = --confirmed ] && [ -z "$PREVIEW_SHA" ] && [[ "${2:-}" =~ ^[a-f0-9]{64}$ ]] || usage
+            PREVIEW_SHA="$2"
+            shift ;;
+        *)
+            [ -z "$FILTER" ] || usage
+            FILTER="$1" ;;
+    esac
+    shift
+done
+[ "$CONFIRMATION" = --plan ] || [ -n "$PREVIEW_SHA" ] || usage
+[ -z "$FILTER" ] && FILTER="$(pwd)"
 
 if [ "$FILTER" = "all" ]; then
     echo "ERROR: Refusing a global wipe. Pass a single project path (defaults to the current dir)."
@@ -25,7 +46,7 @@ if [ "$FILTER" = "all" ]; then
     exit 1
 fi
 
-if echo "$FILTER" | grep -qE '(^|/)\.\.(/|$)'; then
+if <<< "$FILTER" grep -qE '(^|/)\.\.(/|$)'; then
     echo "ERROR: Invalid path (path traversal not allowed)"
     exit 1
 fi
@@ -36,11 +57,27 @@ plan=$(python3 "$SCRIPT_DIR/session-metadata.py" delete-plan --project "$FILTER"
 echo "Project: $FILTER"
 printf 'STATUS\tSESSION_ID\tTHREAD\tREASON\n'
 [ -z "$plan" ] || printf '%s\n' "$plan"
-session_ids=$(printf '%s\n' "$plan" | awk -F '\t' '$1 == "ELIGIBLE" { print $2 }')
+session_ids=$(printf '%s\n' "$plan" | awk -F '\t' '$1 == "ELIGIBLE" { print $2 }') || exit 1
 skipped=$(printf '%s\n' "$plan" | awk -F '\t' '$1 == "SKIP" { count++ } END { print count+0 }')
 total=$(printf '%s\n' "$plan" | awk -F '\t' '$1 == "ELIGIBLE" { count++ } END { print count+0 }')
 echo "Plan: $total eligible | $skipped skipped"
-[ "$CONFIRMATION" != "--plan" ] || exit 0
+
+# delete-plan sorts by UUID. Only eligible IDs in the approved project count.
+if command -v shasum >/dev/null 2>&1; then hasher=(shasum -a 256); else hasher=(sha256sum); fi
+if ! digest=$(printf '%s\0' "$FILTER" "$session_ids" | "${hasher[@]}") ||
+   ! [[ "${digest%% *}" =~ ^[a-f0-9]{64}$ ]]; then
+    echo "ERROR: cannot hash the preview. A working shasum or sha256sum is required." >&2
+    exit 1
+fi
+digest=${digest%% *}
+if [ "$CONFIRMATION" = --plan ]; then
+    printf 'Preview SHA256\t%s\n' "$digest"
+    exit 0
+fi
+if [ "$digest" != "$PREVIEW_SHA" ]; then
+    echo "REFUSED: session selection changed. Nothing was deleted. Preview again and obtain fresh confirmation." >&2
+    exit 1
+fi
 
 if [ -z "$session_ids" ]; then
     echo "No eligible sessions to delete for project: $FILTER"

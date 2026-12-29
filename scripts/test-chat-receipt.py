@@ -312,6 +312,39 @@ fi'''
         self.assertEqual(self.queue.read_text().count('\n'), 1003 - 20, 'one batch')
         self.assertLess(time.monotonic() - start, 60, 'the time limit of one hook')
 
+    def test_a_batch_repairs_modes_without_repetition(self):
+        self.send(OLD, 'read-this')
+        record = self.copy(OLD, range(9))[0]
+        log, tool = self.root / 'modes', self.root / 'chmod'
+        tool.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\nexec /bin/chmod "$@"\n')
+        tool.chmod(0o700)
+        self.queue.parent.chmod(0o777)
+        record.chmod(0o666)
+        self.assertEqual(self.hook().count('read-this'), 10)
+        self.assertEqual([path.stat().st_mode & 0o777 for path in (self.queue.parent, record)], [0o700, 0o600])
+        self.assertLess(log.read_text().count('\n'), 80, 'a few calls for each message, not one for each check')
+
+    def test_one_shell_repairs_modes_again(self):
+        self.send(OLD, 'read-this')
+        code = r'''source "$PLUGIN_ROOT/scripts/lib.sh"; cd "$MESSAGES_DIR" || exit 1
+if [ "$1" = bsd ] && stat -c %h . >/dev/null 2>&1; then
+  stat() {
+    local mask=0177777
+    [ "$1" = -f ] || return 1
+    [[ "$2" != *Lp ]] || mask=0777
+    printf '%s %o\n' "$(command stat -c %h "$3")" "$((0x$(command stat -c %f "$3") & mask))"
+  }
+fi
+for i in 1 2; do
+  chmod 755 . queue; chmod 4600 "$2"
+  ensure_messages_dir && private_record_state "$2" "$MESSAGES_DIR" "$MESSAGES_DIR/queue" || exit 1
+  for path in . queue "$2"; do ls -ld "$path" | cut -c1-10; done
+done'''
+        for stat in ('native', 'bsd'):
+            with self.subTest(stat=stat):
+                modes = self.call(2, '-c', code, 'modes', stat, str(self.mail / 'deliveries' / OLD))
+                self.assertEqual(modes.split(), ['drwx------', 'drwx------', '-rw-------'] * 2)
+
     def test_more_messages_than_a_pipe_holds(self):
         # The hook stopped reading, and the inbox reader ended with the lock.
         self.send(OLD, 'read-this' + 'x' * 1500)
@@ -724,6 +757,19 @@ delivery_transition reviewer %2 "$(delivery_identity %2 reviewer)" "$1" emitting
         self.assertIn('state=held', self.status(held))
         self.assertIn('state=emitting', self.status(uncertain))
 
+    def test_health_counts_only_messages_for_this_pane(self):
+        def health(epoch):
+            return self.call(1, self.peer / 'scripts/pane-health.sh', 'reviewer', provider=self.peer, epoch=epoch)
+        self.send(OLD, 'first')
+        self.send(NEW, 'second')
+        self.assertIn('\t2/2\t', health('100'))
+        self.assertNotIn('older', health('100'))
+        # Another pane takes the name and gets a message of its own.
+        self.call(1, self.peer / 'scripts/send-message.sh', '--quiet', 'reviewer', 'third', provider=self.peer, epoch='200')
+        shown = health('200')
+        self.assertIn('\t0/1\t', shown)
+        self.assertIn('reviewer: 2 older messages were for an earlier pane', shown)
+
     def test_delayed_drain_control_and_retired_instance(self):
         self.send(NEW, 'normal')
         self.assertIn('normal', self.hook())
@@ -1044,6 +1090,24 @@ class Codex(Receipt, unittest.TestCase):
         self.assertIn('second', self.hook(event=again))
         self.assertEqual(self.hook(event=again), '')
         self.assertEqual((self.root / 'thread%2').read_text().split(), [f'77:100:%2:{os.getpid()}:{os.getpid()}', session])
+
+    def test_wake_in_the_shared_background_server(self):
+        # Its hooks belong to no pane, whatever terminal started the server.
+        session = '01234567-89ab-7def-8123-456789abcdef'
+        self.send(OLD, 'private-text')
+        event = dict(hook_event_name='UserPromptSubmit', session_id=session, prompt=f'[chat:{OLD}]')
+        for settings in (dict(TEST_PID='999999999'), dict(TEST_PID='999999999', TMUX='')):
+            with self.subTest(settings=settings):
+                normal, self.env = self.env, dict(self.env, **settings)
+                shown = self.hook(event=event)
+                self.assertIn(f'codex --no-daemon resume {session}', shown)
+                self.assertNotIn('private-text', shown)
+                for other in (dict(event, prompt='continue'), dict(event, prompt=f'About [chat:{OLD}]'),
+                              dict(event, hook_event_name='Stop')):
+                    self.assertEqual('', self.hook(event=other))
+                self.env = normal
+        self.assertIn(' stage=queued ', self.status(OLD))
+        self.assertIn('private-text', self.hook(event=event))
 
 
 if __name__ == '__main__':

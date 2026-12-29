@@ -38,7 +38,7 @@ class SessionNamesTest(unittest.TestCase):
         self.index = self.data / "session_index.jsonl"
         # These fixtures exercise local index parsing, including a PATH
         # without Codex. Native lookup and fallback have separate test suites.
-        self.env = dict(os.environ, CODEX_HOME=str(self.data), SESSION_MANAGER_BACKEND="filesystem")
+        self.env = dict(os.environ, HOME=str(root), CODEX_HOME=str(self.data), SESSION_MANAGER_BACKEND="filesystem")
         self.no_jq = root / "no-jq"
         self.no_python = root / "no-python"
         for directory in (self.no_jq, self.no_python):
@@ -100,6 +100,19 @@ class SessionNamesTest(unittest.TestCase):
         result = self.run_script("list-sessions.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(result.stdout.startswith("(untitled)\t"))
+
+    def test_torn_utf8_title_does_not_hide_valid_names(self):
+        self.write_index([entry("Valid")])
+        with self.index.open("ab") as stream:
+            stream.write(b'{"thread_name":"partial\xc3')
+        result = self.run_script("list-sessions.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stdout.startswith("Valid\t"))
+        with self.index.open("a", encoding="utf-8") as stream:
+            stream.write("\n" + json.dumps(entry("Later")) + "\n")
+        result = self.run_script("prepare-delete.sh", SESSION_ID)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Later\t" + SESSION_ID, result.stdout)
 
     def test_search_selection_and_project_path(self):
         self.write_index([entry("Renamed session")])

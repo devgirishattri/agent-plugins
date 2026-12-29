@@ -65,6 +65,15 @@ MESSAGES_DIR="${SESSION_CHAT_TARGET_MESSAGES_DIR:-${CLAUDE_HOME:-$HOME/.claude}/
 # Never resolve an alias or change the inherited setting.
 while [[ "$MESSAGES_DIR" = */ && "$MESSAGES_DIR" != / ]]; do MESSAGES_DIR=${MESSAGES_DIR%/}; done
 
+# One operation checks the same few directories many times. Set the mode of each
+# one once, until ensure_messages_dir starts the next operation.
+PRIVATE_DIRS=""
+_private_dir() {
+  [[ "$PRIVATE_DIRS" != *"|$1|"* ]] || return 0
+  chmod 700 "$1" 2>/dev/null || return 1
+  PRIVATE_DIRS="$PRIVATE_DIRS|$1|"
+}
+
 # Lock the private messages tree to owner-only, and FAIL CLOSED on any unsafe
 # root. umask 077 already keeps *new* files/dirs private (0600/0700); this
 # additionally (a) re-asserts 0700 on the top dir every call in case it predates
@@ -83,7 +92,7 @@ harden_messages_dir() {
   # Fail closed if tightening itself fails: a dir we couldn't lock to 0700, a
   # migration chmod that didn't take, or a marker we couldn't write all mean we
   # cannot vouch for the tree's privacy — the caller must then refuse to write.
-  chmod 700 "$dir" 2>/dev/null || return 1
+  _private_dir "$dir" || return 1
   local marker="$dir/.perms-hardened-v1"
   # The marker itself is a leaf that could have been planted during a loose
   # window: a symlink here would either short-circuit hardening (if it resolves)
@@ -112,9 +121,10 @@ harden_messages_dir() {
 # callers (send/dispatch) print their own actionable error on failure.
 ensure_messages_dir() {
   local messages_dir="${1:-$MESSAGES_DIR}"
+  PRIVATE_DIRS=""
   # Never let `mkdir -p` materialize an attacker-planted symlink's target.
   [ -L "$messages_dir" ] && return 1
-  mkdir -p "$messages_dir" 2>/dev/null || true
+  [ -d "$messages_dir" ] || mkdir -p "$messages_dir" 2>/dev/null || true
   harden_messages_dir "$messages_dir"
 }
 
@@ -142,8 +152,7 @@ safe_messages_subdir() {
   # (e.g. 0777) after the perms marker would otherwise let another local user
   # write into the queue/archive. A chmod that cannot take means we can't vouch
   # for its privacy — fail closed.
-  chmod 700 "$path" 2>/dev/null || return 1
-  return 0
+  _private_dir "$path"
 }
 
 # Guard (and, in "create" mode, materialize) the queue subtree every inbox
@@ -186,10 +195,11 @@ safe_messages_file() {
   [ -f "$path" ] || return 1
   [ -O "$path" ] || return 1
   # Reject an extra hardlink to an outside ledger. GNU stat first, BSD fallback.
-  links=$(stat -c '%h' "$path" 2>/dev/null || stat -f '%l' "$path" 2>/dev/null)
+  # The mode comes along: BSD prints the file type and all bits.
+  links=$(stat -c '%h %a' "$path" 2>/dev/null || stat -f '%l %p' "$path" 2>/dev/null)
   case "$links" in
-    ''|*[!0-9]*) return 1 ;;
-    1) ;;
+    '1 600'|'1 100600') return 0 ;;
+    '1 '*) ;;
     *) return 1 ;;
   esac
   chmod 600 "$path" 2>/dev/null || return 1
@@ -462,10 +472,10 @@ resolve_pane() {
   # shift awk fields and silently become unreachable.
   if err_file="$(_tmux_err_file resolve-pane)"; then
     matches=$(tmux list-panes -a -F $'#{pane_id}\t#{@name}' 2>"$err_file" \
-      | awk -F'\t' -v want="$label" '$2 == want { print $1 }' | sed '/^$/d')
+      | awk -F'\t' -v want="$label" '("x" $2) == ("x" want) { print $1 }' | sed '/^$/d')
   else
     matches=$(tmux list-panes -a -F $'#{pane_id}\t#{@name}' 2>/dev/null \
-      | awk -F'\t' -v want="$label" '$2 == want { print $1 }' | sed '/^$/d')
+      | awk -F'\t' -v want="$label" '("x" $2) == ("x" want) { print $1 }' | sed '/^$/d')
   fi
   local tmux_err
   tmux_err=$(_pop_tmux_err resolve-pane)
@@ -961,7 +971,7 @@ mark_recent_id_unlocked() {
   expires=$((now + $(recent_id_ttl_ms)))
   local tmp
   tmp=$(messages_tmp_beside "$rf") || return 0
-  awk -F'\t' -v id="$id" '$1 != id' "$rf" > "$tmp" 2>/dev/null || true
+  awk -F'\t' -v id="$id" '("x" $1) != ("x" id)' "$rf" > "$tmp" 2>/dev/null || true
   mv -f "$tmp" "$rf" 2>/dev/null || rm -f "$tmp" 2>/dev/null
   printf '%s\t%s\n' "$id" "$expires" >> "$rf"
 }
@@ -1134,7 +1144,7 @@ dequeue_message_id() {
   safe_messages_file "$qf" || { release_lock "queue:${recipient}" "$lock"; return 1; }
   local tmp
   tmp=$(messages_tmp_beside "$qf") || { release_lock "queue:${recipient}" "$lock"; return 1; }
-  awk -F'\t' -v id="$id" '$1 != id' "$qf" > "$tmp" 2>/dev/null || true
+  awk -F'\t' -v id="$id" '("x" $1) != ("x" id)' "$qf" > "$tmp" 2>/dev/null || true
   mv -f "$tmp" "$qf" 2>/dev/null || rm -f "$tmp" 2>/dev/null
   release_lock "queue:${recipient}" "$lock"
 }

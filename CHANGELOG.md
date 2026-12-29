@@ -1,5 +1,98 @@
 # Changelog
 
+## Unreleased — Chat 0.25.4, Scheduler 0.11.2 and Workspace 0.35.5
+
+- Chat and Workspace no longer read an idle Codex pane as busy because a finished
+  row, such as a command or a search, is clipped at the right edge. In that state a
+  message stayed in the inbox until the next prompt. Clipping alone now counts only on
+  the last marked row above the input, because Codex draws its status there.
+  Both plugins carry the same reader and need this version.
+- Codex can run a session that starts with plain `codex` or `codex resume` in its
+  shared background server, outside its pane. Such a session cannot read its messages.
+  When a message wakes it, it now says so and names the command that helps:
+  `codex --no-daemon resume <id>`. Workspace panes are not affected, because Workspace
+  starts Codex with `-c` settings, and Codex then runs in the pane.
+- `pane-health` no longer counts messages for an earlier pane with the same name as
+  backlog. They cannot arrive in the new pane. A line below the table gives their number.
+- `check-replies` shows only the requests of the calling pane. Before, it showed the
+  requests of every pane that uses the same mailbox. It still shows all of them when
+  it finds no name for the calling pane.
+- Panes with names such as `1` and `01` no longer count as the same pane. Before, a
+  message to `1` could go to `01`, or fail because two panes seemed to match.
+- The `message-search` guides and its empty result now say what the archive holds:
+  pane, type and message ID, but not the text of ordinary messages. The full text of
+  dispatches stays searchable.
+- With ten waiting messages, the message hook needs about 25% less time on Claude and
+  45% less on Codex. It sets the mode of a folder once for each operation, and the mode
+  of a file only when it is wrong.
+- A second `/task-review` on Claude, for a task without a separate reviewer, no longer
+  claims that it sent a new request. It refuses, changes nothing, and names the
+  commands that close the task. Codex did this already.
+- Scheduler reads the answer of Chat in one step. The old way could, very rarely,
+  record a queued message as delivered.
+- The orchestrator guides say that a message arrives between two steps, and that an
+  agent that only waits ends its turn or keeps each wait to about one minute.
+- On a versioned config, `stop --pane` and `stop --worker` without `--force` no longer
+  close a worker whose turn is still running when the screen shows only the status row
+  and not "esc to interrupt".
+- With the tmux setting `base-index 1`, a new Workspace session shows the agent and no
+  longer an extra empty shell.
+- A service session can have the name `clients`, `probe`, `activity` or `holders`.
+  Before, `restart` stopped such a session and could not start it again.
+- `reconcile` previews a missing pane as `[would-create]`. Before, it announced a
+  failure that did not happen.
+- A service command keeps its empty arguments.
+- `plan --config` and `restart --config` without a path report the usage. Before,
+  `plan` never ended, and `restart` stopped with an "unbound variable" error.
+- In a compact workspace, starting a worker again with its label finds the running
+  worker, even if orchestrator 1 is not running. The worker keeps its owner, whatever
+  `--owner` says.
+- Changing the label of an environment no longer overlooks a running worker, and
+  `start --pane` no longer overlooks its browser. Under load, each check could fail
+  about once in 500 times.
+- The Workspace suite no longer pipes `echo` or `printf` into `grep -q`, which failed at
+  random under load.
+- No setting or stored data changes. To roll back, reinstall the previous versions.
+
+## Unreleased — Knowledge 0.10.1
+
+- A bare `[chat:<id>]` wake never triggers automatic recall, whatever
+  `KNOWLEDGE_RECALL_ON_AGENT_MESSAGES` says. Before, it added memories that match the
+  word "chat" to the context of the agent.
+- The check of documents covers several links to local Markdown files on one line, and
+  links with a `#part`. Before, it checked only the last one, so a missing file could pass.
+- A memory search that falls back to fewer words no longer stops at an outdated entry
+  that it cannot show. It tries the next words.
+- `init` with a relative `--store` from a subfolder proposes the right line for
+  `.gitignore`. Before, the first capture failed.
+- No setting or stored data changes. To roll back, reinstall the previous version.
+
+## Unreleased — Session Manager 2.0.2
+
+- Deleting all sessions of a project covers only the sessions of the preview. The
+  preview prints a hash of them, and the confirmed run needs this hash. If the
+  selection changed in the meantime, nothing is deleted. Before, a session that
+  started after the preview was deleted too. A direct call of the script with only
+  `--confirmed` is refused.
+- On Claude, the search keeps punctuation. Before, a request to delete `R&D` offered
+  the session `RD`.
+- On Claude, a quote in a title no longer cuts the title off, in the list and the search.
+- On Codex, one damaged row in the list of names no longer stops the listing.
+- No setting or stored data changes. To roll back, reinstall the previous version.
+
+## Unreleased — Session Walkthrough 0.4.2
+
+- The tour scrolls to a control that a panel hides. Before, it reported the control as
+  shown, without a highlight.
+- The highlight returns when the page removes a control and restores it later.
+- The setup of a step is not tried again after the user leaves the step.
+- In the demo, Next keeps the menu open.
+- No setting changes. To roll back, reinstall the previous version.
+
+## Unreleased — Chronos 0.2.1
+
+- Only the test suite changed. It no longer pipes text into `grep -q`.
+
 ## Unreleased — Chat 0.25.3
 
 - An answer that another agent asked for no longer waits for that agent's next

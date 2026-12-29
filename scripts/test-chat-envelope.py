@@ -158,7 +158,8 @@ class Envelope(unittest.TestCase):
                 messages, env = self.fixture(provider, 'report')
                 ts = str(int(time.time() * 1000))
                 sent = messages / 'sent-log.tsv'
-                sent.write_text(f'{ts}\taaaaaaaa\tlocal\tpeer\tsend\tlive\trequest\t\n')
+                sent.write_text(f'{ts}\taaaaaaaa\tlocal\tpeer\tsend\tlive\trequest\t\n'
+                                f'{ts}\tbbbbbbbb\tother\tpeer\tsend\tlive\trequest\t\n')
                 replies = messages / 'replies-log.tsv'
                 unexpected = [f'{ts}\taaaaaaaa\tother\tone\tlocal\t11111111',
                               f'{ts}\taaaaaaaa\tpeer\ttwo\tother\t22222222']
@@ -169,6 +170,12 @@ class Envelope(unittest.TestCase):
                 self.assertEqual(pending.returncode, 0, pending.stderr)
                 self.assertIn('unconfirmed', pending.stdout)
                 self.assertNotIn('\tverified:', pending.stdout)
+                self.assertNotIn('bbbbbbbb', pending.stdout, 'a request of another pane')
+                other = self.script(provider, dict(env, SESSION_CHAT_PANE_NAME='other'), 'check-replies.sh')
+                self.assertIn('bbbbbbbb', other.stdout)
+                self.assertNotIn('aaaaaaaa', other.stdout)
+                nobody = self.script(provider, dict(env, SESSION_CHAT_PANE_NAME=''), 'check-replies.sh')
+                self.assertRegex(nobody.stdout, r'(?s)aaaaaaaa.*bbbbbbbb')
                 valid = [f'{ts}\taaaaaaaa\tpeer\ttask-{i}\tlocal\t{i:016x}' for i in range(4)]
                 replies.write_text('\n'.join(unexpected + valid) + '\n')
                 report = self.script(provider, env, 'check-replies.sh')
@@ -183,6 +190,26 @@ class Envelope(unittest.TestCase):
                 legacy = self.script(provider, env, 'check-replies.sh')
                 self.assertIn('replied (recipient-unknown):peer', legacy.stdout)
                 self.assertNotIn('\tverified:', legacy.stdout)
+
+    def test_names_and_ids_that_look_like_numbers(self):
+        # awk compares such fields by value: 01 equals 1, and both IDs are infinite.
+        ids = {'01': '123456789012e345', '1': '923456789012e999'}
+        for provider in SCRIPTS:
+            with self.subTest(provider=provider):
+                messages, env = self.fixture(provider, 'numbers')
+                found = self.run_shell(provider, env, 'tmux() { printf "%%1\\t01\\n%%2\\t1\\n"; }; resolve_pane 01; resolve_pane 1')
+                self.assertEqual(found.stdout, '%1\n%2\n', found.stderr)
+                missing = self.run_shell(provider, env, 'tmux() { printf "%%1\\t01\\n"; }; resolve_pane 1')
+                self.assertNotEqual(missing.returncode, 0)
+                ts = str(int(time.time() * 1000))
+                for name, text in (('sent', ''.join(f'{ts}\t{uid}\t{pane}\tpeer\tsend\tlive\trequest\t\n' for pane, uid in ids.items())),
+                                   ('replies', f'{ts}\t{ids["01"]}\tpeer\t\t01\t{"1" * 16}\n')):
+                    (messages / f'{name}-log.tsv').write_text(text)
+                    (messages / f'{name}-log.tsv').chmod(0o600)
+                for pane, reply in (('01', 'verified:peer'), ('1', 'unconfirmed')):
+                    report = self.script(provider, dict(env, SESSION_CHAT_PANE_NAME=pane), 'check-replies.sh')
+                    rows = [row.split('\t') for row in report.stdout.splitlines()[1:] if '\t' in row]
+                    self.assertEqual([(row[0], row[5]) for row in rows], [(ids[pane], reply)], report.stderr)
 
     def test_generator_checks_od_status_without_pipefail(self):
         for provider in SCRIPTS:

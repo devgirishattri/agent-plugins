@@ -433,6 +433,11 @@ class Environments(unittest.TestCase):
             r = self.run_script('workspace-label', 'web', 'billing', env=dict(tenv, PATH=str(shim) + os.pathsep + tenv['PATH']))
             self.assertEqual(r.returncode, 1, r.stdout)
             self.assertIn('tmux did not answer', r.stderr)
+            # In a long list too, although grep stops reading at the first match.
+            (shim/'tmux').write_text('#!/bin/sh\nfor a; do [ "$a" != list-panes ] || { "%s" "$@" | awk \'{ for (i = 0; i < 40000; i++) print }\'; exit; }; done\nexec "%s" "$@"\n' % (real, real))
+            r = self.run_script('workspace-label', 'web', 'billing', env=dict(tenv, PATH=str(shim) + os.pathsep + tenv['PATH']))
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn('worker harness-sample-web-reviewer-auth is running', r.stderr)
             self.assertEqual(json.loads((state/'session-workspace/harness-sample/labels.json').read_text()), {'web': 'auth'})
         finally:
             box.teardown()

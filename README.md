@@ -14,13 +14,13 @@ Every plugin below ships for both providers at the same version number.
 
 | Plugin | Version | Purpose |
 |--------|---------|---------|
-| `session-manager` | 2.0.1 | List local sessions and delete sessions with explicit confirmation. |
-| `session-chat` | 0.25.3 | Name tmux panes, send messages and filter optional task updates |
-| `session-scheduler` | 0.11.1 | Assign and review tasks, retain decisions and reserve shared resources |
-| `knowledge` | 0.10.0 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.35.4 | Manage tmux workers, services and Chrome DevTools, report usage and coordinate reviews |
-| `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
-| `session-walkthrough` | 0.4.1 | Guide users through changed controls with a live, clickable tour in a running app |
+| `session-manager` | 2.0.2 | List local sessions and delete sessions with explicit confirmation. |
+| `session-chat` | 0.25.4 | Name tmux panes, send messages and filter optional task updates |
+| `session-scheduler` | 0.11.2 | Assign and review tasks, retain decisions and reserve shared resources |
+| `knowledge` | 0.10.1 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
+| `session-workspace` | 0.35.5 | Manage tmux workers, services and Chrome DevTools, report usage and coordinate reviews |
+| `chronos` | 0.2.1 | Inject fresh current date/time context with every prompt for time/day-aware agents |
+| `session-walkthrough` | 0.4.2 | Guide users through changed controls with a live, clickable tour in a running app |
 
 This table is the fifth version site, after the two plugin manifests and the two
 marketplace files. Bump all five together; `scripts/validate-release.sh` fails
@@ -166,6 +166,11 @@ Choose any paths. Set the variables in the shell that launches Claude Code or
 Codex, or in your shell profile. Scripts that need them fail closed with an
 explicit error when they are unset; they do not guess a path.
 
+Start Codex with `codex --no-daemon`. Without this option, Codex can run the session
+in a shared background server, which keeps the variables of the terminal that started
+it. Workspace panes are not affected, because Workspace starts Codex with `-c`
+settings, and Codex then runs in the pane.
+
 In a workspace config, include `scheduler`, `contexts` or `messages` in
 `stores.pin`. Set `pin_to_session: true` on each pane group that needs the
 corresponding `SESSION_SCHEDULER_HOME`, `SESSION_CONTEXT_HOME` or
@@ -188,6 +193,10 @@ list shows active sessions. Use `--archived-only` for archived sessions or
 For `session-delete`, supply a name or ID, or select a session from the list.
 Check the full ID before confirming. Use `--all` only to delete sessions in
 the current project. Both paths require a separate final confirmation.
+For `--all`, review the eligible session IDs before confirming. The agent
+passes the approved preview hash with `--confirmed --preview-sha256 HASH`.
+Both providers use `shasum` or `sha256sum` to check the project and eligible IDs.
+If the selection changes, the helper deletes nothing. Preview again and confirm the new list.
 
 On Claude, deleting one session removes everything Claude Code keeps for it:
 the transcript and any set-aside copies (`<session>.orphaned-*.jsonl`,
@@ -391,6 +400,12 @@ be any size, and a draft stays in place. On Claude, a plugin monitor announces
 a request that is still queued when the agent is idle. On Codex, the sender
 runs `codex queue` for the session that the recipient's last hook recorded.
 A Codex session without a prompt yet still needs a readable input line.
+
+Codex can run a session that starts with plain `codex` or `codex resume` in its
+shared background server. The hooks of that session run outside its pane, so it
+cannot read its messages. Start it with `codex --no-daemon` or
+`codex --no-daemon resume <id>`. Workspace panes are not affected, because
+Workspace starts Codex with `-c` settings, and Codex then runs in the pane.
 
 A draft containing only spaces can look empty when the cursor is at Home.
 

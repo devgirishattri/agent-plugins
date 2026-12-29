@@ -272,6 +272,22 @@ exit 0
         self.run_helper(f,'executor','task-review.sh',task,'ready',extra={'PROBE_ID_STDERR':'Message id: '+'c'*16})
         self.assertEqual(self.data(f,task)['meta']['review_request_msg_id'],'a'*16)
 
+    def test_second_review_without_a_reviewer_is_refused(self):
+        for provider in PROVIDERS:
+            with self.subTest(provider=provider):
+                f=self.fixture(provider,'no-reviewer')
+                self.run_helper(f,'master','task-new.sh','plain task')
+                task=next((Path(f['env']['SESSION_SCHEDULER_HOME'])/'tasks').glob('*.json')).stem
+                self.run_helper(f,'master','task-assign.sh','executor',task,'work')
+                self.run_helper(f,'executor','task-review.sh',task,'commit 1')
+                review=self.task_path(f,task).read_bytes(); self.reset_log(f)
+                again=self.run_helper(f,'executor','task-review.sh',task,'commit 2',ok=False)
+                self.assertEqual(again.returncode,1,again.stdout+again.stderr)
+                self.assertIn('no pending external reviewer dispatch',again.stderr)
+                self.assertNotIn('retried',again.stdout)
+                self.assertEqual(self.task_path(f,task).read_bytes(),review)
+                self.assertEqual(list(f['log'].iterdir()),[])
+
     def test_reassignment_clears_request_id(self):
         for provider in PROVIDERS:
             with self.subTest(provider=provider):

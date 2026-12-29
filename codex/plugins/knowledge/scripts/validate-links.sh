@@ -22,7 +22,8 @@ url_decode() {
 while IFS= read -r file; do
   # Extract markdown links to local .md files: [text](./path.md) or [text](path.md)
   # Uses sed instead of grep -P for macOS compatibility
-  # read trims the spaces that Markdown allows between "(" and the target.
+  # Drop the #part and the spaces that Markdown allows around the target first.
+  # What is left decides whether the link names a local .md file.
   while read -r link; do
     dir=$(dirname "$file")
     target="$dir/$(url_decode "$link")"
@@ -31,9 +32,9 @@ while IFS= read -r file; do
       echo "BROKEN: $file -> $link (expected at $target)"
       broken=$((broken + 1))
     fi
-  done < <(grep -o '\[.*\]([^)]*.md)' "$file" 2>/dev/null | \
-    sed 's/.*(\(.*\.md\))/\1/' | sed 's|^\./||' | \
-    grep -v '^http' || true)
+  done < <(grep -oE ']\([^)]*\)' "$file" 2>/dev/null | \
+    sed -e 's/^]([[:space:]]*//' -e 's/)$//' -e 's/#.*//' -e 's/[[:space:]]*$//' -e 's|^\./||' | \
+    grep '\.md$' | grep -viE '^https?://' || true)
 
   # Extract Related: header references like `doc1.md`, `doc2.md`
   # These are plain file names in backticks, not URLs, so they are not decoded.

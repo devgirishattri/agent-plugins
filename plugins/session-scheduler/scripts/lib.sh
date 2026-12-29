@@ -620,7 +620,7 @@ session_chat_ack() {
       0|3|"$SESSION_CHAT_UNSUBMITTED")
         SESSION_CHAT_ACK_STATUS="dispatched"
         [ "$dc" = "$SESSION_CHAT_UNSUBMITTED" ] && sched_warn_unsubmitted "$target" "$event ack"
-        if [ "$dc" = "3" ] || [ "$dc" = "$SESSION_CHAT_UNSUBMITTED" ] || printf '%s\n' "$dack" | grep -qE '^(Queued dispatch to |Submitted dispatch wake )'; then
+        if [ "$dc" = "3" ] || [ "$dc" = "$SESSION_CHAT_UNSUBMITTED" ] || grep -qE '^(Queued dispatch to |Submitted dispatch wake )' <<< "$dack"; then
           SESSION_CHAT_ACK_OBSERVED="queued"
         else
           SESSION_CHAT_ACK_OBSERVED="delivered"
@@ -1553,7 +1553,7 @@ verdict_notify() {
     sched_warn_unsubmitted "$to" "verdict notification"
     _vn_out queued; return 0
   fi
-  if [ "$dc" = "3" ] || { [ "$dc" = "0" ] && printf '%s\n' "$dout" | grep -qE '^(Queued dispatch to |Submitted dispatch wake )'; }; then
+  if [ "$dc" = "3" ] || { [ "$dc" = "0" ] && grep -qE '^(Queued dispatch to |Submitted dispatch wake )' <<< "$dout"; }; then
     _vn_out queued; return 0
   fi
   if [ "$dc" = "0" ]; then

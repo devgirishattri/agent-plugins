@@ -1204,8 +1204,8 @@ workspace stop development --pane web-executor --confirmed
   <reasons>` and exits 1 when a scheduler task assigned to it is still
   `assigned`, a task it reviews is in `review`, its session-chat inbox queue
   holds unread messages (the plan's messages store and both providers' default
-  inboxes), its screen shows a running turn (`esc to interrupt`), or tmux does
-  not answer whether one is running. Reserve
+  inboxes), its screen shows a running turn (`esc to interrupt` or the live
+  status row), or tmux does not answer whether one is running. Reserve
   `--force` for a user-directed override. After a pane stops, the session's
   standard layout is applied again.
 - **Where it applies.** Only the mapped executor and reviewer roles, and never

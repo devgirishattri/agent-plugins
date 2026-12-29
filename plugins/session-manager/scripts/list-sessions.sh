@@ -85,7 +85,16 @@ find "$SCAN_DIR" -maxdepth 2 -name '*.jsonl' -type f 2>/dev/null | while read -r
     project_path=$(project_path_from_transcript "$jsonl_file" "$project_dir")
 
     # Extract last custom-title entry (session can be renamed multiple times)
-    custom_title=$(grep -a '"type":"custom-title"' "$jsonl_file" 2>/dev/null | tail -1 | sed -n 's/.*"customTitle":"\([^"]*\)".*/\1/p') || true
+    # Skip escaped quotes when finding the end. Mask other escapes only after
+    # an even number of backslashes, then decode quote, slash and backslash once.
+    custom_title=$(grep -a '"type":"custom-title"' "$jsonl_file" 2>/dev/null | tail -1 | sed -E '
+        s/.*"customTitle":"(([^"\\]|\\.)*)".*/\1/
+        t mask
+        d
+        :mask
+        s@(^|[^\\])((\\\\)*)\\(u[[:xdigit:]]{4}|[^"\\/])@\1\2 @g
+        t mask
+        s@\\(["\\/])@\1@g') || true
     if [ -z "$custom_title" ]; then
         custom_title="(untitled)"
     fi

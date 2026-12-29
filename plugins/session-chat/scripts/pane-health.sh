@@ -59,7 +59,7 @@ fi
 PANE_ROWS=$(printf '%s\n' "$RAW_ROWS" | awk -F'\t' '$1 != ""')
 
 if [ -n "$TARGET" ]; then
-  PANE_ROWS=$(printf '%s\n' "$PANE_ROWS" | awk -F'\t' -v want="$TARGET" '$1 == want')
+  PANE_ROWS=$(printf '%s\n' "$PANE_ROWS" | awk -F'\t' -v want="$TARGET" '("x" $1) == ("x" want)')
   if [ -z "$PANE_ROWS" ]; then
     echo "ERROR: No pane named '$TARGET'. Run /panes all to see all available named panes." >&2
     exit 1
@@ -75,8 +75,9 @@ NOW=$(now_ms)
 NAME_LIST=$(printf '%s\n' "$PANE_ROWS" | awk -F'\t' '{ print $1 }')
 
 queue_backlog() {
-  # queue_backlog <name> <pane_id> -> "ready/total" for that pane's runtime dir
-  local name="$1" pane_id="$2"
+  # queue_backlog <name> <pane_id> <identity> -> "ready/total older". Only this
+  # pane can get its messages, so those for an earlier pane count as older.
+  local name="$1" pane_id="$2" identity="$3"
   local dir qf
   dir=$(target_messages_dir_for_pane "$pane_id")
   qf=$(queue_file_for "$name" "$dir")
@@ -89,18 +90,23 @@ queue_backlog() {
     return 0
   fi
   # A quiet message waits for the next prompt, so it needs no attention.
-  awk -F'\t' -v now="$NOW" -v ledger="$dir/deliveries/" '
-    function quiet(id,    line, last) {
-      if (id !~ /^[a-zA-Z0-9_-]+$/) return 0
-      while ((getline line < (ledger id)) > 0) if (line ~ /\t(staged|submitted|blocked|uncertain)\t/) last = line
+  awk -F'\t' -v now="$NOW" -v ledger="$dir/deliveries/" -v pane="$identity" '
+    function read_record(id,    line, part) {
+      last = target = ""
+      if (id !~ /^[a-zA-Z0-9_-]+$/) return
+      while ((getline line < (ledger id)) > 0) {
+        if (target == "") { split(line, part, "\t"); target = part[2] }
+        if (line ~ /\t(staged|submitted|blocked|uncertain)\t/) last = line
+      }
       close(ledger id)
-      return last ~ /\tblocked\tquiet$/
     }
     $1 != "" {
+      read_record($1)
+      if (pane != "" && target ~ /^[0-9]+:/ && target != pane) { older++; next }
       total++
-      if (($4 !~ /^[0-9]+$/ || $4 <= now) && !quiet($1)) ready++
+      if (($4 !~ /^[0-9]+$/ || $4 <= now) && last !~ /\tblocked\tquiet$/) ready++
     }
-    END { printf "%d/%d", ready + 0, total + 0 }
+    END { printf "%d/%d %d", ready, total, older }
   ' "$qf" 2>/dev/null || printf '0/0'
 }
 
@@ -124,6 +130,7 @@ lock_state() {
 
 OK=0
 PROBLEMS=0
+OLDER=""
 printf 'NAME\tPANE\tSTATUS\tCOMMAND\tLOCATION\tBACKLOG\tSEND-LOCK\tWAKE-ID\n'
 while IFS=$'\t' read -r name pane_id dead cmd path; do
   [ -n "$name" ] || continue
@@ -135,13 +142,15 @@ while IFS=$'\t' read -r name pane_id dead cmd path; do
   fi
   if validate_label "$name" >/dev/null 2>&1; then
     dir=$(target_messages_dir_for_pane "$pane_id")
-    backlog=$(queue_backlog "$name" "$pane_id")
+    identity=$(delivery_identity "$pane_id" "$name") || identity=""
+    read -r backlog older <<< "$(queue_backlog "$name" "$pane_id" "$identity")"
+    [ "${older:-0}" = 0 ] || OLDER="${OLDER}${name}: ${older} older messages were for an earlier pane with this name. They cannot arrive in this one."$'\n'
     lock=$(lock_state "$(wake_lock_path "$name" "$dir")")
   elif [ "$status" = ok ]; then
     status=UNKNOWN
   fi
   if [ "$status" = ok ]; then
-    if identity=$(delivery_identity "$pane_id" "$name"); then
+    if [ -n "$identity" ]; then
       wake_frame "$pane_id" "$name" "$identity"
       if [ "$FRAME_STATE" != EMPTY ]; then status="$FRAME_STATE"; fi
       # Read only the ID. Health never emits captured text or edits a pane.
@@ -171,5 +180,6 @@ $PANE_ROWS
 EOF_ROWS
 
 echo "—"
+printf '%s' "$OLDER"
 echo "${OK} healthy, ${PROBLEMS} needing attention. UNSUBMITTED = unsubmitted input. Leave drafts, partial input and trust or setup choices to the user. For a pending wake, check delivery-status.sh ID before acting. Do not resend. Backlog counts time-eligible rows, including held requests."
 exit 0

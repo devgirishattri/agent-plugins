@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -36,7 +37,8 @@ class Boundaries(unittest.TestCase):
         self.log = self.root / "delete.log"
         self.native = self.root / "native.json"
         self.native.write_text("[]")
-        self.env.update(CODEX_HOME=str(self.home), SESSION_CHAT_TARGET_MESSAGES_DIR=str(self.messages),
+        self.env.update(HOME=str(self.root), CODEX_HOME=str(self.home),
+                        SESSION_CHAT_TARGET_MESSAGES_DIR=str(self.messages),
                         SESSION_MANAGER_BACKEND="auto", SESSION_MANAGER_TEST_LOG=str(self.log),
                         SESSION_MANAGER_TEST_NATIVE_ROWS=str(self.native),
                         PATH=str(self.bin) + os.pathsep + os.environ["PATH"])
@@ -52,6 +54,7 @@ class Boundaries(unittest.TestCase):
                         '[ "$1" = delete ] && [ "$2" = --force ] || exit 2\n'
                         'printf "%s\\n" "$3" >> "$SESSION_MANAGER_TEST_LOG"\n')
         mock.chmod(0o700)
+        self.assertEqual(shutil.which("codex", path=self.env["PATH"]), str(mock))
 
     def run_script(self, plugin, script, *args):
         return subprocess.run(["bash", str(PLUGINS / plugin / "scripts" / script), *args],
@@ -66,8 +69,20 @@ class Boundaries(unittest.TestCase):
         path = self.home / "sessions" / f"rollout-{SID}.jsonl"
         path.write_text(json.dumps({"type": "session_meta", "payload": {"id": SID, "cwd": str(project)}}) + "\n")
 
-    def bulk(self):
-        return self.run_script("session-manager", "delete-all-sessions.sh", "--confirmed", str(self.project))
+    def preview_sha(self):
+        result = self.run_script("session-manager", "delete-all-sessions.sh", "--plan", str(self.project))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_no_delete()
+        hashes = [line.split("\t")[1] for line in result.stdout.splitlines() if line.startswith("Preview SHA256\t")]
+        self.assertEqual(len(hashes), 1, result.stdout)
+        self.assertRegex(hashes[0], r"^[a-f0-9]{64}$")
+        return hashes[0]
+
+    def bulk(self, digest=None):
+        if digest is None:
+            digest = self.preview_sha()
+        return self.run_script("session-manager", "delete-all-sessions.sh", "--confirmed",
+                               "--preview-sha256", digest, str(self.project))
 
     def assert_no_delete(self):
         self.assertFalse(self.log.exists() and self.log.read_text(), "native delete was invoked")
@@ -97,7 +112,7 @@ class Boundaries(unittest.TestCase):
         self.transcript(self.project)
         self.native.write_text(json.dumps([dict(id=SID, cwd=str(self.other), updatedAt=1)]))
         self.env["SESSION_MANAGER_TEST_OFFLINE"] = "1"
-        result = self.bulk()
+        result = self.bulk("0" * 64)
         self.assert_no_delete()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("native", result.stdout + result.stderr)
@@ -105,7 +120,7 @@ class Boundaries(unittest.TestCase):
     def test_bulk_filesystem_backend_refused(self):
         self.transcript(self.project)
         self.env["SESSION_MANAGER_BACKEND"] = "filesystem"
-        result = self.bulk()
+        result = self.bulk("0" * 64)
         self.assert_no_delete()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("native", result.stdout + result.stderr)
@@ -114,6 +129,7 @@ class Boundaries(unittest.TestCase):
         # Preflight matches; the binding changes before the mutation check.
         self.transcript(self.project)
         self.native.write_text(json.dumps([dict(id=SID, cwd=str(self.project), updatedAt=1)]))
+        digest = self.preview_sha()
         changed=self.root / "changed.json"
         changed.write_text(json.dumps([dict(id=SID,cwd=str(self.other),updatedAt=1)]))
         mock = self.bin / "codex"
@@ -123,7 +139,7 @@ class Boundaries(unittest.TestCase):
                             'if [ "$1" = app-server ]; then\n'
                             f'  if [ -e {marker} ]; then SESSION_MANAGER_TEST_NATIVE_ROWS={shlex.quote(str(changed))}; export SESSION_MANAGER_TEST_NATIVE_ROWS; else : > {marker}; fi\n')
         mock.write_text(code)
-        result = self.bulk()
+        result = self.bulk(digest)
         self.assert_no_delete()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("project", result.stdout + result.stderr)
@@ -134,7 +150,7 @@ class Boundaries(unittest.TestCase):
         second="22222222-2222-4222-8222-222222222222"
         (self.home/"sessions"/f"rollout-{second}.jsonl").write_text(json.dumps({"type":"session_meta","payload":{"id":second,"cwd":str(self.project)}})+"\n")
         self.env["SESSION_MANAGER_TEST_OFFLINE"]="1"
-        result=self.bulk()
+        result=self.bulk("0" * 64)
         self.assertNotEqual(result.returncode,0)
         self.assert_no_delete()
         self.assertEqual(result.stderr.count("bulk deletion requires native metadata"),1)
@@ -157,6 +173,37 @@ class Boundaries(unittest.TestCase):
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertIn("ELIGIBLE\t"+SID,result.stdout)
         self.assert_no_delete()
+
+    def test_bulk_requires_preview_hash(self):
+        first = dict(id=SID, cwd=str(self.project), updatedAt=1)
+        second = dict(id="22222222-2222-4222-8222-222222222222", cwd=str(self.project), updatedAt=1)
+        self.native.write_text(json.dumps([first]))
+        preview = self.run_script("session-manager", "delete-all-sessions.sh", "--plan", str(self.project))
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertIn("ELIGIBLE\t" + SID, preview.stdout)
+        self.assertNotIn(second["id"], preview.stdout)
+        self.native.write_text(json.dumps([first, second]))
+        result = self.run_script("session-manager", "delete-all-sessions.sh", "--confirmed", str(self.project))
+        self.assert_no_delete()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--preview-sha256", result.stdout + result.stderr)
+
+    def test_bulk_rejects_changed_membership_before_any_delete(self):
+        other = "22222222-2222-4222-8222-222222222222"
+        first = dict(id=SID, cwd=str(self.project), updatedAt=1)
+        second = dict(id=other, cwd=str(self.project), updatedAt=1)
+        self.native.write_text(json.dumps([first]))
+        digest = self.preview_sha()
+        for rows in ([first, second], [second], []):
+            self.native.write_text(json.dumps(rows))
+            result = self.bulk(digest)
+            self.assert_no_delete()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Preview again", result.stderr)
+        self.native.write_text(json.dumps([first, second]))
+        result = self.bulk()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.log.read_text().splitlines(), [SID, other])
 
     def test_bulk_temporary_connection_control(self):
         self.native.write_text(json.dumps([dict(id=SID,cwd=str(self.project),updatedAt=1)]))

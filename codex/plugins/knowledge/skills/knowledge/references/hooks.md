@@ -91,8 +91,11 @@ Unset or any other value keeps the routing described above. The variable has an
 effect only when `KNOWLEDGE_AUTO_RECALL` enables prompt recall. It never changes
 the SessionStart index or a manual lookup with `$knowledge:recall`.
 
-With the filter on, the hook skips recall only when the whole prompt is one
-verified Session Chat delivery. Scheduler notifications use the same transport.
+A bare `[chat:<id>]` wake never triggers recall, whatever this variable says.
+The hook checks no notice for it.
+
+For other prompts with the filter on, the hook skips recall only when the whole
+prompt is one verified Session Chat delivery. Scheduler notifications use the same transport.
 Before each live paste, Session Chat writes a notice to `notices/` in its message
 store. The notice holds a SHA-256 digest and no message text. The hook checks the
 exact prompt, the recipient pane and the message ID against that notice. It then
@@ -100,6 +103,7 @@ removes the notice. A notice works once and expires after 10 minutes.
 
 | Prompt under the filter | Automatic recall |
 |---|---|
+| A bare `[chat:<id>]` wake | Skipped |
 | One verified message or dispatch pointer | Skipped |
 | A notification mixed with other text | Runs |
 | A copied, repeated, altered or expired notification | Runs |

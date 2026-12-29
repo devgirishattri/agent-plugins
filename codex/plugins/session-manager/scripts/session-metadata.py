@@ -295,7 +295,7 @@ def filesystem_rows(home, archived=False):
     names_module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(names_module)
     try:
-        with (home/"session_index.jsonl").open() as stream:
+        with (home/"session_index.jsonl").open(encoding="utf-8", errors="replace") as stream:
             names = names_module.latest_names(stream)
     except OSError:
         names = {}

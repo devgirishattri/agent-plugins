@@ -33,7 +33,8 @@ RUNNING_MODE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --config)
-      CONFIG_OVERRIDE="${2:-}"
+      sw_require_value "$@"
+      CONFIG_OVERRIDE="$2"
       shift 2
       ;;
     --json)

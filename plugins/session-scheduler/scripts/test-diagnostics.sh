@@ -43,7 +43,7 @@ ckx() { # ckx <label> '<shell expression>' (may contain pipes)
 }
 
 # A long-lived process whose pid stands in for a live lock holder.
-sleep 600 & HOLD_PID=$!
+sleep 3600 & HOLD_PID=$!
 
 # ---------------------------------------------------------------- shims -----
 # One PATH directory of controllable shims; every shim is inert unless its DG_*

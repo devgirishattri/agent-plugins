@@ -476,6 +476,8 @@ echo " 4242  4240  4240 Sl+  /sample apps/codex"
             self.check_frame(scripts, home, env, "BUSY 1 0", "busy")
 
     def test_busy_status_children(self):
+        def clipped(row):
+            return row.ljust(79, ".") + "…"
         for provider, scripts in sources.items():
             home, env = self.fixture("healthy", provider)
             for runtime, history, busy in (
@@ -483,6 +485,16 @@ echo " 4242  4240  4240 Sl+  /sample apps/codex"
                     ("codex", ["• Working (11m 1…", "  Reading files"], True),
                     ("codex", ["• Working (8s • esc to interrupt)", "• Queued follow-up inputs",
                                "  ↳ Then run the checks", "    shift+← edit last queued message"], True),
+                    ("codex", [clipped("• Reading the plan"), "  └ Tip: try a command"], True),
+                    ("codex", [clipped("• Reading the plan"), "• Messages to be submitted after next tool call",
+                               "  ↳ Then run the checks"], True),
+                    # Codex clips finished rows too. Its status comes after them.
+                    ("codex", [clipped("• Ran git status"), "• Working (8s • esc to interrupt)"], True),
+                    ("codex", [clipped("• Ran git status"), "  └ (no output)", "• Done"], False),
+                    ("codex", [clipped("• Exited (status 1) git diff"), "", "▸ Worked for 8s"], False),
+                    ("codex", [clipped("• Open the sample page"), "", "■ Conversation interrupted"], False),
+                    ("codex", ["• Ran python3 -c 'print(1, 2, …", "• All pass (12 tests • 3 skipped)"], False),
+                    ("codex", ["• Open the More (…) menu, then page (2…).", "• Done"], False),
                     # Transcript prose is indented, so quoted UI text is not live.
                     ("codex", ["• The pane showed this text:", "  • Working (8s • esc to interrupt)",
                                "  Review hooks", "  Worked for 8s"], False),

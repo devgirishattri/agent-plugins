@@ -216,7 +216,7 @@ declare -a PANE_ARGS=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --config) CONFIG_OVERRIDE="${2:-}"; shift 2 ;;
+    --config) sw_require_value "$@"; CONFIG_OVERRIDE="$2"; shift 2 ;;
     --pane)
       if [ $# -lt 2 ] || [ -z "$2" ] || [ "${2#-}" != "$2" ]; then
         echo "ERROR: --pane requires a pane name" >&2; usage; exit 1
@@ -238,7 +238,7 @@ while [ $# -gt 0 ]; do
       shift 2 ;;
     # Internal: workspace-restart became this process and knows who called it. The
     # value can be empty, for a plain terminal.
-    --restart-caller) RESTARTED=1; SW_RESTART_CALLER="${2:-}"; shift 2 ;;
+    --restart-caller) sw_require_value "$@"; RESTARTED=1; SW_RESTART_CALLER="$2"; shift 2 ;;
     --show) SHOW_FLAG=1; shift ;;
     --hide) HIDE_FLAG=1; shift ;;
     --no-agents) NO_AGENTS=1; shift ;;
@@ -506,11 +506,16 @@ fi
 
 # --- peers: one worker for an orchestrator -------------------------------------
 if [ "$WORKER_FORM" -eq 1 ]; then
+  if sw_advisory && [ -z "$LABEL_ARG" ]; then
+    LABEL_ARG="$(sw_random_worker_label "$CHECKOUT_ARG" "$ROLE_ARG")" || exit 1
+  fi
+  # A compact label reuses its recorded owner even when the default owner is down.
+  EXISTING="$(printf '%s' "$CONFIG_JSON" | jq -c --arg c "$CHECKOUT_ARG" --arg r "$ROLE_ARG" --arg l "$LABEL_ARG" '
+    [(.sessions // [])[] | . as $s | (.panes // [])[] | select(.worker != null and .worker.checkout == $c and .worker.role == $r and .worker["label"] == $l)
+     | {name, session: $s.name, owner: .worker.owner}][0] // empty')"
+  EX_OWNER="$(printf '%s' "$EXISTING" | jq -r '.owner')"
   if sw_advisory; then
-    WORKER_OWNER="${OWNER_ARG:-$(sw_default_owner)}" || exit 1
-    if [ -z "$LABEL_ARG" ]; then
-      LABEL_ARG="$(sw_random_worker_label "$CHECKOUT_ARG" "$ROLE_ARG")" || exit 1
-    fi
+    WORKER_OWNER="${EX_OWNER:-${OWNER_ARG:-$(sw_default_owner)}}" || exit 1
   elif [ "$SW_CALLER_KIND" = "orchestrator" ]; then
     WORKER_OWNER="$SW_CALLER_NAME"
   else
@@ -547,23 +552,13 @@ if [ "$WORKER_FORM" -eq 1 ]; then
   WORKER_NAME="$(sw_worker_name "$CONFIG_JSON" "$CHECKOUT_ARG" "$ROLE_ARG" "$LABEL_ARG")"
   if sw_advisory; then
     WORKER_SELECTION="$(sw_worker_selection "$ROLE_ARG" "$WORKER_NAME" "$WORKER_OWNER" "$RUNTIME_ARG" "$MODEL_ARG" "$EFFORT_ARG")" || exit 1
-    # A label that is in use names a worker in the session of its own orchestrator.
-    AGENT_ROWS="$(printf '%s' "$CONFIG_JSON" | jq -c --arg n "$WORKER_NAME" --arg s "$OWNER_SESSION_NAME" '
-      [{session: ([.sessions[] | select(any(.panes[]; .name == $n)) | .name][0] // $s), name: $n}]')" || exit 1
+    AGENT_ROWS="$(jq -nc --arg n "$WORKER_NAME" --arg s "$OWNER_SESSION_NAME" '[{session: $s, name: $n}]')" || exit 1
     sw_worker_launch_check "$AGENT_ROWS" || exit 1
     sw_cap_check "$AGENT_ROWS" || exit 1
   fi
   # A versioned worker is kept for its owner, held against another orchestrator.
-  EXISTING="$(printf '%s' "$CONFIG_JSON" | jq -c --arg c "$CHECKOUT_ARG" --arg r "$ROLE_ARG" --arg l "$LABEL_ARG" '
-    [(.sessions // [])[] | . as $s | (.panes // [])[] | select(.worker != null and .worker.checkout == $c and .worker.role == $r and .worker["label"] == $l)
-     | {name, session: $s.name, owner: .worker.owner}][0] // empty')"
   if [ -n "$EXISTING" ]; then
-    EX_OWNER="$(printf '%s' "$EXISTING" | jq -r '.owner')"
-    if sw_advisory; then
-      # An explicit label is an idempotency key even from a different pane.
-      OWNER_SESSION_ID="$(printf '%s' "$CONFIG_JSON" | jq -r --arg n "$WORKER_NAME" '.sessions[] | select(any(.panes[]; .name == $n)) | .id')"
-      WORKER_OWNER="$EX_OWNER"
-    elif [ "$EX_OWNER" != "$WORKER_OWNER" ]; then
+    if [ "$EX_OWNER" != "$WORKER_OWNER" ]; then
       sw_inst_report "held" "$(printf '%s' "$EXISTING" | jq -r '.session')" "$WORKER_NAME" "owner $EX_OWNER"
       exit 3
     fi
@@ -656,10 +651,10 @@ fi
 if [ "$SW_PANE_SUBSET" -eq 1 ]; then
   if printf '%s' "$PLAN_JSON" | jq -e --arg t "$TARGET" 'any(.sessions[] | select(.id == $t) | .panes[]; (.browser | not) and .port != null and .command != null)' >/dev/null; then
     command -v python3 >/dev/null 2>&1 || { echo "ERROR: python3 is required to check that a --pane dev server's port is free" >&2; exit 1; }
-    printf '%s' "$PLAN_JSON" | python3 "$HERE/service-ports.py" "$TARGET" "${SELECTED_PANES[@]}" || exit 1
+    printf '%s' "$PLAN_JSON" | python3 "$HERE/service-ports.py" :preflight "$TARGET" "${SELECTED_PANES[@]}" || exit 1
   fi
 elif printf '%s' "$PLAN_JSON" | jq -e '.schema_version == 5 or .schema_version == 6' >/dev/null && [ "$NO_SERVICES" -eq 0 ]; then
-  printf '%s' "$PLAN_JSON" | python3 "$HERE/service-ports.py" "$TARGET" || exit 1
+  printf '%s' "$PLAN_JSON" | python3 "$HERE/service-ports.py" :preflight "$TARGET" || exit 1
 fi
 
 sw_check_mcp_ports "$PLAN_JSON" "$TARGET" || exit 1
@@ -670,7 +665,7 @@ while IFS= read -r browser_json; do
   BROWSER_PANE="$(printf '%s' "$browser_json" | jq -r '.pane_name // ""')"
   if [ "$SW_PANE_SUBSET" -eq 1 ]; then
     # A --pane start claims and waits for a browser only when its pane is selected.
-    printf '%s\n' "${SELECTED_PANES[@]}" | grep -Fxq -- "$BROWSER_PANE" || continue
+    grep -Fxq -- "$BROWSER_PANE" < <(printf '%s\n' "${SELECTED_PANES[@]}") || continue
   fi
   if { [ "$TARGET" = "all" ] || [ "$TARGET" = "$BROWSER_SESSION_ID" ]; } && [ "$NO_SERVICES" -eq 0 ]; then
     command -v curl >/dev/null 2>&1 || { echo "ERROR: curl is required to verify browser readiness" >&2; exit 1; }

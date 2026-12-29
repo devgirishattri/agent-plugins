@@ -13,7 +13,8 @@ Subcommands (stdlib only, runs on the stock macOS python3 3.9):
                         nothing can be observed
   holders PORT          print one "PID<TAB>COMMAND" line per process holding
                         a LISTEN socket on PORT (best effort; may be empty)
-  TARGET [PANE...]      preflight, reading a workspace plan on stdin: refuse
+  :preflight TARGET [PANE...]
+                        read a workspace plan on stdin and refuse
                         (exit 1) when a selected service pane's port is
                         already bound by something other than that pane's own
                         live managed launch, and name the holding PID
@@ -409,10 +410,7 @@ def preflight(plan, target, selected=()):
 
 
 def main(argv):
-    if len(argv) < 2:
-        print('usage: service-ports.py probe|clients|activity|holders PORT | :before-stop TARGET [TTY...] | TARGET [PANE...]', file=sys.stderr)
-        return 2
-    if argv[1] in ('probe', 'clients', 'activity', 'holders'):
+    if len(argv) > 1 and argv[1] in ('probe', 'clients', 'activity', 'holders'):
         if len(argv) != 3 or not argv[2].isdigit() or not 0 < int(argv[2]) < 65536:
             print('ERROR: %s requires one TCP port' % argv[1], file=sys.stderr)
             return 2
@@ -428,9 +426,12 @@ def main(argv):
             for pid, comm in holders(port):
                 print('%d\t%s' % (pid, comm))
         return 0
-    if argv[1] == ':before-stop' and len(argv) > 2:
+    if len(argv) > 2 and argv[1] == ':before-stop':
         return before_stop(json.load(sys.stdin), argv[2], argv[3:])
-    return preflight(json.load(sys.stdin), argv[1], set(argv[2:]))
+    if len(argv) > 2 and argv[1] == ':preflight':
+        return preflight(json.load(sys.stdin), argv[2], set(argv[3:]))
+    print('usage: service-ports.py probe|clients|activity|holders PORT | :before-stop TARGET [TTY...] | :preflight TARGET [PANE...]', file=sys.stderr)
+    return 2
 
 
 if __name__ == '__main__':

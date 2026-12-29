@@ -70,6 +70,15 @@ MESSAGES_DIR="${SESSION_CHAT_TARGET_MESSAGES_DIR:-$CODEX_DIR/messages}"
 # Never resolve an alias or change the inherited setting.
 while [[ "$MESSAGES_DIR" = */ && "$MESSAGES_DIR" != / ]]; do MESSAGES_DIR=${MESSAGES_DIR%/}; done
 
+# One operation checks the same few directories many times. Set the mode of each
+# one once, until ensure_messages_dir starts the next operation.
+PRIVATE_DIRS=""
+_private_dir() {
+  [[ "$PRIVATE_DIRS" != *"|$1|"* ]] || return 0
+  chmod 700 "$1" 2>/dev/null || return 1
+  PRIVATE_DIRS="$PRIVATE_DIRS|$1|"
+}
+
 _require_private_message_dir() {
   local path="$1"
   if [ -L "$path" ]; then
@@ -83,12 +92,12 @@ _require_private_message_dir() {
     echo "ERROR: Refusing unsafe message directory: $path" >&2
     return 1
   fi
-  chmod 700 "$path" 2>/dev/null || return 1
+  _private_dir "$path"
 }
 
 _require_private_message_file_or_absent() {
   local path="$1"
-  _require_private_message_dir "$(dirname "$path")" || return 1
+  _require_private_message_dir "${path%/*}" || return 1
   if [ -L "$path" ]; then
     echo "ERROR: Refusing symbolic-link message file: $path" >&2
     return 1
@@ -99,8 +108,10 @@ _require_private_message_file_or_absent() {
       return 1
     fi
     local links
-    links=$(stat -c '%h' "$path" 2>/dev/null || stat -f '%l' "$path" 2>/dev/null) || return 1
-    if [ "$links" != "1" ]; then
+    # The mode comes along: BSD prints the file type and all bits.
+    links=$(stat -c '%h %a' "$path" 2>/dev/null || stat -f '%l %p' "$path" 2>/dev/null) || return 1
+    case "$links" in '1 600'|'1 100600') return 0 ;; esac
+    if [[ "$links" != "1 "* ]]; then
       echo "ERROR: Refusing multiply-linked message file: $path" >&2
       return 1
     fi
@@ -133,7 +144,7 @@ harden_messages_dir() {
     echo "ERROR: Refusing unsafe messages directory: $messages_dir" >&2
     return 1
   fi
-  chmod 700 "$messages_dir" 2>/dev/null || return 1
+  _private_dir "$messages_dir" || return 1
   local marker="$messages_dir/.perms-hardened-v1"
   _require_private_message_file_or_absent "$marker" || return 1
   if [ ! -e "$marker" ]; then
@@ -164,6 +175,7 @@ harden_messages_dir() {
 
 ensure_messages_dir() {
   local messages_dir="${1:-$MESSAGES_DIR}"
+  PRIVATE_DIRS=""
   if [ ! -e "$messages_dir" ]; then
     mkdir -p "$messages_dir" || return 1
   fi
@@ -421,9 +433,9 @@ resolve_pane() {
   # Tab delimiter: a legacy/manually-set name containing whitespace must not
   # shift awk fields and silently become unreachable.
   if err_file="$(_tmux_err_file resolve-pane)"; then
-    matches=$(tmux list-panes -a -F $'#{pane_id}\t#{@name}' 2>"$err_file" | awk -F'\t' -v label="$label" '$2 == label { print $1 }')
+    matches=$(tmux list-panes -a -F $'#{pane_id}\t#{@name}' 2>"$err_file" | awk -F'\t' -v label="$label" '("x" $2) == ("x" label) { print $1 }')
   else
-    matches=$(tmux list-panes -a -F $'#{pane_id}\t#{@name}' 2>/dev/null | awk -F'\t' -v label="$label" '$2 == label { print $1 }')
+    matches=$(tmux list-panes -a -F $'#{pane_id}\t#{@name}' 2>/dev/null | awk -F'\t' -v label="$label" '("x" $2) == ("x" label) { print $1 }')
   fi
   tmux_err=$(_pop_tmux_err resolve-pane)
   count=$(printf '%s\n' "$matches" | sed '/^$/d' | wc -l | tr -d ' ')
@@ -951,7 +963,7 @@ mark_recent_id_unlocked() {
   _require_private_message_file_or_absent "$rf" || return 1
   expires=$((now + $(recent_id_ttl_ms)))
   tmp=$(_message_temp_file "$rf") || return 1
-  awk -F'\t' -v id="$id" '$1 != id' "$rf" > "$tmp" 2>/dev/null || true
+  awk -F'\t' -v id="$id" '("x" $1) != ("x" id)' "$rf" > "$tmp" 2>/dev/null || true
   mv -f "$tmp" "$rf" 2>/dev/null || rm -f "$tmp" 2>/dev/null
   printf '%s\t%s\n' "$id" "$expires" >> "$rf"
 }
@@ -1036,7 +1048,7 @@ dequeue_message_id() {
   acquire_send_lock "$lock" "queue:${recipient}" || return 1
   _require_private_message_file_or_absent "$qf" || { release_send_lock "$lock"; return 1; }
   tmp=$(_message_temp_file "$qf") || { release_send_lock "$lock"; return 1; }
-  awk -F'\t' -v id="$id" '$1 != id' "$qf" > "$tmp" 2>/dev/null || true
+  awk -F'\t' -v id="$id" '("x" $1) != ("x" id)' "$qf" > "$tmp" 2>/dev/null || true
   mv -f "$tmp" "$qf" 2>/dev/null || rm -f "$tmp" 2>/dev/null
   release_send_lock "$lock"
 }

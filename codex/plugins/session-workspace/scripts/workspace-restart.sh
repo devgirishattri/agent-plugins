@@ -46,7 +46,7 @@ declare -a START_PASSTHRU=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --config) CONFIG_OVERRIDE="${2:-}"; START_PASSTHRU+=(--config "$2"); shift 2 ;;
+    --config) sw_require_value "$@"; CONFIG_OVERRIDE="$2"; START_PASSTHRU+=(--config "$2"); shift 2 ;;
     --no-save) NO_SAVE=1; shift ;;
     --no-agents|--no-services|--no-attach)
       [ "$1" != --no-agents ] || NO_AGENTS=1

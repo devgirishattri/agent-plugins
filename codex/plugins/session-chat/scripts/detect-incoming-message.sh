@@ -9,11 +9,14 @@
 #   Stop: whatever arrived after the last step.
 # Supported platforms: macOS, Linux
 
-# Quick exit if not inside tmux
-[ -z "${TMUX:-}" ] && exit 0
-
 # Read hook input from stdin
 HOOK_INPUT=$(cat)
+
+# Quick exit if not inside tmux. Codex can run a session in its shared background
+# server, whose hooks have the environment of the terminal that started it. Such a
+# session needs an answer to a wake that Chat typed into its pane.
+WAKE='\[chat:[a-f0-9]{16}\]'
+[ -n "${TMUX:-}" ] || [[ "$HOOK_INPUT" =~ \"prompt\"[[:space:]]*:[[:space:]]*\"$WAKE\" ]] || exit 0
 
 PLUGIN_ROOT="${PLUGIN_ROOT:-}"
 if [ -z "$PLUGIN_ROOT" ]; then
@@ -374,11 +377,21 @@ guidance() {
 }
 
 MY_INSTANCE=""
+thread_field='"session_id"[[:space:]]*:[[:space:]]*"([0-9a-f-]{36})"'
+if [ "$HAVE_LIB" = 0 ] && [[ "$LIVE_TEXT" =~ ^$WAKE$ ]]; then
+  # Without its pane, this session cannot read the message behind the wake.
+  reason=$(get_my_name 2>&1 >/dev/null)
+  [[ "$reason" == ERROR:* ]] || exit 0
+  reason=${reason%%$'\n'*} thread=""
+  reason=${reason%.}
+  [[ ! "$HOOK_INPUT" =~ $thread_field ]] || thread=" resume ${BASH_REMATCH[1]}"
+  emit_system_message "session-chat: a message waits for this pane, but this session cannot read it. ${reason#ERROR: }. Codex can run a session in its shared background server, outside its pane. In that case, the user must start it with \`codex --no-daemon$thread\`. Tell the user. Do not search for the message."
+  exit 0
+fi
 if [ "$HAVE_LIB" = 1 ]; then
   delivery_main_agent "$MY_PANE" || exit 0
   MY_INSTANCE=$(delivery_identity "$MY_PANE" "$MY_NAME" 2>/dev/null) || MY_INSTANCE=""
   # A sender that cannot type a wake uses this session with `codex queue`.
-  thread_field='"session_id"[[:space:]]*:[[:space:]]*"([0-9a-f-]{36})"'
   if [ -n "$MY_INSTANCE" ] && [[ "$HOOK_INPUT" =~ $thread_field ]]; then
     tmux set-option -p -t "$MY_PANE" @session_chat_thread "$MY_INSTANCE:$AGENT_PID ${BASH_REMATCH[1]} ${CODEX_HOME:-}" 2>/dev/null || true
   fi

@@ -62,6 +62,8 @@ if [ ! -f "$SENT_LOG" ]; then
   exit 0
 fi
 REPLIES_LOG=$(replies_log_file)
+# Several panes can share one mailbox. Without a verified pane, show all requests.
+ME=$(get_my_name --read-only 2>/dev/null) || ME=""
 
 NOW=$(now_ms)
 CUTOFF=$((NOW - SINCE_MIN * 60000))
@@ -86,8 +88,9 @@ age_human() {
 classify_replies() {
   [ -f "$REPLIES_LOG" ] || return 0
   awk -F'\t' -v id="$1" -v rf="$2" -v rt="$3" -v tf="$TASK_FILTER" '
-    $2 == id {
-      from = $3; task = (NF >= 4 ? $4 : ""); recip = (NF >= 5 ? $5 : "")
+    ("x" $2) == ("x" id) {
+      # Text, not numbers: 01 and 1 are different panes.
+      from = $3 ""; task = (NF >= 4 ? $4 "" : ""); recip = (NF >= 5 ? $5 "" : "")
       if (tf != "" && task != tf) next
       if (from != rt || rt == "") kind = "unexpected-sender"
       else if (NF <= 3) kind = "recipient-unknown"
@@ -163,7 +166,7 @@ while IFS=$'\037' read -r ts id req_from to type delivery excerpt req_task; do
     i=$((i + 1))
   done
   ROWS=$((ROWS + 1))
-done < <(awk -F'\t' 'BEGIN { OFS = "\037" } { gsub(/\037/, " "); print $1, $2, $3, $4, $5, $6, $7, $8 }' "$SENT_LOG")
+done < <(awk -F'\t' -v me="$ME" 'BEGIN { OFS = "\037" } me == "" || ("x" $3) == ("x" me) { gsub(/\037/, " "); print $1, $2, $3, $4, $5, $6, $7, $8 }' "$SENT_LOG")
 
 if [ "$ROWS" -eq 0 ]; then
   if [ -n "$TASK_FILTER" ]; then

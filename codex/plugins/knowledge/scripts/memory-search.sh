@@ -11,9 +11,9 @@
 # per-field weight-sum is computed once during the normal scoring pass, so a
 # subset score is a cheap intersection + weight-sum over already-known data,
 # never a re-scan. Subsets are tried widest-first (k = n-1 down to 1, atom
-# combinations in lexicographic order); the first non-empty intersection
-# wins. n > 10 atoms skips the combinatorial walk and falls back to the
-# single best-hit-count atom (ties -> leftmost) to keep the worst case
+# combinations in lexicographic order); the first one with a hit that scores
+# above zero wins. n > 10 atoms skips the combinatorial walk and tries single
+# atoms only, most hits first (ties -> leftmost), to keep the worst case
 # bounded. A degraded result is always reported explicitly (never silently
 # swapped in): stderr's `degraded:` line (TSV/recall) or the JSON object's
 # `degraded` key names both the winning subset and the dropped atoms.
@@ -648,36 +648,19 @@ def run_query(raw_query, extra_col=None):
     active_results = results
 
     if not results and n_atoms >= 2:
-        winning_combo = None
         if n_atoms > 10:
-            best_idx = None
-            best_count = -1
-            for i in range(n_atoms):
-                cnt = len(atom_hit_files[i])
-                if cnt > best_count:
-                    best_count = cnt
-                    best_idx = i
-            if best_count > 0:
-                winning_combo = (best_idx,)
+            combos = [(i,) for i in sorted(range(n_atoms), key=lambda i: -len(atom_hit_files[i]))]
         else:
-            for k in range(n_atoms - 1, 0, -1):
-                for combo in itertools.combinations(range(n_atoms), k):
-                    inter = set(atom_hit_files[combo[0]].keys())
-                    for idx in combo[1:]:
-                        inter &= set(atom_hit_files[idx].keys())
-                        if not inter:
-                            break
-                    if inter:
-                        winning_combo = combo
-                        break
-                if winning_combo is not None:
-                    break
-
-        if winning_combo is not None:
+            combos = itertools.chain.from_iterable(
+                itertools.combinations(range(n_atoms), k) for k in range(n_atoms - 1, 0, -1))
+        for winning_combo in combos:
             inter = set(atom_hit_files[winning_combo[0]].keys())
             for idx in winning_combo[1:]:
                 inter &= set(atom_hit_files[idx].keys())
+                if not inter:
+                    break
 
+            # A demoted body-only hit scores zero. If all do, try the next set.
             subset_results = []
             for stem in inter:
                 meta = file_meta[stem]
@@ -705,6 +688,7 @@ def run_query(raw_query, extra_col=None):
                 dropped_atoms = [atoms[i] for i in range(n_atoms) if i not in combo_set]
                 subset_text = " ".join(render_atom(a) for a in scored_atoms)
                 dropped_text = " ".join(render_atom(a) for a in dropped_atoms)
+                break
 
     DEGRADED_LINE = "degraded: 0 results for the full query; showing {} for: {}".format(
         degraded_n, subset_text

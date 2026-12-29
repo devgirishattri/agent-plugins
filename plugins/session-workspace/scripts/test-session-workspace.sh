@@ -373,7 +373,7 @@ check_not_stub() {
   shift
   local out
   out="$("$@" 2>&1)"
-  if printf '%s' "$out" | grep -q "is not implemented"; then
+  if <<< "$out" grep -q "is not implemented"; then
     fail "$label — implemented" "still reports an unimplemented-verb message: $out"
   else
     pass "$label — implemented (no scaffold message)"
@@ -410,7 +410,7 @@ for verb in start status stop reconcile restart; do
     XDG_STATE_HOME="$SW_WIRED_DIR/state" \
     SESSION_WORKSPACE_STOP_GRACE_SECONDS=0 \
     bash "$HERE/workspace.sh" "$verb" --config "$HERE/fixtures/valid/project-d.json" 2>&1)"
-  if printf '%s' "$OUT" | grep -q "is not implemented"; then
+  if <<< "$OUT" grep -q "is not implemented"; then
     fail "workspace.sh $verb — implemented" "still reports an unimplemented-verb message: $OUT"
   else
     pass "workspace.sh $verb — implemented (no scaffold message)"
@@ -423,14 +423,14 @@ sw_tmux_teardown_one "$SW_SOCKROOT/verb-wiring.sock"
 echo "== adapters.sh CLI: no subcommand / bad subcommand =="
 OUT="$(bash "$HERE/adapters.sh" 2>&1)"
 STATUS=$?
-if [ "$STATUS" -ne 0 ] && printf '%s' "$OUT" | grep -q "Usage:"; then
+if [ "$STATUS" -ne 0 ] && <<< "$OUT" grep -q "Usage:"; then
   pass "adapters.sh — no subcommand prints usage and fails"
 else
   fail "adapters.sh — no subcommand prints usage and fails" "status=$STATUS output=$OUT"
 fi
 OUT="$(bash "$HERE/adapters.sh" bogus-sub 2>&1)"
 STATUS=$?
-if [ "$STATUS" -ne 0 ] && printf '%s' "$OUT" | grep -q "unknown subcommand"; then
+if [ "$STATUS" -ne 0 ] && <<< "$OUT" grep -q "unknown subcommand"; then
   pass "adapters.sh — unknown subcommand rejected"
 else
   fail "adapters.sh — unknown subcommand rejected" "status=$STATUS output=$OUT"
@@ -439,7 +439,7 @@ fi
 echo "== dispatcher rejects unknown verbs =="
 OUT="$(bash "$HERE/workspace.sh" bogus-verb 2>&1)"
 STATUS=$?
-if [ "$STATUS" -ne 0 ] && printf '%s' "$OUT" | grep -q "unknown verb"; then
+if [ "$STATUS" -ne 0 ] && <<< "$OUT" grep -q "unknown verb"; then
   pass "workspace.sh bogus-verb — rejected"
 else
   fail "workspace.sh bogus-verb — rejected" "status=$STATUS output=$OUT"
@@ -451,8 +451,8 @@ STATUS=$?
 # The refusal must describe what is actually wrong (a library was executed),
 # never claim the engine is unimplemented: every verb is implemented.
 if [ "$STATUS" -ne 0 ] &&
-   printf '%s' "$OUT" | grep -q "is a library and must not be executed directly" &&
-   ! printf '%s' "$OUT" | grep -q "not implemented"; then
+   <<< "$OUT" grep -q "is a library and must not be executed directly" &&
+   ! <<< "$OUT" grep -q "not implemented"; then
   pass "config.sh — not directly executable (reported as a library, not as unimplemented)"
 else
   fail "config.sh — not directly executable (reported as a library, not as unimplemented)" "status=$STATUS output=$OUT"
@@ -473,7 +473,7 @@ echo "== golden fixtures validate clean =="
 for fx in project-a project-d harness-v2 harness-disabled-v2 harness-v3 orchestration-v4 browser browser-multipane services-on-demand on-demand-workers; do
   OUT="$(bash "$HERE/validate-config.sh" --config "$HERE/fixtures/valid/$fx.json" 2>&1)"
   STATUS=$?
-  if [ "$STATUS" -eq 0 ] && printf '%s' "$OUT" | grep -q "^OK:"; then
+  if [ "$STATUS" -eq 0 ] && <<< "$OUT" grep -q "^OK:"; then
     pass "fixtures/valid/$fx.json validates"
   else
     fail "fixtures/valid/$fx.json validates" "status=$STATUS output=$OUT"
@@ -488,7 +488,7 @@ assert_shape_invalid() {
   jq "$filter" "$SHAPE_BASE" > "$SHAPE_BAD"
   out="$(bash "$HERE/validate-config.sh" --config "$SHAPE_BAD" 2>&1)"
   status=$?
-  if [ "$status" -ne 0 ] && printf '%s' "$out" | grep -qF "$needle"; then
+  if [ "$status" -ne 0 ] && <<< "$out" grep -qF "$needle"; then
     pass "$label"
   else
     fail "$label" "status=$status output=$out"
@@ -513,7 +513,7 @@ assert_harness_invalid() {
   jq "$filter" "$HARNESS_BASE" > "$HARNESS_BAD"
   out="$(bash "$HERE/validate-config.sh" --config "$HARNESS_BAD" 2>&1)"
   status=$?
-  if [ "$status" -ne 0 ] && printf '%s' "$out" | grep -qF "$needle"; then
+  if [ "$status" -ne 0 ] && <<< "$out" grep -qF "$needle"; then
     pass "$label"
   else
     fail "$label" "status=$status output=$out"
@@ -757,8 +757,8 @@ else
   fail "schema v4 plan resolves reviewed-git target, pane pair, TTLs, and Git coordinates" "$ORCH_PLAN"
 fi
 ORCH_HUMAN="$(bash "$HERE/workspace-plan.sh" --config "$ORCH_V4" 2>&1)"
-if printf '%s' "$ORCH_HUMAN" | grep -q '^orchestration: active  profile=reviewed-git-v1  targets=1$' && \
-   printf '%s' "$ORCH_HUMAN" | grep -q 'target component:.*executor=harness-sample-component-executor.*reviewer=harness-sample-component-reviewer'; then
+if <<< "$ORCH_HUMAN" grep -q '^orchestration: active  profile=reviewed-git-v1  targets=1$' && \
+   <<< "$ORCH_HUMAN" grep -q 'target component:.*executor=harness-sample-component-executor.*reviewer=harness-sample-component-reviewer'; then
   pass "schema v4 human plan renders redacted orchestration coordinates"
 else
   fail "schema v4 human plan renders redacted orchestration coordinates" "$ORCH_HUMAN"
@@ -781,7 +781,7 @@ assert_orchestration_invalid() {
   jq "$filter" "$ORCH_V4" > "$ORCH_BAD"
   out="$(bash "$HERE/validate-config.sh" --config "$ORCH_BAD" 2>&1)"
   status=$?
-  if [ "$status" -ne 0 ] && printf '%s' "$out" | grep -qF "$needle"; then
+  if [ "$status" -ne 0 ] && <<< "$out" grep -qF "$needle"; then
     pass "$label"
   else
     fail "$label" "status=$status output=$out"
@@ -830,7 +830,7 @@ jq '
   )]
 ' "$ORCH_V4" > "$ORCH_BAD"
 ORCH_ALIAS_OUT="$(bash "$HERE/validate-config.sh" --config "$ORCH_BAD" 2>&1)"
-if [ $? -ne 0 ] && printf '%s' "$ORCH_ALIAS_OUT" | grep -qF "resolves to a child checkout already selected"; then
+if [ $? -ne 0 ] && <<< "$ORCH_ALIAS_OUT" grep -qF "resolves to a child checkout already selected"; then
   pass "orchestration: physical target cwd aliases are unique"
 else
   fail "orchestration: physical target cwd aliases are unique" "$ORCH_ALIAS_OUT"
@@ -868,7 +868,7 @@ else
   fail "project-a golden plan is 7 dev + 4 service panes" "dev=$DEV_PANES services=$SVC_PANES"
 fi
 PLAN_A_HUMAN="$(bash "$HERE/workspace-plan.sh" --config "$HERE/fixtures/valid/project-a.json" 2>&1)"
-if [ $? -eq 0 ] && printf '%s' "$PLAN_A_HUMAN" | grep -q "project-a-web-service"; then
+if [ $? -eq 0 ] && <<< "$PLAN_A_HUMAN" grep -q "project-a-web-service"; then
   pass "project-a human plan renders"
 else
   fail "project-a human plan renders" "$PLAN_A_HUMAN"
@@ -904,13 +904,13 @@ fi
 
 echo "== harness surfaces: hook registration, OK line schema version =="
 HARNESS_OK_LINE="$(bash "$HERE/validate-config.sh" --config "$HARNESS_BASE" 2>&1)"
-if printf '%s' "$HARNESS_OK_LINE" | grep -q "schema_version 2)"; then
+if <<< "$HARNESS_OK_LINE" grep -q "schema_version 2)"; then
   pass "validate-config OK line reports schema_version 2 for the harness fixture"
 else
   fail "validate-config OK line reports schema_version 2 for the harness fixture" "$HARNESS_OK_LINE"
 fi
 V1_OK_LINE="$(bash "$HERE/validate-config.sh" --config "$HERE/fixtures/valid/project-d.json" 2>&1)"
-if printf '%s' "$V1_OK_LINE" | grep -q "schema_version 1)"; then
+if <<< "$V1_OK_LINE" grep -q "schema_version 1)"; then
   pass "validate-config OK line still reports schema_version 1 for a v1 config"
 else
   fail "validate-config OK line still reports schema_version 1 for a v1 config" "$V1_OK_LINE"
@@ -939,7 +939,7 @@ else
 fi
 BOGUS_TARGET_OUT="$(bash "$HERE/workspace-plan.sh" bogus-session --config "$HERE/fixtures/valid/project-a.json" 2>&1)"
 BOGUS_TARGET_STATUS=$?
-if [ "$BOGUS_TARGET_STATUS" -ne 0 ] && printf '%s' "$BOGUS_TARGET_OUT" | grep -q "unknown session target"; then
+if [ "$BOGUS_TARGET_STATUS" -ne 0 ] && <<< "$BOGUS_TARGET_OUT" grep -q "unknown session target"; then
   pass "workspace-plan rejects an unknown TARGET"
 else
   fail "workspace-plan rejects an unknown TARGET" "status=$BOGUS_TARGET_STATUS output=$BOGUS_TARGET_OUT"
@@ -958,12 +958,12 @@ case "$MASTER_SHARD" in
 esac
 
 echo "== workspace-plan never prints an env value, only names =="
-if printf '%s' "$PLAN_A_HUMAN" | grep -q "Asia/Kolkata"; then
+if <<< "$PLAN_A_HUMAN" grep -q "Asia/Kolkata"; then
   fail "workspace-plan never prints env values" "found a configured env VALUE (Asia/Kolkata) in plan output"
 else
   pass "workspace-plan never prints env values"
 fi
-if printf '%s' "$PLAN_A_HUMAN" | grep -q "AGENT_PLUGINS_TIME_ZONE"; then
+if <<< "$PLAN_A_HUMAN" grep -q "AGENT_PLUGINS_TIME_ZONE"; then
   pass "workspace-plan prints env var NAMES"
 else
   fail "workspace-plan prints env var NAMES" "expected AGENT_PLUGINS_TIME_ZONE name in plan output"
@@ -1096,7 +1096,7 @@ for entry in "${RULE_FIXTURES[@]}"; do
   expect="${entry#*:}"
   OUT="$(bash "$HERE/validate-config.sh" --config "$HERE/fixtures/invalid/$fx" 2>&1)"
   STATUS=$?
-  if [ "$STATUS" -ne 0 ] && printf '%s' "$OUT" | grep -qE "$expect"; then
+  if [ "$STATUS" -ne 0 ] && <<< "$OUT" grep -qE "$expect"; then
     pass "fixtures/invalid/$fx trips its rule"
   else
     fail "fixtures/invalid/$fx trips its rule" "status=$STATUS output=$OUT"
@@ -1116,7 +1116,7 @@ ANCHOR_JSON="$(jq -n --arg pid $'proj-master\n' \
 ANCHOR_CFG="$TMPROOT/trailing-newline-name.json"
 printf '%s' "$ANCHOR_JSON" > "$ANCHOR_CFG"
 OUT="$(bash "$HERE/validate-config.sh" --config "$ANCHOR_CFG" 2>&1)"
-if [ $? -ne 0 ] && printf '%s' "$OUT" | grep -q "project.id has invalid characters"; then
+if [ $? -ne 0 ] && <<< "$OUT" grep -q "project.id has invalid characters"; then
   pass "jq anchors: a trailing-newline project.id fails validation (\\A...\\z, not ^...\$)"
 else
   fail "jq anchors: a trailing-newline project.id fails validation (\\A...\\z, not ^...\$)" "$OUT"
@@ -1136,7 +1136,7 @@ cat > "$ESCAPE_DIR/.agent-workspace/workspace.json" <<EOF
 EOF
 ESCAPE_OUT="$(bash "$HERE/validate-config.sh" --config "$ESCAPE_DIR/.agent-workspace/workspace.json" 2>&1)"
 ESCAPE_STATUS=$?
-if [ "$ESCAPE_STATUS" -ne 0 ] && printf '%s' "$ESCAPE_OUT" | grep -q "p1: cwd" && printf '%s' "$ESCAPE_OUT" | grep -q "p2: cwd"; then
+if [ "$ESCAPE_STATUS" -ne 0 ] && <<< "$ESCAPE_OUT" grep -q "p1: cwd" && <<< "$ESCAPE_OUT" grep -q "p2: cwd"; then
   pass "cwd path escape (..) and symlink escape are both rejected"
 else
   fail "cwd path escape (..) and symlink escape are both rejected" "status=$ESCAPE_STATUS output=$ESCAPE_OUT"
@@ -1160,7 +1160,7 @@ STORES_CFG="$STORES_DIR/.agent-workspace/workspace.json"
 # example from the defect report.
 stores_config '{"base":"../../..","pin":[]}' > "$STORES_CFG"
 OUT="$(bash "$HERE/validate-config.sh" --config "$STORES_CFG" 2>&1)"
-if [ $? -ne 0 ] && printf '%s' "$OUT" | grep -q "stores.base"; then
+if [ $? -ne 0 ] && <<< "$OUT" grep -q "stores.base"; then
   pass "defect 4: stores.base escaping via \"../../..\" fails validation"
 else
   fail "defect 4: stores.base escaping via \"../../..\" fails validation" "$OUT"
@@ -1169,7 +1169,7 @@ fi
 # an absolute stores.overrides.* pointing outside the project root.
 stores_config '{"base":".tmp","pin":["messages"],"overrides":{"messages":"/etc/definitely-outside"}}' > "$STORES_CFG"
 OUT="$(bash "$HERE/validate-config.sh" --config "$STORES_CFG" 2>&1)"
-if [ $? -ne 0 ] && printf '%s' "$OUT" | grep -q "stores.overrides.messages"; then
+if [ $? -ne 0 ] && <<< "$OUT" grep -q "stores.overrides.messages"; then
   pass "defect 4: an absolute stores.overrides.* outside the root fails validation"
 else
   fail "defect 4: an absolute stores.overrides.* outside the root fails validation" "$OUT"
@@ -1178,7 +1178,7 @@ fi
 # an escaping stores.memory.root.
 stores_config '{"base":".tmp","pin":[],"memory":{"mode":"shared","root":"../outside-memory"}}' > "$STORES_CFG"
 OUT="$(bash "$HERE/validate-config.sh" --config "$STORES_CFG" 2>&1)"
-if [ $? -ne 0 ] && printf '%s' "$OUT" | grep -q "stores.memory.root"; then
+if [ $? -ne 0 ] && <<< "$OUT" grep -q "stores.memory.root"; then
   pass "defect 4: an escaping stores.memory.root fails validation"
 else
   fail "defect 4: an escaping stores.memory.root fails validation" "$OUT"
@@ -1217,14 +1217,14 @@ base_config > "$SECRETS_DIR/.agent-workspace/workspace.json"
 
 # gate 1: file missing
 OUT="$(bash "$HERE/validate-config.sh" --config "$SECRETS_DIR/.agent-workspace/workspace.json" 2>&1)"
-if [ $? -ne 0 ] && printf '%s' "$OUT" | grep -q "does not exist"; then pass "secrets gate: missing file rejected"; else fail "secrets gate: missing file rejected" "$OUT"; fi
+if [ $? -ne 0 ] && <<< "$OUT" grep -q "does not exist"; then pass "secrets gate: missing file rejected"; else fail "secrets gate: missing file rejected" "$OUT"; fi
 
 ( umask 077; echo "SOME_TOKEN=abc" > "$SECRETS_DIR/workspace.local.env" )
 chmod 600 "$SECRETS_DIR/workspace.local.env"
 
 # gate 2: not git-ignored
 OUT="$(bash "$HERE/validate-config.sh" --config "$SECRETS_DIR/.agent-workspace/workspace.json" 2>&1)"
-if [ $? -ne 0 ] && printf '%s' "$OUT" | grep -q "must be git-ignored"; then pass "secrets gate: not git-ignored rejected"; else fail "secrets gate: not git-ignored rejected" "$OUT"; fi
+if [ $? -ne 0 ] && <<< "$OUT" grep -q "must be git-ignored"; then pass "secrets gate: not git-ignored rejected"; else fail "secrets gate: not git-ignored rejected" "$OUT"; fi
 
 echo "workspace.local.env" > "$SECRETS_DIR/.gitignore"
 
@@ -1235,7 +1235,7 @@ if [ $? -eq 0 ]; then pass "secrets gate: 0600 owner-owned git-ignored file pass
 # gate 4: bad mode
 chmod 644 "$SECRETS_DIR/workspace.local.env"
 OUT="$(bash "$HERE/validate-config.sh" --config "$SECRETS_DIR/.agent-workspace/workspace.json" 2>&1)"
-if [ $? -ne 0 ] && printf '%s' "$OUT" | grep -q "must be mode 0600"; then pass "secrets gate: non-0600 mode rejected"; else fail "secrets gate: non-0600 mode rejected" "$OUT"; fi
+if [ $? -ne 0 ] && <<< "$OUT" grep -q "must be mode 0600"; then pass "secrets gate: non-0600 mode rejected"; else fail "secrets gate: non-0600 mode rejected" "$OUT"; fi
 chmod 600 "$SECRETS_DIR/workspace.local.env"
 
 # gate 5: symlink rejected
@@ -1244,7 +1244,7 @@ rm -f "$SECRETS_DIR/workspace.local.env"
 chmod 600 "$SECRETS_DIR/real-secret.env"
 ln -s "$SECRETS_DIR/real-secret.env" "$SECRETS_DIR/workspace.local.env"
 OUT="$(bash "$HERE/validate-config.sh" --config "$SECRETS_DIR/.agent-workspace/workspace.json" 2>&1)"
-if [ $? -ne 0 ] && printf '%s' "$OUT" | grep -q "must not be a symlink"; then pass "secrets gate: symlink rejected"; else fail "secrets gate: symlink rejected" "$OUT"; fi
+if [ $? -ne 0 ] && <<< "$OUT" grep -q "must not be a symlink"; then pass "secrets gate: symlink rejected"; else fail "secrets gate: symlink rejected" "$OUT"; fi
 rm -f "$SECRETS_DIR/workspace.local.env"
 
 # gate 6: outside root rejected
@@ -1254,7 +1254,7 @@ chmod 600 "$TMPROOT/outside-secrets/workspace.local.env"
 jq --arg f "$TMPROOT/outside-secrets/workspace.local.env" '.secrets.env_file = $f' "$SECRETS_DIR/.agent-workspace/workspace.json" > "$TMPROOT/outside-secrets-cfg.json"
 mv "$TMPROOT/outside-secrets-cfg.json" "$SECRETS_DIR/.agent-workspace/workspace.json"
 OUT="$(bash "$HERE/validate-config.sh" --config "$SECRETS_DIR/.agent-workspace/workspace.json" 2>&1)"
-if [ $? -ne 0 ] && printf '%s' "$OUT" | grep -q "must resolve inside the project root"; then pass "secrets gate: outside project root rejected"; else fail "secrets gate: outside project root rejected" "$OUT"; fi
+if [ $? -ne 0 ] && <<< "$OUT" grep -q "must resolve inside the project root"; then pass "secrets gate: outside project root rejected"; else fail "secrets gate: outside project root rejected" "$OUT"; fi
 base_config > "$SECRETS_DIR/.agent-workspace/workspace.json"
 
 echo "== Phase C: adapters.sh — stub claude/codex on PATH, assert exact argv =="
@@ -1295,12 +1295,12 @@ fi
 
 echo "== Phase C: grants -- reviewer without memory never receives it =="
 ARGV_REVIEW="$(PATH="$STUBBIN:$PATH" bash "$HERE/adapters.sh" agent-argv --config "$HERE/fixtures/valid/project-a.json" --pane project-a-web-reviewer --exec 2>"$TMPROOT/argv-review.err")"
-if printf '%s' "$ARGV_REVIEW" | grep -qF "$EXPECT_MEM_WEB_DIR"; then
+if <<< "$ARGV_REVIEW" grep -qF "$EXPECT_MEM_WEB_DIR"; then
   fail "grants: reviewer never receives --add-dir for memory" "memory dir leaked into reviewer argv: $ARGV_REVIEW"
 else
   pass "grants: reviewer never receives --add-dir for memory"
 fi
-if printf '%s' "$ARGV_REVIEW" | grep -qF -- "$EXPECT_MSG_DIR" && printf '%s' "$ARGV_REVIEW" | grep -qF -- "$EXPECT_CTX_DIR"; then
+if <<< "$ARGV_REVIEW" grep -qF -- "$EXPECT_MSG_DIR" && <<< "$ARGV_REVIEW" grep -qF -- "$EXPECT_CTX_DIR"; then
   pass "grants: reviewer still receives its other pinned-store grants"
 else
   fail "grants: reviewer still receives its other pinned-store grants" "$ARGV_REVIEW"
@@ -1334,12 +1334,12 @@ else
 fi
 
 echo "== Phase C: codex panes turn the paste burst off unless runtime.args sets it =="
-if printf '%s\n' "$ARGV_REVIEW" | grep -qxF -- 'tui.disable_paste_burst=true'; then
+if <<< "$ARGV_REVIEW" grep -qxF -- 'tui.disable_paste_burst=true'; then
   pass "agent-argv: every codex pane gets -c tui.disable_paste_burst=true"
 else
   fail "agent-argv: every codex pane gets -c tui.disable_paste_burst=true" "$ARGV_REVIEW"
 fi
-if printf '%s\n' "$ARGV_CLAUDE_EXPLICIT" "$ARGV_MASTER" | grep -qF -- 'disable_paste_burst'; then
+if <<< "$ARGV_CLAUDE_EXPLICIT $ARGV_MASTER" grep -qF -- 'disable_paste_burst'; then
   fail "agent-argv: claude panes never get the codex paste-burst flag" "$ARGV_CLAUDE_EXPLICIT"
 else
   pass "agent-argv: claude panes never get the codex paste-burst flag"
@@ -1375,7 +1375,7 @@ BYPASS_CFG="$TMPROOT/bypass-root/.agent-workspace/workspace.json"
 mkdir -p "$(dirname "$BYPASS_CFG")"
 jq '.sessions[0].panes[0].agent = {"permission_mode":"bypassPermissions"}' "$HERE/fixtures/valid/project-d.json" > "$BYPASS_CFG"
 BYPASS_OUT="$(bash "$HERE/validate-config.sh" --config "$BYPASS_CFG" 2>&1)"
-if [ $? -ne 0 ] && printf '%s' "$BYPASS_OUT" | grep -q "bypassPermissions"; then
+if [ $? -ne 0 ] && <<< "$BYPASS_OUT" grep -q "bypassPermissions"; then
   pass "dangerous flags: claude bypassPermissions rejected at config validation (defense layer 1)"
 else
   fail "dangerous flags: claude bypassPermissions rejected at config validation (defense layer 1)" "$BYPASS_OUT"
@@ -1414,7 +1414,7 @@ for dangerous_flag in "--dangerously-bypass-approvals-and-sandbox" "--dangerousl
   jq --arg f "$dangerous_flag" '.runtimes.codex.args = [$f]' "$HERE/fixtures/valid/project-d.json" > "$DANGER_CFG"
   DANGER_OUT="$(PATH="$STUBBIN:$PATH" bash "$HERE/adapters.sh" agent-argv --config "$DANGER_CFG" --pane project-d-executor --exec 2>&1)"
   DANGER_STATUS=$?
-  if [ "$DANGER_STATUS" -ne 0 ] && printf '%s' "$DANGER_OUT" | grep -q "dangerous flag"; then
+  if [ "$DANGER_STATUS" -ne 0 ] && <<< "$DANGER_OUT" grep -q "dangerous flag"; then
     pass "dangerous flags: codex $dangerous_flag rejected"
   else
     fail "dangerous flags: codex $dangerous_flag rejected" "status=$DANGER_STATUS output=$DANGER_OUT"
@@ -1440,7 +1440,7 @@ fi
 
 echo "== Phase C: env-exports canonical form =="
 ENV_OUT_MASTER="$(bash "$HERE/adapters.sh" env-exports --config "$HERE/fixtures/valid/project-a.json" --pane project-a-master --tmux-pane '%5' 2>"$TMPROOT/env-master.err")"
-if ! printf '%s' "$ENV_OUT_MASTER" | grep -qE '^(export [A-Z_][A-Z0-9_]*=[^;]*; )+$'; then
+if ! <<< "$ENV_OUT_MASTER" grep -qE '^(export [A-Z_][A-Z0-9_]*=[^;]*; )+$'; then
   fail "env-exports: canonical 'export K=V; ...' form" "$ENV_OUT_MASTER"
 else
   pass "env-exports: canonical 'export K=V; ...' form"
@@ -1452,7 +1452,7 @@ for expect in 'TMUX_PANE=%5' 'SESSION_CHAT_PANE_NAME=project-a-master' 'KNOWLEDG
   'KNOWLEDGE_AUTO_CAPTURE_MAX_PENDING=20' 'KNOWLEDGE_AUTO_CAPTURE_MAX_BYTES=4096' \
   "SESSION_CHAT_TARGET_MESSAGES_DIR=$EXPECT_MSG_DIR" "SESSION_SCHEDULER_HOME=$EXPECT_SCHED_DIR" \
   "SESSION_CONTEXT_HOME=$EXPECT_CTX_DIR"; do
-  if printf '%s' "$ENV_OUT_MASTER" | grep -qF -- "$expect"; then
+  if <<< "$ENV_OUT_MASTER" grep -qF -- "$expect"; then
     pass "env-exports: contains $expect"
   else
     fail "env-exports: contains $expect" "$ENV_OUT_MASTER"
@@ -1488,7 +1488,7 @@ else
 fi
 
 ENV_OUT_D_EXEC="$(bash "$HERE/adapters.sh" env-exports --config "$HERE/fixtures/valid/project-d.json" --pane project-d-executor 2>"$TMPROOT/env-d.err")"
-if printf '%s' "$ENV_OUT_D_EXEC" | grep -q "SESSION_CHAT_TARGET_MESSAGES_DIR\|SESSION_SCHEDULER_HOME\|SESSION_CONTEXT_HOME"; then
+if <<< "$ENV_OUT_D_EXEC" grep -q "SESSION_CHAT_TARGET_MESSAGES_DIR\|SESSION_SCHEDULER_HOME\|SESSION_CONTEXT_HOME"; then
   fail "env-exports: project-d (stores.pin=[]) exports no coordination vars" "$ENV_OUT_D_EXEC"
 else
   pass "env-exports: project-d (stores.pin=[]) exports no coordination vars"
@@ -1505,28 +1505,28 @@ for expect in \
   "SESSION_WORKSPACE_ROLE=executor" \
   "SESSION_WORKSPACE_PANE_CWD=$HARNESS_ROOT" \
   "SESSION_WORKSPACE_HARNESS_MODE=''"; do
-  if printf '%s' "$HARNESS_ENV" | grep -qF -- "$expect"; then
+  if <<< "$HARNESS_ENV" grep -qF -- "$expect"; then
     pass "harness env: contains $expect"
   else
     fail "harness env: contains $expect" "$HARNESS_ENV"
   fi
 done
 
-if printf '%s' "$HARNESS_ENV$ENV_OUT_D_EXEC$PLAN_HARNESS_JSON" | grep -qF CLAUDE_CODE_DISABLE_FILE_MENTIONS; then
+if <<< "$HARNESS_ENV$ENV_OUT_D_EXEC$PLAN_HARNESS_JSON" grep -qF CLAUDE_CODE_DISABLE_FILE_MENTIONS; then
   fail "Workspace must leave file mentions to the provider" "unexpected override"
 else
   pass "legacy and current workspaces leave file mentions to the provider"
 fi
 
 HARNESS_SESSION_ENV="$(bash "$HERE/adapters.sh" session-env --config "$HARNESS_BASE" --pane harness-sample-component-executor | tr '\0' '\n')"
-if printf '%s' "$HARNESS_SESSION_ENV" | grep -q 'SESSION_WORKSPACE_'; then
+if <<< "$HARNESS_SESSION_ENV" grep -q 'SESSION_WORKSPACE_'; then
   fail "harness env: engine-owned identity is never pinned to the tmux session" "$HARNESS_SESSION_ENV"
 else
   pass "harness env: engine-owned identity is never pinned to the tmux session"
 fi
 
-if printf '%s' "$ENV_OUT_D_EXEC" | grep -qF 'SESSION_WORKSPACE_CONFIG=' && \
-   printf '%s' "$ENV_OUT_D_EXEC" | grep -qF "SESSION_WORKSPACE_HARNESS_MODE='';"; then
+if <<< "$ENV_OUT_D_EXEC" grep -qF 'SESSION_WORKSPACE_CONFIG=' && \
+   <<< "$ENV_OUT_D_EXEC" grep -qF "SESSION_WORKSPACE_HARNESS_MODE='';"; then
   pass "harness env: schema v1 carries identity but an empty inactive mode"
 else
   fail "harness env: schema v1 carries identity but an empty inactive mode" "$ENV_OUT_D_EXEC"
@@ -1540,8 +1540,8 @@ OVERRIDE_CFG="$OVERRIDE_ROOT/.agent-workspace/workspace.json"
 jq '.env.groups.dev.values.KNOWLEDGE_PANE_NAME = "evil-pane" | .env.groups.dev.values.TMUX_PANE = "%666"' \
   "$HERE/fixtures/valid/project-a.json" > "$OVERRIDE_CFG"
 OVERRIDE_OUT="$(bash "$HERE/adapters.sh" env-exports --config "$OVERRIDE_CFG" --pane project-a-master --tmux-pane '%5' 2>"$TMPROOT/env-override.err")"
-if printf '%s' "$OVERRIDE_OUT" | grep -qF 'KNOWLEDGE_PANE_NAME=project-a-master' && printf '%s' "$OVERRIDE_OUT" | grep -qF 'TMUX_PANE=%5' \
-  && ! printf '%s' "$OVERRIDE_OUT" | grep -q "evil-pane" && ! printf '%s' "$OVERRIDE_OUT" | grep -qF '%666'; then
+if <<< "$OVERRIDE_OUT" grep -qF 'KNOWLEDGE_PANE_NAME=project-a-master' && <<< "$OVERRIDE_OUT" grep -qF 'TMUX_PANE=%5' \
+  && ! <<< "$OVERRIDE_OUT" grep -q "evil-pane" && ! <<< "$OVERRIDE_OUT" grep -qF '%666'; then
   pass "env-exports: engine-always vars cannot be overridden by config values"
 else
   fail "env-exports: engine-always vars cannot be overridden by config values" "$OVERRIDE_OUT"
@@ -1583,7 +1583,7 @@ fi
 
 SECRET_DENIED_OUT="$(bash "$HERE/adapters.sh" secret-value --config "$SECRET_CFG" --pane p2-master --key SOME_TOKEN 2>&1)"
 SECRET_DENIED_STATUS=$?
-if [ "$SECRET_DENIED_STATUS" -ne 0 ] && printf '%s' "$SECRET_DENIED_OUT" | grep -q "visible_to_roles"; then
+if [ "$SECRET_DENIED_STATUS" -ne 0 ] && <<< "$SECRET_DENIED_OUT" grep -q "visible_to_roles"; then
   pass "secrets: a role outside secrets.visible_to_roles is refused"
 else
   fail "secrets: a role outside secrets.visible_to_roles is refused" "status=$SECRET_DENIED_STATUS output=$SECRET_DENIED_OUT"
@@ -1629,7 +1629,7 @@ else
   fail "secrets: secret-file writes a private 0600 KEY=VALUE file and prints only its path" \
     "path=$SECRET_FILE_OUT mode=$SECRET_FILE_MODE content=$(cat "$SECRET_FILE_OUT" 2>/dev/null)"
 fi
-if printf '%s' "$SECRET_FILE_OUT" | grep -qF "$SECRET_VALUE"; then
+if <<< "$SECRET_FILE_OUT" grep -qF "$SECRET_VALUE"; then
   fail "secrets: secret-file's own stdout (the path) never contains the secret value" "leaked"
 else
   pass "secrets: secret-file's own stdout (the path) never contains the secret value"
@@ -1688,7 +1688,7 @@ echo "workspace.local.env" > "$RCE1_DIR/.gitignore"
 RCE1_CFG="$RCE1_DIR/.agent-workspace/workspace.json"
 
 RCE1_VALIDATE_OUT="$(bash "$HERE/validate-config.sh" --config "$RCE1_CFG" 2>&1)"
-if [ $? -ne 0 ] && printf '%s' "$RCE1_VALIDATE_OUT" | grep -qE 'secrets\.allow entry .* must match \^\[A-Za-z_\]'; then
+if [ $? -ne 0 ] && <<< "$RCE1_VALIDATE_OUT" grep -qE 'secrets\.allow entry .* must match \^\[A-Za-z_\]'; then
   pass "security: secrets.allow with an indirect-expansion payload fails validation"
 else
   fail "security: secrets.allow with an indirect-expansion payload fails validation" "$RCE1_VALIDATE_OUT"
@@ -1736,7 +1736,7 @@ EOF
 RCE2_CFG="$RCE2_DIR/.agent-workspace/workspace.json"
 
 RCE2_VALIDATE_OUT="$(bash "$HERE/validate-config.sh" --config "$RCE2_CFG" 2>&1)"
-if [ $? -ne 0 ] && printf '%s' "$RCE2_VALIDATE_OUT" | grep -qE 'env\.pane_name_aliases entry .* must match \^\[A-Z_\]'; then
+if [ $? -ne 0 ] && <<< "$RCE2_VALIDATE_OUT" grep -qE 'env\.pane_name_aliases entry .* must match \^\[A-Z_\]'; then
   pass "security: pane_name_aliases with an injected statement fails validation"
 else
   fail "security: pane_name_aliases with an injected statement fails validation" "$RCE2_VALIDATE_OUT"
@@ -1781,7 +1781,7 @@ RCE2_UNIT_OUT="$(
   render_env_exports
 )"
 bash -c "$RCE2_UNIT_OUT" >/dev/null 2>&1 || true
-if [ ! -e "$RCE2_UNIT_MARKER" ] && ! printf '%s' "$RCE2_UNIT_OUT" | grep -qF "$RCE2_UNIT_MARKER"; then
+if [ ! -e "$RCE2_UNIT_MARKER" ] && ! <<< "$RCE2_UNIT_OUT" grep -qF "$RCE2_UNIT_MARKER"; then
   pass "security: render_env_exports drops a hostile alias name directly (defense layer 2)"
 else
   fail "security: render_env_exports drops a hostile alias name directly (defense layer 2)" "$RCE2_UNIT_OUT"
@@ -1957,7 +1957,7 @@ SWT_SVC='=sample-project-services:0'
 # --- 1. create -----------------------------------------------------------
 SWT_OUT="$(swrun "$HERE/workspace-start.sh" --config "$SWT_CFG" --no-attach 2>&1)"
 SWT_STATUS=$?
-if [ "$SWT_STATUS" -eq 0 ] && printf '%s' "$SWT_OUT" | grep -q "started/adopted: 11  kept (already healthy): 0  failed: 0"; then
+if [ "$SWT_STATUS" -eq 0 ] && <<< "$SWT_OUT" grep -q "started/adopted: 11  kept (already healthy): 0  failed: 0"; then
   pass "start: creates the full topology (11 panes across 2 sessions)"
 else
   fail "start: creates the full topology (11 panes across 2 sessions)" "status=$SWT_STATUS output=$SWT_OUT"
@@ -2050,7 +2050,7 @@ SWT_IDS_BEFORE="$(swt_ids_in_window "$SWT_DEV")$(swt_ids_in_window "$SWT_SVC")"
 SWT_OUT="$(swrun "$HERE/workspace-start.sh" --config "$SWT_CFG" --no-attach 2>&1)"
 SWT_STATUS=$?
 SWT_IDS_AFTER="$(swt_ids_in_window "$SWT_DEV")$(swt_ids_in_window "$SWT_SVC")"
-if [ "$SWT_STATUS" -eq 0 ] && printf '%s' "$SWT_OUT" | grep -q "started/adopted: 0  kept (already healthy): 11  failed: 0"; then
+if [ "$SWT_STATUS" -eq 0 ] && <<< "$SWT_OUT" grep -q "started/adopted: 0  kept (already healthy): 11  failed: 0"; then
   pass "start: second run is idempotent — every healthy pane is kept, none respawned"
 else
   fail "start: second run is idempotent — every healthy pane is kept, none respawned" "status=$SWT_STATUS output=$SWT_OUT"
@@ -2129,22 +2129,22 @@ if [ "$SWT_STATUS" -ne 0 ]; then
 else
   fail "start: a genuinely failed split exits non-zero, never looks like success" "status=$SWT_STATUS output=$SWT_OUT"
 fi
-if printf '%s' "$SWT_OUT" | grep -Eq '\[failed\] tiny-project-development / tiny-project-[a-zA-Z-]+ — .+'; then
+if <<< "$SWT_OUT" grep -Eq '\[failed\] tiny-project-development / tiny-project-[a-zA-Z-]+ — .+'; then
   pass "start: the specific pane and session that could not be built are named in a [failed] line"
 else
   fail "start: the specific pane and session that could not be built are named in a [failed] line" "$SWT_OUT"
 fi
-if printf '%s' "$SWT_OUT" | grep -q "failed: 0"; then
+if <<< "$SWT_OUT" grep -q "failed: 0"; then
   fail "start: the failed-slot count is non-zero when a split genuinely failed" "$SWT_OUT"
 else
   pass "start: the failed-slot count is non-zero when a split genuinely failed"
 fi
-if printf '%s' "$SWT_OUT" | grep -Eqi "no space for (a )?new pane"; then
+if <<< "$SWT_OUT" grep -Eqi "no space for (a )?new pane"; then
   pass "start: the reported reason is tmux's own stderr, not a generic placeholder"
 else
   fail "start: the reported reason is tmux's own stderr, not a generic placeholder" "$SWT_OUT"
 fi
-if printf '%s' "$SWT_OUT" | grep -q "optional, cwd unavailable"; then
+if <<< "$SWT_OUT" grep -q "optional, cwd unavailable"; then
   fail "start: a failed split on an optional pane is never mislabeled as an unresolved-cwd skip" "$SWT_OUT"
 else
   pass "start: a failed split on an optional pane is never mislabeled as an unresolved-cwd skip"
@@ -2159,7 +2159,13 @@ SWT_SURVIVOR_IDS="$(SWT_TMUX list-panes -t "$SWT_DEV" -F "#{pane_id}	#{@session_
 SWT_TMUX kill-pane -t "$SWT_VICTIM" >/dev/null 2>&1
 
 SWT_OUT="$(swrun "$HERE/workspace-reconcile.sh" development --config "$SWT_CFG" 2>&1)"
-if printf '%s' "$SWT_OUT" | grep -q "dry run — nothing was changed"; then
+SWT_STATUS=$?
+if [ "$SWT_STATUS" -eq 0 ] && grep -Fq '[would-create] sample-project-development / sample-project-web-reviewer' <<<"$SWT_OUT"; then
+  pass "reconcile: previews the missing managed pane as a creation"
+else
+  fail "reconcile: previews the missing managed pane as a creation" "status=$SWT_STATUS output=$SWT_OUT"
+fi
+if <<< "$SWT_OUT" grep -q "dry run — nothing was changed"; then
   pass "reconcile: default run is a dry run that changes nothing"
 else
   fail "reconcile: default run is a dry run that changes nothing" "$SWT_OUT"
@@ -2173,7 +2179,7 @@ fi
 SWT_OUT="$(swrun "$HERE/workspace-reconcile.sh" development --config "$SWT_CFG" --apply 2>&1)"
 SWT_STATUS=$?
 SWT_SURVIVOR_AFTER="$(SWT_TMUX list-panes -t "$SWT_DEV" -F "#{pane_id}	#{@session_workspace_pane}" 2>/dev/null | awk -F'\t' -v n="sample-project-web-reviewer" '$2 != n {print $1}' | sort | tr '\n' ' ')"
-if [ "$SWT_STATUS" -eq 0 ] && printf '%s' "$SWT_OUT" | grep -q "repaired/adopted: 1  kept (already healthy): 6  failed: 0"; then
+if [ "$SWT_STATUS" -eq 0 ] && <<< "$SWT_OUT" grep -q "repaired/adopted: 1  kept (already healthy): 6  failed: 0"; then
   pass "reconcile --apply: repairs exactly the missing managed pane"
 else
   fail "reconcile --apply: repairs exactly the missing managed pane" "status=$SWT_STATUS output=$SWT_OUT"
@@ -2192,7 +2198,7 @@ SWT_TMUX set-option -p -t "$SWT_FOREIGN" @name "somebody-elses-pane" >/dev/null 
 
 SWT_OUT="$(swrun "$HERE/workspace-start.sh" development --config "$SWT_CFG" --no-attach 2>&1)"
 SWT_STATUS=$?
-if [ "$SWT_STATUS" -ne 0 ] && printf '%s' "$SWT_OUT" | grep -q "unmanaged pane occupies this slot — left untouched"; then
+if [ "$SWT_STATUS" -ne 0 ] && <<< "$SWT_OUT" grep -q "unmanaged pane occupies this slot — left untouched"; then
   pass "start: an unmanaged pane in a planned slot FAILS that slot with guidance"
 else
   fail "start: an unmanaged pane in a planned slot FAILS that slot with guidance" "status=$SWT_STATUS output=$SWT_OUT"
@@ -2208,14 +2214,14 @@ fi
 
 SWT_OUT="$(swrun "$HERE/workspace-start.sh" development --config "$SWT_CFG" --no-attach --adopt 2>&1)"
 SWT_STATUS=$?
-if [ "$SWT_STATUS" -ne 0 ] && printf '%s' "$SWT_OUT" | grep -q -- "--adopt requires --confirmed"; then
+if [ "$SWT_STATUS" -ne 0 ] && <<< "$SWT_OUT" grep -q -- "--adopt requires --confirmed"; then
   pass "start: --adopt without --confirmed is refused"
 else
   fail "start: --adopt without --confirmed is refused" "status=$SWT_STATUS output=$SWT_OUT"
 fi
 SWT_OUT="$(swrun "$HERE/workspace-reconcile.sh" development --config "$SWT_CFG" --apply --adopt 2>&1)"
 SWT_STATUS=$?
-if [ "$SWT_STATUS" -ne 0 ] && printf '%s' "$SWT_OUT" | grep -q -- "--adopt requires --confirmed"; then
+if [ "$SWT_STATUS" -ne 0 ] && <<< "$SWT_OUT" grep -q -- "--adopt requires --confirmed"; then
   pass "reconcile: --adopt without --confirmed is refused"
 else
   fail "reconcile: --adopt without --confirmed is refused" "status=$SWT_STATUS output=$SWT_OUT"
@@ -2228,9 +2234,9 @@ fi
 SWT_OUT="$(swrun "$HERE/workspace-reconcile.sh" development --config "$SWT_CFG" --adopt --confirmed 2>&1)"
 SWT_STATUS=$?
 if [ "$SWT_STATUS" -eq 0 ] &&
-   printf '%s' "$SWT_OUT" | grep -q -- "-- adoption candidate --" &&
-   printf '%s' "$SWT_OUT" | grep -q -- "\[would-adopt\] sample-project-development / sample-project-web-reviewer" &&
-   printf '%s' "$SWT_OUT" | grep -q "dry run — nothing was changed"; then
+   <<< "$SWT_OUT" grep -q -- "-- adoption candidate --" &&
+   <<< "$SWT_OUT" grep -q -- "\[would-adopt\] sample-project-development / sample-project-web-reviewer" &&
+   <<< "$SWT_OUT" grep -q "dry run — nothing was changed"; then
   pass "reconcile --adopt --confirmed (no --apply): previews the adoption candidate without mutating"
 else
   fail "reconcile --adopt --confirmed (no --apply): previews the adoption candidate without mutating" "status=$SWT_STATUS output=$SWT_OUT"
@@ -2280,7 +2286,7 @@ printf '%s\n' "$$" > "$SWT_LOCK_DIR/pid"   # a definitely-alive pid
 SWT_OUT="$(env -u TMUX TMUX_TMPDIR="$SWT_TMPDIR" PATH="$SWT_BIN:$PATH" XDG_STATE_HOME="$SWT_STATE" \
   SESSION_WORKSPACE_LOCK_TIMEOUT=2 bash "$HERE/workspace-start.sh" --config "$SWT_CFG" --no-attach 2>&1)"
 SWT_STATUS=$?
-if [ "$SWT_STATUS" -ne 0 ] && printf '%s' "$SWT_OUT" | grep -q "could not acquire workspace lock"; then
+if [ "$SWT_STATUS" -ne 0 ] && <<< "$SWT_OUT" grep -q "could not acquire workspace lock"; then
   pass "lock: a start blocked by a live lock holder fails instead of racing"
 else
   fail "lock: a start blocked by a live lock holder fails instead of racing" "status=$SWT_STATUS output=$SWT_OUT"
@@ -2289,7 +2295,7 @@ printf '%s\n' "99999999" > "$SWT_LOCK_DIR/pid"   # dead pid => stale lock
 SWT_OUT="$(env -u TMUX TMUX_TMPDIR="$SWT_TMPDIR" PATH="$SWT_BIN:$PATH" XDG_STATE_HOME="$SWT_STATE" \
   SESSION_WORKSPACE_LOCK_TIMEOUT=2 bash "$HERE/workspace-start.sh" --config "$SWT_CFG" --no-attach 2>&1)"
 SWT_STATUS=$?
-if [ "$SWT_STATUS" -eq 0 ] && printf '%s' "$SWT_OUT" | grep -q "reclaiming stale workspace lock"; then
+if [ "$SWT_STATUS" -eq 0 ] && <<< "$SWT_OUT" grep -q "reclaiming stale workspace lock"; then
   pass "lock: a stale lock (dead holder pid) is detected and reclaimed"
 else
   fail "lock: a stale lock (dead holder pid) is detected and reclaimed" "status=$SWT_STATUS output=$SWT_OUT"
@@ -2321,8 +2327,8 @@ else
   fail "reconcile dry-run (fresh session): [would-create] appears exactly once per pane" \
     "would_create_count=$SWT_WOULD_CREATE_COUNT dup_marker_lines=$SWT_DUP_MARKER_COUNT output=$SWT_OUT"
 fi
-if printf '%s\n' "$SWT_OUT" | grep -qx '  \[would-create\] sample-solo-development / sample-solo-master — fresh session' &&
-   printf '%s\n' "$SWT_OUT" | grep -qx '  \[would-create\] sample-solo-development / sample-solo-executor — fresh session'; then
+if <<< "$SWT_OUT" grep -qx '  \[would-create\] sample-solo-development / sample-solo-master — fresh session' &&
+   <<< "$SWT_OUT" grep -qx '  \[would-create\] sample-solo-development / sample-solo-executor — fresh session'; then
   pass "reconcile dry-run (fresh session): the session name is a single clean line, not corrupted"
 else
   fail "reconcile dry-run (fresh session): the session name is a single clean line, not corrupted" "$SWT_OUT"
@@ -2399,7 +2405,7 @@ fi
 # --- 10a. status: unknown target is rejected, not silently returning [] ---
 SWT_OUT="$(swrun "$HERE/workspace-status.sh" bogus-target --config "$SWT_CFG" 2>&1)"
 SWT_STATUS=$?
-if [ "$SWT_STATUS" -ne 0 ] && printf '%s' "$SWT_OUT" | grep -q 'unknown session target "bogus-target"'; then
+if [ "$SWT_STATUS" -ne 0 ] && <<< "$SWT_OUT" grep -q 'unknown session target "bogus-target"'; then
   pass "status: an unknown target exits non-zero with a clear error"
 else
   fail "status: an unknown target exits non-zero with a clear error" "status=$SWT_STATUS output=$SWT_OUT"
@@ -2449,7 +2455,7 @@ EOF
 SWT_CFG_PARTIAL="$SWT_PROJ_PARTIAL/.agent-workspace/workspace.json"
 
 SWT_PLAN_PARTIAL="$(bash "$HERE/workspace-plan.sh" --config "$SWT_CFG_PARTIAL" 2>&1)"
-if printf '%s' "$SWT_PLAN_PARTIAL" | grep -q -- 'sample-partial-child.*\[SKIPPED: cwd unavailable'; then
+if <<< "$SWT_PLAN_PARTIAL" grep -q -- 'sample-partial-child.*\[SKIPPED: cwd unavailable'; then
   pass "plan: an optional pane with an unresolved cwd is shown as skipped"
 else
   fail "plan: an optional pane with an unresolved cwd is shown as skipped" "$SWT_PLAN_PARTIAL"
@@ -2458,8 +2464,8 @@ fi
 SWT_OUT="$(swrun "$HERE/workspace-start.sh" --config "$SWT_CFG_PARTIAL" --no-attach 2>&1)"
 SWT_STATUS=$?
 if [ "$SWT_STATUS" -eq 0 ] &&
-   printf '%s' "$SWT_OUT" | grep -q '\[skipped\] sample-partial-development / sample-partial-child — optional, cwd unavailable' &&
-   printf '%s' "$SWT_OUT" | grep -q "started/adopted: 1  kept (already healthy): 0  failed: 0"; then
+   <<< "$SWT_OUT" grep -q '\[skipped\] sample-partial-development / sample-partial-child — optional, cwd unavailable' &&
+   <<< "$SWT_OUT" grep -q "started/adopted: 1  kept (already healthy): 0  failed: 0"; then
   pass "start: an optional pane with an absent cwd is skipped, not launched"
 else
   fail "start: an optional pane with an absent cwd is skipped, not launched" "status=$SWT_STATUS output=$SWT_OUT"
@@ -2504,8 +2510,8 @@ SWT_PST_WIN='=sample-partial-tree-development:0'
 SWT_PST_CHILD_MARKED="$(SWT_TMUX list-panes -t "$SWT_PST_WIN" -F '#{@session_workspace_pane}' 2>/dev/null | grep -c '^sample-partial-tree-child$')"
 SWT_PST_LAUNCHED="$(SWT_TMUX list-panes -t "$SWT_PST_WIN" -F '#{@session_workspace_launched}' 2>/dev/null | grep -c 'claude')"
 if [ "$SWT_STATUS" -eq 0 ] &&
-   printf '%s' "$SWT_OUT" | grep -q '\[skipped\] sample-partial-tree-development / sample-partial-tree-child — optional, cwd unavailable' &&
-   printf '%s' "$SWT_OUT" | grep -q "started/adopted: 1  kept (already healthy): 0  failed: 0" &&
+   <<< "$SWT_OUT" grep -q '\[skipped\] sample-partial-tree-development / sample-partial-tree-child — optional, cwd unavailable' &&
+   <<< "$SWT_OUT" grep -q "started/adopted: 1  kept (already healthy): 0  failed: 0" &&
    [ "$SWT_PST_CHILD_MARKED" = "0" ] && [ "$SWT_PST_LAUNCHED" = "1" ]; then
   pass "start (split_tree): an optional pane with an absent cwd is skipped, never claimed or launched"
 else
@@ -2618,12 +2624,12 @@ chmod +x "$SWT_BIN/tmux"
 
 SWT_ENV_PLAIN="$(SWT_TMUX show-environment -t "$SWT_VAULT_SESSION" 2>/dev/null)"
 SWT_ENV_HIDDEN="$(SWT_TMUX show-environment -h -t "$SWT_VAULT_SESSION" 2>/dev/null)"
-if printf '%s' "$SWT_ENV_PLAIN" | grep -qF "$SWT_SECRET"; then
+if <<< "$SWT_ENV_PLAIN" grep -qF "$SWT_SECRET"; then
   fail "secrets: the value never appears in plain show-environment" "leaked into plain session env"
 else
   pass "secrets: the value never appears in plain show-environment"
 fi
-if printf '%s' "$SWT_ENV_HIDDEN" | grep -qF "$SWT_SECRET"; then
+if <<< "$SWT_ENV_HIDDEN" grep -qF "$SWT_SECRET"; then
   fail "secrets: the value never appears in hidden show-environment either (no tmux metadata trace)" "leaked into hidden session env"
 else
   pass "secrets: the value never appears in hidden show-environment either (no tmux metadata trace)"
@@ -2669,7 +2675,7 @@ chmod 600 "$SWT_PROJ3/workspace.local.env"
 jq '.secrets.on_missing = "fail"' "$SWT_CFG3" > "$TMPROOT/vault-fail.json" && mv "$TMPROOT/vault-fail.json" "$SWT_CFG3"
 SWT_FAIL_OUT="$(swrun "$HERE/workspace-start.sh" --config "$SWT_CFG3" --no-attach 2>&1)"
 SWT_FAIL_STATUS=$?
-if [ "$SWT_FAIL_STATUS" -ne 0 ] && printf '%s' "$SWT_FAIL_OUT" | grep -qi "secret"; then
+if [ "$SWT_FAIL_STATUS" -ne 0 ] && <<< "$SWT_FAIL_OUT" grep -qi "secret"; then
   pass "defect 2: secrets.on_missing=fail with a missing key aborts workspace-start (non-zero, clear error)"
 else
   fail "defect 2: secrets.on_missing=fail with a missing key aborts workspace-start (non-zero, clear error)" \
@@ -2691,9 +2697,9 @@ SWT_FAIL_STATUS2=$?
 # being called healthy.
 SWT_FAIL_MARKED="$(SWT_TMUX list-panes -t '=sample-vault-development:0' -F '#{@session_workspace_pane}' 2>/dev/null | grep -c '^sample-vault-executor$')"
 if [ "$SWT_FAIL_STATUS2" -ne 0 ] &&
-   ! printf '%s' "$SWT_FAIL_OUT2" | grep -q '\[kept\] sample-vault-development / sample-vault-executor' &&
-   printf '%s' "$SWT_FAIL_OUT2" | grep -q '\[failed\] sample-vault-development / sample-vault-executor' &&
-   printf '%s' "$SWT_FAIL_OUT2" | grep -q "failed: 1" &&
+   ! <<< "$SWT_FAIL_OUT2" grep -q '\[kept\] sample-vault-development / sample-vault-executor' &&
+   <<< "$SWT_FAIL_OUT2" grep -q '\[failed\] sample-vault-development / sample-vault-executor' &&
+   <<< "$SWT_FAIL_OUT2" grep -q "failed: 1" &&
    [ "$SWT_FAIL_MARKED" = "0" ]; then
   pass "a pane whose launch failed is NOT reported healthy on the next start — it is retried"
 else
@@ -2788,7 +2794,7 @@ for swt_pair in \
   "SESSION_SCHEDULER_HOME=$SWT_PIN_ROOT/.tmp/scheduler" \
   "SESSION_CONTEXT_HOME=$SWT_PIN_ROOT/.tmp/contexts"
 do
-  printf '%s\n' "$SWT_PIN_ENV" | grep -qxF "$swt_pair" || SWT_PIN_BAD="$SWT_PIN_BAD [$swt_pair]"
+  <<< "$SWT_PIN_ENV" grep -qxF "$swt_pair" || SWT_PIN_BAD="$SWT_PIN_BAD [$swt_pair]"
 done
 if [ -z "$SWT_PIN_BAD" ]; then
   pass "pin_to_session: the tmux session environment carries every pinned var with the expected value"
@@ -2823,7 +2829,7 @@ fi
 # 3. pin_to_session: false mirrors NOTHING (the services session's role uses
 #    the "none" group).
 SWT_PIN_SVC_ENV="$(swt_sess_env "$SWT_PIN_SVC")"
-if printf '%s' "$SWT_PIN_SVC_ENV" | grep -qE '^(SAMPLE_UNPINNED_MARKER|SESSION_SCHEDULER_HOME|SESSION_CONTEXT_HOME|SESSION_CHAT_TARGET_MESSAGES_DIR|AGENT_PLUGINS_TIME_ZONE)='; then
+if <<< "$SWT_PIN_SVC_ENV" grep -qE '^(SAMPLE_UNPINNED_MARKER|SESSION_SCHEDULER_HOME|SESSION_CONTEXT_HOME|SESSION_CHAT_TARGET_MESSAGES_DIR|AGENT_PLUGINS_TIME_ZONE)='; then
   fail "pin_to_session: false mirrors nothing into that session's environment" \
     "env=$(printf '%s' "$SWT_PIN_SVC_ENV" | tr '\n' ' ')"
 else
@@ -2852,7 +2858,7 @@ fi
 #    authorization boundary for the memory store.
 SWT_PIN_IDENT_BAD=""
 for swt_ident in TMUX_PANE SESSION_CHAT_PANE_NAME KNOWLEDGE_PANE_NAME SAMPLE_PINNED_CODEX_PANE_NAME; do
-  printf '%s\n' "$SWT_PIN_ENV" | grep -qE "^$swt_ident=" && SWT_PIN_IDENT_BAD="$SWT_PIN_IDENT_BAD $swt_ident"
+  <<< "$SWT_PIN_ENV" grep -qE "^$swt_ident=" && SWT_PIN_IDENT_BAD="$SWT_PIN_IDENT_BAD $swt_ident"
 done
 if [ -z "$SWT_PIN_IDENT_BAD" ]; then
   pass "pin_to_session: per-pane identity vars (and pane_name_aliases) are never mirrored into the session env"
@@ -2889,8 +2895,8 @@ else
   fail "pin_to_session: workspace-plan's pinned_session_env matches what the engine actually mirrored" \
     "planned=[$SWT_PIN_PLANNED] actual=[$SWT_PIN_ACTUAL]"
 fi
-if swrun "$HERE/workspace-plan.sh" development --config "$SWT_CFG4" 2>/dev/null \
-   | grep -q "session env pinned (names only): AGENT_PLUGINS_TIME_ZONE, SAMPLE_PIN_MARKER, SESSION_CHAT_TARGET_MESSAGES_DIR, SESSION_CONTEXT_HOME, SESSION_SCHEDULER_HOME"; then
+if SWT_PIN_PLAN="$(swrun "$HERE/workspace-plan.sh" development --config "$SWT_CFG4" 2>/dev/null)" && <<< "$SWT_PIN_PLAN" \
+   grep -q "session env pinned (names only): AGENT_PLUGINS_TIME_ZONE, SAMPLE_PIN_MARKER, SESSION_CHAT_TARGET_MESSAGES_DIR, SESSION_CONTEXT_HOME, SESSION_SCHEDULER_HOME"; then
   pass "pin_to_session: the human-readable plan reports the pinned session env names"
 else
   fail "pin_to_session: the human-readable plan reports the pinned session env names" \
@@ -2903,8 +2909,8 @@ swrun "$HERE/workspace-start.sh" --config "$SWT_CFG4" --no-attach >/dev/null 2>&
 SWT_PIN_ENV2="$(swt_sess_env "$SWT_PIN_DEV")"
 SWT_PIN_DUPES="$(printf '%s\n' "$SWT_PIN_ENV2" | grep -cE '^SAMPLE_PIN_MARKER=' | tr -d ' ')"
 if [ "$SWT_PIN_DUPES" = "1" ] &&
-   printf '%s\n' "$SWT_PIN_ENV2" | grep -qxF "SAMPLE_PIN_MARKER=$SWT_PIN_VALUE" &&
-   printf '%s\n' "$SWT_PIN_ENV2" | grep -qxF "SESSION_CONTEXT_HOME=$SWT_PIN_ROOT/.tmp/contexts"; then
+   <<< "$SWT_PIN_ENV2" grep -qxF "SAMPLE_PIN_MARKER=$SWT_PIN_VALUE" &&
+   <<< "$SWT_PIN_ENV2" grep -qxF "SESSION_CONTEXT_HOME=$SWT_PIN_ROOT/.tmp/contexts"; then
   pass "pin_to_session: a second start leaves the session env correct and un-duplicated"
 else
   fail "pin_to_session: a second start leaves the session env correct and un-duplicated" \
@@ -2956,7 +2962,7 @@ SWT_OUT="$(swrun "$HERE/workspace-start.sh" --config "$SWT_CFG_NA" --no-attach -
 SWT_STATUS=$?
 SWT_NA_PANE="$(SWT_TMUX list-panes -t "$SWT_NA_WIN" -F "#{pane_id}	#{@session_workspace_pane}" 2>/dev/null | awk -F'\t' '$2 == "sample-noagents-master" {print $1}')"
 if [ "$SWT_STATUS" -eq 0 ] &&
-   printf '%s' "$SWT_OUT" | grep -q '\[claimed\] sample-noagents-development / sample-noagents-master' &&
+   <<< "$SWT_OUT" grep -q '\[claimed\] sample-noagents-development / sample-noagents-master' &&
    [ -n "$SWT_NA_PANE" ] &&
    [ -z "$(swt_pane_field "$SWT_NA_PANE" '#{@session_workspace_launched}')" ]; then
   pass "start --no-agents: the pane is claimed but explicitly NOT marked launched"
@@ -2966,8 +2972,8 @@ else
 fi
 
 SWT_OUT="$(swrun "$HERE/workspace-start.sh" --config "$SWT_CFG_NA" --no-attach --no-agents 2>&1)"
-if printf '%s' "$SWT_OUT" | grep -q '\[skipped\] sample-noagents-development / sample-noagents-master' &&
-   ! printf '%s' "$SWT_OUT" | grep -q '\[kept\]'; then
+if <<< "$SWT_OUT" grep -q '\[skipped\] sample-noagents-development / sample-noagents-master' &&
+   ! <<< "$SWT_OUT" grep -q '\[kept\]'; then
   pass "start --no-agents (again): the un-launched pane is reported skipped, never healthy"
 else
   fail "start --no-agents (again): the un-launched pane is reported skipped, never healthy" "$SWT_OUT"
@@ -2977,7 +2983,7 @@ SWT_OUT="$(swrun "$HERE/workspace-start.sh" --config "$SWT_CFG_NA" --no-attach 2
 SWT_STATUS=$?
 SWT_NA_PANE2="$(SWT_TMUX list-panes -t "$SWT_NA_WIN" -F "#{pane_id}	#{@session_workspace_pane}" 2>/dev/null | awk -F'\t' '$2 == "sample-noagents-master" {print $1}')"
 if [ "$SWT_STATUS" -eq 0 ] &&
-   printf '%s' "$SWT_OUT" | grep -q 'relaunched — managed pane had no runtime running' &&
+   <<< "$SWT_OUT" grep -q 'relaunched — managed pane had no runtime running' &&
    [ "$(swt_pane_field "$SWT_NA_PANE2" '#{@session_workspace_launched}')" = "claude" ] &&
    swt_wait_cmd "$SWT_NA_PANE2" "sleep"; then
   pass "--no-agents then a later plain start DOES launch the agent (not a one-way door)"
@@ -2988,7 +2994,7 @@ fi
 
 SWT_OUT="$(swrun "$HERE/workspace-start.sh" --config "$SWT_CFG_NA" --no-attach 2>&1)"
 SWT_STATUS=$?
-if [ "$SWT_STATUS" -eq 0 ] && printf '%s' "$SWT_OUT" | grep -q "started/adopted: 0  kept (already healthy): 1  failed: 0"; then
+if [ "$SWT_STATUS" -eq 0 ] && <<< "$SWT_OUT" grep -q "started/adopted: 0  kept (already healthy): 1  failed: 0"; then
   pass "start after the repair is idempotent again (the launched pane is kept)"
 else
   fail "start after the repair is idempotent again (the launched pane is kept)" "status=$SWT_STATUS output=$SWT_OUT"
@@ -3000,7 +3006,7 @@ fi
 # decision on stdout, so the policy is assertable without a terminal;
 # SESSION_WORKSPACE_ATTACH_DRY_RUN resolves the attach without performing it.
 SWT_OUT="$(swrun "$HERE/workspace-start.sh" --config "$SWT_CFG_NA" 2>&1)"
-if printf '%s' "$SWT_OUT" | grep -q 'attach: skipped (not a terminal)'; then
+if <<< "$SWT_OUT" grep -q 'attach: skipped (not a terminal)'; then
   pass "attach: a non-terminal run attaches nothing, and says so"
 else
   fail "attach: a non-terminal run attaches nothing, and says so" "$SWT_OUT"
@@ -3008,7 +3014,7 @@ fi
 
 SWT_OUT="$(env -u TMUX TMUX_TMPDIR="$SWT_TMPDIR" PATH="$SWT_BIN:$PATH" XDG_STATE_HOME="$SWT_STATE" \
   SESSION_WORKSPACE_ATTACH_DRY_RUN=1 bash "$HERE/workspace-start.sh" --config "$SWT_CFG_NA" 2>&1)"
-if printf '%s' "$SWT_OUT" | grep -q 'attach: would attach to "sample-noagents-development"'; then
+if <<< "$SWT_OUT" grep -q 'attach: would attach to "sample-noagents-development"'; then
   pass "attach: behavior.attach defaults to attaching, and resolves the started session"
 else
   fail "attach: behavior.attach defaults to attaching, and resolves the started session" "$SWT_OUT"
@@ -3016,8 +3022,8 @@ fi
 
 SWT_OUT="$(env -u TMUX TMUX_TMPDIR="$SWT_TMPDIR" PATH="$SWT_BIN:$PATH" XDG_STATE_HOME="$SWT_STATE" \
   SESSION_WORKSPACE_ATTACH_DRY_RUN=1 bash "$HERE/workspace-start.sh" --config "$SWT_CFG_NA" --no-attach 2>&1)"
-if printf '%s' "$SWT_OUT" | grep -q 'attach: suppressed by --no-attach' &&
-   ! printf '%s' "$SWT_OUT" | grep -q 'would attach'; then
+if <<< "$SWT_OUT" grep -q 'attach: suppressed by --no-attach' &&
+   ! <<< "$SWT_OUT" grep -q 'would attach'; then
   pass "attach: --no-attach really suppresses it"
 else
   fail "attach: --no-attach really suppresses it" "$SWT_OUT"
@@ -3026,8 +3032,8 @@ fi
 jq '.behavior = {"attach": "never"}' "$SWT_CFG_NA" > "$TMPROOT/na-never.json" && mv "$TMPROOT/na-never.json" "$SWT_CFG_NA"
 SWT_OUT="$(env -u TMUX TMUX_TMPDIR="$SWT_TMPDIR" PATH="$SWT_BIN:$PATH" XDG_STATE_HOME="$SWT_STATE" \
   SESSION_WORKSPACE_ATTACH_DRY_RUN=1 bash "$HERE/workspace-start.sh" --config "$SWT_CFG_NA" 2>&1)"
-if printf '%s' "$SWT_OUT" | grep -q 'attach: disabled by behavior.attach=never' &&
-   ! printf '%s' "$SWT_OUT" | grep -q 'would attach'; then
+if <<< "$SWT_OUT" grep -q 'attach: disabled by behavior.attach=never' &&
+   ! <<< "$SWT_OUT" grep -q 'would attach'; then
   pass "attach: behavior.attach=never suppresses it from the config alone"
 else
   fail "attach: behavior.attach=never suppresses it from the config alone" "$SWT_OUT"
@@ -3039,7 +3045,7 @@ fi
 jq '.behavior = {"default_start_target": "development"}' "$SWT_CFG_NA" > "$TMPROOT/na-dst.json" && mv "$TMPROOT/na-dst.json" "$SWT_CFG_NA"
 SWT_OUT="$(swrun "$HERE/workspace-start.sh" --config "$SWT_CFG_NA" --no-attach 2>&1)"
 SWT_STATUS=$?
-if [ "$SWT_STATUS" -eq 0 ] && printf '%s' "$SWT_OUT" | grep -q "kept (already healthy): 1"; then
+if [ "$SWT_STATUS" -eq 0 ] && <<< "$SWT_OUT" grep -q "kept (already healthy): 1"; then
   pass "behavior.default_start_target: a bare start targets the configured session"
 else
   fail "behavior.default_start_target: a bare start targets the configured session" "status=$SWT_STATUS output=$SWT_OUT"
@@ -3047,7 +3053,7 @@ fi
 jq '.behavior = {"default_start_target": "no-such-session"}' "$SWT_CFG_NA" > "$TMPROOT/na-bad.json" && mv "$TMPROOT/na-bad.json" "$SWT_CFG_NA"
 SWT_OUT="$(swrun "$HERE/validate-config.sh" --config "$SWT_CFG_NA" 2>&1)"
 SWT_STATUS=$?
-if [ "$SWT_STATUS" -ne 0 ] && printf '%s' "$SWT_OUT" | grep -q 'behavior.default_start_target must be "all" or one of sessions\[\].id'; then
+if [ "$SWT_STATUS" -ne 0 ] && <<< "$SWT_OUT" grep -q 'behavior.default_start_target must be "all" or one of sessions\[\].id'; then
   pass "behavior.default_start_target: a value naming no session fails validation"
 else
   fail "behavior.default_start_target: a value naming no session fails validation" "status=$SWT_STATUS output=$SWT_OUT"
@@ -3081,7 +3087,7 @@ swrun_no_helper() {
 SWT_OUT="$(swrun_no_helper "$HERE/workspace-start.sh" --config "$SWT_CFG_SCH" --no-attach 2>&1)"
 SWT_STATUS=$?
 if [ "$SWT_STATUS" -ne 0 ] &&
-   printf '%s' "$SWT_OUT" | grep -q 'session-chat helper does not resolve' &&
+   <<< "$SWT_OUT" grep -q 'session-chat helper does not resolve' &&
    ! SWT_TMUX has-session -t '=sample-helper-development' 2>/dev/null; then
   pass "session_chat_helper.on_missing=fail with an unresolvable helper aborts start before any tmux change"
 else
@@ -3091,7 +3097,7 @@ fi
 jq '.behavior.session_chat_helper.on_missing = "warn"' "$SWT_CFG_SCH" > "$TMPROOT/sch-warn.json" && mv "$TMPROOT/sch-warn.json" "$SWT_CFG_SCH"
 SWT_OUT="$(swrun_no_helper "$HERE/workspace-start.sh" --config "$SWT_CFG_SCH" --no-attach 2>&1)"
 SWT_STATUS=$?
-if [ "$SWT_STATUS" -eq 0 ] && printf '%s' "$SWT_OUT" | grep -q "WARNING: the session-chat helper does not resolve"; then
+if [ "$SWT_STATUS" -eq 0 ] && <<< "$SWT_OUT" grep -q "WARNING: the session-chat helper does not resolve"; then
   pass "session_chat_helper.on_missing=warn with the same helper starts anyway, with a warning"
 else
   fail "session_chat_helper.on_missing=warn with the same helper starts anyway, with a warning" \
@@ -3128,8 +3134,8 @@ SWT_STATUS=$?
 # The remedy must be a command that actually adopts a SESSION. The old message
 # named "workspace-reconcile --adopt --confirmed", which failed identically.
 if [ "$SWT_STATUS" -ne 0 ] &&
-   printf '%s' "$SWT_OUT" | grep -q 'is not managed by session-workspace' &&
-   printf '%s' "$SWT_OUT" | grep -q -- 'workspace-reconcile development --apply --adopt --confirmed' &&
+   <<< "$SWT_OUT" grep -q 'is not managed by session-workspace' &&
+   <<< "$SWT_OUT" grep -q -- 'workspace-reconcile development --apply --adopt --confirmed' &&
    [ -z "$(SWT_TMUX show-options -t '=sample-adopt-development:' -v @session_workspace_project 2>/dev/null)" ]; then
   pass "start: an unmanaged same-named session is refused, naming the remedy that actually works"
 else
@@ -3143,8 +3149,8 @@ SWT_AD_PLAN_LINE="$(printf '%s\n' "$SWT_OUT" | grep -n -- "-- session adoption c
 SWT_AD_WOULD_LINE="$(printf '%s\n' "$SWT_OUT" | grep -n -- "\[would-adopt-session\]" | head -n1 | cut -d: -f1)"
 if [ "$SWT_STATUS" -eq 0 ] && [ -n "$SWT_AD_PLAN_LINE" ] && [ -n "$SWT_AD_WOULD_LINE" ] &&
    [ "$SWT_AD_PLAN_LINE" -lt "$SWT_AD_WOULD_LINE" ] &&
-   printf '%s' "$SWT_OUT" | grep -q "existing panes: 2" &&
-   printf '%s' "$SWT_OUT" | grep -q "dry run — nothing was changed"; then
+   <<< "$SWT_OUT" grep -q "existing panes: 2" &&
+   <<< "$SWT_OUT" grep -q "dry run — nothing was changed"; then
   pass "reconcile --adopt --confirmed (no --apply): previews the SESSION adoption plan first"
 else
   fail "reconcile --adopt --confirmed (no --apply): previews the SESSION adoption plan first" \
@@ -3175,7 +3181,7 @@ fi
 
 SWT_OUT="$(swrun "$HERE/workspace-start.sh" --config "$SWT_CFG_AD" --no-attach 2>&1)"
 SWT_STATUS=$?
-if [ "$SWT_STATUS" -eq 0 ] && printf '%s' "$SWT_OUT" | grep -q "started/adopted: 0  kept (already healthy): 2  failed: 0"; then
+if [ "$SWT_STATUS" -eq 0 ] && <<< "$SWT_OUT" grep -q "started/adopted: 0  kept (already healthy): 2  failed: 0"; then
   pass "start after session adoption: the once-foreign session is now managed and idempotent"
 else
   fail "start after session adoption: the once-foreign session is now managed and idempotent" "status=$SWT_STATUS output=$SWT_OUT"
@@ -3207,7 +3213,7 @@ sleep 1
 SWT_HDUMP_EXEC="$SWT_ROOT/hdump-sample-harness-component-executor.txt"
 SWT_HDUMP_MASTER="$SWT_ROOT/hdump-sample-harness-master.txt"
 if [ "$SWT_H_STATUS" -eq 0 ] && [ -f "$SWT_HDUMP_EXEC" ] &&
-   printf '%s' "$SWT_H_OUT" | grep -qF 'strict-v1 retired' &&
+   <<< "$SWT_H_OUT" grep -qF 'strict-v1 retired' &&
    grep -qxF "SESSION_WORKSPACE_CONFIG=$SWT_PROJ_H_ABS/.agent-workspace/workspace.json" "$SWT_HDUMP_EXEC" &&
    grep -qxF "SESSION_WORKSPACE_PROJECT_ROOT=$SWT_PROJ_H_ABS" "$SWT_HDUMP_EXEC" &&
    grep -qxF "SESSION_WORKSPACE_PANE_NAME=sample-harness-component-executor" "$SWT_HDUMP_EXEC" &&
@@ -3227,7 +3233,7 @@ else
   fail "harness identity: the orchestrator pane receives its own distinct role/cwd identity" "$(cat "$SWT_HDUMP_MASTER" 2>/dev/null || echo missing)"
 fi
 SWT_H_SESS_ENV="$(SWT_TMUX show-environment -t '=sample-harness-development' 2>/dev/null; SWT_TMUX show-environment -h -t '=sample-harness-development' 2>/dev/null)"
-if printf '%s' "$SWT_H_SESS_ENV" | grep -q 'SESSION_WORKSPACE_'; then
+if <<< "$SWT_H_SESS_ENV" grep -q 'SESSION_WORKSPACE_'; then
   fail "harness identity: no SESSION_WORKSPACE_* variable is ever mirrored into the tmux session env" "$SWT_H_SESS_ENV"
 else
   pass "harness identity: no SESSION_WORKSPACE_* variable is ever mirrored into the tmux session env"
@@ -3240,7 +3246,7 @@ swrun "$HERE/workspace-stop.sh" --config "$SWT_CFG_H" --confirmed --all >/dev/nu
 # --- 11. stop -------------------------------------------------------------
 SWT_OUT="$(swrun "$HERE/workspace-stop.sh" development --config "$SWT_CFG" 2>&1)"
 SWT_STATUS=$?
-if [ "$SWT_STATUS" -ne 0 ] && printf '%s' "$SWT_OUT" | grep -q -- "refuses to run without --confirmed"; then
+if [ "$SWT_STATUS" -ne 0 ] && <<< "$SWT_OUT" grep -q -- "refuses to run without --confirmed"; then
   pass "stop: refuses to run without --confirmed"
 else
   fail "stop: refuses to run without --confirmed" "status=$SWT_STATUS output=$SWT_OUT"
@@ -3252,7 +3258,7 @@ else
 fi
 
 SWT_OUT="$(swrun "$HERE/workspace-stop.sh" development --config "$SWT_CFG" --confirmed 2>&1)"
-if printf '%s' "$SWT_OUT" | grep -q "killed: 1"; then
+if <<< "$SWT_OUT" grep -q "killed: 1"; then
   pass "stop --confirmed: kills the selected managed session only"
 else
   fail "stop --confirmed: kills the selected managed session only" "$SWT_OUT"
@@ -3270,8 +3276,8 @@ fi
 # does not own must never be killed.
 SWT_TMUX new-session -d -s "sample-project-development" 'sleep 3600' >/dev/null 2>&1
 SWT_OUT="$(swrun "$HERE/workspace-stop.sh" development --config "$SWT_CFG" --confirmed 2>&1)"
-if printf '%s' "$SWT_OUT" | grep -q "exists but is NOT managed by this project; left untouched" &&
-   printf '%s' "$SWT_OUT" | grep -q "killed: 0" &&
+if <<< "$SWT_OUT" grep -q "exists but is NOT managed by this project; left untouched" &&
+   <<< "$SWT_OUT" grep -q "killed: 0" &&
    SWT_TMUX has-session -t '=sample-project-development' 2>/dev/null; then
   pass "stop --confirmed: a same-named UNMANAGED session is skipped, never killed"
 else
@@ -3358,7 +3364,7 @@ SWT_OUT="$(swrun_br "$HERE/workspace-start.sh" --config "$SWT_CFG_BR" --no-attac
 SWT_STATUS=$?
 SWT_BR_COUNT="$(SWT_TMUX list-panes -t "$SWT_BR_WIN" -F '#{pane_id}' 2>/dev/null | wc -l | tr -d ' ')"
 if [ "$SWT_STATUS" -eq 0 ] && [ "$SWT_BR_COUNT" = "3" ] &&
-   ! printf '%s' "$SWT_OUT" | grep -q 'browser DevTools endpoint' &&
+   ! <<< "$SWT_OUT" grep -q 'browser DevTools endpoint' &&
    [ ! -e "$SWT_BR_OWNER" ]; then
   pass "browser --no-services: the selected pane is created but Chrome is neither launched, port-claimed, nor awaited"
 else
@@ -3381,7 +3387,7 @@ fi
 SWT_OUT="$(swrun_br "$HERE/workspace-start.sh" --config "$SWT_CFG_BR" --no-attach 2>&1)"
 SWT_STATUS=$?
 if [ "$SWT_STATUS" -eq 0 ] &&
-   printf '%s' "$SWT_OUT" | grep -Fq "[ready]  browser DevTools endpoint http://127.0.0.1:$SWT_BR_PORT" &&
+   <<< "$SWT_OUT" grep -Fq "[ready]  browser DevTools endpoint http://127.0.0.1:$SWT_BR_PORT" &&
    [ "$(sed -n '1p' "$SWT_BR_OWNER" 2>/dev/null)" = "sample-browser" ]; then
   pass "browser start: a plain services start launches Chrome into the selected pane, claims the port, and waits for /json/version"
 else
@@ -3482,9 +3488,9 @@ swt_od_wait_gone() {
 SWT_OUT="$(swrun_od "$HERE/workspace-start.sh" services --pane browser --config "$SWT_CFG_OD" 2>&1)"
 SWT_STATUS=$?
 if [ "$SWT_STATUS" -eq 0 ] && [ "$(swt_od_names)" = "sample-ondemand-browser " ] &&
-   printf '%s' "$SWT_OUT" | grep -Fq "[ready]  browser DevTools endpoint http://127.0.0.1:$SWT_OD_BPORT" &&
-   printf '%s' "$SWT_OUT" | grep -Fq "attach: skipped (--pane starts panes in the background)" &&
-   printf '%s' "$SWT_OUT" | grep -Fq "[idle-stop] sample-ondemand-services / sample-ondemand-browser — idle stop armed" &&
+   <<< "$SWT_OUT" grep -Fq "[ready]  browser DevTools endpoint http://127.0.0.1:$SWT_OD_BPORT" &&
+   <<< "$SWT_OUT" grep -Fq "attach: skipped (--pane starts panes in the background)" &&
+   <<< "$SWT_OUT" grep -Fq "[idle-stop] sample-ondemand-services / sample-ondemand-browser — idle stop armed" &&
    [ "$(sed -n '1p' "$SWT_OD_OWNER" 2>/dev/null)" = "sample-ondemand" ]; then
   pass "start --pane browser: creates the session with only the browser pane, launches Chrome, claims and awaits its port, never attaches"
 else
@@ -3503,9 +3509,9 @@ else
   fail "status --json: only the started pane is running; the browser row carries its endpoint and armed idle watcher" "$SWT_OD_STATUS"
 fi
 SWT_OUT="$(swrun_od "$HERE/workspace-status.sh" services --pane browser --config "$SWT_CFG_OD" 2>&1)"
-if printf '%s' "$SWT_OUT" | grep -Eq "^browser: sample-ondemand-browser http://127.0.0.1:$SWT_OD_BPORT — up \(chrome-stub/1.0\)  cdp_clients=0$" &&
+if <<< "$SWT_OUT" grep -Eq "^browser: sample-ondemand-browser http://127.0.0.1:$SWT_OD_BPORT — up \(chrome-stub/1.0\)  cdp_clients=0$" &&
    [ "$(printf '%s' "$SWT_OUT" | grep -c '^  pane: ')" = "1" ] &&
-   printf '%s' "$SWT_OUT" | grep -q 'health=healthy  running=yes  readiness=ready'; then
+   <<< "$SWT_OUT" grep -q 'health=healthy  running=yes  readiness=ready'; then
   pass "status --pane: one health line for the DevTools endpoint, and only the selected pane is reported"
 else
   fail "status --pane: one health line for the DevTools endpoint, and only the selected pane is reported" "$SWT_OUT"
@@ -3535,7 +3541,7 @@ SWT_STATUS=$?
 # The holder's process name is what the OS reports: python3 on Linux, Python
 # on macOS (the framework build's executable name).
 if [ "$SWT_STATUS" -ne 0 ] && [ -z "$(swt_od_pane sample-ondemand-web)" ] &&
-   printf '%s' "$SWT_OUT" | grep -Eq "service port occupied before launch: $SWT_OD_WPORT \(sample-ondemand-web\) is held by pid $SWT_OD_HOLDER \([Pp]ython[0-9.]*\)"; then
+   <<< "$SWT_OUT" grep -Eq "service port occupied before launch: $SWT_OD_WPORT \(sample-ondemand-web\) is held by pid $SWT_OD_HOLDER \([Pp]ython[0-9.]*\)"; then
   pass "start --pane web: a port held by another process is refused, nothing is created, and the holder's PID is named"
 else
   fail "start --pane web: a port held by another process is refused, nothing is created, and the holder's PID is named" \
@@ -3552,7 +3558,7 @@ SWT_OUT2="$(swrun_od "$HERE/workspace-start.sh" services --pane web --config "$S
 SWT_STATUS2=$?
 if [ "$SWT_STATUS" -eq 0 ] && [ "$SWT_STATUS2" -eq 0 ] &&
    [ "$(swt_od_names)" = "sample-ondemand-browser sample-ondemand-web " ] &&
-   printf '%s' "$SWT_OUT2" | grep -Fq "[kept] sample-ondemand-services / sample-ondemand-web" &&
+   <<< "$SWT_OUT2" grep -Fq "[kept] sample-ondemand-services / sample-ondemand-web" &&
    [ "$(swt_od_pane sample-ondemand-web)" = "$SWT_OD_WEB" ]; then
   pass "start --pane web: once the port is free the dev server starts beside the browser; a repeat is kept, and its own port is not a conflict"
 else
@@ -3568,7 +3574,7 @@ for swt_od_args in "services --pane nope" "services --pane tool" "--pane web" "a
   fi
 done
 SWT_OUT="$(swrun_od "$HERE/workspace-start.sh" services --pane tool --config "$SWT_CFG_OD" 2>&1)"
-if [ -z "$SWT_OD_ERRS" ] && printf '%s' "$SWT_OUT" | grep -Fq "pane sample-ondemand-tool has role tooling; --pane selects service panes only" &&
+if [ -z "$SWT_OD_ERRS" ] && <<< "$SWT_OUT" grep -Fq "pane sample-ondemand-tool has role tooling; --pane selects service panes only" &&
    [ "$(swt_od_names)" = "sample-ondemand-browser sample-ondemand-web " ]; then
   pass "start --pane: unknown or non-service panes, a missing session, all, --no-services and a bare --pane are refused without touching tmux"
 else
@@ -3580,7 +3586,7 @@ SWT_OUT="$(swrun_od "$HERE/workspace-stop.sh" services --pane sample-ondemand-we
 SWT_STATUS=$?
 SWT_OD_STATUS="$(swrun_od "$HERE/workspace-status.sh" services --config "$SWT_CFG_OD" --json 2>&1)"
 if [ "$SWT_STATUS" -eq 0 ] && [ "$(swt_od_names)" = "sample-ondemand-browser " ] &&
-   printf '%s' "$SWT_OUT" | grep -Fq "[stopped] sample-ondemand-services / sample-ondemand-web — workspace stop --pane" &&
+   <<< "$SWT_OUT" grep -Fq "[stopped] sample-ondemand-services / sample-ondemand-web — workspace stop --pane" &&
    printf '%s' "$SWT_OD_STATUS" | jq -e '(.[] | select(.pane == "sample-ondemand-web") | .running == false and .last_stop.reason == "workspace stop --pane")
      and (.[] | select(.pane == "sample-ondemand-browser") | .running == true)' >/dev/null 2>&1; then
   pass "stop --pane web: only the dev server stops (full pane name accepted); status records when and why"
@@ -3593,7 +3599,7 @@ fi
 SWT_OD_GUARD_OUT="$(swrun_od "$HERE/workspace-stop.sh" services --pane browser --confirmed --expect-pane-id %999999 --config "$SWT_CFG_OD" 2>&1)"
 if ! swrun_od "$HERE/workspace-stop.sh" services --pane browser --config "$SWT_CFG_OD" >/dev/null 2>&1 &&
    ! swrun_od "$HERE/workspace-stop.sh" services --pane browser --all --confirmed --config "$SWT_CFG_OD" >/dev/null 2>&1 &&
-   printf '%s' "$SWT_OD_GUARD_OUT" | grep -Fq "restarted since it was judged idle" &&
+   <<< "$SWT_OD_GUARD_OUT" grep -Fq "restarted since it was judged idle" &&
    [ "$(swt_od_names)" = "sample-ondemand-browser " ]; then
   pass "stop --pane: refused without --confirmed or with --all; the idle watcher's pane-id guard leaves a restarted pane running"
 else
@@ -3756,7 +3762,8 @@ if bash "$HERE/workspace-plan.sh" services --config "$SWT_PROJ_OO/.agent-workspa
      [.sessions[0].panes[] | {(.name): .idle_activity}] | add == {"sample-odout-logs":["connections","output"],
        "sample-odout-quiet":["connections"],"sample-odout-close":["connections"],"sample-odout-held":["output"],
        "sample-odout-slow":["connections"]}' >/dev/null 2>&1 &&
-   bash "$HERE/workspace-plan.sh" services --config "$SWT_CFG_OO" 2>/dev/null | grep -Fxq "    idle_activity: connections+output"; then
+   SWT_OO_PLAN="$(bash "$HERE/workspace-plan.sh" services --config "$SWT_CFG_OO" 2>/dev/null)" &&
+   <<< "$SWT_OO_PLAN" grep -Fxq "    idle_activity: connections+output"; then
   pass "plan: idle_activity in canonical order, [\"connections\"] by default for an idle-stop dev server"
 else
   fail "plan: idle_activity in canonical order, [\"connections\"] by default for an idle-stop dev server" \
@@ -3770,11 +3777,11 @@ SWT_OO_ALIVE="$(swt_oo_pane sample-odout-logs)"
 SWT_OO_LIVE="$(swrun_od "$HERE/workspace-status.sh" services --pane logs --config "$SWT_CFG_OO" --json 2>/dev/null)"
 SWT_OO_LIVE_TEXT="$(swrun_od "$HERE/workspace-status.sh" services --pane logs --config "$SWT_CFG_OO" 2>/dev/null)"
 if [ "$SWT_STATUS" -eq 0 ] && [ -n "$SWT_OO_ALIVE" ] && swt_oo_wait_gone sample-odout-quiet 6 &&
-   printf '%s' "$SWT_OUT" | grep -Fq "[idle-stop] sample-odout-services / sample-odout-logs — idle stop armed" &&
-   printf '%s' "$SWT_OUT" | grep -Fq "stops after 2 min with no inbound connections to port $SWT_OO_LPORT and no new pane output" &&
+   <<< "$SWT_OUT" grep -Fq "[idle-stop] sample-odout-services / sample-odout-logs — idle stop armed" &&
+   <<< "$SWT_OUT" grep -Fq "stops after 2 min with no inbound connections to port $SWT_OO_LPORT and no new pane output" &&
    printf '%s' "$SWT_OO_LIVE" | jq -e '.[0].idle_activity == ["connections","output"] and .[0].idle.activity == ["connections","output"]
      and .[0].idle.observing == "connections+output" and .[0].idle.clients == 0' >/dev/null 2>&1 &&
-   printf '%s' "$SWT_OO_LIVE_TEXT" | grep -Fq "observing connections+output, clients=0, idle for" &&
+   <<< "$SWT_OO_LIVE_TEXT" grep -Fq "observing connections+output, clients=0, idle for" &&
    jq -e --arg r "idle: no inbound connections to port $SWT_OO_QPORT for 2 minutes" '.state == "stopped" and .stop_reason == $r and .idle_activity == ["connections"]' \
      "$SWT_OO_RECORDS/sample-odout-quiet.json" >/dev/null 2>&1; then
   pass "idle stop (pane output): a pane that selects output stays up past the window while it prints; the same pane without idle_activity is stopped"
@@ -3785,7 +3792,8 @@ fi
 if swt_oo_wait_gone sample-odout-logs 15 &&
    jq -e --arg r "idle: no inbound connections to port $SWT_OO_LPORT and no new pane output for 2 minutes" '.state == "stopped" and .stop_reason == $r' \
      "$SWT_OO_RECORDS/sample-odout-logs.json" >/dev/null 2>&1 &&
-   swrun_od "$HERE/workspace-status.sh" services --pane logs --config "$SWT_CFG_OO" 2>/dev/null | grep -Fq "idle stop: 2 min on connections+output (armed when the pane starts)"; then
+   SWT_OO_STATUS="$(swrun_od "$HERE/workspace-status.sh" services --pane logs --config "$SWT_CFG_OO" 2>/dev/null)" &&
+   <<< "$SWT_OO_STATUS" grep -Fq "idle stop: 2 min on connections+output (armed when the pane starts)"; then
   pass "idle stop (pane output): once the pane stops printing it is stopped, and the reason names both signals"
 else
   fail "idle stop (pane output): once the pane stops printing it is stopped, and the reason names both signals" \
@@ -3819,7 +3827,7 @@ done
 SWT_OO_HELD_CLIENTS="$(python3 "$HERE/service-ports.py" clients "$SWT_OO_HPORT" 2>/dev/null)"
 kill "$SWT_OO_CLIENT" 2>/dev/null
 wait "$SWT_OO_CLIENT" 2>/dev/null
-if [ -n "$SWT_OO_GONE" ] && printf '%s' "$SWT_OUT" | grep -Fq "stops after 2 min with no new pane output" &&
+if [ -n "$SWT_OO_GONE" ] && <<< "$SWT_OUT" grep -Fq "stops after 2 min with no new pane output" &&
    jq -e '.state == "stopped" and .stop_reason == "idle: no new pane output for 2 minutes" and .observing == "output"
      and .clients == null and .idle_activity == ["output"]' "$SWT_OO_RECORDS/sample-odout-held.json" >/dev/null 2>&1; then
   pass "idle stop (output only): a held connection and window resizes are not use; the pane is stopped after the window"
@@ -3845,7 +3853,7 @@ SWT_OO_SLOW_STATUS="$(swrun_od "$HERE/workspace-status.sh" services --pane slow 
 sleep 1
 SWT_OO_SLOW_REC="$(cat "$SWT_OO_RECORDS/sample-odout-slow.json" 2>/dev/null)"
 if [ -n "$SWT_OO_SLOW" ] && [ -n "$SWT_OO_SLOW_PID" ] && [ -z "$(swt_oo_pane sample-odout-slow)" ] &&
-   printf '%s' "$SWT_OUT2" | grep -Fq "[stopped] sample-odout-services / sample-odout-slow — workspace stop --pane" &&
+   <<< "$SWT_OUT2" grep -Fq "[stopped] sample-odout-services / sample-odout-slow — workspace stop --pane" &&
    printf '%s' "$SWT_OO_SLOW_STATUS" | jq -e '.[0].running == false and .[0].last_stop.reason == "workspace stop --pane"' >/dev/null 2>&1 &&
    printf '%s' "$SWT_OO_SLOW_REC" | jq -e --arg id "$SWT_OO_SLOW" '.state == "stopped" and .stop_reason == "workspace stop --pane" and .pane_id == $id' >/dev/null 2>&1 &&
    ! kill -0 "$SWT_OO_SLOW_PID" 2>/dev/null; then
@@ -3960,7 +3968,7 @@ SWT_STATUS2=$?
 SWT_ODT_NAMES="$(SWT_TMUX list-panes -t '=sample-odtree-services:0' -F '#{@session_workspace_pane}' 2>/dev/null | sort | tr '\n' ' ')"
 if [ "$SWT_STATUS" -eq 0 ] && [ "$SWT_STATUS2" -eq 0 ] &&
    [ "$SWT_ODT_NAMES" = "sample-odtree-browser sample-odtree-shell sample-odtree-sidecar " ] &&
-   printf '%s' "$SWT_OUT2" | grep -Fq "[kept] sample-odtree-services / sample-odtree-sidecar"; then
+   <<< "$SWT_OUT2" grep -Fq "[kept] sample-odtree-services / sample-odtree-sidecar"; then
   pass "split_tree: a session first created by --pane keeps every pane's name when the whole session starts later"
 else
   fail "split_tree: a session first created by --pane keeps every pane's name when the whole session starts later" \
@@ -4061,8 +4069,8 @@ swt_w_wait_gone() {
 SWT_OUT="$(swrun "$HERE/workspace-start.sh" --config "$SWT_CFG_W" --no-attach 2>&1)"
 SWT_STATUS=$?
 if [ "$SWT_STATUS" -eq 0 ] && [ "$(swt_w_names)" = "sample-workers-master " ] &&
-   printf '%s' "$SWT_OUT" | grep -Fq "[on-demand] sample-workers-development / $SWT_W_EXEC — not started (launch on_demand); start it with: workspace start development --pane $SWT_W_EXEC" &&
-   printf '%s' "$SWT_OUT" | grep -Fq "[on-demand] sample-workers-development / $SWT_W_REV — not started (launch on_demand)"; then
+   <<< "$SWT_OUT" grep -Fq "[on-demand] sample-workers-development / $SWT_W_EXEC — not started (launch on_demand); start it with: workspace start development --pane $SWT_W_EXEC" &&
+   <<< "$SWT_OUT" grep -Fq "[on-demand] sample-workers-development / $SWT_W_REV — not started (launch on_demand)"; then
   pass "on-demand workers: a full start runs only the orchestrator and says how to start each worker"
 else
   fail "on-demand workers: a full start runs only the orchestrator and says how to start each worker" \
@@ -4071,11 +4079,11 @@ fi
 SWT_W_STATUS_TXT="$(swrun "$HERE/workspace-status.sh" development --config "$SWT_CFG_W" 2>&1)"
 SWT_W_STATUS_JSON="$(swrun "$HERE/workspace-status.sh" development --config "$SWT_CFG_W" --json 2>&1)"
 SWT_W_PLAN="$(swrun "$HERE/workspace-plan.sh" --config "$SWT_CFG_W" 2>&1)"
-if printf '%s' "$SWT_W_STATUS_TXT" | grep -Fq "launch: on demand — not running; start it with: workspace start development --pane $SWT_W_EXEC" &&
+if <<< "$SWT_W_STATUS_TXT" grep -Fq "launch: on demand — not running; start it with: workspace start development --pane $SWT_W_EXEC" &&
    printf '%s' "$SWT_W_STATUS_JSON" | jq -e --arg e "$SWT_W_EXEC" '
      (.[] | select(.pane == $e) | .launch == "on_demand" and .running == false)
      and (.[] | select(.pane == "sample-workers-master") | .launch == "always" and .running == true)' >/dev/null 2>&1 &&
-   printf '%s' "$SWT_W_PLAN" | grep -Fq "pane: $SWT_W_EXEC (on demand: a full start leaves it down; start it with --pane)"; then
+   <<< "$SWT_W_PLAN" grep -Fq "pane: $SWT_W_EXEC (on demand: a full start leaves it down; start it with --pane)"; then
   pass "on-demand workers: plan and status mark the workers on demand and how to start them"
 else
   fail "on-demand workers: plan and status mark the workers on demand and how to start them" \
@@ -4086,8 +4094,8 @@ fi
 SWT_OUT="$(SESSION_WORKSPACE_PANE_NAME=sample-workers-master swrun "$HERE/workspace-start.sh" development --pane component-executor --config "$SWT_CFG_W" 2>&1)"
 SWT_STATUS=$?
 if [ "$SWT_STATUS" -eq 0 ] && [ "$(swt_w_names)" = "sample-workers-component-executor sample-workers-master " ] &&
-   printf '%s' "$SWT_OUT" | grep -Fq "[ready] sample-workers-development / $SWT_W_EXEC — agent input line on screen" &&
-   printf '%s' "$SWT_OUT" | grep -Fq "attach: skipped (--pane starts panes in the background)"; then
+   <<< "$SWT_OUT" grep -Fq "[ready] sample-workers-development / $SWT_W_EXEC — agent input line on screen" &&
+   <<< "$SWT_OUT" grep -Fq "attach: skipped (--pane starts panes in the background)"; then
   pass "on-demand workers: start --pane starts one worker beside the orchestrator and waits for its input line"
 else
   fail "on-demand workers: start --pane starts one worker beside the orchestrator and waits for its input line" \
@@ -4098,7 +4106,7 @@ SWT_W_STATUS_TXT="$(swrun "$HERE/workspace-status.sh" development --config "$SWT
 if printf '%s' "$SWT_W_STATUS_JSON" | jq -e --arg e "$SWT_W_EXEC" '
      (.[] | select(.pane == $e) | .started_by == "sample-workers-master")
      and (.[] | select(.pane == "sample-workers-master") | .started_by == null)' >/dev/null 2>&1 &&
-   printf '%s' "$SWT_W_STATUS_TXT" | grep -Fq "started by: sample-workers-master"; then
+   <<< "$SWT_W_STATUS_TXT" grep -Fq "started by: sample-workers-master"; then
   pass "status: a pane started from a harness pane names that pane as started_by"
 else
   fail "status: a pane started from a harness pane names that pane as started_by" "json=$SWT_W_STATUS_JSON text=$SWT_W_STATUS_TXT"
@@ -4106,8 +4114,8 @@ fi
 SWT_OUT="$(swrun "$HERE/workspace-start.sh" --config "$SWT_CFG_W" --no-attach 2>&1)"
 SWT_STATUS=$?
 if [ "$SWT_STATUS" -eq 0 ] && [ "$(swt_w_names)" = "sample-workers-component-executor sample-workers-master " ] &&
-   printf '%s' "$SWT_OUT" | grep -Fq "[kept] sample-workers-development / $SWT_W_EXEC" &&
-   printf '%s' "$SWT_OUT" | grep -Fq "[on-demand] sample-workers-development / $SWT_W_REV"; then
+   <<< "$SWT_OUT" grep -Fq "[kept] sample-workers-development / $SWT_W_EXEC" &&
+   <<< "$SWT_OUT" grep -Fq "[on-demand] sample-workers-development / $SWT_W_REV"; then
   pass "on-demand workers: a later full start keeps the running worker and leaves the other one down"
 else
   fail "on-demand workers: a later full start keeps the running worker and leaves the other one down" \
@@ -4120,8 +4128,8 @@ printf '{"id":"task-1","status":"assigned","assignee":"%s","reviewer":"%s"}\n' "
 SWT_OUT="$(swrun "$HERE/workspace-stop.sh" development --pane component-executor --config "$SWT_CFG_W" --confirmed 2>&1)"
 SWT_STATUS=$?
 if [ "$SWT_STATUS" -eq 1 ] && [ "$(swt_w_pane "$SWT_W_EXEC")" = "$SWT_W_EXEC_ID" ] &&
-   printf '%s' "$SWT_OUT" | grep -Fq "[busy]   sample-workers-development / $SWT_W_EXEC — left running: task task-1 is assigned to it and not finished (--force stops it anyway)" &&
-   printf '%s' "$SWT_OUT" | grep -Fq "stopped: 0  not running: 0  skipped: 0  busy: 1"; then
+   <<< "$SWT_OUT" grep -Fq "[busy]   sample-workers-development / $SWT_W_EXEC — left running: task task-1 is assigned to it and not finished (--force stops it anyway)" &&
+   <<< "$SWT_OUT" grep -Fq "stopped: 0  not running: 0  skipped: 0  busy: 1"; then
   pass "on-demand workers: stop --pane leaves a worker with an assigned task running and exits 1"
 else
   fail "on-demand workers: stop --pane leaves a worker with an assigned task running and exits 1" \
@@ -4136,7 +4144,7 @@ SWT_STATUS=$?
 # such as macOS /var -> /private/var.
 SWT_W_QUEUE_REAL="$(cd "$(dirname "$SWT_W_QUEUE")" && pwd -P)/$(basename "$SWT_W_QUEUE")"
 if [ "$SWT_STATUS" -eq 1 ] && [ -n "$(swt_w_pane "$SWT_W_EXEC")" ] &&
-   printf '%s' "$SWT_OUT" | grep -Fq "1 unread message(s) in $SWT_W_QUEUE_REAL"; then
+   <<< "$SWT_OUT" grep -Fq "1 unread message(s) in $SWT_W_QUEUE_REAL"; then
   pass "on-demand workers: stop --pane leaves a worker with unread inbox messages running"
 else
   fail "on-demand workers: stop --pane leaves a worker with unread inbox messages running" "status=$SWT_STATUS output=$SWT_OUT"
@@ -4150,7 +4158,7 @@ else
   SWT_OUT="the stand-in agent never showed its turn"; SWT_STATUS=99
 fi
 if [ "$SWT_STATUS" -eq 1 ] && [ -n "$(swt_w_pane "$SWT_W_EXEC")" ] &&
-   printf '%s' "$SWT_OUT" | grep -Fq 'a turn is running (its screen shows "esc to interrupt")'; then
+   <<< "$SWT_OUT" grep -Fq 'a turn is running (its screen shows "esc to interrupt")'; then
   pass "on-demand workers: stop --pane leaves a worker in the middle of a turn running"
 else
   fail "on-demand workers: stop --pane leaves a worker in the middle of a turn running" "status=$SWT_STATUS output=$SWT_OUT"
@@ -4163,7 +4171,7 @@ SWT_STATUS=$?
 SWT_W_LAYOUT="$(SWT_TMUX list-panes -t "$SWT_W_WIN" -F '#{pane_width}x#{pane_height}' 2>/dev/null | tr '\n' ' ')"
 SWT_W_WIN_SIZE="$(SWT_TMUX display-message -p -t "$SWT_W_WIN" '#{window_width}x#{window_height}' 2>/dev/null)"
 if [ "$SWT_STATUS" -eq 0 ] && [ "$(swt_w_names)" = "sample-workers-master " ] &&
-   printf '%s' "$SWT_OUT" | grep -Fq "stopped: 1  not running: 0  skipped: 0  busy: 0" &&
+   <<< "$SWT_OUT" grep -Fq "stopped: 1  not running: 0  skipped: 0  busy: 0" &&
    [ "$SWT_W_LAYOUT" = "$SWT_W_WIN_SIZE " ]; then
   pass "on-demand workers: an idle worker stops, and the orchestrator gets the whole window back"
 else
@@ -4178,8 +4186,8 @@ SWT_OUT="$(swrun "$HERE/workspace-stop.sh" development --pane component-reviewer
 SWT_STATUS=$?
 SWT_OUT2="$(swrun "$HERE/workspace-stop.sh" development --pane component-reviewer --config "$SWT_CFG_W" --confirmed --force 2>&1)"
 SWT_STATUS2=$?
-if [ "$SWT_STATUS" -eq 1 ] && printf '%s' "$SWT_OUT" | grep -Fq "task task-1 is waiting for its review" &&
-   [ "$SWT_STATUS2" -eq 0 ] && printf '%s' "$SWT_OUT2" | grep -Fq "stopped: 1" && [ "$(swt_w_names)" = "sample-workers-master " ]; then
+if [ "$SWT_STATUS" -eq 1 ] && <<< "$SWT_OUT" grep -Fq "task task-1 is waiting for its review" &&
+   [ "$SWT_STATUS2" -eq 0 ] && <<< "$SWT_OUT2" grep -Fq "stopped: 1" && [ "$(swt_w_names)" = "sample-workers-master " ]; then
   pass "on-demand workers: a task in review keeps its reviewer up; --force stops a busy worker"
 else
   fail "on-demand workers: a task in review keeps its reviewer up; --force stops a busy worker" \
@@ -4192,7 +4200,7 @@ echo 5 > "$SWT_ROOT/worker-boot"
 SWT_OUT="$(SESSION_WORKSPACE_AGENT_READY_TIMEOUT=1 swrun "$HERE/workspace-start.sh" development --pane component-executor --config "$SWT_CFG_W" 2>&1)"
 SWT_STATUS=$?
 if [ "$SWT_STATUS" -ne 0 ] && [ -n "$(swt_w_pane "$SWT_W_EXEC")" ] &&
-   printf '%s' "$SWT_OUT" | grep -Fq "[not ready] sample-workers-development / $SWT_W_EXEC — no agent input line on screen after 1s; the pane is left running"; then
+   <<< "$SWT_OUT" grep -Fq "[not ready] sample-workers-development / $SWT_W_EXEC — no agent input line on screen after 1s; the pane is left running"; then
   pass "on-demand workers: start --pane reports an agent that never shows its input line, and leaves the pane running"
 else
   fail "on-demand workers: start --pane reports an agent that never shows its input line, and leaves the pane running" \
@@ -4210,7 +4218,7 @@ SWT_OUT="$(SESSION_WORKSPACE_AGENT_READY_TIMEOUT=4 swrun "$HERE/workspace-start.
 SWT_STATUS=$?
 SWT_MENU_PANE="$(swt_w_pane "$SWT_W_EXEC")"
 if [ "$SWT_STATUS" -ne 0 ] && [ -n "$SWT_MENU_PANE" ] &&
-   printf '%s' "$SWT_OUT" | grep -Fq "[not ready] sample-workers-development / $SWT_W_EXEC — the agent is showing a choice, not its input line"; then
+   <<< "$SWT_OUT" grep -Fq "[not ready] sample-workers-development / $SWT_W_EXEC — the agent is showing a choice, not its input line"; then
   pass "on-demand workers: start --pane does not report ready when a choice replaces the input line, and leaves the pane running"
 else
   fail "on-demand workers: start --pane does not report ready when a choice replaces the input line, and leaves the pane running" \
@@ -4224,8 +4232,8 @@ else
   SWT_OUT="the stand-in agent never left its choice screen"; SWT_STATUS=99
 fi
 if [ "$SWT_STATUS" -eq 0 ] && [ "$(swt_w_pane "$SWT_W_EXEC")" = "$SWT_MENU_PANE" ] &&
-   printf '%s' "$SWT_OUT" | grep -Fq "[kept] sample-workers-development / $SWT_W_EXEC" &&
-   printf '%s' "$SWT_OUT" | grep -Fq "[ready] sample-workers-development / $SWT_W_EXEC — agent input line on screen"; then
+   <<< "$SWT_OUT" grep -Fq "[kept] sample-workers-development / $SWT_W_EXEC" &&
+   <<< "$SWT_OUT" grep -Fq "[ready] sample-workers-development / $SWT_W_EXEC — agent input line on screen"; then
   pass "on-demand workers: once the choice is gone, the same start keeps the pane and reports it ready"
 else
   fail "on-demand workers: once the choice is gone, the same start keeps the pane and reports it ready" \
@@ -4254,7 +4262,7 @@ SWT_SLOW_EARLY="$(cat "$SWT_ROOT/slow-start.status" 2>/dev/null)"
 rm -f "$SWT_ROOT/worker-waiting" "$SWT_ROOT/hold-executor"
 wait "$SWT_SLOW_PID"
 if [ "$SWT_STATUS" -eq 0 ] && [ -z "$SWT_SLOW_EARLY" ] &&
-   printf '%s' "$SWT_OUT" | grep -Fq "[ready] sample-workers-development / $SWT_W_REV — agent input line on screen" &&
+   <<< "$SWT_OUT" grep -Fq "[ready] sample-workers-development / $SWT_W_REV — agent input line on screen" &&
    [ "$(cat "$SWT_ROOT/slow-start.status" 2>/dev/null)" = "0" ] &&
    grep -Fq "[ready] sample-workers-development / $SWT_W_EXEC — agent input line on screen" "$SWT_ROOT/slow-start.out" &&
    [ "$(swt_w_names)" = "sample-workers-component-executor sample-workers-component-reviewer sample-workers-master " ]; then
@@ -4273,9 +4281,9 @@ SWT_OUT2="$(swrun "$HERE/workspace-start.sh" development --pane component-execut
 SWT_STATUS2=$?
 SWT_OUT3="$(swrun "$HERE/workspace-stop.sh" development --config "$SWT_CFG_W" --confirmed --force 2>&1)"
 SWT_STATUS3=$?
-if [ "$SWT_STATUS" -ne 0 ] && printf '%s' "$SWT_OUT" | grep -Fq "has role master; --pane selects service panes only, or an executor/reviewer marked launch on_demand" &&
-   [ "$SWT_STATUS2" -ne 0 ] && printf '%s' "$SWT_OUT2" | grep -Fq "has role executor; --pane selects service panes only, or an executor/reviewer marked launch on_demand" &&
-   [ "$SWT_STATUS3" -ne 0 ] && printf '%s' "$SWT_OUT3" | grep -Fq -- "--force applies only to --pane" &&
+if [ "$SWT_STATUS" -ne 0 ] && <<< "$SWT_OUT" grep -Fq "has role master; --pane selects service panes only, or an executor/reviewer marked launch on_demand" &&
+   [ "$SWT_STATUS2" -ne 0 ] && <<< "$SWT_OUT2" grep -Fq "has role executor; --pane selects service panes only, or an executor/reviewer marked launch on_demand" &&
+   [ "$SWT_STATUS3" -ne 0 ] && <<< "$SWT_OUT3" grep -Fq -- "--force applies only to --pane" &&
    [ "$(swt_w_names)" = "sample-workers-master " ]; then
   pass "on-demand workers: --pane refuses the orchestrator and a worker that is not on demand; --force needs --pane"
 else
@@ -4295,7 +4303,7 @@ SWT_OUT="$(swrun "$HERE/workspace-start.sh" all --config "$SWT_CFG_WS" --no-atta
 SWT_STATUS=$?
 if [ "$SWT_STATUS" -eq 0 ] && ! SWT_TMUX has-session -t '=sample-wsplit-workers' 2>/dev/null &&
    SWT_TMUX has-session -t '=sample-wsplit-development' 2>/dev/null &&
-   printf '%s' "$SWT_OUT" | grep -Fq "[on-demand] sample-wsplit-workers / sample-wsplit-component-executor"; then
+   <<< "$SWT_OUT" grep -Fq "[on-demand] sample-wsplit-workers / sample-wsplit-component-executor"; then
   pass "on-demand workers: a full start does not create a session that holds only on-demand workers"
 else
   fail "on-demand workers: a full start does not create a session that holds only on-demand workers" \
@@ -4305,7 +4313,7 @@ SWT_OUT="$(swrun "$HERE/workspace-start.sh" workers --pane component-reviewer --
 SWT_STATUS=$?
 if [ "$SWT_STATUS" -eq 0 ] &&
    [ "$(SWT_TMUX list-panes -t '=sample-wsplit-workers:0' -F '#{@session_workspace_pane}' 2>/dev/null | tr '\n' ' ')" = "sample-wsplit-component-reviewer " ] &&
-   printf '%s' "$SWT_OUT" | grep -Fq "[ready] sample-wsplit-workers / sample-wsplit-component-reviewer"; then
+   <<< "$SWT_OUT" grep -Fq "[ready] sample-wsplit-workers / sample-wsplit-component-reviewer"; then
   pass "on-demand workers: start --pane creates the workers session with only the named worker"
 else
   fail "on-demand workers: start --pane creates the workers session with only the named worker" "status=$SWT_STATUS output=$SWT_OUT"
@@ -4345,6 +4353,8 @@ FRAMES = {
     "trust": "Trust plugin changes?\n› Allow fixture-probe\n",
     "draft": "› fixture-probe\n",
     "busy": "esc to interrupt\n› \n",
+    "busy-claude": "✻ Thinking… (12s · ↓ 1.2k tokens)\n\n" + "─" * 40 + "\n❯ \n" + "─" * 40 + "\n",
+    "busy-codex": "• Working (12s • esc to…\n\n" + "─" * 40 + "\n› \n" + "─" * 40 + "\n",
     "busy-gap": "Working \x1b[1mesc\x1b[0;2m to interrupt\x1b[0m\n\n────\n❯ \n────\n  ? for shortcuts\n",
     "busy-space": "Working esc to interrupt\n\n\n› \n",
     "busy-wrap": "Working (12s · esc to\n  interrupt)\n\n────\n❯ \n────\n  ⏵⏵ auto mode on (shift+tab to cycle)\n",
@@ -4494,7 +4504,7 @@ fi
 
 # 2. An input line that a menu replaces is not ready (the control is case 5).
 swt_ready_run 1.5 600 input,menu live
-if [ "$SWT_RD_STATUS" -eq 1 ] && printf '%s' "$SWT_RD_OUT" | grep -Fq "the agent is showing a choice, not its input line"; then
+if [ "$SWT_RD_STATUS" -eq 1 ] && <<< "$SWT_RD_OUT" grep -Fq "the agent is showing a choice, not its input line"; then
   pass "agent ready settle: an input line replaced by a menu is not ready and reports the choice"
 else
   fail "agent ready settle: an input line replaced by a menu is not ready and reports the choice" "$(swt_ready_detail "")"
@@ -4553,7 +4563,7 @@ done
 # Verify the status word too. The original readiness test accepted a
 # generic unknown screen for an indented approval menu.
 for screen in hint reverse claude-hint claude-draft hint-draft hint-color unknown-hint wrong-cursor \
-              bold bold-draft busy-gap busy-space busy-wrap busy-word busy-stop busy-queue \
+              bold bold-draft busy-gap busy-space busy-wrap busy-word busy-stop busy-queue busy-claude busy-codex \
               spaces-draft older-idle older-draft wrapped-draft \
               boxed boxed-draft continuation indented custom wrapped fast other-model old hint,draft; do
   swt_ready_run 0 0 "$screen" live
@@ -4570,19 +4580,18 @@ for screen in hint reverse claude-hint claude-draft hint-draft hint-color unknow
   fi
 done
 
-# Retirement uses a separate, unstyled capture even when the TUI changes
-# attributes in the middle of the busy marker.
-for screen in input busy-gap; do
+# Retirement checks both the plain interrupt text and the live status rows.
+for screen in input busy-gap busy-claude busy-codex; do
   printf '%s\n' "$screen" > "$SWT_RD_STATE/frames"
   status=0
   output="$(SWT_READY_STATE="$SWT_RD_STATE" SWT_READY_SOCKET="$SWT_RD_DIR/bound.sock" \
     SESSION_WORKSPACE_TMUX_SOCKET="$SWT_RD_DIR/bound.sock" PATH="$SWT_RD_DIR/bin:$PATH" \
     python3 "$SWT_AGENT_PANE" busy --pane-id %7 --pane fixture 2>&1)" || status=$?
   if { [ "$screen" = input ] && [ "$status" -eq 0 ]; } ||
-     { [ "$screen" = busy-gap ] && [ "$status" -eq 1 ] && [[ "$output" = *"turn is running"* ]]; }; then
-    pass "agent busy: $screen uses plain capture"
+     { [[ "$screen" = busy-* ]] && [ "$status" -eq 1 ] && [[ "$output" = *"turn is running"* ]]; }; then
+    pass "agent busy: $screen"
   else
-    fail "agent busy: $screen uses plain capture" "$status $output"
+    fail "agent busy: $screen" "$status $output"
   fi
 done
 
@@ -4601,7 +4610,7 @@ fi
 # 7. The timeout stays a hard bound: a window still running at the deadline does not finish.
 swt_ready_run 0.3 600 input live
 if [ "$SWT_RD_STATUS" -eq 1 ] &&
-   printf '%s' "$SWT_RD_OUT" | grep -Fq "had not stayed on screen for 600ms when the 0.3s wait ended"; then
+   <<< "$SWT_RD_OUT" grep -Fq "had not stayed on screen for 600ms when the 0.3s wait ended"; then
   pass "agent ready settle: a timeout shorter than the window never reports ready"
 else
   fail "agent ready settle: a timeout shorter than the window never reports ready" "$(swt_ready_detail "")"
@@ -4620,8 +4629,8 @@ fi
 swt_ready_run 10 abc input live
 SWT_RD_OUT_A="$SWT_RD_OUT"; SWT_RD_STATUS_A="$SWT_RD_STATUS"; SWT_RD_CAPS_A="$SWT_RD_CAPS"
 swt_ready_run 10 -5 input live
-if [ "$SWT_RD_STATUS_A" -eq 64 ] && printf '%s' "$SWT_RD_OUT_A" | grep -Fq "SESSION_WORKSPACE_AGENT_READY_SETTLE_MS" &&
-   [ "$SWT_RD_STATUS" -eq 64 ] && printf '%s' "$SWT_RD_OUT" | grep -Fq "SESSION_WORKSPACE_AGENT_READY_SETTLE_MS"; then
+if [ "$SWT_RD_STATUS_A" -eq 64 ] && <<< "$SWT_RD_OUT_A" grep -Fq "SESSION_WORKSPACE_AGENT_READY_SETTLE_MS" &&
+   [ "$SWT_RD_STATUS" -eq 64 ] && <<< "$SWT_RD_OUT" grep -Fq "SESSION_WORKSPACE_AGENT_READY_SETTLE_MS"; then
   pass "agent ready settle: a non-number or a negative value exits 64 and names the variable"
 else
   fail "agent ready settle: a non-number or a negative value exits 64 and names the variable" \
@@ -4633,7 +4642,7 @@ swt_ready_run 0.3 600 input,late live
 SWT_RD_OUT_A="$SWT_RD_OUT"; SWT_RD_STATUS_A="$SWT_RD_STATUS"; SWT_RD_CAPS_A="$SWT_RD_CAPS"
 swt_ready_run 5 600 input,late live
 if [ "$SWT_RD_STATUS_A" -eq 1 ] &&
-   printf '%s' "$SWT_RD_OUT_A" | grep -Fq "had not stayed on screen for 600ms when the 0.3s wait ended" &&
+   <<< "$SWT_RD_OUT_A" grep -Fq "had not stayed on screen for 600ms when the 0.3s wait ended" &&
    [ "$SWT_RD_STATUS" -eq 0 ]; then
   pass "agent ready settle: a check that finishes after the timeout does not report ready"
 else
@@ -4684,7 +4693,7 @@ chmod 0644 "$SW_INSTALL_TARGET"
 SW_INSTALL_REPAIR="$(SESSION_WORKSPACE_PLUGIN_ROOT="$HERE/.." bash "$HERE/workspace-install.sh" --target "$SW_INSTALL_TARGET" 2>&1)"
 SW_INSTALL_MODE="$(stat -c '%a' "$SW_INSTALL_TARGET" 2>/dev/null || stat -f '%Lp' "$SW_INSTALL_TARGET" 2>/dev/null)"
 if [ "$SW_INSTALL_MODE" = "755" ] &&
-   printf '%s' "$SW_INSTALL_REPAIR" | grep -qF '[repaired] content was current; restored executable mode' &&
+   <<< "$SW_INSTALL_REPAIR" grep -qF '[repaired] content was current; restored executable mode' &&
    [ ! -e "$SW_INSTALL_TARGET.bak" ]; then
   pass "install: repairs executable mode on byte-identical dispatcher without a backup"
 else
@@ -4692,7 +4701,7 @@ else
     "mode=$SW_INSTALL_MODE backup=$([ -e "$SW_INSTALL_TARGET.bak" ] && echo yes || echo no) output=$SW_INSTALL_REPAIR"
 fi
 SW_INSTALL_CURRENT="$(SESSION_WORKSPACE_PLUGIN_ROOT="$HERE/.." bash "$HERE/workspace-install.sh" --target "$SW_INSTALL_TARGET" 2>&1)"
-if printf '%s' "$SW_INSTALL_CURRENT" | grep -qF '[ok] already current — nothing to do'; then
+if <<< "$SW_INSTALL_CURRENT" grep -qF '[ok] already current — nothing to do'; then
   pass "install: executable byte-identical dispatcher remains an idempotent no-op"
 else
   fail "install: executable byte-identical dispatcher remains an idempotent no-op" "$SW_INSTALL_CURRENT"
@@ -4755,7 +4764,7 @@ rm -rf "$SWE_OVERRIDE"
 # means the shim uses it without even checking, unlike every cache candidate.
 swe_make_stub "$SWE_OVERRIDE" "override" "wrong-contract"
 SWE_OUT="$(env HOME="$SWE_HOME" SESSION_WORKSPACE_PLUGIN_ROOT="$SWE_OVERRIDE" bash "$SWE_SHIM" ping 2>&1)"
-if printf '%s' "$SWE_OUT" | grep -q "TAG:override ARGS:ping"; then
+if <<< "$SWE_OUT" grep -q "TAG:override ARGS:ping"; then
   pass "shim: SESSION_WORKSPACE_PLUGIN_ROOT takes precedence over everything"
 else
   fail "shim: SESSION_WORKSPACE_PLUGIN_ROOT takes precedence over everything" "$SWE_OUT"
@@ -4768,7 +4777,7 @@ mkdir -p "$SWE_HOME/.codex/plugins/cache/mkt/session-workspace/0.10.0"
 swe_make_stub "$SWE_HOME/.codex/plugins/cache/mkt/session-workspace/0.9.0" "codex-0.9.0"
 swe_make_stub "$SWE_HOME/.codex/plugins/cache/mkt/session-workspace/0.10.0" "codex-0.10.0"
 SWE_OUT="$(env -u SESSION_WORKSPACE_PLUGIN_ROOT HOME="$SWE_HOME" bash "$SWE_SHIM" v 2>&1)"
-if printf '%s' "$SWE_OUT" | grep -q "TAG:codex-0.10.0"; then
+if <<< "$SWE_OUT" grep -q "TAG:codex-0.10.0"; then
   pass "shim: newest version selected via sort -V (0.10.0 beats 0.9.0, not lexical)"
 else
   fail "shim: newest version selected via sort -V (0.10.0 beats 0.9.0, not lexical)" "$SWE_OUT"
@@ -4781,7 +4790,7 @@ mkdir -p "$SWE_HOME/.claude/plugins/cache/mkt/session-workspace/0.10.0"
 swe_make_stub "$SWE_HOME/.codex/plugins/cache/mkt/session-workspace/0.10.0" "codex-0.10.0"
 swe_make_stub "$SWE_HOME/.claude/plugins/cache/mkt/session-workspace/0.10.0" "claude-0.10.0"
 SWE_OUT="$(env -u SESSION_WORKSPACE_PLUGIN_ROOT HOME="$SWE_HOME" bash "$SWE_SHIM" p 2>&1)"
-if printf '%s' "$SWE_OUT" | grep -q "TAG:codex-0.10.0"; then
+if <<< "$SWE_OUT" grep -q "TAG:codex-0.10.0"; then
   pass "shim: Codex cache preferred over Claude cache when both are compatible"
 else
   fail "shim: Codex cache preferred over Claude cache when both are compatible" "$SWE_OUT"
@@ -4794,7 +4803,7 @@ mkdir -p "$SWE_HOME/.codex/plugins/cache/mkt/session-workspace/0.10.0"
 swe_make_stub "$SWE_HOME/.codex/plugins/cache/mkt/session-workspace/0.9.0" "codex-0.9.0"
 swe_make_stub_no_contract "$SWE_HOME/.codex/plugins/cache/mkt/session-workspace/0.10.0" "codex-0.10.0-bad"
 SWE_OUT="$(env -u SESSION_WORKSPACE_PLUGIN_ROOT HOME="$SWE_HOME" bash "$SWE_SHIM" q 2>&1)"
-if printf '%s' "$SWE_OUT" | grep -q "TAG:codex-0.9.0"; then
+if <<< "$SWE_OUT" grep -q "TAG:codex-0.9.0"; then
   pass "shim: a candidate whose --contract output is wrong/missing is skipped for the next compatible one"
 else
   fail "shim: a candidate whose --contract output is wrong/missing is skipped for the next compatible one" "$SWE_OUT"
@@ -4809,8 +4818,8 @@ swe_make_stub_no_contract "$SWE_HOME/.claude/plugins/cache/mkt/session-workspace
 SWE_OUT="$(env -u SESSION_WORKSPACE_PLUGIN_ROOT HOME="$SWE_HOME" bash "$SWE_SHIM" r 2>&1)"
 SWE_STATUS=$?
 if [ "$SWE_STATUS" -ne 0 ] &&
-   printf '%s' "$SWE_OUT" | grep -qi "codex" &&
-   printf '%s' "$SWE_OUT" | grep -qi "claude"; then
+   <<< "$SWE_OUT" grep -qi "codex" &&
+   <<< "$SWE_OUT" grep -qi "claude"; then
   pass "shim: no compatible candidate exits non-zero with guidance naming both providers"
 else
   fail "shim: no compatible candidate exits non-zero with guidance naming both providers" "status=$SWE_STATUS output=$SWE_OUT"
@@ -4828,8 +4837,8 @@ SWE_OUT="$(env -u SESSION_WORKSPACE_PLUGIN_ROOT HOME="$SWE_HOME" bash "$SWE_PROJ
 # (e.g. macOS's /tmp -> /private/tmp) — compute the expectation the same way
 # instead of asserting against the possibly-symlinked $SWE_PROJECT.
 SWE_EXPECT_CFG="$(cd "$SWE_PROJECT" && pwd -P)/.agent-workspace/workspace.json"
-if printf '%s' "$SWE_OUT" | grep -q "TAG:codex-0.10.0" &&
-   printf '%s' "$SWE_OUT" | grep -qF "CONFIG:$SWE_EXPECT_CFG"; then
+if <<< "$SWE_OUT" grep -q "TAG:codex-0.10.0" &&
+   <<< "$SWE_OUT" grep -qF "CONFIG:$SWE_EXPECT_CFG"; then
   pass "shim: a project path containing a space and an apostrophe resolves correctly end to end"
 else
   fail "shim: a project path containing a space and an apostrophe resolves correctly end to end" "$SWE_OUT"
@@ -4837,7 +4846,7 @@ fi
 
 # --- E7: arguments are forwarded verbatim, including one with spaces ------
 SWE_OUT="$(env -u SESSION_WORKSPACE_PLUGIN_ROOT HOME="$SWE_HOME" bash "$SWE_PROJECT/workspace.sh" plan "an arg with spaces" --flag 2>&1)"
-if printf '%s' "$SWE_OUT" | grep -qF "ARGS:plan an arg with spaces --flag"; then
+if <<< "$SWE_OUT" grep -qF "ARGS:plan an arg with spaces --flag"; then
   pass "shim: arguments are forwarded verbatim, including one containing spaces"
 else
   fail "shim: arguments are forwarded verbatim, including one containing spaces" "$SWE_OUT"
@@ -5008,7 +5017,7 @@ else
   fail "doctor: --json emits valid JSON" "$SWF_JSON"
 fi
 SWF_V1_HUMAN="$(swf_doctor)"
-if printf '%s' "$SWF_V1_HUMAN" | grep -Eq '^\[OK[[:space:]]*\][[:space:]]+config\.validation[[:space:]]+.*\(schema_version 1\)$'; then
+if <<< "$SWF_V1_HUMAN" grep -Eq '^\[OK[[:space:]]*\][[:space:]]+config\.validation[[:space:]]+.*\(schema_version 1\)$'; then
   pass "doctor: schema-v1 human config.validation line reports schema_version 1"
 else
   fail "doctor: schema-v1 human config.validation line reports schema_version 1" "$SWF_V1_HUMAN"
@@ -5019,7 +5028,7 @@ else
   fail "doctor: schema-v1 JSON config.validation message reports schema_version 1" "$SWF_JSON"
 fi
 SWF_V2_HUMAN="$(swf_doctor_config "$HARNESS_BASE")"
-if printf '%s' "$SWF_V2_HUMAN" | grep -Eq '^\[OK[[:space:]]*\][[:space:]]+config\.validation[[:space:]]+.*\(schema_version 2\)$'; then
+if <<< "$SWF_V2_HUMAN" grep -Eq '^\[OK[[:space:]]*\][[:space:]]+config\.validation[[:space:]]+.*\(schema_version 2\)$'; then
   pass "doctor: schema-v2 human config.validation line reports schema_version 2"
 else
   fail "doctor: schema-v2 human config.validation line reports schema_version 2" "$SWF_V2_HUMAN"
@@ -5033,7 +5042,7 @@ fi
 SWF_V4_COMPAT="$SWF_PROJECT/.agent-workspace/workspace-v4.json"
 jq '.schema_version = 4' "$SWF_CONFIG" > "$SWF_V4_COMPAT"
 SWF_V4_HUMAN="$(swf_doctor_config "$SWF_V4_COMPAT")"
-if printf '%s' "$SWF_V4_HUMAN" | grep -Eq '^\[OK[[:space:]]*\][[:space:]]+config\.validation[[:space:]]+.*\(schema_version 4\)$'; then
+if <<< "$SWF_V4_HUMAN" grep -Eq '^\[OK[[:space:]]*\][[:space:]]+config\.validation[[:space:]]+.*\(schema_version 4\)$'; then
   pass "doctor: schema-v4 human config.validation line reports schema_version 4"
 else
   fail "doctor: schema-v4 human config.validation line reports schema_version 4" "$SWF_V4_HUMAN"
@@ -5068,7 +5077,7 @@ fi
 
 # --- F2: human output agrees with --json -----------------------------------
 SWF_HUMAN="$(swf_doctor)"
-if printf '%s' "$SWF_HUMAN" | grep -q "0 error(s), 0 warning(s)"; then
+if <<< "$SWF_HUMAN" grep -q "0 error(s), 0 warning(s)"; then
   pass "doctor: human report summarizes the same 0 errors / 0 warnings"
 else
   fail "doctor: human report summarizes the same 0 errors / 0 warnings" "$SWF_HUMAN"
@@ -5080,7 +5089,7 @@ if grep -q "$SWF_SECRET" "$SWF_PROJECT/workspace.local.env"; then
 else
   fail "doctor: positive control — the planted secret IS readable in the env file" "grep found nothing"
 fi
-if printf '%s\n%s' "$SWF_HUMAN" "$SWF_JSON" | grep -q "$SWF_SECRET"; then
+if <<< "$SWF_HUMAN $SWF_JSON" grep -q "$SWF_SECRET"; then
   fail "doctor: never prints a secret value" "the planted secret leaked into doctor output"
 else
   pass "doctor: never prints a secret value"
@@ -5140,7 +5149,7 @@ chmod +x "$SWF_BIN_OLDTMUX/tmux"
 SWF_BIN="$SWF_BIN_OLDTMUX"
 SWF_OUT="$(swf_doctor --json)"
 if [ "$(swf_status "$SWF_OUT" "tooling.tmux")" = "ERROR" ] &&
-   printf '%s' "$SWF_OUT" | grep -q "below the required >= 3.2"; then
+   <<< "$SWF_OUT" grep -q "below the required >= 3.2"; then
   pass "doctor: tmux below 3.2 is an ERROR (hidden secret delivery needs it)"
 else
   fail "doctor: tmux below 3.2 is an ERROR" "$(swf_status "$SWF_OUT" "tooling.tmux")"
@@ -5151,7 +5160,7 @@ swf_make_bin "$SWF_BIN_NOJQ" jq
 SWF_BIN="$SWF_BIN_NOJQ"
 SWF_OUT="$(swf_doctor)"
 SWF_RC=$?
-if [ "$SWF_RC" -ne 0 ] && printf '%s' "$SWF_OUT" | grep -q "jq is not on PATH"; then
+if [ "$SWF_RC" -ne 0 ] && <<< "$SWF_OUT" grep -q "jq is not on PATH"; then
   pass "doctor: a missing jq is an ERROR"
 else
   fail "doctor: a missing jq is an ERROR" "rc=$SWF_RC $SWF_OUT"
@@ -5197,7 +5206,7 @@ swf_make_source "$SWF_SRC/knowledge" "0.3.9"
 SWF_OUT="$(swf_doctor --json)"
 SWF_RC=$?
 if [ "$(swf_status "$SWF_OUT" "plugins.knowledge")" = "WARN" ] && [ "$SWF_RC" -eq 0 ] &&
-   printf '%s' "$SWF_OUT" | grep -q "drifts from source tree"; then
+   <<< "$SWF_OUT" grep -q "drifts from source tree"; then
   pass "doctor: installed-cache vs source-tree drift is a WARN and does NOT fail the exit code"
 else
   fail "doctor: installed-cache vs source-tree drift is a WARN and does NOT fail the exit code" \
@@ -5252,13 +5261,13 @@ SWF_OUT="$(swf_doctor --json)"
 SWF_RC=$?
 if [ "$(swf_status "$SWF_OUT" "config.validation")" = "ERROR" ] && [ "$SWF_RC" -ne 0 ] &&
    [ -z "$(swf_status "$SWF_OUT" "secrets.env_file")" ] &&
-   printf '%s' "$SWF_OUT" | grep -q "must be mode 0600"; then
+   <<< "$SWF_OUT" grep -q "must be mode 0600"; then
   pass "doctor: a secrets file that is not 0600 fails config.validation, and secrets.env_file is skipped"
 else
   fail "doctor: a secrets file that is not 0600 fails config.validation, and secrets.env_file is skipped" \
     "rc=$SWF_RC config.validation=$(swf_status "$SWF_OUT" "config.validation") secrets.env_file=$(swf_status "$SWF_OUT" "secrets.env_file")"
 fi
-if printf '%s' "$SWF_OUT" | grep -q "$SWF_SECRET"; then
+if <<< "$SWF_OUT" grep -q "$SWF_SECRET"; then
   fail "doctor: a failing secrets gate still never prints the secret value" "leaked"
 else
   pass "doctor: a failing secrets gate still never prints the secret value"
@@ -5268,7 +5277,7 @@ printf 'tmp/\n.tmp/\n' > "$SWF_PROJECT/.gitignore"
 SWF_OUT="$(swf_doctor --json)"
 if [ "$(swf_status "$SWF_OUT" "config.validation")" = "ERROR" ] &&
    [ -z "$(swf_status "$SWF_OUT" "secrets.env_file")" ] &&
-   printf '%s' "$SWF_OUT" | grep -q "must be git-ignored"; then
+   <<< "$SWF_OUT" grep -q "must be git-ignored"; then
   pass "doctor: a secrets file that is not git-ignored fails config.validation, and secrets.env_file is skipped"
 else
   fail "doctor: a secrets file that is not git-ignored fails config.validation, and secrets.env_file is skipped" \
@@ -5280,7 +5289,7 @@ ln -s "$SWF_PROJECT/.real-env" "$SWF_PROJECT/workspace.local.env"
 SWF_OUT="$(swf_doctor --json)"
 if [ "$(swf_status "$SWF_OUT" "config.validation")" = "ERROR" ] &&
    [ -z "$(swf_status "$SWF_OUT" "secrets.env_file")" ] &&
-   printf '%s' "$SWF_OUT" | grep -q "must not be a symlink"; then
+   <<< "$SWF_OUT" grep -q "must not be a symlink"; then
   pass "doctor: a symlinked secrets file fails config.validation, and secrets.env_file is skipped"
 else
   fail "doctor: a symlinked secrets file fails config.validation, and secrets.env_file is skipped" \
@@ -5350,10 +5359,10 @@ fi
 
 SWF_SECRETS_REMEDIATION="$(printf '%s' "$SWF_SECRETS_FAIL_OUT" | jq -r '.checks[] |
   select(.id == "secrets.env_file") | .remediation')"
-if printf '%s' "$SWF_SECRETS_REMEDIATION" | grep -Fq 'bare KEY=value' &&
-   printf '%s' "$SWF_SECRETS_REMEDIATION" | grep -Fq 'no export prefix' &&
-   printf '%s' "$SWF_SECRETS_REMEDIATION" | grep -Fq 'no ${VAR:-default} expansion' &&
-   printf '%s' "$SWF_SECRETS_REMEDIATION" | grep -Fq 'no surrounding quotes'; then
+if <<< "$SWF_SECRETS_REMEDIATION" grep -Fq 'bare KEY=value' &&
+   <<< "$SWF_SECRETS_REMEDIATION" grep -Fq 'no export prefix' &&
+   <<< "$SWF_SECRETS_REMEDIATION" grep -Fq 'no ${VAR:-default} expansion' &&
+   <<< "$SWF_SECRETS_REMEDIATION" grep -Fq 'no surrounding quotes'; then
   pass "doctor secrets resolution: remediation names the required literal file shape"
 else
   fail "doctor secrets resolution: remediation names the required literal file shape" "$SWF_SECRETS_REMEDIATION"
@@ -5401,7 +5410,7 @@ SWF_SECRET_OUTPUTS="$(printf '%s\n%s\n%s' "$SWF_SECRETS_FAIL_OUT" "$SWF_SECRETS_
 SWF_VALUE_LEAK=""
 for swf_secret_value in "$SWF_BARE_VALUE" "$SWF_EXPORT_VALUE" "$SWF_DEFAULT_VALUE" \
                         "$SWF_DOUBLE_QUOTED_VALUE" "$SWF_SINGLE_QUOTED_VALUE" "$SWF_INNER_QUOTE_VALUE"; do
-  if printf '%s' "$SWF_SECRET_OUTPUTS" | grep -Fq "$swf_secret_value"; then
+  if <<< "$SWF_SECRET_OUTPUTS" grep -Fq "$swf_secret_value"; then
     SWF_VALUE_LEAK="$swf_secret_value"
   fi
 done
@@ -5541,7 +5550,7 @@ printf '{}\n' > "$SWF_PROJECT/tmp/messages/msg-0001.json"
 SWF_OUT="$(swf_doctor --json)"
 SWF_RC=$?
 if [ "$(swf_status "$SWF_OUT" "stores.drift")" = "WARN" ] && [ "$SWF_RC" -eq 0 ] &&
-   printf '%s' "$SWF_OUT" | grep -q "tmp/scheduler"; then
+   <<< "$SWF_OUT" grep -q "tmp/scheduler"; then
   pass "doctor: ledger files under a non-configured coordination base are a WARN (exit still 0)"
 else
   fail "doctor: ledger files under a non-configured coordination base are a WARN (exit still 0)" \
@@ -5743,7 +5752,7 @@ fi
 
 BROWSER_BAD="$(bash "$HERE/workspace-plan.sh" --config "$HERE/fixtures/invalid/browser-latest-package.json" --json 2>&1)"
 BROWSER_BAD_RC=$?
-if [ "$BROWSER_BAD_RC" -ne 0 ] && printf '%s' "$BROWSER_BAD" | grep -Fq 'must pin an exact version'; then
+if [ "$BROWSER_BAD_RC" -ne 0 ] && <<< "$BROWSER_BAD" grep -Fq 'must pin an exact version'; then
   pass "browser: floating chrome-devtools-mcp@latest is rejected"
 else
   fail "browser: floating chrome-devtools-mcp@latest is rejected" "rc=$BROWSER_BAD_RC $BROWSER_BAD"
@@ -5788,7 +5797,7 @@ BROWSER_CONFLICT="$(bash "$HERE/workspace-browser-config.sh" --config "$BROWSER_
 BROWSER_CONFLICT_RC=$?
 BROWSER_CODEX_AFTER="$(cksum "$BROWSER_PROJECT/.codex/config.toml")"
 if [ "$BROWSER_CONFLICT_RC" -ne 0 ] && [ "$BROWSER_CODEX_BEFORE" = "$BROWSER_CODEX_AFTER" ] &&
-   printf '%s' "$BROWSER_CONFLICT" | grep -Fq 'different unmanaged'; then
+   <<< "$BROWSER_CONFLICT" grep -Fq 'different unmanaged'; then
   pass "browser-config: all-provider apply preflights conflicts and makes no partial Codex write"
 else
   fail "browser-config: all-provider apply preflights conflicts and makes no partial Codex write" "rc=$BROWSER_CONFLICT_RC $BROWSER_CONFLICT"

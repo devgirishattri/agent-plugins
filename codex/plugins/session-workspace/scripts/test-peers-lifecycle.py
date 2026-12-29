@@ -179,6 +179,22 @@ class CompactLayout(Base):
         self.cfg = {'project': 'x', 'orchestrator': 'component-b', 'repos': {'web': 'component-a'}}
         self.write()
 
+    def test_missing_option_value(self):
+        verbs = ('plan', 'status', 'start', 'stop', 'restart', 'reconcile', 'doctor', 'browser-config')
+        options = [(verb, '--config', str(self.path)) for verb in verbs]
+        options += [('browser-config', '--browser', 'web-services'), ('browser-config', '--provider', 'codex'),
+                    ('start', '--restart-caller', '')]
+        for verb, option, value in options:
+            with self.subTest(verb=verb, option=option):
+                valid = self.script('workspace', verb, option, value, '--help', config=False, timeout=3)
+                self.assertEqual(valid.returncode, 0, self.out(valid))
+                missing = self.script('workspace', verb, option, config=False, timeout=3)
+                self.assertNotEqual(missing.returncode, 0)
+                self.assertIn('Usage: workspace-' + verb, missing.stderr)
+        missing = self.script('validate-config', '--config', config=False, timeout=3)
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn('Usage: validate-config', missing.stderr)
+
     def test_default_project(self):
         self.cfg = {'project': 'x'}
         self.write()
@@ -372,6 +388,20 @@ class CompactLayout(Base):
             self.cfg['browsers'][1].update(change)
             self.write()
             self.assertNotEqual(self.script('workspace-plan', '--json').returncode, 0, change)
+
+    def test_empty_service_argument(self):
+        self.fake('show-args', 'printf "%s\\n" "$@" > args.tmp && mv args.tmp args\nexec sleep 600')
+        args = ['--prefix', '', '--mode', 'dev']
+        self.cfg['services'] = {'app': {'repo': 'web', 'command': ['show-args', *args]}}
+        self.write()
+        r = self.script('workspace-start', 'web-services', '--pane', 'service-app')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        record = self.root / 'component-a/args'
+        deadline = time.monotonic() + 5
+        while not record.exists():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        self.assertEqual(record.read_text().splitlines(), args)
 
     def test_managed_lifecycle(self):
         self.managed()
@@ -570,6 +600,22 @@ while time.monotonic() < end and (mode != 'child-ends' or os.getppid() == parent
         self.assertEqual(r.returncode, 0, self.out(r))
         self.assertNotIn('WARNING: service port', r.stderr)
 
+    def test_service_session_named_clients(self):
+        port = self.service()
+        self.cfg['services']['app'].update(session_id='clients', command=['sleep', '600'])
+        self.write()
+        with socket.socket() as other:
+            other.bind(('127.0.0.1', port))
+            other.listen()
+            r = self.script('workspace-start', 'clients', '--pane', 'service-app')
+            self.assertEqual(r.returncode, 1, self.out(r))
+            self.assertIn('service port occupied before launch', r.stderr)
+        r = self.script('workspace-start', 'clients', '--pane', 'service-app')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        r = self.restart('clients')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertIsNotNone(self.pane('x-service-app'))
+
     def test_a_session_id_is_no_mode_of_the_port_check(self):
         port = self.service()
         plan = self.plan()
@@ -577,7 +623,7 @@ while time.monotonic() < end and (mode != 'child-ends' or os.getppid() == parent
             if session['id'] == 'web-services':
                 session['id'] = 'before-stop'
         def check(*args):
-            return subprocess.run([sys.executable, str(HERE / 'service-ports.py'), *args], input=json.dumps(plan),
+            return subprocess.run([sys.executable, str(HERE / 'service-ports.py'), ':preflight', *args], input=json.dumps(plan),
                                   env=self.env, capture_output=True, text=True)
         self.assertEqual(check('before-stop', 'x-service-app').returncode, 0)  # control: the port is free
         with socket.socket() as other:
@@ -991,6 +1037,19 @@ HTTPServer(('127.0.0.1', port), SimpleHTTPRequestHandler).serve_forever()
         self.assertEqual(r.returncode, 0, self.out(r))
         self.assertIsNone(self.pane(name))
 
+    def test_label_reuses_owner_when_first_orchestrator_is_down(self):
+        self.start_copy()
+        r = self.worker(label='fixed', owner='x-orchestrator-2')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        before = self.snapshot()
+        r = self.worker(label='new')
+        self.assertEqual(r.returncode, 1, self.out(r))
+        self.assertIn('session of x-orchestrator-1', r.stderr)
+        r = self.worker(label='fixed')
+        self.assertEqual(r.returncode, 0, self.out(r))
+        self.assertIn('[kept] x-development-2 / x-web-executor-fixed', r.stdout)
+        self.assertEqual(self.snapshot(), before)
+
     def test_explicit_label_and_cross_owner(self):
         for target in ('development', 'development-2'):
             r = self.script('workspace-start', target, '--no-attach')
@@ -1170,6 +1229,17 @@ exec "%(pinned)s" "$@"
         self.assertEqual(self.inst_bytes(), record)
 
     # -- names ---------------------------------------------------------------
+    def test_initial_window_uses_configured_index(self):
+        self.tmux('new-session', '-d', '-s', 'other', 'sleep 600')
+        self.tmux('set-option', '-g', 'base-index', '1')
+        self.no_attach('development')
+        target = '=' + self.ONE
+        windows = ('list-windows', '-t', target, '-F', '#{window_index} #{@session_workspace_pane}')
+        self.assertEqual(self.tmux(*windows).splitlines(), ['0 x-orchestrator-1'])
+        self.tmux('move-window', '-s', target + ':0', '-t', target + ':5')
+        self.no_attach('development')
+        self.assertEqual(self.tmux(*windows).splitlines(), ['5 x-orchestrator-1'])
+
     def test_names_and_alias(self):
         self.no_attach('development')
         self.assertEqual((self.sessions(), self.names()), ([self.ONE], ['x-orchestrator-1']))

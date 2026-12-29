@@ -97,6 +97,12 @@ if [ "$CURRENT" = "review" ]; then
     echo "  Not re-dispatching (would duplicate delivery). Resolve with /task-done $ID or /task-block $ID <reason>."
     exit 0
   fi
+  if [ -z "$REVIEWER" ] || [ "$REVIEWER" = null ] || [ "$REVIEWER" = "$ACTOR" ]; then
+    echo "ERROR: Task $ID is already in review and has no pending external reviewer dispatch." >&2
+    echo "Resolve it with /task-done or /task-block instead of creating another review event." >&2
+    sched_diag_emit reason=sched.transition.illegal committed=false task="$ID" lib=0
+    exit 1
+  fi
   RETRY=1  # RETRY_REVIEW_DISPATCH
   RV_COMMITTED=false  # dispatch-only retry: no new transition
   # A retry re-sends the ORIGINAL review request: the audit packet must carry
@@ -212,7 +218,7 @@ EOF
       # stdout line) is recorded as queued, not delivered. So is an unsubmitted
       # one (rc 4): its durable copy is queued, and a retry would duplicate it.
       _rv_queued=0
-      if [ "$dc" = "3" ] || [ "$dc" = "$SESSION_CHAT_UNSUBMITTED" ] || printf '%s\n' "$_rv_out" | grep -qE '^(Queued dispatch to |Submitted dispatch wake )'; then
+      if [ "$dc" = "3" ] || [ "$dc" = "$SESSION_CHAT_UNSUBMITTED" ] || grep -qE '^(Queued dispatch to |Submitted dispatch wake )' <<< "$_rv_out"; then
         _rv_queued=1
       fi
       [ "$dc" = "3" ] && ROUTED="$REVIEWER (queued to durable inbox)" || ROUTED="$REVIEWER"

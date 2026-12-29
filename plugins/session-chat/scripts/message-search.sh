@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# message-search.sh — Search archived inter-pane messages and dispatch bodies.
-# Archive rows cover every sent message and every surfaced incoming message
-# (200-char excerpts); dispatch .md files are also grepped for full bodies.
+# message-search.sh — Search the message archive and dispatch bodies.
+# Archive rows cover every sent message and every surfaced incoming message, with
+# the pane, type and ID. Only rows from before Chat 0.23.0 hold an excerpt of the
+# text. Dispatch .md files are also grepped for full bodies.
 # Usage: message-search.sh <pattern> [--days N] [--peer NAME]
 #   --days N     look-back window (default 7)
 #   --peer NAME  only rows to/from that pane name
@@ -81,6 +82,6 @@ if [ -n "$MATCHED_FILES" ]; then
 fi
 
 if [ "$FOUND" -eq 0 ] && [ -z "$MATCHED_FILES" ]; then
-  echo "No matches for \"$PATTERN\" in the last ${DAYS} day(s). The archive starts recording with the first send/receive after this upgrade."
+  echo "No matches for \"$PATTERN\" in the last ${DAYS} day(s). The archive does not keep the text of ordinary messages, so search for a pane name or a message ID."
 fi
 exit 0

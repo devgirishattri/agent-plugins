@@ -19,9 +19,9 @@ APPLY=0
 JSON_MODE=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --config) CONFIG_OVERRIDE="${2:-}"; shift 2 ;;
-    --browser) BROWSER_SESSION="${2:-}"; shift 2 ;;
-    --provider) PROVIDER="${2:-}"; shift 2 ;;
+    --config) sw_require_value "$@"; CONFIG_OVERRIDE="$2"; shift 2 ;;
+    --browser) sw_require_value "$@"; BROWSER_SESSION="$2"; shift 2 ;;
+    --provider) sw_require_value "$@"; PROVIDER="$2"; shift 2 ;;
     --apply) APPLY=1; shift ;;
     --json) JSON_MODE=1; shift ;;
     -h|--help) usage; exit 0 ;;

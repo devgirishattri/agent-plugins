@@ -107,9 +107,9 @@ done
 
 # --- 4. UTC offset is rendered correctly --------------------------------------
 run UserPromptSubmit off-utc AGENT_PLUGINS_TIME_ZONE=UTC
-if printf '%s' "$(ctx)" | grep -Fq '(UTC+00:00).'; then pass; else fail "UTC renders +00:00" "$(ctx)"; fi
+if <<< "$(ctx)" grep -Fq '(UTC+00:00).'; then pass; else fail "UTC renders +00:00" "$(ctx)"; fi
 run UserPromptSubmit off-ist AGENT_PLUGINS_TIME_ZONE=Asia/Kolkata
-if printf '%s' "$(ctx)" | grep -Fq '(UTC+05:30).'; then pass; else fail "Asia/Kolkata renders +05:30 (a half-hour zone)" "$(ctx)"; fi
+if <<< "$(ctx)" grep -Fq '(UTC+05:30).'; then pass; else fail "Asia/Kolkata renders +05:30 (a half-hour zone)" "$(ctx)"; fi
 
 # --- 5. hostile / malformed timezones are refused, and never break the turn ---
 # The value reaches TZ and a zoneinfo path lookup, so traversal and shell

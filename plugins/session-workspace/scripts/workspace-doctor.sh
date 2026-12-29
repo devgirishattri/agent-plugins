@@ -87,7 +87,7 @@ JSON_MODE=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --config) CONFIG_OVERRIDE="${2:-}"; shift 2 ;;
+    --config) sw_require_value "$@"; CONFIG_OVERRIDE="$2"; shift 2 ;;
     --json) JSON_MODE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "ERROR: unknown argument: $1" >&2; usage; exit 1 ;;

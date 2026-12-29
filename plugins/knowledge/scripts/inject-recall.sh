@@ -71,6 +71,7 @@
 #   KNOWLEDGE_AUTO_RECALL_GRAPH_MODE (selective by default; all = legacy).
 #   KNOWLEDGE_RECALL_ON_AGENT_MESSAGES (0|no|off|false skips prompt recall for
 #   one whole verified Session Chat delivery; anything else = legacy routing).
+#   A bare [chat:ID] wake has no topic, so it never triggers prompt recall.
 # Supported platforms: macOS, Linux (prompt mode requires python3).
 set -uo pipefail
 
@@ -150,6 +151,8 @@ if not prompt.strip():
 # Only filter retrieval input. A text match never authenticates the
 # sender, opens a path, dispatches work or changes any permission.
 notice = prompt.strip()
+if re.fullmatch(r"\[chat:[a-f0-9]{16}\]", notice):
+    sys.exit(0)
 sender = r"\[from:[^\s\[\]]+ pane:%[0-9]+ "
 uid = r"([a-f0-9]{8,16})"
 if sys.argv[1] == "0" and re.fullmatch(sender + r"msg:/[^\]\r\n]+ id:" + uid +

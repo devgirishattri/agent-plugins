@@ -11,6 +11,15 @@
 # Mirrors plugins/session-chat/scripts/lib.sh:15.
 umask 077
 
+# Check before shift 2. A failed shift leaves the option in the loop.
+sw_require_value() {
+  if [ "$#" -lt 2 ]; then
+    echo "ERROR: $1 requires a value" >&2
+    usage
+    exit 1
+  fi
+}
+
 # sw_select_panes PLAN_JSON SESSION_ID NAME... — resolve `--pane NAME` values
 # for one session of a computed plan. A value names a pane exactly, or by the
 # part after "<project.id>-" (the "${PROJECT_ID}-" prefix most configs give

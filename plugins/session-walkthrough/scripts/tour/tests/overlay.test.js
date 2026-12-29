@@ -271,6 +271,35 @@ function simpleTour(extra) {
 
 const RECTS = { a: { left: 100, top: 100, width: 200, height: 40 }, b: { left: 600, top: 500, width: 100, height: 40 } };
 
+test('demo: Next keeps the menu item highlighted and an outside click closes the menu', async () => {
+  const win = createWindow();
+  const doc = win.document;
+  const html = fs.readFileSync(path.join(PLUGIN, 'examples', 'live-tour', 'demo.html'), 'utf8');
+  for (const [, tag, id] of html.matchAll(/<(\w+)[^>]* id="([^"]+)"/g)) {
+    const el = doc.body.appendChild(doc.createElement(tag));
+    el.id = id;
+    el.rect = RECTS.a;
+  }
+  const menu = doc.getElementById('order-menu');
+  menu.hidden = true;
+  const row = menu.appendChild(doc.getElementById('action-create-ticket-row'));
+  row.rect = () => menu.hidden ? { ...RECTS.a, height: 0 } : RECTS.a;
+  Object.assign(doc.getElementById('line-items-table'), { tBodies: [{}], replaceChild() {} });
+  require('node:vm').runInNewContext(html.split('<script>')[1].split('</script>')[0],
+    { window: win, document: doc, location: { search: '' }, setInterval() {}, clearInterval() {} });
+  const demo = require(DEMO_TOUR)(api);
+  const c = api.start(() => ({ ...demo, options: { pollTimeout: 50, pollInterval: 10 } }), { window: win });
+  await c.ready();
+  doc.querySelector('.swt-primary').click();
+  const status = await c.ready();
+  assert.equal(status.stepId, 'create-ticket-action');
+  assert.equal(menu.hidden, false);
+  assert.ok(status.targetRect);
+  doc.body.click();
+  assert.equal(menu.hidden, true);
+  c.close();
+});
+
 test('runtime: steps highlight their targets, explain missing ones and respond to keys', async () => {
   const win = createWindow();
   pageWith(win, RECTS);
@@ -406,6 +435,44 @@ test('reload stores only IDs and resumes a matching reviewed step on request', a
     restored.close();
     assert.equal(reloaded.sessionStorage.getItem(api.STORAGE_KEY), null);
   }
+});
+
+test('runtime: scroll a fully clipped control into its panel and leave a partly visible table in place', async () => {
+  const win = createWindow();
+  const { panel, a, b } = pageWith(win, {
+    panel: { left: 30, top: 50, width: 300, height: 100 },
+    a: { left: 50, top: 250, width: 100, height: 40 },
+    b: { left: -100, top: 60, width: 1800, height: 40 }
+  });
+  panel.appendChild(a);
+  panel.appendChild(b);
+  win.getComputedStyle = () => ({ overflowX: 'auto', overflowY: 'auto' });
+  a.scrollIntoView = () => { a.rect.top = 70; };
+  const c = api.start(simpleTour(), { window: win });
+  assert.equal((await c.ready()).targetRect?.top, 70);
+  assert.equal((await c.next()).targetRect.width, 300);
+  assert.equal(b.scrolledIntoView, undefined);
+  assert.deepEqual(win.scrolls, []);
+  c.close();
+});
+
+test('runtime: a wide table stays still and a button cut off at the bottom scrolls fully into view', async () => {
+  const win = createWindow({ width: 1200, height: 800 });
+  const doc = win.document;
+  const table = doc.body.appendChild(doc.createElement('table'));
+  table.id = 'a';
+  table.rect = { left: 40, top: 100, width: 1800, height: 40 };
+  const button = doc.body.appendChild(doc.createElement('button'));
+  button.id = 'b';
+  button.rect = { left: 40, top: 790, width: 120, height: 40 };
+  button.scrollIntoView = () => { button.rect.top = 380; };
+
+  const c = api.start(simpleTour(), { window: win });
+  assert.equal((await c.ready()).targetRect.width, 1160);
+  assert.equal(table.scrolledIntoView, undefined);
+  assert.deepEqual(win.scrolls, []);
+  assert.equal((await c.next()).targetRect.height, 40);
+  c.close();
 });
 
 test('scrolling the tour keeps its place through page scrolling and remeasurement', async () => {
@@ -614,6 +681,26 @@ test('runtime: setup retries until the component is mounted, then poll finds the
   assert.equal(attempts, 3);
   assert.equal(st.missing, false);
   assert.equal(st.error, '');
+  c.close();
+});
+
+test('runtime: leaving a step cancels its pending setup retry', async () => {
+  const win = createWindow();
+  pageWith(win, RECTS);
+  const tour = simpleTour({ options: { pollInterval: 10 } })();
+  let attempts = 0;
+  tour.steps[1].setup = () => {
+    attempts += 1;
+    if (attempts === 1) throw new Error('not mounted');
+  };
+  const c = api.start(() => tour, { window: win });
+  await c.ready();
+  const pending = c.next();
+  assert.equal(attempts, 1);
+  await c.prev();
+  await pending;
+  assert.equal(c.status().stepId, 'one');
+  assert.equal(attempts, 1);
   c.close();
 });
 
@@ -925,6 +1012,30 @@ test('runtime: a re-created target is followed after a DOM change, without a scr
   assert.equal(parseFloat(ring.style.height), 168);
   c.close();
   assert.equal(observers[0].active, false, 'Close disconnects the observer');
+});
+
+test('runtime: a highlight returns after a gap, while a never-found target keeps its explanation', async () => {
+  const win = createWindow();
+  win.requestAnimationFrame = (fn) => fn();
+  const { a } = pageWith(win, RECTS);
+  const c = api.start(simpleTour(), { window: win });
+  await c.ready();
+  const ring = win.document.querySelector('.swt-ring');
+  a.remove();
+  win.dispatchEvent(new FakeEvent('resize'));
+  assert.equal(ring.style.display, 'none');
+  pageWith(win, { a: RECTS.b });
+  win.dispatchEvent(new FakeEvent('resize'));
+  assert.equal(c.status().targetRect?.left, RECTS.b.left);
+  assert.notEqual(ring.style.display, 'none');
+
+  await c.goTo(2);
+  pageWith(win, { missing: RECTS.a });
+  win.dispatchEvent(new FakeEvent('resize'));
+  assert.equal(c.status().targetRect, null);
+  assert.equal(c.status().reason, 'hidden for this role');
+  assert.equal(ring.style.display, 'none');
+  c.close();
 });
 
 test('runtime: a transition that ends re-places the ring', async () => {

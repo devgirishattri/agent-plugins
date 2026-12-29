@@ -125,7 +125,7 @@ receipt() {
   file=$(sent_log_file)
   private_record_state "$file" "$MESSAGES_DIR"
   case $? in
-    0) state=$(awk -F'\t' -v id="$id" '$2 == id { s = ($6 == "" ? "damaged" : $6) } END { print s }' "$file") || missing=2 ;;
+    0) state=$(awk -F'\t' -v id="$id" '("x" $2) == ("x" id) { s = ($6 == "" ? "damaged" : $6) } END { print s }' "$file") || missing=2 ;;
     2) missing=2 ;;
   esac
   case "$state" in
@@ -139,7 +139,7 @@ receipt() {
     for file in "$dir"/archive/*.tsv; do
       private_record_state "$file" "$dir" "$dir/archive"
       case $? in
-        0) row=$(awk -F'\t' -v id="$id" '$5 == id && s != "in" { s = $2 } END { print s }' "$file") || missing=2 ;;
+        0) row=$(awk -F'\t' -v id="$id" '("x" $5) == ("x" id) && s != "in" { s = $2 } END { print s }' "$file") || missing=2 ;;
         2) missing=2; continue ;;
         *) continue ;;
       esac
@@ -149,7 +149,7 @@ receipt() {
     file=$(queue_file_for "$TARGET_NAME" "$dir")
     private_record_state "$file" "$dir" "$dir/queue"
     case $? in
-      0) if awk -F'\t' -v id="$id" '$1 == id { f = 1 } END { exit !f }' "$file"; then state="${state:-accepted}"; fi ;;
+      0) if awk -F'\t' -v id="$id" '("x" $1) == ("x" id) { f = 1 } END { exit !f }' "$file"; then state="${state:-accepted}"; fi ;;
       2) missing=2 ;;
     esac
     [ "$target_dir" != "$MESSAGES_DIR" ] || break

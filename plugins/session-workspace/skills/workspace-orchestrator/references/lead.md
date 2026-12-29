@@ -55,6 +55,8 @@ Workspace does not check this.
 
 - The orchestrator chooses, starts and stops its workers. Do not send tasks to them.
 - The orchestrator reports through its task. Do not poll its screen.
+- Messages reach you between your steps. If you only wait, end your turn, or keep
+  each wait to about one minute.
 - When it reports a blocker, resolve it within the user's scope or ask the user.
 - Check the result against the objective before you accept it.
 

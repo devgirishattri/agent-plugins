@@ -822,6 +822,19 @@ assert_contains subset_determinism_matched "$(cat "$RS_OUT")" '"degraded": {"mat
 assert_contains subset_determinism_only_a1a2_file "$(cat "$RS_OUT")" '"slug": "hit_a1a2"'
 assert_not_contains subset_determinism_excludes_a1a3_file "$(cat "$RS_OUT")" '"slug": "hit_a1a3"'
 
+# A demoted body-only hit scores zero, so the next term set is tried. Controls:
+# the reverse order, and a stale hit that scores above zero and still wins.
+S23Z=$(new_store "$TMP/repo23z")
+printf '%s\n' --- 'name: History' 'type: reference' 'status: stale' --- 'Old canyon data.' > "$S23Z/history.md"
+printf '%s\n' --- 'name: Palette' 'type: reference' 'status: active' --- 'The palette.' > "$S23Z/palette.md"
+for query in 'canyon palette' 'palette canyon' 'canyon palette m1 m2 m3 m4 m5 m6 m7 m8 m9'; do
+  run_search "$S23Z" "$query"
+  assert_contains "zero_score_set_falls_through ($query)" "$(cat "$RS_OUT")" $'\tpalette\t'
+  assert_eq "zero_score_set_names_the_winner ($query)" "degraded: 0 results for the full query; showing 1 for: palette" "$(cat "$RS_ERR")"
+done
+run_search "$S23Z" 'history palette'
+assert_eq zero_score_control_keeps_order "degraded: 0 results for the full query; showing 1 for: history" "$(cat "$RS_ERR")"
+
 # ===========================================================================
 # 24. degraded subset text renders phrase ("...") and prefix (*) atoms
 # ===========================================================================

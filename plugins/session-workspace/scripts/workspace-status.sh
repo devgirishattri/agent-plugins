@@ -41,7 +41,7 @@ declare -a PANE_ARGS=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --config) CONFIG_OVERRIDE="${2:-}"; shift 2 ;;
+    --config) sw_require_value "$@"; CONFIG_OVERRIDE="$2"; shift 2 ;;
     --pane)
       if [ $# -lt 2 ] || [ -z "$2" ] || [ "${2#-}" != "$2" ]; then
         echo "ERROR: --pane requires a pane name" >&2; usage; exit 1

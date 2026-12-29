@@ -105,9 +105,9 @@ done
 
 # --- 4. UTC offset is rendered correctly --------------------------------------
 run "$PAYLOAD" AGENT_PLUGINS_TIME_ZONE=UTC
-if printf '%s' "$(ctx)" | grep -Fq '(UTC+00:00).'; then pass; else fail "UTC renders +00:00" "$(ctx)"; fi
+if <<< "$(ctx)" grep -Fq '(UTC+00:00).'; then pass; else fail "UTC renders +00:00" "$(ctx)"; fi
 run "$PAYLOAD" AGENT_PLUGINS_TIME_ZONE=Asia/Kolkata
-if printf '%s' "$(ctx)" | grep -Fq '(UTC+05:30).'; then pass; else fail "Asia/Kolkata renders +05:30 (a half-hour zone)" "$(ctx)"; fi
+if <<< "$(ctx)" grep -Fq '(UTC+05:30).'; then pass; else fail "Asia/Kolkata renders +05:30 (a half-hour zone)" "$(ctx)"; fi
 
 # --- 5. hostile / malformed timezones are refused, and never break the turn ---
 #
@@ -172,7 +172,7 @@ check "writes no state under TMPDIR" "" "$stray"
 # locale-derived, so the output must stay parseable whatever it contains.
 run "$PAYLOAD" AGENT_PLUGINS_TIME_ZONE=America/St_Johns
 if printf '%s' "$RUN_OUT" | jq -e . >/dev/null 2>&1; then pass; else fail "output stays valid JSON for an unusual zone" "$RUN_OUT"; fi
-if printf '%s' "$(ctx)" | grep -Eq '\(UTC-0[23]:30\)\.$'; then pass; else fail "America/St_Johns renders a negative half-hour offset" "$(ctx)"; fi
+if <<< "$(ctx)" grep -Eq '\(UTC-0[23]:30\)\.$'; then pass; else fail "America/St_Johns renders a negative half-hour offset" "$(ctx)"; fi
 if grep -Fq 'json_escape' "$SCRIPT"; then pass; else fail "the jq-free escaper is still present" "json_escape not found"; fi
 
 # --- 9. the charset guard exists (source-level, and here is why) ---------------

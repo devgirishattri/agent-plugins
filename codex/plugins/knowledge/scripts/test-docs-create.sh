@@ -132,6 +132,38 @@ grep -qxF "BROKEN: $enc_missing/guide/index.md -> ../api/1.2%20Missing%20Item.md
   "$TMP/links-enc-missing.out" \
   && ok || fail "BROKEN line does not show the decoded expected path: $(cat "$TMP/links-enc-missing.out")"
 
+# Every link on a line is checked, without its #part. Control: the same line
+# passes once both files exist. Web links are never looked up.
+several="$TMP/several"
+mkdir -p "$several"
+line='[One](one%20a.md#setup), [Web](https://example.invalid/x.md#top), [Two](two.md) and [Three](three.md)'
+printf '%s\n' "$line" > "$several/index.md"
+printf '# Three\n' > "$several/three.md"
+several_rc=0
+bash "$VALIDATE_LINKS" "$several" > "$TMP/links-several.out" 2>&1 || several_rc=$?
+want="BROKEN: $several/index.md -> one%20a.md (expected at $several/one a.md)
+BROKEN: $several/index.md -> two.md (expected at $several/two.md)"
+[ "$several_rc" -eq 1 ] && [ "$(grep '^BROKEN' "$TMP/links-several.out")" = "$want" ] \
+  && ok || fail "validate-links missed a link on a line (rc=$several_rc): $(cat "$TMP/links-several.out")"
+printf '# One\n' > "$several/one a.md"
+printf '# Two\n' > "$several/two.md"
+links_valid "a line with several links to existing files" "$several"
+
+# Spaces, a #part and an http name do not change which file is checked.
+# Each row is a link and the missing file it names, if any.
+targets="$TMP/targets"
+mkdir -p "$targets"
+printf '# OK\n' > "$targets/ok.md"
+for row in '[Web]( https://example.invalid/guide.md#top)|' '[Local](http-client.md#install)|http-client.md' \
+  '[Local](client.md )|client.md' '[Same page](#topic.md)|'; do
+  printf '%s [OK](ok.md)\n' "${row%|*}" > "$targets/index.md"
+  want=""
+  if [ -n "${row#*|}" ]; then want="BROKEN: $targets/index.md -> ${row#*|} (expected at $targets/${row#*|})"; fi
+  out=$(bash "$VALIDATE_LINKS" "$targets" 2>&1) || true
+  [ "$(<<< "$out" grep '^BROKEN')" = "$want" ] \
+    && ok || fail "validate-links misread ${row%|*}: $out"
+done
+
 printf '# Work\n\nTODO: move this.\n' > "$TMP/docs/WORK.md"
 if bash "$SCRIPT_DIR/check-todos.sh" "$TMP/docs" > "$TMP/todos-fail.out" 2>&1; then
   fail "check-todos accepted an embedded TODO"
@@ -174,7 +206,7 @@ bash "$DW" --wrong-flag "$TMP" >/dev/null 2>&1
 out=$(KNOWLEDGE_PANE_NAME="test-reviewer" bash "$DW" --repo "$TMP" 2>&1)
 rc=$?
 [ "$rc" -eq 6 ] && ok || fail "docs-write.sh did not refuse a *-reviewer pane name (rc=$rc out=$out)"
-printf '%s' "$out" | grep -qF "reviewer role: docs writes refused" \
+<<< "$out" grep -qF "reviewer role: docs writes refused" \
   && ok || fail "docs-write.sh reviewer refusal missing its exact stderr line: $out"
 
 out=$(env -u TMUX -u TMUX_PANE -u KNOWLEDGE_PANE_NAME -u SESSION_CHAT_PANE_NAME \
@@ -187,7 +219,7 @@ out=$(env -u KNOWLEDGE_PANE_NAME -u SESSION_CHAT_PANE_NAME -u TMUX_PANE \
   TMUX="fake-socket,0,0" bash "$DW" --repo "$TMP" 2>&1)
 rc=$?
 [ "$rc" -eq 6 ] && ok || fail "docs-write.sh did not fail closed on unresolved fleet identity (rc=$rc out=$out)"
-printf '%s' "$out" | grep -qF "unresolved pane identity: set KNOWLEDGE_PANE_NAME" \
+<<< "$out" grep -qF "unresolved pane identity: set KNOWLEDGE_PANE_NAME" \
   && ok || fail "docs-write.sh unresolved-identity refusal missing its exact stderr line: $out"
 
 out=$(KNOWLEDGE_PANE_NAME="executor-1" SESSION_CHAT_PANE_NAME="peer-reviewer" bash "$DW" --repo "$TMP" 2>&1)

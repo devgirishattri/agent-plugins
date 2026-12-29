@@ -143,7 +143,7 @@ if [ -n "$(type -P tmux 2>/dev/null)" ]; then
   running="$(awk -F'\t' -v p="$PROJECT_ID" '$3"" == p"" {print $4}' <<<"$SW_LISTING")"
   while IFS= read -r name; do
     [ -n "$name" ] || continue
-    if printf '%s\n' "$running" | grep -Fxq -- "$name"; then
+    if grep -Fxq -- "$name" <<<"$running"; then
       echo "ERROR: worker $name is running; stop the environment's workers first (workspace stop SESSION --pane $name --confirmed)" >&2
       exit 1
     fi

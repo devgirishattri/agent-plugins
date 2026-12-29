@@ -639,6 +639,7 @@ function sessionWalkthroughTourFactory() {
         }
         if (state.closed || my !== token || now() >= deadline) return { ok: false, error: lastError };
         await sleep(cfg.pollInterval);
+        if (state.closed || my !== token) return { ok: false, error: lastError };
       }
     }
 
@@ -924,7 +925,9 @@ function sessionWalkthroughTourFactory() {
       if (target && target.isConnected === false) {
         var step = tour.steps[state.index];
         target = resolveTarget(step, makeCtx(step));
-        current.target = visible(target) ? target : null;
+        // Keep the detached reference across render gaps so the next frame retries.
+        if (!visible(target)) return null;
+        current.target = target;
       }
       return current.target;
     }
@@ -1078,9 +1081,10 @@ function sessionWalkthroughTourFactory() {
       if (my !== token) return false;
       if (found) {
         current.target = found;
-        var rect = found.getBoundingClientRect();
+        // Check window edges after clipping so a scrolled table stays put inside its panel.
+        var rect = visibleRectOf(found);
         var vp = viewport();
-        if ((rect.top < 0 || rect.bottom > vp.height || rect.left < 0 || rect.left >= vp.width) &&
+        if ((rect.top < 0 || rect.top + rect.height > vp.height || rect.left < 0 || !clampRect(rect, vp)) &&
             typeof found.scrollIntoView === 'function') {
           try { found.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (error) { /* ignore */ }
         }

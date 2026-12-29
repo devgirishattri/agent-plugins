@@ -29,18 +29,19 @@ When the target is exactly `--all`, run:
 bash "$PLUGIN_ROOT/scripts/delete-all-sessions.sh" --plan
 ```
 
-If preflight fails, report its diagnostic and stop. Show the project, ELIGIBLE
-rows and count, and SKIP rows with their reasons separately. If there are no
-eligible rows, report that and stop without asking for deletion confirmation.
-Warn that eligible active sessions may fail deletion while in use, then ask the
-final confirmation question for the eligible sessions in this project. Only
-after an explicit affirmative answer, run:
+If preflight fails or the preview lacks `Preview SHA256`, report the result and stop.
+Show the project, ELIGIBLE rows, count and hash. Show SKIP rows with their reasons separately.
+If there are no eligible rows, report that and stop without asking for deletion confirmation.
+Warn that eligible active sessions may fail deletion while in use.
+Ask the final confirmation question for the eligible sessions in this project.
+Only after an explicit affirmative answer, pass the 64-character hash from that preview.
 
 ```bash
-bash "$PLUGIN_ROOT/scripts/delete-all-sessions.sh" --confirmed
+bash "$PLUGIN_ROOT/scripts/delete-all-sessions.sh" --confirmed --preview-sha256 <HASH>
 ```
 
-Report the native Codex results. On any other answer, report `Deletion cancelled.`
+If the selection changed, the helper deletes nothing. Preview again and ask for fresh confirmation.
+Otherwise report the native Codex results. On any other answer, report `Deletion cancelled.`
 
 Bulk deletion checks native metadata before starting the batch. It rechecks each
 eligible UUID immediately before deletion and requires an exact match to the

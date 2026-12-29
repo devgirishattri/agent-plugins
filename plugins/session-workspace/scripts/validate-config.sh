@@ -401,7 +401,9 @@ _run_cli() {
   local config_override="" json_mode=0
   while [ $# -gt 0 ]; do
     case "$1" in
-      --config) config_override="${2:-}"; shift 2 ;;
+      --config)
+        [ $# -ge 2 ] || { echo "ERROR: --config requires a value. Usage: validate-config.sh [--config PATH] [--json]" >&2; return 1; }
+        config_override="$2"; shift 2 ;;
       --json) json_mode=1; shift ;;
       -h|--help)
         echo "Usage: validate-config.sh [--config PATH] [--json]"

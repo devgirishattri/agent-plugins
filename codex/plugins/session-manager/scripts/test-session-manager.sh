@@ -87,11 +87,12 @@ mkdir -p "$CODEX_HOME/sessions/2026/07/10" "$MOCK_BIN" "$NO_JQ_BIN" "$PROJECT" "
 ln -s "$SCRIPT_DIR/test-codex-mock.sh" "$MOCK_BIN/codex"
 : > "$SESSION_MANAGER_TEST_LOG"
 
-export CODEX_HOME SESSION_MANAGER_TEST_LOG
+export HOME="$TMP_ROOT" CODEX_HOME SESSION_MANAGER_TEST_LOG
 # Native RPC has isolated root contract tests; this suite must not hit a daemon.
 export SESSION_MANAGER_BACKEND=filesystem
 PATH="$MOCK_BIN:$PATH"
 export PATH
+[ -x "$MOCK_BIN/codex" ] && [ "$(command -v codex)" = "$MOCK_BIN/codex" ] || fail "expected the Codex mock"
 
 write_session "$UUID_ONE" "$PROJECT" "First session"
 write_session "$UUID_TWO" "$PROJECT" "Second session"
@@ -169,7 +170,7 @@ assert_session_file_exists "$UUID_TWO" "unconfirmed bulk deletion"
 # Read-only filesystem discovery cannot authorize a project-scoped mutation.
 # The native-confirmed positive control lives in test-deletion-boundaries.py.
 set +e
-output=$(cd "$PROJECT" && bash "$SCRIPT_DIR/delete-all-sessions.sh" --confirmed 2>&1)
+output=$(cd "$PROJECT" && bash "$SCRIPT_DIR/delete-all-sessions.sh" --confirmed --preview-sha256 "$(printf '%064d' 0)" 2>&1)
 status=$?
 set -e
 assert_eq "1" "$status" "filesystem-only bulk deletion must fail closed"

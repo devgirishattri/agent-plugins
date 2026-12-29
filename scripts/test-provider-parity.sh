@@ -175,7 +175,7 @@ assert_scheduler_auto_context_consumable() {
   [ "$home" = "$expect_dir" ] || fail "$label recorded meta.handoff_home outside the scheduler home: $home"
   [ "$(dirname "$handoff")" = "$expect_dir/$id" ] || fail "$label handoff is not under handoffs/<id>/: $handoff"
   nonce=$(basename "$handoff" .md)
-  printf '%s\n' "$nonce" | grep -Eq '^[0-9a-f]{32}$' || fail "$label handoff name is not a 32-hex nonce: $nonce"
+  <<< "$nonce" grep -Eq '^[0-9a-f]{32}$' || fail "$label handoff name is not a 32-hex nonce: $nonce"
   [ -f "$handoff" ] || fail "$label handoff file is missing: $handoff"
   mode=$(stat -c '%a' "$handoff" 2>/dev/null || stat -f '%Lp' "$handoff" 2>/dev/null)
   [ "$mode" = "600" ] || fail "$label handoff mode is $mode, expected 600"

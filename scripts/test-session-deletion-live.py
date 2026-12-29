@@ -67,8 +67,8 @@ def main():
             rows = M.native_snapshot()
             assert all(ident in rows for ident in identifiers), rows
             original_files = [p.read_bytes() for p in paths]
-            def bulk(flag):
-                result = subprocess.run(["bash", str(SCRIPTS / "delete-all-sessions.sh"), flag, str(project)],
+            def bulk(*args):
+                result = subprocess.run(["bash", str(SCRIPTS / "delete-all-sessions.sh"), *args, str(project)],
                                         env=env, capture_output=True, text=True, timeout=30)
                 assert result.returncode == 0, result.stdout + result.stderr
                 return result.stdout
@@ -76,7 +76,9 @@ def main():
             assert "ELIGIBLE\t" + identifiers[0] in preview, preview
             assert identifiers[1] not in preview, preview
             assert [p.read_bytes() for p in paths] == original_files, "preview changed history"
-            output = bulk("--confirmed")
+            hashes = [line.split("\t")[1] for line in preview.splitlines() if line.startswith("Preview SHA256\t")]
+            assert len(hashes) == 1, preview
+            output = bulk("--confirmed", "--preview-sha256", hashes[0])
             assert "1 processed | 1 fully deleted | 0 with failures | 0 skipped" in output, output
             remaining = M.native_snapshot()
             assert identifiers[0] not in remaining, remaining

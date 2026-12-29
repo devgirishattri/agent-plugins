@@ -2012,6 +2012,55 @@ out=$(cd "$d" && bash "$INIT" --apply 2>&1); rc=$?
 assert_rc "init_apply_idempotent_reentry_exit0" 0 "$rc"
 assert_contains "init_apply_idempotent_message" "$out" "already initialized"
 
+# A relative store from a subfolder: every step uses one absolute path. The
+# store and its parent do not exist at the plan step. Control: an absolute store.
+d="$TMP/init_relative"
+new_repo "$d"
+mkdir "$d/sub"
+for store in "$d/sub/data/notes" data/notes ./data/notes ../sub/data/notes; do
+  out=$(cd "$d/sub" && bash "$INIT" --store "$store" 2>&1); rc=$?
+  assert_rc "init_plan_exit0 ($store)" 0 "$rc"
+  assert_contains "init_plan_target_is_absolute ($store)" "$out" "target: $d/sub/data/notes"
+  assert_contains "init_plan_ignores_the_store ($store)" "$out" "+sub/data/notes/"
+done
+mkdir "$d/sub/data"
+echo "sub/data/notes/" > "$d/.gitignore"
+out=$(cd "$d/sub" && bash "$INIT" --store data/notes --apply 2>&1); rc=$?
+assert_rc "init_apply_relative_exit0" 0 "$rc"
+assert_contains "init_apply_relative_created" "$out" "created: $d/sub/data/notes"
+printf '%s\n' --- 'source: sample' 'sensitivity: normal' 'proposed:' '  name: Example' --- 'One fact.' > "$d/item"
+out=$(cd "$d/sub" && bash "$HERE/memory-remember.sh" --store data/notes --staged "$d/item" 2>&1); rc=$?
+assert_rc "init_relative_first_capture_exit0" 0 "$rc"
+
+# ".." after a symlink leaves the real folder, so every step names the store
+# that the capture opens. Control: the same path through the real folder.
+mkdir -p "$d/sub/nested/leaf"
+ln -s nested/leaf "$d/sub/jump"
+echo "sub/nested/notes/" >> "$d/.gitignore"
+for store in nested/leaf/../notes jump/../notes; do
+  rm -rf "$d/sub/nested/notes"
+  out=$(cd "$d/sub" && bash "$INIT" --store "$store" 2>&1)
+  assert_contains "init_plan_resolves_dotdot ($store)" "$out" "target: $d/sub/nested/notes"
+  out=$(cd "$d/sub" && bash "$INIT" --store "$store" --apply 2>&1); rc=$?
+  assert_rc "init_apply_dotdot_exit0 ($store)" 0 "$rc"
+  assert_file_present "init_apply_dotdot_store ($store)" "$d/sub/nested/notes/MEMORY.md"
+  out=$(cd "$d/sub" && bash "$HERE/memory-remember.sh" --store "$store" --staged "$d/item" 2>&1); rc=$?
+  assert_rc "init_dotdot_first_capture_exit0 ($store)" 0 "$rc"
+done
+# A symlinked parent or store, and ".." after a missing folder, are refused.
+# Even with every path ignored, nothing is written.
+echo "*" >> "$d/.gitignore"
+mkdir "$d/sub/empty"
+ln -s ../empty "$d/sub/nested/link"
+for store in jump/other nested/link missing/../other; do
+  out=$(cd "$d/sub" && bash "$INIT" --store "$store" --apply 2>&1); rc=$?
+  if [ "$rc" -ne 0 ]; then pass "init_apply_refuses ($store)"; else fail "init_apply_refuses ($store)" "$out"; fi
+done
+assert_eq "init_refusals_write_nothing" "" "$(find "$d/sub" -name other -o -path '*/empty/*')"
+# Control: without the detour the same store is created.
+out=$(cd "$d/sub" && bash "$INIT" --store other --apply 2>&1); rc=$?
+assert_rc "init_apply_plain_control_exit0" 0 "$rc"
+
 # ===========================================================================
 # 12. cross-filesystem staged input
 # ===========================================================================

@@ -11,8 +11,8 @@ if [ "$#" -ne 1 ] || [ -z "$QUERY" ]; then
     exit 1
 fi
 
-# Sanitize input: strip shell metacharacters and control characters
-QUERY=$(printf '%s' "$QUERY" | tr -d '\0-\37\177' | sed 's/[;&|`$(){}\\!]//g')
+# Keep punctuation literal in the quoted comparisons below.
+QUERY=$(printf '%s' "$QUERY" | tr -d '\0-\37\177')
 if [ -z "$QUERY" ]; then
     echo "ERROR: Query contains only invalid characters"
     exit 1
@@ -70,7 +70,16 @@ find "$PROJECTS_DIR" -maxdepth 2 -name '*.jsonl' -type f 2>/dev/null | while rea
     project_dir=$(basename "$(dirname "$jsonl_file")")
     project_path=$(project_path_from_transcript "$jsonl_file" "$project_dir")
 
-    custom_title=$(grep -a '"type":"custom-title"' "$jsonl_file" 2>/dev/null | tail -1 | sed -n 's/.*"customTitle":"\([^"]*\)".*/\1/p') || true
+    # Skip escaped quotes when finding the end. Mask other escapes only after
+    # an even number of backslashes, then decode quote, slash and backslash once.
+    custom_title=$(grep -a '"type":"custom-title"' "$jsonl_file" 2>/dev/null | tail -1 | sed -E '
+        s/.*"customTitle":"(([^"\\]|\\.)*)".*/\1/
+        t mask
+        d
+        :mask
+        s@(^|[^\\])((\\\\)*)\\(u[[:xdigit:]]{4}|[^"\\/])@\1\2 @g
+        t mask
+        s@\\(["\\/])@\1@g') || true
     if [ -z "$custom_title" ]; then
         custom_title="(untitled)"
     fi

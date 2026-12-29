@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # delete-all-sessions.sh - Bulk-delete every session under ONE project directory.
-# Usage: delete-all-sessions.sh [project-path]
+# Usage: delete-all-sessions.sh [project-path] [--confirmed --preview-sha256 HASH]
+#   Preview by default. Confirmation covers the same project and eligible IDs.
 #   No arg: uses the current working directory's project.
 # SAFETY:
 #   - Scoped to a single encoded project dir; refuses "all"/global wipes.
@@ -16,13 +17,34 @@ PROJECTS_DIR="$CLAUDE_DIR/projects"
 
 FILTER=""
 CONFIRMED=0
-for arg in "$@"; do
-    case "$arg" in
+PREVIEW_SHA=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
         --confirmed) CONFIRMED=1 ;;
-        *) [ -z "$FILTER" ] && FILTER="$arg" ;;
+        --preview-sha256)
+            if [ -n "$PREVIEW_SHA" ] || ! [[ "${2:-}" =~ ^[a-f0-9]{64}$ ]]; then
+                echo "REFUSED: --preview-sha256 requires one 64-character lowercase hex digest." >&2
+                exit 2
+            fi
+            PREVIEW_SHA="$2"
+            shift ;;
+        *)
+            if [ -n "$FILTER" ]; then echo "ERROR: expected one project path." >&2; exit 1; fi
+            FILTER="$1" ;;
     esac
+    shift
 done
 [ -z "$FILTER" ] && FILTER="$(pwd)"
+if { [ "$CONFIRMED" = 1 ] && [ -z "$PREVIEW_SHA" ]; } ||
+   { [ "$CONFIRMED" = 0 ] && [ -n "$PREVIEW_SHA" ]; }; then
+    echo "REFUSED: deletion requires --confirmed and --preview-sha256 HASH together." >&2
+    exit 2
+fi
+
+selection_changed() {
+    echo "REFUSED: session selection changed. Nothing was deleted. Preview again and obtain fresh confirmation." >&2
+    exit 1
+}
 
 if [ "$FILTER" = "all" ]; then
     echo "ERROR: Refusing a global wipe. Pass a single project path (defaults to the current dir)."
@@ -31,12 +53,13 @@ if [ "$FILTER" = "all" ]; then
 fi
 
 if [ ! -d "$PROJECTS_DIR" ]; then
+    [ "$CONFIRMED" = 0 ] || selection_changed
     echo "No sessions found (projects directory does not exist)"
     exit 0
 fi
 
 # Reject path-traversal sequences
-if echo "$FILTER" | grep -qE '(^|/)\.\.(/|$)'; then
+if <<< "$FILTER" grep -qE '(^|/)\.\.(/|$)'; then
     echo "ERROR: Invalid path (path traversal not allowed)"
     exit 1
 fi
@@ -54,6 +77,7 @@ projects_real=$(cd "$PROJECTS_DIR" 2>/dev/null && pwd -P) || projects_real=""
 resolved=$(cd "$target" 2>/dev/null && pwd -P) || resolved=""
 # A MISSING/unreadable target dir is benign: there are simply no sessions for it.
 if [ -z "$resolved" ]; then
+    [ "$CONFIRMED" = 0 ] || selection_changed
     echo "No sessions found for project: $FILTER"
     exit 0
 fi
@@ -77,28 +101,40 @@ esac
 # Collect UUID-named session transcripts directly under the project dir.
 # (maxdepth 1 avoids subagent data dirs and the memory/ folder.)
 session_ids=$(
-    find "$resolved" -maxdepth 1 -name '*.jsonl' -type f 2>/dev/null \
-        | while IFS= read -r f; do basename "$f" .jsonl; done \
-        | grep -E '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' \
-        | sort -u
-)
+    find "$resolved" -maxdepth 1 -name '*.jsonl' -type f -print0 |
+        while IFS= read -r -d '' f; do
+            sid=${f##*/}
+            sid=${sid%.jsonl}
+            if [[ "$sid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+                printf '%s\n' "$sid"
+            fi
+        done | LC_ALL=C sort -u
+) || exit 1
 
 if [ -z "$session_ids" ]; then
+    [ "$CONFIRMED" = 0 ] || selection_changed
     echo "No sessions found for project: $FILTER"
     exit 0
 fi
 
-total=$(printf '%s\n' "$session_ids" | grep -c .)
+total=$(grep -c . <<< "$session_ids")
 
-# Destructive capability gate — refuse the bulk wipe without explicit
-# confirmation (the /session-delete command passes --confirmed only after an
-# AskUserQuestion default-cancel confirmation).
-if [ "$CONFIRMED" != "1" ]; then
-    echo "REFUSED: this would permanently delete all $total session(s) for project: $FILTER" >&2
-    echo "  Project dir: $resolved" >&2
-    echo "  Re-run through /session-delete --all (which confirms first), or pass --confirmed explicitly." >&2
-    exit 2
+# Hash the project and sorted UUIDs, never mutable transcript contents.
+if command -v shasum >/dev/null 2>&1; then hasher=(shasum -a 256); else hasher=(sha256sum); fi
+if ! digest=$(printf '%s\0' "$FILTER" "$resolved" "$session_ids" | "${hasher[@]}") ||
+   ! [[ "${digest%% *}" =~ ^[a-f0-9]{64}$ ]]; then
+    echo "ERROR: cannot hash the preview. A working shasum or sha256sum is required." >&2
+    exit 1
 fi
+digest=${digest%% *}
+if [ "$CONFIRMED" = 0 ]; then
+    echo "Preview: $total eligible session(s) for project: $FILTER"
+    echo "Project dir: $resolved"
+    printf '%s\n' "$session_ids"
+    printf 'Preview SHA256\t%s\n' "$digest"
+    exit 0
+fi
+[ "$digest" = "$PREVIEW_SHA" ] || selection_changed
 
 echo "Bulk-deleting $total session(s) for project: $FILTER"
 echo "Project dir: $resolved"

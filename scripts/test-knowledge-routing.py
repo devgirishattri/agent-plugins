@@ -199,6 +199,25 @@ class Cases:
                     self.assertIn(BODY, self.chat_hook(wake))
                     self.assertEqual(self.chat_hook(wake), "")
 
+    def test_bare_wake_never_triggers_recall(self):
+        self.note("chat", "Chat procedures")
+        self.start_panes()
+        uid = secrets.token_hex(8)
+        wake = f"[chat:{uid}]"
+        subprocess.run(["bash", "-c", 'source "$1"; publish_notice "$2" iris "$3" "$4"', "_",
+                        str(self.tree / "session-chat/scripts/lib.sh"), str(self.chat), uid, wake],
+                       env=self.chat_env, check=True, timeout=20)
+        for flag in ("false", "true", ""):
+            with self.subTest(flag=flag):
+                settings = {"KNOWLEDGE_RECALL_ON_AGENT_MESSAGES": flag}
+                self.assertEqual(self.hook(wake, **settings), "")
+                self.assertEqual(self.hook(f" {wake}\n", **settings), "")
+                # Controls: other text around a wake, and a shape that is not one.
+                self.assertIn("[turquoise]", self.hook(f"{wake} Where is the turquoise watermark?", **settings))
+                for text in ("Explain the chat procedures", f"[chat:{uid[1:]}]"):
+                    self.assertIn("[chat]", self.hook(text, **settings))
+        self.assertTrue(self.notice().exists())
+
     def test_filter_ignores_hook_order(self):
         self.start_panes()
         for kind in ("send", "dispatch"):

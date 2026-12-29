@@ -113,11 +113,48 @@ links_valid "validate_links_ignores_space_before_target" "$d"
 d=$(enc_docs missing '../api/1.2%20Missing%20Item.md')
 out=$(bash "$VALIDATE_LINKS" "$d" 2>&1); rc=$?
 want="BROKEN: $d/guide/index.md -> ../api/1.2%20Missing%20Item.md (expected at $d/guide/../api/1.2 Missing Item.md)"
-if [ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -qxF "$want"; then
+if [ "$rc" -eq 1 ] && <<< "$out" grep -qxF "$want"; then
   pass "validate_links_percent20_missing_names_decoded_path"
 else
   fail "validate_links_percent20_missing_names_decoded_path" "rc=$rc out=$out"
 fi
+
+# 4g: every link on a line is checked, without its #part. Control: the same
+# line passes once both files exist. Web links are never looked up.
+d="$TMP/several"
+mkdir -p "$d"
+line='[One](one%20a.md#setup), [Web](https://example.invalid/x.md#top), [Two](two.md) and [Three](three.md)'
+printf '%s\n' "$line" > "$d/index.md"
+printf '# Three\n' > "$d/three.md"
+out=$(bash "$VALIDATE_LINKS" "$d" 2>&1); rc=$?
+want="BROKEN: $d/index.md -> one%20a.md (expected at $d/one a.md)
+BROKEN: $d/index.md -> two.md (expected at $d/two.md)"
+if [ "$rc" -eq 1 ] && [ "$(<<< "$out" grep '^BROKEN')" = "$want" ]; then
+  pass "validate_links_checks_every_link_without_its_part"
+else
+  fail "validate_links_checks_every_link_without_its_part" "rc=$rc out=$out"
+fi
+printf '# One\n' > "$d/one a.md"
+printf '# Two\n' > "$d/two.md"
+links_valid "validate_links_accepts_several_links_on_a_line" "$d"
+
+# 4h: spaces, a #part and an http name do not change which file is checked.
+# Each row is a link and the missing file it names, if any.
+d="$TMP/targets"
+mkdir -p "$d"
+printf '# OK\n' > "$d/ok.md"
+for row in '[Web]( https://example.invalid/guide.md#top)|' '[Local](http-client.md#install)|http-client.md' \
+  '[Local](client.md )|client.md' '[Same page](#topic.md)|'; do
+  printf '%s [OK](ok.md)\n' "${row%|*}" > "$d/index.md"
+  want=""
+  if [ -n "${row#*|}" ]; then want="BROKEN: $d/index.md -> ${row#*|} (expected at $d/${row#*|})"; fi
+  out=$(bash "$VALIDATE_LINKS" "$d" 2>&1)
+  if [ "$(<<< "$out" grep '^BROKEN')" = "$want" ]; then
+    pass "validate_links_target ${row%|*}"
+  else
+    fail "validate_links_target ${row%|*}" "$out"
+  fi
+done
 
 # 5: check-freshness accepts the dir without erroring (skips cleanly outside git)
 if bash "$HERE/check-freshness.sh" "$MOD" 30 >/dev/null 2>&1; then
@@ -199,7 +236,7 @@ if [ "$rc" -eq 2 ]; then pass "docs_write_usage_rejects_unknown_flag"; else fail
 
 # 8: a *-reviewer pane name refuses with the exact stderr line, exit 6.
 out=$(KNOWLEDGE_PANE_NAME="test-reviewer" bash "$DW" --repo "$TMP" 2>&1); rc=$?
-if [ "$rc" -eq 6 ] && printf '%s' "$out" | grep -qF "reviewer role: docs writes refused"; then
+if [ "$rc" -eq 6 ] && <<< "$out" grep -qF "reviewer role: docs writes refused"; then
   pass "docs_write_refuses_reviewer_role"
 else
   fail "docs_write_refuses_reviewer_role" "rc=$rc out=$out"
@@ -218,7 +255,7 @@ fi
 # fail closed rather than silently defaulting to executor authority.
 out=$(env -u KNOWLEDGE_PANE_NAME -u SESSION_CHAT_PANE_NAME -u TMUX_PANE \
   TMUX="fake-socket,0,0" bash "$DW" --repo "$TMP" 2>&1); rc=$?
-if [ "$rc" -eq 6 ] && printf '%s' "$out" | grep -qF "unresolved pane identity: set KNOWLEDGE_PANE_NAME"; then
+if [ "$rc" -eq 6 ] && <<< "$out" grep -qF "unresolved pane identity: set KNOWLEDGE_PANE_NAME"; then
   pass "docs_write_unresolved_fleet_identity_fails_closed"
 else
   fail "docs_write_unresolved_fleet_identity_fails_closed" "rc=$rc out=$out"
@@ -226,7 +263,7 @@ fi
 
 # 11: SESSION_CHAT_PANE_NAME is consulted when KNOWLEDGE_PANE_NAME is absent.
 out=$(env -u KNOWLEDGE_PANE_NAME SESSION_CHAT_PANE_NAME="peer-reviewer" bash "$DW" --repo "$TMP" 2>&1); rc=$?
-if [ "$rc" -eq 6 ] && printf '%s' "$out" | grep -qF "reviewer role: docs writes refused"; then
+if [ "$rc" -eq 6 ] && <<< "$out" grep -qF "reviewer role: docs writes refused"; then
   pass "docs_write_falls_back_to_session_chat_pane_name"
 else
   fail "docs_write_falls_back_to_session_chat_pane_name" "rc=$rc out=$out"
