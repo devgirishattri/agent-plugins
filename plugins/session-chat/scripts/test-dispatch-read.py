@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 # owns their process, so both run as real descendants of the fixture panes.
 sys.path.insert(0, str(next(parent / 'scripts' for parent in HERE.parents
                             if (parent / 'scripts/tmux_test_fixtures.py').is_file())))
-from tmux_test_fixtures import run_in_pane  # noqa: E402
+from tmux_test_fixtures import run_in_pane, start_recipient  # noqa: E402
 
 
 class DispatchRead(unittest.TestCase):
@@ -66,6 +66,7 @@ class DispatchRead(unittest.TestCase):
     def probe(self, role, limit):
         name = 'harness-sample-component-' + role
         env = dict(self.env, TMUX_PANE=self.panes[self.master])
+        channel = start_recipient(self.tmux, self.panes[name], self.root)
         result = run_in_pane(self.tmux, self.panes[self.master],
                              ['bash', str(HERE / 'dispatch-to-session.sh'), name, str(self.draft)],
                              env, self.root, timeout=45)
@@ -75,11 +76,12 @@ class DispatchRead(unittest.TestCase):
         delivered = files[0]
         self.assertEqual(delivered.read_bytes(), self.body)
         uid = re.match(r'^[0-9]+-[0-9]+-([a-f0-9]{8,16})-', delivered.name).group(1)
-        prompt = '[from:%s pane:%s msg:%s id:%s] dispatch (20 KB) — read msg file id:%s' % (
-            self.master, self.panes[self.master], delivered, uid, uid)
+        self.assertIn('Message id: ' + uid, result.stdout)
+        self.assertIn('Queued dispatch', result.stdout)
+        prompt = f'[chat:{uid}]'
         env.update(TMUX_PANE=self.panes[name], SESSION_CHAT_DISPATCH_INLINE_MAX=str(limit))
         hook = run_in_pane(self.tmux, self.panes[name], ['bash', str(HERE / 'detect-incoming-message.sh')], env, self.root,
-                           input=json.dumps({'hook_event_name': 'UserPromptSubmit', 'prompt': prompt}), timeout=20)
+                           input=json.dumps({'hook_event_name': 'UserPromptSubmit', 'prompt': prompt}), timeout=20, channel=channel)
         self.assertEqual(hook.returncode, 0, hook.stderr)
         output = json.loads(hook.stdout)
         text = output.get('systemMessage', output.get('hookSpecificOutput', {}).get('additionalContext', ''))

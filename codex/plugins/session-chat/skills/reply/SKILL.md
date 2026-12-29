@@ -26,7 +26,7 @@ Substitute the resolved absolute plugin path literally in the shell command.
 
 Parse the first argument as the sender pane, the second as the incoming message
 id, and the remainder as the reply. The id must be the 8-16 character lowercase
-hex value from the incoming `id:<id>` field. If anything is missing, report:
+hex value from the incoming hook’s reply hint. If anything is missing, report:
 
 ```text
 Usage: $session-chat:reply <pane-name> <message-id> <message>
@@ -65,7 +65,7 @@ decisions check the Scheduler copy. Leave transport and ledger files alone.
    bash "$PLUGIN_ROOT/scripts/dispatch-to-session.sh" --reply-to "<message-id>" [--task <task-id>] "<pane-name>" "<draft-path>"
    ```
 
-3. After a delivered, durable queued or unsubmitted result, the transport removes eligible
+3. After durable enqueue, including exit 4, the transport removes eligible
    own-pane drafts and reports `Removed delivered draft: <path>`.
    Do not delete a retained draft yourself or resend a successful message.
    `SESSION_CHAT_KEEP_DRAFTS=1` opts out of consumption.

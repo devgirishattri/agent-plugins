@@ -174,6 +174,10 @@ now=$(date +%s)
 count=0
 total_size=0
 
+delivery_cleanup_snapshot "$MESSAGES_DIR" || {
+  echo "ERROR: Cannot verify pending dispatches. Nothing was deleted." >&2
+  exit 1
+}
 selected=()
 for file in "$MESSAGES_DIR"/*.md; do
   [ -e "$file" ] || [ -L "$file" ] || continue
@@ -187,6 +191,7 @@ for file in "$MESSAGES_DIR"/*.md; do
   [ "$age" -lt "$threshold_seconds" ] && continue
   [ -n "$FILTER_SENDER" ] && [ "$MSG_SENDER" != "$FILTER_SENDER" ] && continue
   [ -n "$FILTER_RECIPIENT" ] && [ "$MSG_RECIPIENT" != "$FILTER_RECIPIENT" ] && continue
+  delivery_cleanup_eligible "$MESSAGES_DIR" "$file" || continue
   size=$(wc -c < "$file" | tr -d ' ')
   count=$((count + 1))
   total_size=$((total_size + size))

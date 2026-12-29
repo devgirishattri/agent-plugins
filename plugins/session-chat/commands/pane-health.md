@@ -16,14 +16,16 @@ Lead with the result. Add text only for errors or the follow-ups below. Render t
 
 Present the tab-separated data above as a markdown table:
 
-| Name | Pane | Status | Command | Location | Backlog | Send-Lock |
+| Name | Pane | Status | Command | Location | Backlog | Send-Lock | Wake-ID |
 
 Rules:
 - If the output is an `ERROR:` line (e.g. the tmux socket was denied with `Operation not permitted`), do NOT report "no named panes". Surface the error verbatim, including its escalated/approved retry hint. The user must know that the health check was blocked, not clean.
-- `DEAD` means the pane's process exited. Sends to it queue forever. The user should restart the pane or remove it.
+- `DEAD` means the pane exited. Reconcile pending work before assigning a replacement.
 - `DUPLICATE` means two panes share a name and neither is reachable. Rename one via `/whoami` in that pane.
-- `UNSUBMITTED` means a message is still in the input line. If still blocked on staged input, ask the user to verify the text and press Enter once if it matches. Do not resend the queued copy.
+- `UNSUBMITTED`, `PARTIAL`, `DRAFT` and `PLACEHOLDER` indicate occupied or ambiguous input. Leave it untouched. Never press Enter or resend.
+- `SETUP` and `TRUST` need user attention. Never accept a dialog. `HIDDEN`, `BUSY`, `SYNCHRONIZED` and `UNKNOWN` block input.
+- For `UNCERTAIN` or a Wake-ID, check [delivery history](../references/delivery.md). The original sender can confirm a clear composer. After that sender retires, the exact recipient can also use `--confirm-clear` on that ID after verifying empty input. This sends no keys and leaves receipt unchanged.
 - Flag a `Location` that differs from the intended repository or worktree.
-- Backlog `ready/total` shows messages waiting for the next turn. A nonempty queue alone does not mean the pane is stuck.
+- Backlog `ready/total` counts time-eligible rows, including held requests. `ok(backlog)` does not establish receipt.
 - `STALE(pid)` means the recorded PID is no longer live. A subsequent send can reclaim a lock with a recorded dead PID. `STALE(?)` means the PID is missing or unreadable and leaves ownership unresolved.
 - With no arguments, the check covers the current session. Pass a name to check one pane. Pass `--all` for every session.

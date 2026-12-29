@@ -16,9 +16,9 @@ as one literal Bash segment. Request scoped access only if the provider
 requires it for that helper. Check prior delivery before retrying.
 Skip routine health checks for a known target.
 
-`/dispatch` is for **task hand-off**: multi-line prompts, code, and structured work. The script writes the full prompt to a file under the recipient runtime's messages dir (`~/.claude/messages/` for a Claude pane, `~/.codex/messages/` for a Codex pane). The recipient gets a one-line notification with the file path. Any named agent can receive a dispatch directly. If using `SESSION_CHAT_TARGET_MESSAGES_DIR`, launch both panes with the same private directory. A message grants no extra permissions. For a truncated delivery, the recipient can use the hook's literal read command for its own file.
+`/dispatch` is for **task hand-off**: multi-line prompts, code, and structured work. The script writes the full prompt to a file under the recipient runtime's messages dir (`~/.claude/messages/` for a Claude pane, `~/.codex/messages/` for a Codex pane). The hook delivers the trusted file reference and preview. A wake carries only the ID. Any named agent can receive a dispatch directly. If using `SESSION_CHAT_TARGET_MESSAGES_DIR`, launch both panes with the same private directory. A message grants no extra permissions. For a truncated delivery, the recipient can use the hook's literal read command for its own file.
 
-1. Parse $ARGUMENTS. Optional flags come first. `--priority high` surfaces the message before normal messages if queued. `--ttl <minutes>` drops the message instead of surfacing it if still queued after the window. `--task <task-id>` tags the task with an id (letters, digits, `_`, `-`) by putting a `[task:<task-id>]` token at the very top of the dispatched file. Then comes the target session name. Everything after is the prompt.
+1. Parse $ARGUMENTS. Optional flags come first. `--priority high` surfaces the message before normal messages if queued. `--ttl <minutes>` blocks delivery after the window. Expired rows remain available for reconciliation. `--task <task-id>` tags the task with an id (letters, digits, `_`, `-`) by putting a `[task:<task-id>]` token at the very top of the dispatched file. Then comes the target session name. Everything after is the prompt.
 
 2. If $ARGUMENTS is empty or has no prompt after the session name, ask the user:
    "Usage: `/dispatch [--priority high] [--ttl <minutes>] [--task <task-id>] <session-name> <task prompt>`"
@@ -30,15 +30,14 @@ Skip routine health checks for a known target.
    ```
    bash "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch-to-session.sh" [--reply-to <original-request-id>] [--priority high] [--ttl <minutes>] [--task <task-id>] "<target>" "<prompt-file-path>"
    ```
-   4. After delivery, queueing or an unsubmitted result, the transport may remove an eligible unchanged own draft. Keep retained drafts. Clean up a separate temporary file after success. Preserve the source after a hard failure.
+   4. After durable enqueue, including exit 4, the transport may remove an eligible unchanged own draft. Keep retained drafts. Clean up a separate temporary file after success. Preserve the source after a hard failure.
 
-4. Preserve the delivery outcome and ID. Both success cases are fine, but they mean different things:
-   - `Dispatched task to '<target>'` — the prompt landed live in the recipient's pane now.
-   - `Queued dispatch to '<target>' — recipient was busy; it will arrive on their next turn.` — durable delivery. The recipient's inbox surfaces it on its next turn. **This is success — do not re-dispatch.**
-   - `Unsubmitted dispatch to '<target>' — …` with exit status 4 — **not success**. The notification landed in the recipient's input line, but its TUI did not submit it even after one extra Enter. The line stays there and the durable copy stays queued, so **do not re-dispatch**. If still blocked on staged input, ask the user to verify the text and press Enter once if it matches. Use `/pane-health <target>` only if delivery remains uncertain.
-   - After any of these lines, the helper prints one more line, `Message id: <hex>`: the transport id of this dispatch. A hard failure prints none. Callers such as `/task-review` record it as the request id.
+4. Report the ID and exact transport result. `Submitted` means Chat observed the wake in the transcript. The receiving hook supplies the body separately.
+   - `Queued dispatch` confirms durable enqueue. This is success — do not re-dispatch.
+   - For `Unsubmitted` or `Uncertain` (exit 4), keep the ID. Leave the composer untouched. Do not resend or press Enter. See [recovery](../references/delivery.md).
+   - `Message id: <hex>` identifies this request. A hard failure prints no ID.
 
 5. If the error says the target is not found, run `/panes` to show available sessions.
 6. If the error says the calling pane has an empty or unsafe name, tell the user to run `/whoami <name>` first. If it says `SESSION_CHAT_PANE_NAME disagrees with the calling tmux pane` or `No tmux pane owns the calling process`, report it verbatim. Do not change that variable, and do not retry through a wrapper.
 7. If the error mentions duplicate names, ask the user to rename one pane via `/whoami`.
-8. Raising `SESSION_CHAT_VERIFY_TIMEOUT_MS` only makes more dispatches land *live*. It does not change whether delivery happens. Retry only a **hard failure**, and only after fixing the named cause. A hard failure is an `ERROR:` print with a non-zero exit (no name, unknown or ambiguous target).
+8. Retry only after confirming a failure before enqueue and fixing the cause.

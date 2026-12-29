@@ -6,7 +6,7 @@ allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/messages-clean.sh" *)
 
 ## Instructions
 
-Lead with the result. Add text only for errors or the follow-ups below. This command is destructive. Deletion needs an explicit user confirmation.
+Lead with the result. Add text only for errors or the follow-ups below. This command is destructive. Deletion needs an explicit user confirmation. The helper excludes queued files and unresolved managed dispatches.
 
 1. **Always run the dry-run FIRST**, even when the user passed `--apply`. Run the script with `--apply` and any `--preview-sha256 HASH` stripped from `$ARGUMENTS`:
    ```

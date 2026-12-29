@@ -15,7 +15,7 @@ import tempfile
 import time
 import unittest
 
-from tmux_test_fixtures import run_in_pane
+from tmux_test_fixtures import run_in_pane, start_recipient
 
 ROOT = Path(__file__).resolve().parents[1]
 TASK = "task-1797000000-0a1b2c3d"
@@ -23,7 +23,7 @@ EVENTS = ("routine", "acknowledgement", "milestone", "decision", "blocker", "han
 CHANGE = "Turquoise parser is ready"
 # SESSION_CHAT_TEST selects the fault. $$ is the sending script itself.
 STUB = '''source {lib}
-eval "real_$(declare -f enqueue_message)"
+eval "real_$(declare -f delivery_enqueue)"
 send_text() {{
   printf '%s\\n' "$2" >> "$HOME/pasted"
   case "${{SESSION_CHAT_TEST:-}}" in
@@ -34,12 +34,12 @@ send_text() {{
   esac
   return 0
 }}
-enqueue_message() {{
+delivery_enqueue() {{
   case "${{SESSION_CHAT_TEST:-}}" in
     crash-early) kill -9 $$ ;;
     fail-once) if mkdir "$HOME/failed" 2>/dev/null; then sleep 1; return 1; fi ;;
   esac
-  real_enqueue_message "$@"
+  real_delivery_enqueue "$@"
 }}
 if [ "${{SESSION_CHAT_TEST:-}}" = crash-late ]; then log_sent_message() {{ kill -9 $$; }}; fi
 if [ "${{SESSION_CHAT_TEST:-}}" = lost-setup ]; then
@@ -78,6 +78,7 @@ class Cases:
             self.pane[name] = tmux("new-session", "-d", "-s", name, "-x", "200", "-y", "50",
                                    "-P", "-F", "#{pane_id}", "cat")
             tmux("set-option", "-p", "-t", self.pane[name], "@name", name)
+        self.channel = start_recipient(tmux, self.pane["iris"], self.root)
         # A short wait budget keeps the unconfirmed cases quick.
         self.env = dict(clean, HOME=str(self.root), TMPDIR=str(self.root),
                         TMUX=tmux("display-message", "-p", "#{socket_path},#{pid},0"),
@@ -128,33 +129,33 @@ class Cases:
         args = ["bash", str(plugin / "scripts/detect-incoming-message.sh")]
         r = run_in_pane(self.tmux, self.pane["iris"], args,
                         {**self.env, "PLUGIN_ROOT": str(plugin), "CLAUDE_PLUGIN_ROOT": str(plugin)}, self.root,
-                        input=json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": prompt}))
+                        channel=self.channel, input=json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": prompt}))
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
 
     def test_real_delivery(self):
-        typed = self.root / "typed"
-        self.tmux("respawn-pane", "-k", "-t", self.pane["iris"], "exec cat >" + shlex.quote(str(typed)))
+        # No composer on the fixture pane. The real hook receives the body once.
         uid = "1234567890abcdef"
         out = self.update("--fallback", "Scope: parser only", "--reply-to", uid, real=True).stdout
-        sent = re.fullmatch(r"Sent to iris\. Message id: ([a-f0-9]{16})\n", out)[1]
-        deadline = time.monotonic() + 10
-        while not (typed.exists() and typed.read_text().endswith("\n")):
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(0.02)
-        self.assertEqual(typed.read_text(), f"[from:orchid pane:{self.pane['orchid']} id:{sent}] [re:{uid}] [task:{TASK}] "
-                         f"milestone update: {CHANGE} | Evidence: commit-1 | Next: Review the diff | "
-                         f"If you cannot open the task: Scope: parser only [id:{sent}]\n")
+        self.assertRegex(out, r"\AQueued to iris .*Message id: [a-f0-9]{16}\n\Z")
+        sent = out.split()[-1]
+        body = (f"[re:{uid}] [task:{TASK}] milestone update: {CHANGE} | Evidence: commit-1 | "
+                "Next: Review the diff | If you cannot open the task: Scope: parser only")
+        self.assertEqual(self.queued()[0].split("\t")[-1], body)
+        self.assertNotIn(body, self.tmux("capture-pane", "-p", "-t", self.pane["iris"]))
         row = (self.chat / "sent-log.tsv").read_text().split("\t")
-        self.assertEqual((row[1:6], row[7]), ([sent, "orchid", "iris", "send", "live"], TASK + "\n"))
+        self.assertEqual((row[1:6], row[7]), ([sent, "orchid", "iris", "send", "queued"], TASK + "\n"))
         # The new state has an ID and a process ID. It has no message text.
         record, = self.records()
         self.assertRegex(record.name, r"\A[a-f0-9]{64}\Z")
         self.assertRegex(record.read_text(), rf"\A{sent}\t\d+\n\Z")
         self.assertEqual((record.stat().st_mode & 0o777, record.parent.stat().st_mode & 0o777), (0o600, 0o700))
         again = self.update(real=True).stdout
-        self.assertEqual(again, f"Already sent to iris as {sent} (live). Not sent again.\n")
-        self.assertEqual(typed.read_text().count("\n"), 1)
+        self.assertEqual(again, f"Already sent to iris as {sent} (queued). Not sent again.\n")
+        self.assertEqual(len(self.queued()), 1)
+        self.assertIn(body, self.receive("Continue"))
+        self.assertEqual(self.queued(), [])
+        self.assertEqual(self.receive(f"[chat:{sent}]"), "")
 
     def test_only_an_explicit_false_mutes(self):
         for event in EVENTS:
@@ -178,16 +179,16 @@ class Cases:
         for number, value in enumerate(settings, 1):
             with self.subTest(sends=value):
                 env = {} if value is None else {"SESSION_CHAT_NOTIFICATIONS": value}
-                self.assertIn("Sent to iris", self.update(event="routine", evidence=f"r{number}", env=env).stdout)
+                self.assertIn("Submitted wake to iris", self.update(event="routine", evidence=f"r{number}", env=env).stdout)
                 self.assertEqual(len(self.pasted()), number)
         # Turning a muted event on again sends it.
-        self.assertIn("Sent to iris", self.update(event="blocker").stdout)
+        self.assertIn("Submitted wake to iris", self.update(event="blocker").stdout)
 
     def test_unknown_events_always_pass(self):
         env = {"SESSION_CHAT_NOTIFICATIONS": json.dumps({"urgent": False, **{e: False for e in EVENTS}})}
         for count in (1, 2):
             result = self.update(event="urgent", env=env)
-            self.assertIn("Sent to iris", result.stdout)
+            self.assertIn("Submitted wake to iris", result.stdout)
             self.assertIn("unknown event", result.stderr)
             self.assertEqual(len(self.pasted()), count)
         self.assertEqual(self.records(), [])
@@ -207,7 +208,7 @@ class Cases:
                 for _ in range(2):
                     self.run_pane(["bash", str(self.real / script), *args], **env)
                 rows = [row.split("\t") for row in log.read_text().splitlines()[before:]]
-                self.assertEqual([row[5] for row in rows], ["live", "live"])
+                self.assertEqual([row[5] for row in rows], ["queued", "queued"])
                 self.assertEqual(len({row[1] for row in rows}), 2)
         self.assertEqual(self.records(), [])
 
@@ -220,7 +221,7 @@ class Cases:
         for name, fields in {**same, **fresh}.items():
             with self.subTest(change=name):
                 before = len(self.pasted())
-                expected = "Already sent to iris as" if name in same else "Sent to "
+                expected = "Already sent to iris as" if name in same else "Submitted wake to "
                 self.assertTrue(self.update(**fields).stdout.startswith(expected))
                 self.assertEqual(len(self.pasted()), before + (name in fresh))
                 self.assertTrue(self.update(**fields).stdout.startswith("Already sent to "))
@@ -229,7 +230,7 @@ class Cases:
         for times in ((first, first), (first, "2026-01-02T00:00:00+00:00")):
             with self.subTest(assignment=times):
                 self.assign(*times)
-                self.assertIn("Sent to iris", self.update().stdout)
+                self.assertIn("Submitted wake to iris", self.update().stdout)
                 self.assign(*times, status="done")
                 self.assertIn("Already sent", self.update().stdout)
 
@@ -238,7 +239,7 @@ class Cases:
             with self.subTest(generation=generation):
                 self.contract(generation)
                 result = self.update()
-                self.assertIn("Sent to iris", result.stdout)
+                self.assertIn("Submitted wake to iris", result.stdout)
                 self.assertNotIn("duplicate check", result.stderr)
                 self.contract(generation, ("dispatching", "contract-operation-finished", "review-dispatching"), phase="uncertain")
                 self.assertIn("Already sent", self.update().stdout)
@@ -285,7 +286,7 @@ class Cases:
                 before = len(self.pasted())
                 for _ in range(2):
                     result = self.update(env=env)
-                    self.assertIn("Sent to iris", result.stdout)
+                    self.assertIn("Submitted wake to iris", result.stdout)
                     self.assertIn("without a duplicate check", result.stderr)
                 self.assertEqual(len(self.pasted()), before + 2)
                 restore()
@@ -309,7 +310,7 @@ class Cases:
                     self.addCleanup(path.chmod, 0o700)
                 before = state()
                 result = self.update(evidence=f"commit-{number}")
-                self.assertIn("Sent to iris", result.stdout)
+                self.assertIn("Submitted wake to iris", result.stdout)
                 self.assertNotIn("duplicate check", result.stderr)
                 self.assertIn("Already sent", self.update(evidence=f"commit-{number}").stdout)  # the record was used
                 self.assertEqual(state(), before)
@@ -326,7 +327,7 @@ class Cases:
         out = self.update(evidence="commit-2", code=4, env={"SESSION_CHAT_TEST": "staged"}).stdout
         self.assertIn("Unsubmitted to iris", out)
         for _ in range(2):
-            self.assertRegex(self.update(evidence="commit-2", code=4).stdout, r"\AUnsubmitted to iris .* Not sent again\.\n\Z")
+            self.assertRegex(self.update(evidence="commit-2", code=4).stdout, r"\AUnsubmitted or uncertain wake to iris .* Not sent again\.\n\Z")
         self.assertEqual((len(self.queued()), len(self.pasted())), (1, 2))
         # Without the sent log, the sender's own archive row and the queue row
         # cannot tell a staged copy from a delivered one.
@@ -339,7 +340,7 @@ class Cases:
                 self.assertRegex(self.update(evidence="commit-2", code=5).stdout, r"\AUnconfirmed: .* a durable copy but no recorded result")
         (self.root / "queue-kept").rename(self.chat / "queue/iris.tsv")
         kept.rename(log)
-        self.assertTrue(self.update(evidence="commit-2", code=4).stdout.startswith("Unsubmitted to iris"))  # control
+        self.assertTrue(self.update(evidence="commit-2", code=4).stdout.startswith("Unsubmitted or uncertain wake to iris"))  # control
         # The recipient gets the durable copy, and that receipt settles it.
         self.assertIn("commit-2", self.receive("Continue"))
         self.assertIn("(received). Not sent again", self.update(evidence="commit-2").stdout)
@@ -367,7 +368,7 @@ class Cases:
         self.receive(self.pasted()[-1])
         self.assertIn("(received). Not sent again", self.update(evidence="commit-3").stdout)
         # Control: new evidence is not held back by the uncertain ones.
-        self.assertIn("Sent to iris", self.update(evidence="commit-4").stdout)
+        self.assertIn("Submitted wake to iris", self.update(evidence="commit-4").stdout)
 
     def unsafe_store(self, **fields):
         """An unsafe shared record: never a second copy, and never "Already sent"."""
@@ -410,7 +411,7 @@ class Cases:
                 log.unlink()
                 log.write_text(good)
                 outside.unlink(missing_ok=True)
-                self.assertIn(f"as {uid} (live)", self.update().stdout)  # control
+                self.assertIn(f"as {uid} (submitted)", self.update().stdout)  # control
         # A linked archive is no receipt. The same archive in its place is one.
         log.unlink()
         archive.symlink_to(self.root / "archive-kept")
@@ -433,7 +434,7 @@ class Cases:
         self.assertIn("No pane named 'poppy'", result.stderr)
         self.assertEqual((self.records(), self.pasted()), ([], []))
         self.tmux("set-option", "-p", "-t", self.pane["olive"], "@name", "poppy")
-        self.assertIn("Sent to poppy", self.update(to="poppy").stdout)
+        self.assertIn("Submitted wake to poppy", self.update(to="poppy").stdout)
         # A claim is identified by the verified pane, not by a claimed name.
         self.assertIn("disagrees", self.update(code=1, env={"SESSION_CHAT_PANE_NAME": "iris"}).stderr)
 
@@ -446,18 +447,18 @@ class Cases:
 
         # This is also the first use of a new store by all three callers.
         out = race("commit-1", SESSION_CHAT_TEST="slow")
-        self.assertEqual([text.split(" to ")[0] for text in out], ["Already sent", "Already sent", "Sent"])
+        self.assertEqual([text.split(" to ")[0] for text in out], ["Already sent", "Already sent", "Submitted wake"])
         self.assertTrue(all("rc=0" in text for text in out))
         self.assertEqual(len(self.pasted()), 1)
         # The first caller fails before it queues anything. One waiting caller
         # takes over, and the others see that result.
         out = race("commit-2", SESSION_CHAT_TEST="fail-once")
         self.assertEqual(sum("rc=1" in text for text in out), 1)
-        self.assertEqual(sum(text.startswith("Sent to iris") for text in out), 1)
+        self.assertEqual(sum(text.startswith("Submitted wake to iris") for text in out), 1)
         self.assertEqual(sum(text.startswith("Already sent") for text in out), 1)
         self.assertEqual(len(self.pasted()), 2)
         # The same collision during store setup, made certain for one caller.
-        self.assertIn("Sent to iris", self.update(evidence="commit-3", env={"SESSION_CHAT_TEST": "lost-setup"}).stdout)
+        self.assertIn("Submitted wake to iris", self.update(evidence="commit-3", env={"SESSION_CHAT_TEST": "lost-setup"}).stdout)
 
     def test_unsafe_state_is_refused(self):
         outside = self.root / "outside"
@@ -533,11 +534,13 @@ exec "$real" "$@"
 """)
             (shims / tool).chmod(0o700)
         path = f"{shims}:{self.env['PATH']}"
-        self.assertIn("Sent to iris", self.update(evidence="commit-2", env={"PATH": path}).stdout)
-        self.assertTrue((self.root / "nested/out").read_text().startswith(("Unconfirmed: ", "Sent to iris")))  # it ran
+        self.assertIn("Submitted wake to iris", self.update(evidence="commit-2", env={"PATH": path}).stdout)
+        self.assertTrue((self.root / "nested/out").read_text().startswith(("Unconfirmed: ", "Submitted wake to iris")))  # it ran
         self.update()
         self.assertIn("Already sent", self.update().stdout)
-        repeats = [line for line in self.pasted()[1:] if "Evidence: commit-1 " in line]
+        # The terminal sees only wake IDs. Look up evidence in the private rows.
+        ids = {wake[6:-1] for wake in self.pasted()[1:]}
+        repeats = [row for row in self.queued() if row.split("\t")[0] in ids and "Evidence: commit-1 " in row]
         self.assertEqual(len(repeats), 1)
 
     def test_one_sweep_at_a_time(self):
@@ -548,7 +551,7 @@ exec "$real" "$@"
         os.utime(expired, (time.time() - 40 * 86400,) * 2)
         lock.mkdir()
         (lock / "pid").write_text(f"{os.getpid()}\n")
-        self.assertIn("Sent to iris", self.update().stdout)  # a busy sweep never delays a send
+        self.assertIn("Submitted wake to iris", self.update().stdout)  # a busy sweep never delays a send
         self.assertTrue(expired.exists())
         ended = subprocess.Popen(["true"])
         ended.wait()
@@ -578,7 +581,7 @@ exec "$real" "$@"
                     (lock / path).parent.mkdir(parents=True, exist_ok=True)
                     (lock / path).write_text(text)
                 before = tree()
-                self.assertIn("Sent to iris", self.update(evidence=f"commit-{number}").stdout)
+                self.assertIn("Submitted wake to iris", self.update(evidence=f"commit-{number}").stdout)
                 self.assertTrue(lock.is_dir())
                 self.assertEqual(tree(), before)
                 self.assertTrue(expired.exists())  # skipped
@@ -606,9 +609,10 @@ PATH="${{PATH#*:}}"; exec rm "$@"
         # The longest accepted fields still fit the default send limit.
         longest = ("--fallback", "x" * 320, "--next", "n" * 160, "--reply-to", "1234567890abcdef")
         self.update(*longest, event="acknowledgement", evidence="e" * 128, change="c" * 240)
-        self.assertIn("If you cannot open the task: x", self.pasted()[0])
+        self.assertIn("If you cannot open the task: x", self.queued()[0])
+        self.assertRegex(self.pasted()[0], r"^\[chat:[0-9a-f]{16}\]$")
         self.update(evidence="plain")
-        self.assertNotIn("cannot open", self.pasted()[1])
+        self.assertNotIn("cannot open", self.queued()[1])
         for fields in ({"change": "two\nlines"}, {"change": "c" * 241}, {"evidence": "two words"}, {"task": "../x"},
                        {"event": "Bad Event"}, {"to": "../x"}, {"change": ""}):
             with self.subTest(**fields):

@@ -1,13 +1,9 @@
 #!/usr/bin/env bash
 # detect-incoming-message.sh — surface cross-session messages. Runs on two
 # hook events:
-#   UserPromptSubmit — reacts to a freshly-pasted [from:...] line AND drains
-#     this pane's durable inbox (recovering messages whose live paste failed
-#     because the pane was busy — the common orchestrator-misses-acks case).
-#   Stop — drains the durable inbox when a turn ends, so a pane that never
-#     submits another prompt still surfaces queued messages. Live-verified:
-#     Codex Stop accepts the {"decision":"block","reason":...} envelope and
-#     feeds the reason to the agent; stop_hook_active guards re-entry.
+#   UserPromptSubmit and Stop both recover eligible durable rows. A
+#   [chat:ID] prompt is a wakeup, never the message itself. Legacy live
+#   envelopes may still carry a body, but cannot claim a managed ID.
 # Supported platforms: macOS, Linux
 
 # Quick exit if not inside tmux
@@ -80,7 +76,7 @@ esac
 HAVE_LIB=0
 MY_NAME=""
 if [ -f "$PLUGIN_ROOT/scripts/lib.sh" ] && source "$PLUGIN_ROOT/scripts/lib.sh" 2>/dev/null; then
-  if MY_NAME=$(get_my_name 2>/dev/null) && ensure_messages_dir "$MESSAGES_DIR"; then
+  if ACTOR=$(get_my_name --with-id 2>/dev/null) && IFS=$'\t' read -r MY_NAME MY_PANE <<< "$ACTOR" && ensure_messages_dir "$MESSAGES_DIR"; then
     HAVE_LIB=1
   fi
 fi
@@ -136,6 +132,7 @@ sys.stdout.write(text)
   else
     prefix=""
   fi
+  [ -n "$prefix" ] || return 1
   printf '%s%s' "$prefix" "$suffix"
 }
 
@@ -143,8 +140,8 @@ emit_system_message() {
   local message="$1"
   local suffix=" [truncated by session-chat to fit Codex additionalContext limit]"
   local max_len=10000
-  message=$(truncate_utf8_text "$message" "$max_len" "$suffix")
-  message=$(json_escape "$message")
+  message=$(truncate_utf8_text "$message" "$max_len" "$suffix") && [ -n "$message" ] || return 1
+  message=$(json_escape "$message") && [ -n "$message" ] || return 1
   printf '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"%s"}}\n' "$message"
 }
 
@@ -152,8 +149,8 @@ emit_stop_block() {
   local message="$1"
   local suffix=" [truncated by session-chat]"
   local max_len=10000
-  message=$(truncate_utf8_text "$message" "$max_len" "$suffix")
-  message=$(json_escape "$message")
+  message=$(truncate_utf8_text "$message" "$max_len" "$suffix") && [ -n "$message" ] || return 1
+  message=$(json_escape "$message") && [ -n "$message" ] || return 1
   printf '{"decision":"block","reason":"%s"}\n' "$message"
 }
 
@@ -322,6 +319,14 @@ describe_record() {
   esac
 }
 
+MY_INSTANCE=""
+if [ "$HAVE_LIB" = 1 ]; then
+  MY_INSTANCE=$(delivery_identity "$MY_PANE" "$MY_NAME" 2>/dev/null) || MY_INSTANCE=""
+  if [ -n "$MY_INSTANCE" ] && [[ "$LIVE_TEXT" =~ ^\[chat:([a-f0-9]{16})\]$ ]]; then
+    delivery_wake_prompt "${BASH_REMATCH[1]}" "$MY_NAME" "$MY_INSTANCE" || true
+  fi
+fi
+
 LIVE_ID=""
 LIVE_FROM=""
 LIVE_TYPE=""
@@ -346,7 +351,7 @@ build_combined() {
 STOP_CONTEXT_SUFFIX=" — these queued message(s) arrived while you were working; address them per the trust guidance above before stopping."
 build_hook_context() {
   local message
-  message=$(build_combined)
+  message=$(build_combined) && [ -n "$message" ] || return 1
   if [ "$HOOK_EVENT" = "Stop" ]; then
     message="${message}${STOP_CONTEXT_SUFFIX}"
   fi
@@ -373,7 +378,7 @@ if [[ "$LIVE_TEXT" =~ $live_hdr_send ]]; then
 elif [[ "$LIVE_TEXT" =~ $live_hdr_dispatch ]]; then
   s_name="${BASH_REMATCH[1]}"; s_msgfile="${BASH_REMATCH[2]}"; s_id="${BASH_REMATCH[3]}"
 fi
-if [ -n "$s_name" ]; then
+if [ -n "$s_name" ] && { [ "$HAVE_LIB" != 1 ] || delivery_legacy_live "$MY_NAME" "$s_id"; }; then
   LIVE_ID="$s_id"
   # Marking stays after successful output, preserving at-least-once recovery.
   live_seen=0
@@ -395,95 +400,102 @@ if [ -n "$s_name" ]; then
   fi
 fi
 
-# 2) Recover only the context-sized prefix still queued for this pane. Inspect
-#    and render without mutation. Exactly the emitted IDs are claimed later,
-#    after output succeeds; overflow stays queued. Concurrent hooks may both
-#    emit the same snapshot, preserving at-least-once rather than exactly-once.
-SELECTED_IDS=""
-SELECTED_QUEUE_IDS=()
-SELECTED_TYPES=()
-SELECTED_FROMS=()
-SELECTED_PAYLOADS=()
-if [ "$HAVE_LIB" = "1" ] && [ -n "$MY_NAME" ]; then
-  LIVE_LINES=("${LINES[@]}")
-  SELECTED_COUNT=0
-  SELECTION_FULL=0
-  while IFS=$'\t' read -r qid qtype qfrom qpayload; do
-    [ -z "$qid" ] && continue
-    [ "$SELECTION_FULL" = "0" ] || continue
-    candidate=$(describe_record "$qtype" "$qfrom" "$qid" "$qpayload" 1)
-    candidate_index=${#LINES[@]}
-    LINES+=("$candidate")
-    candidate_context=$(build_hook_context)
-    candidate_len=$(utf8_char_count "$candidate_context")
-    if [ "$candidate_len" -le 10000 ] || { [ "$SELECTED_COUNT" -eq 0 ] && [ "${#LIVE_LINES[@]}" -eq 0 ]; }; then
-      SELECTED_IDS="${SELECTED_IDS:+$SELECTED_IDS }$qid"
-      SELECTED_QUEUE_IDS+=("$qid")
-      SELECTED_TYPES+=("$qtype")
-      SELECTED_FROMS+=("$qfrom")
-      SELECTED_PAYLOADS+=("$qpayload")
-      SELECTED_COUNT=$((SELECTED_COUNT + 1))
-      # A single oversized record must make progress via the normal truncation
-      # suffix, but no later record may be consumed behind its hidden tail.
-      [ "$candidate_len" -le 10000 ] || SELECTION_FULL=1
-    else
-      unset "LINES[$candidate_index]"
-      SELECTION_FULL=1
-    fi
-  done < <(inbox_candidates "$LIVE_ID" "$MY_NAME")
-fi
-
-# 3) Nothing new to surface. A live id already present in the recent ledger may
-#    still have a redundant durable copy; cleaning that already-surfaced copy
-#    is safe even though this invocation emits nothing.
-if [ "${#LINES[@]}" -eq 0 ]; then
-  if [ "$HAVE_LIB" = "1" ] && [ -n "$MY_NAME" ] && [ -n "$LIVE_ID" ]; then
-    claim_inbox_ids "$MY_NAME" "$LIVE_ID" || true
+# Render a bounded snapshot. A competing hook or owner action can
+# still win the ID until delivery_transition reserves the selected rows.
+LIVE_LINES=("${LINES[@]}")
+select_inbox_batch() {
+  LINES=("${LIVE_LINES[@]}")
+  SELECTED_IDS=""
+  SELECTED_QUEUE_IDS=()
+  SELECTED_TYPES=()
+  SELECTED_FROMS=()
+  SELECTED_PAYLOADS=()
+  if [ "$HAVE_LIB" = "1" ] && [ -n "$MY_NAME" ]; then
+    SELECTED_COUNT=0
+    SELECTION_FULL=0
+    while IFS=$'\t' read -r qid qtype qfrom qpayload; do
+      [ -z "$qid" ] && continue
+      [ "$SELECTION_FULL" = "0" ] || continue
+      candidate=$(describe_record "$qtype" "$qfrom" "$qid" "$qpayload" 1)
+      candidate_index=${#LINES[@]}
+      LINES+=("$candidate")
+      candidate_context=$(build_hook_context) || exit 1
+      candidate_len=$(utf8_char_count "$candidate_context") || exit 1
+      [[ "$candidate_len" =~ ^[0-9]+$ ]] && [ "$candidate_len" -gt 0 ] || exit 1
+      if [ "$candidate_len" -le 10000 ] || { [ "$SELECTED_COUNT" -eq 0 ] && [ "${#LIVE_LINES[@]}" -eq 0 ]; }; then
+        SELECTED_IDS="${SELECTED_IDS:+$SELECTED_IDS }$qid"
+        SELECTED_QUEUE_IDS+=("$qid")
+        SELECTED_TYPES+=("$qtype")
+        SELECTED_FROMS+=("$qfrom")
+        SELECTED_PAYLOADS+=("$qpayload")
+        SELECTED_COUNT=$((SELECTED_COUNT + 1))
+        # A single oversized record must make progress via the normal truncation
+        # suffix, but no later record may be consumed behind its hidden tail.
+        [ "$candidate_len" -le 10000 ] || SELECTION_FULL=1
+      else
+        unset "LINES[$candidate_index]"
+        SELECTION_FULL=1
+      fi
+    done < <(delivery_candidates "$MY_NAME" "$MY_INSTANCE")
   fi
-  exit 0
-fi
+}
+
+# A concurrent hold, expiry or claim can make the snapshot stale. Rebuild
+# once only if the reservation wrote nothing. Never retry uncertain output.
+for attempt in 1 2; do
+  select_inbox_batch
+  [ "${#LINES[@]}" -gt 0 ] || exit 0
+  { : 3>&1; } 2>/dev/null || exit 1
+  [ -n "$SELECTED_IDS" ] || break
+  delivery_transition "$MY_NAME" "$MY_PANE" "$MY_INSTANCE" "$SELECTED_IDS" emitting && break
+  [ "$?" = 2 ] && [ "$attempt" = 1 ] || exit 0
+done
 
 # 4) Emit one combined message (single line; items separated by " · ").
 #    UserPromptSubmit: informational additionalContext alongside the prompt.
 #    Stop: block the stop with the queued items as the reason, so the agent
 #    handles messages that arrived while it was working instead of going idle
 #    on top of a non-empty inbox.
+context=$(build_hook_context) && [ -n "$context" ] || exit 1
 if [ "$HOOK_EVENT" = "Stop" ]; then
-  emit_stop_block "$(build_hook_context)" || exit 1
+  emit_stop_block "$context" || exit 1
 else
-  emit_system_message "$(build_combined)" || exit 1
+  emit_system_message "$context" || exit 1
 fi
 
-# 5) Output is the commit point. Claim exactly the queued rows included above
-#    plus the live id whose durable copy is redundant with the prompt. Failure
-#    to claim leaves rows available to re-surface; it never retracts the JSON
-#    that was already emitted.
-CLAIM_IDS="$SELECTED_IDS"
-[ -n "$LIVE_ID" ] && CLAIM_IDS="${CLAIM_IDS:+$CLAIM_IDS }$LIVE_ID"
-if [ "$HAVE_LIB" = "1" ] && [ -n "$MY_NAME" ] && [ -n "${CLAIM_IDS// /}" ]; then
-  claim_inbox_ids "$MY_NAME" "$CLAIM_IDS" || true
+# Output is the commit point for the recipient hook, independent of
+# archive availability. Now that the surfaced rows have been EMITTED,
+# persist receipts before reclaiming their queue space.
+if [ -n "$SELECTED_IDS" ]; then
+  delivery_transition "$MY_NAME" "$MY_PANE" "$MY_INSTANCE" "$SELECTED_IDS" received || exit 1
+  claim_inbox_ids "$MY_NAME" "$SELECTED_IDS" || true
 fi
 
-# Ancillary ledgers describe content that actually reached hook output. Keep
-# them after the emit as well, so an output failure does not record a false
-# surfaced/replied event while the durable row remains queued.
-if [ "$HAVE_LIB" = "1" ] && [ -n "$LIVE_FROM" ]; then
-  if [ "$LIVE_TYPE" = "send" ]; then
-    log_reply_ids "$LIVE_FROM" "$LIVE_BODY" "$MY_NAME" "$LIVE_ID" || true
-  elif trusted_message_file "$LIVE_ARCHIVE_PAYLOAD" "$LIVE_FROM" "$LIVE_ID"; then
-    log_reply_ids_from_file "$LIVE_FROM" "$LIVE_ARCHIVE_PAYLOAD" "$MY_NAME" "$LIVE_ID" || true
+# Archive and reply correlation are ancillary. A failure here never
+# retracts an emitted receipt or makes a completed row eligible again.
+record_receipt() {
+  local kind="$1" sender="$2" id="$3" payload="$4" excerpt="$5"
+  if [ "$kind" = send ]; then
+    if delivery_accept_reply "$sender" "$payload" "$MY_NAME" "$id" send; then
+      log_reply_ids "$sender" "$payload" "$MY_NAME" "$id" || true
+    fi
+  elif trusted_message_file "$payload" "$sender" "$id" &&
+       delivery_accept_reply "$sender" "$payload" "$MY_NAME" "$id" dispatch; then
+    log_reply_ids_from_file "$sender" "$payload" "$MY_NAME" "$id" || true
   fi
-  archive_message "in" "$LIVE_FROM" "$LIVE_TYPE" "$LIVE_ID" "$LIVE_ARCHIVE_PAYLOAD" || true
+  archive_message in "$sender" "$kind" "$id" "$excerpt" || true
+}
+
+if [ "$HAVE_LIB" = 1 ] && [ -n "$LIVE_FROM" ]; then
+  mark_recent_id "$MY_NAME" "$LIVE_ID" || true
+  if [ "$LIVE_TYPE" = send ]; then
+    record_receipt send "$LIVE_FROM" "$LIVE_ID" "$LIVE_BODY" "$LIVE_ARCHIVE_PAYLOAD"
+  else
+    record_receipt dispatch "$LIVE_FROM" "$LIVE_ID" "$LIVE_ARCHIVE_PAYLOAD" "$LIVE_ARCHIVE_PAYLOAD"
+  fi
 fi
-for selected_index in "${!SELECTED_TYPES[@]}"; do
-  if [ "${SELECTED_TYPES[$selected_index]}" = "send" ]; then
-    log_reply_ids "${SELECTED_FROMS[$selected_index]}" "${SELECTED_PAYLOADS[$selected_index]}" "$MY_NAME" "${SELECTED_QUEUE_IDS[$selected_index]}" || true
-  elif trusted_message_file "${SELECTED_PAYLOADS[$selected_index]}" "${SELECTED_FROMS[$selected_index]}" "${SELECTED_QUEUE_IDS[$selected_index]}"; then
-    log_reply_ids_from_file "${SELECTED_FROMS[$selected_index]}" "${SELECTED_PAYLOADS[$selected_index]}" \
-      "$MY_NAME" "${SELECTED_QUEUE_IDS[$selected_index]}" || true
-  fi
-  archive_message "in" "${SELECTED_FROMS[$selected_index]}" "${SELECTED_TYPES[$selected_index]}" \
-    "${SELECTED_QUEUE_IDS[$selected_index]}" \
-    "${SELECTED_PAYLOADS[$selected_index]}" || true
+for i in "${!SELECTED_TYPES[@]}"; do
+  record_receipt "${SELECTED_TYPES[$i]}" "${SELECTED_FROMS[$i]}" "${SELECTED_QUEUE_IDS[$i]}" \
+    "${SELECTED_PAYLOADS[$i]}" "${SELECTED_PAYLOADS[$i]}"
 done
 exit 0

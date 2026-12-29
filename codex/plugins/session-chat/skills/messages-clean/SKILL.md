@@ -17,7 +17,8 @@ Never drop a filter or unit. If the user supplied a bare number, clarify the int
 before applying. A bare chat value previews seconds. A bare scheduler value previews days.
 
 Preview first. Omit `--apply` and any prior digest. Show the normalized age, filters and
-the exact candidates. If the preview has no candidates, report that and stop.
+the exact candidates. The helper excludes queued files and unresolved managed dispatches.
+If the preview has no candidates, report that and stop.
 
 ```bash
 bash "<PLUGIN_ROOT>/scripts/clean-messages.sh" <preview filters>

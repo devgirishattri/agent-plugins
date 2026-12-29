@@ -12,7 +12,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from tmux_test_fixtures import run_in_pane
+from tmux_test_fixtures import run_in_pane, start_recipient
 
 ROOT = Path(__file__).resolve().parents[1]
 ID = "1234567890abcdef"
@@ -78,15 +78,14 @@ class Cases:
         self.assertIn("[orchid", self.recall(DISPATCH[:-1] + "e"))
         self.assertEqual(self.recall(DISPATCH), "")
 
-    # Deliveries below use the real sender, tmux paste and hook. The sender
-    # pane is orchid-reviewer and the recipient pane is iris.
+    # Send from orchid-reviewer to a stable iris process. The shell fixture
+    # only receives queued work. Legacy hooks still need whole-prompt notices.
     def start_panes(self):
         temp = tempfile.TemporaryDirectory(prefix="kr-", dir="/tmp")  # short socket path
         self.addCleanup(temp.cleanup)
         self.jobs = Path(temp.name).resolve()
         self.chat = self.root / ".tmp/messages"
         self.chat.mkdir(mode=0o700)
-        self.typed = self.jobs / "typed"
         command = ["tmux", "-f", "/dev/null", "-S", str(self.jobs / "s")]
 
         def tmux(*args):
@@ -101,21 +100,20 @@ class Cases:
                      "iris": tmux("new-session", "-d", "-s", "b", *size)}
         for name, pane in self.pane.items():
             tmux("set-option", "-p", "-t", pane, "@name", name)
+        self.channel = start_recipient(tmux, self.pane["iris"], self.jobs)
         self.chat_env = dict(PATH=self.env["PATH"], HOME=str(self.root), TMPDIR=str(self.jobs),
                              TMUX=tmux("display-message", "-p", "#{socket_path},#{pid},0"),
                              SESSION_CHAT_TARGET_MESSAGES_DIR=str(self.chat),
                              SESSION_CHAT_ALLOW_SHELL_TARGET="1", SESSION_CHAT_SETTLE_MS="0")
 
     def in_pane(self, name, *args, input="", **env):
-        r = run_in_pane(self.tmux, self.pane[name], args, {**self.chat_env, **env}, self.jobs, input=input)
+        r = run_in_pane(self.tmux, self.pane[name], args, {**self.chat_env, **env}, self.jobs, input=input,
+                        channel=self.channel if name == "iris" else None)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r.stdout
 
     def deliver(self, kind="send", body=BODY, sender=None, **env):
-        """Send for real and return the exact line that reached the recipient."""
-        self.typed.unlink(missing_ok=True)
-        self.tmux("respawn-pane", "-k", "-t", self.pane["iris"],
-                  "exec cat >" + shlex.quote(str(self.typed)))
+        """Use current Chat wrappers, then simulate just the neutral wake."""
         scripts = (sender or self.tree) / "session-chat/scripts"
         if kind == "dispatch":
             task = self.jobs / "task.md"
@@ -123,12 +121,10 @@ class Cases:
             out = self.in_pane("orchid-reviewer", "bash", str(scripts / "dispatch-to-session.sh"), "iris", str(task), **env)
         else:
             out = self.in_pane("orchid-reviewer", "bash", str(scripts / "send-message.sh"), "iris", body, **env)
-        self.assertNotIn("Queued", out)
-        deadline = time.monotonic() + 10
-        while not (self.typed.exists() and self.typed.read_text().endswith("\n")):
-            self.assertLess(time.monotonic(), deadline, "nothing was submitted")
-            time.sleep(0.02)
-        return self.typed.read_text()[:-1]
+        self.assertIn("Queued", out)
+        uid = re.search(r"Message id: ([a-f0-9]{16})", out)[1]
+        self.assertIn(uid, (self.chat / "queue/iris.tsv").read_text())
+        return f"[chat:{uid}]"
 
     def hook(self, text, pane="iris", chat=None, **env):
         """Run this tree's prompt hook as a descendant of a pane."""
@@ -143,8 +139,8 @@ class Cases:
                             input=json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": text}),
                             PLUGIN_ROOT=str(root), CLAUDE_PLUGIN_ROOT=str(root))
 
-    def publish(self, kind="send", body=BODY):
-        """Return a line with the notice its sender writes, without a paste."""
+    def publish(self, kind="send", body=BODY, sender=None):
+        """Build a genuine pre-0.23 line and its provider-specific notice."""
         uid = secrets.token_hex(8)
         head = f"[from:orchid-reviewer pane:{self.pane['orchid-reviewer']} "
         text = f"{head}id:{uid}] {body} [id:{uid}]"
@@ -152,7 +148,7 @@ class Cases:
             path = f"{self.chat}/1797000000-1234567-{uid}-orchid-reviewer-to-iris.md"
             text = f"{head}msg:{path} id:{uid}] dispatch (2 lines) — read msg file for full task id:{uid}"
         subprocess.run(["bash", "-c", 'source "$1"; publish_notice "$2" iris "$3" "$4"', "_",
-                        str(self.tree / "session-chat/scripts/lib.sh"), str(self.chat), uid, text],
+                        str((sender or self.tree) / "session-chat/scripts/lib.sh"), str(self.chat), uid, text],
                        env=self.chat_env, check=True, timeout=20)
         return text
 
@@ -170,7 +166,7 @@ class Cases:
         for provider, kind, mode in (("claude", "send", "prompt"), ("claude", "dispatch", "1"),
                                      ("codex", "send", "1"), ("codex", "dispatch", "prompt")):
             with self.subTest(sender=provider, kind=kind, mode=mode):
-                text = self.deliver(kind, sender=TREES[provider])
+                text = self.publish(kind, sender=TREES[provider])
                 self.assertRegex(text, r"^\[from:orchid-reviewer pane:%\d+ ")
                 # Controls: without the flag, and with other values, routing
                 # is unchanged and the notice stays unused.
@@ -190,6 +186,18 @@ class Cases:
                 # The same text again is a copy.
                 self.assertIn("[turquoise]" if kind == "send" else "[orchid",
                               self.hook(text, KNOWLEDGE_AUTO_RECALL=mode))
+
+    def test_new_wakes_leave_the_body_to_the_receiving_hook(self):
+        self.start_panes()
+        for sender in TREES.values():
+            for kind in ("send", "dispatch"):
+                with self.subTest(sender=sender, kind=kind):
+                    wake = self.deliver(kind, sender=sender)
+                    before = self.ledgers()
+                    self.assertNotIn("[turquoise]", self.hook(wake))
+                    self.assertEqual(self.ledgers(), before)
+                    self.assertIn(BODY, self.chat_hook(wake))
+                    self.assertEqual(self.chat_hook(wake), "")
 
     def test_filter_ignores_hook_order(self):
         self.start_panes()
@@ -314,12 +322,7 @@ class Cases:
 
     def test_queued_delivery_keeps_recall_on_the_user_prompt(self):
         self.start_panes()
-        # A pane that shows nothing cannot confirm the paste, so it is cleared.
-        self.tmux("respawn-pane", "-k", "-t", self.pane["iris"], "stty -echo; echo ready; exec cat >/dev/null")
-        deadline = time.monotonic() + 10
-        while "ready" not in self.tmux("capture-pane", "-p", "-t", self.pane["iris"]):
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(0.02)
+        # A fixture with no composer receives no keystrokes.
         out = self.in_pane("orchid-reviewer", "bash", str(self.tree / "session-chat/scripts/send-message.sh"),
                            "iris", BODY, SESSION_CHAT_VERIFY_TIMEOUT_MS="100", SESSION_CHAT_SEND_RETRIES="0")
         self.assertIn("Queued", out)
@@ -372,9 +375,10 @@ class Cases:
         inside = {p.name for p in outside.iterdir()}
         self.assertEqual(len(inside - before), 1)
         text = self.deliver()
-        self.assertIn(BODY, text)
+        self.assertNotIn(BODY, text)
         self.assertEqual({p.name for p in outside.iterdir()}, inside)
-        self.assertIn("[turquoise]", self.hook(text))
+        self.assertIn(BODY, self.chat_hook(text))
+        self.assertIn("[turquoise]", self.hook(BODY))
 
     def test_filter_scope(self):
         for value, on in (("false", 1), (" OFF ", 1), ("0", 1), ("no", 1), ("o f f", 0), ("", 0), ("true", 0), ("1", 0), ("junk", 0)):
@@ -390,7 +394,7 @@ class Cases:
         self.assertEqual(self.shell("memory-search.sh", "--recall", "watermark", **FILTER).stdout, manual)
         # Disabled recall neither injects nor uses the evidence.
         self.start_panes()
-        text = self.deliver()
+        text = self.publish()
         for mode in ("off", "session"):
             self.assertEqual(self.hook(text, KNOWLEDGE_AUTO_RECALL=mode), "")
             self.assertTrue(self.notice().exists())

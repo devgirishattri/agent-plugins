@@ -15,7 +15,7 @@ Every plugin below ships for both providers at the same version number.
 | Plugin | Version | Purpose |
 |--------|---------|---------|
 | `session-manager` | 2.0.1 | List local sessions and delete sessions with explicit confirmation. |
-| `session-chat` | 0.22.0 | Name tmux panes, send messages and filter optional task updates |
+| `session-chat` | 0.23.0 | Name tmux panes, send messages and filter optional task updates |
 | `session-scheduler` | 0.10.0 | Assign and review tasks, retain decisions and reserve shared resources |
 | `knowledge` | 0.10.0 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
 | `session-workspace` | 0.35.1 | Manage tmux workers, services and Chrome DevTools, report usage and coordinate reviews |
@@ -325,9 +325,10 @@ Workspace both leave Stop reminders off; set `KNOWLEDGE_CONSOLIDATE_NUDGE=1` in
 the launch environment or the pane's environment group to request a reminder at
 each eligible Stop.
 
-A standalone Session Chat file notice triggers no memory search. Once the
-receiving agent reads the task, it can look up relevant decisions. Inline chat
-messages use the body for matching. If the full startup index exceeds the byte
+A Session Chat wake carries only an ID. The prompt hook cannot use the queued
+body for automatic recall. After the receiving hook surfaces a task, the agent
+can look up relevant decisions. Legacy inline messages still use their bodies
+for matching. If the full startup index exceeds the byte
 budget, Knowledge shows a link count and lookup hint when space permits. The
 complete index stays in the store.
 
@@ -365,19 +366,52 @@ title, but only when the pane has no name yet. Set or change one explicitly with
 /whoami <name>
 ```
 
-With session-chat 0.19.1 and session-workspace 0.20.1 or later, any uniquely
-named agent can send, reply or dispatch to another agent on the same tmux
-server across providers, roles and projects. No relay or mode setting is
-required. Hooks surface incoming messages directly. Each recipient keeps
-its own task, approval and file permissions. All panes that need to
-exchange messages must agree on one mailbox root, so if you override
-`SESSION_CHAT_TARGET_MESSAGES_DIR`, export the same absolute path in every pane
-before its agent starts.
+Chat 0.23.0 binds each durable send or dispatch to the recipient's verified
+tmux instance. Any role can address a uniquely named peer across sessions
+on the same server. All participants should inherit the same private
+`SESSION_CHAT_TARGET_MESSAGES_DIR` before launch. Each recipient retains
+its own permissions. A new pane with the same name cannot drain the old work.
+Relaunching a provider under the same surviving shell can preserve the pane
+identity. Hold or retire outstanding work before reusing that pane.
+Moving a pane to a different tmux session can change its identity. A server
+restart can invalidate both bindings. Reconcile old IDs before reassigning work.
 
-Use `pane-health` on request or to diagnose a stuck message. Check the
-affected pane by name. Routine sends, replies and dispatches need no health
-scan, and a queued receipt alone needs no retry. For workspace readiness
-and configuration, use `workspace-status` and `workspace-doctor`.
+The only text the sender can type is `[chat:<id>]`. It requires a recognized
+empty composer. The sender rechecks that exact wake before a single Enter.
+A matching `UserPromptSubmit` or eligible `Stop` hook can deliver the queued body
+even if no wake arrives. Idle panes without a hook event have no delivery deadline.
+Hidden windows, synchronized panes and unrecognized layouts stay queued.
+Treat an uncertain composer as user input. Never clear it or force submission.
+
+| Result | Evidence and action |
+|---|---|
+| `Queued` | The request is durable. The wake was blocked. Wait for the recipient hook. |
+| `Unsubmitted` or `Uncertain`, exit 4 | The wake is staged or its outcome is unknown. Leave input alone. Reconcile the ID. |
+| `Submitted` | The bound hook saw the exact wake prompt, or Chat saw its transcript echo with the composer clear, including during a busy turn. Check receipt separately. |
+| `received` | The verified recipient hook wrote its output. Agent execution and completion remain unverified. |
+| `reply` | A reply correlated to this ID. Check its author, recipient and task evidence. An acknowledgement to the assigner cannot prove reviewer receipt. |
+
+Keep the `Message id`. For a blocked request, inspect the named pane with
+`pane-health` and run the installed `delivery-status.sh ID --history`.
+See [recovery for Claude](plugins/session-chat/references/delivery.md) or
+[recovery for Codex](codex/plugins/session-chat/skills/send/references/delivery.md)
+for uncertain output, legacy rows, holds and explicit supersession.
+For a retired legacy recipient, reconcile the exact ID and sender with the
+user before using `--hold-legacy RECIPIENT`. This irreversible hold allows
+a replacement link without binding old work to a live pane.
+If a sender retires with a wake hold, the original recipient can use
+`--confirm-clear` after verifying the composer is empty. This releases only
+the wake hold. It sends nothing and makes no receipt or ownership decision.
+Do not resend, edit a draft, press Enter or answer a setup or trust prompt.
+
+**Upgrade and rollback.** Pause sends and hook drains across the whole mailbox
+before switching versions. Back up the private store. Move both ends together.
+Older hooks can process any name-matched queue row, ignoring holds and instance
+bindings. Never point them at a 0.23 mailbox. Reconcile legacy traffic before
+adoption. For rollback, isolate newer records for reconciliation and restore a
+consistent prior store only after checking for completed work. Keep pending
+dispatch files and delivery histories out of cleanup. Both cleanup helpers
+exclude queued dispatch files and unresolved managed dispatches.
 
 New message IDs contain 16 lowercase hexadecimal characters from OS randomness.
 Existing 8–16 character IDs remain readable. Failed randomness aborts sending.
@@ -716,8 +750,8 @@ private temporary file or your own `drafts/<pane-name>/` directory inside
 the configured messages store. Never interpolate message text into a shell.
 
 Use the installed dispatch helper with `--reply-to` for replies. It creates a
-separate transport copy. After a delivered, durable queued, or unsubmitted
-result (exit 4, whose durable copy stays queued), session-chat consumes eligible
+separate transport copy. After durable enqueue, including an uncertain wake
+(exit 4), session-chat consumes eligible
 unchanged own-pane drafts unless `SESSION_CHAT_KEEP_DRAFTS=1`.
 Failed reads and hard transport failures retain the source. Changed or ineligible
 files remain intact. Do not delete a retained draft or resend a successful
@@ -806,26 +840,26 @@ or reload the session. Command-scoped exports affect only that invocation.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `SESSION_CHAT_VERIFY_TIMEOUT_MS` | `4000` | Maximum marker-verification wait for each live-send attempt. |
+| `SESSION_CHAT_VERIFY_TIMEOUT_MS` | `4000` | Maximum wait to see the complete wake before Enter. |
 | `SESSION_CHAT_NOTIFICATIONS` | `{}` | Sender preferences for `send-update.sh`. Only a JSON `false` for a known optional event mutes it. The compact workspace launcher supplies this value to new agents. |
-| `SESSION_CHAT_SETTLE_MS` | `300` | Delay after Enter before another sender may use the target pane. |
-| `SESSION_CHAT_SUBMIT_VERIFY_MS` | `1000` | After Enter, how long to wait for the recipient's input line to clear. If the text is still staged, one extra Enter follows and is checked for the same window; still staged means exit 4 (unsubmitted) with the durable copy queued. `0` turns the check off. |
-| `SESSION_CHAT_SUBMIT_RETRY_DELAY_MS` | `250` | Pause before that single extra Enter, so a paste burst in the recipient's TUI can end first. |
-| `SESSION_CHAT_SEND_MAX_LEN` | `1024` | Maximum single-line payload length for `send`; use `dispatch` for larger or multiline content. |
-| `SESSION_CHAT_SEND_RETRIES` | `2` | Retries after live marker-verification timeouts; total attempts are retries plus one. |
-| `SESSION_CHAT_RETRY_BACKOFF_MS` | `200` | Linear retry-backoff base in milliseconds. |
+| `SESSION_CHAT_SETTLE_MS` | `300` | Pause after observing submission before releasing the wake lock. |
+| `SESSION_CHAT_SUBMIT_VERIFY_MS` | `1000` | Wait for evidence of wake submission after Enter. `0` checks once. |
+| `SESSION_CHAT_SUBMIT_RETRY_DELAY_MS` | `250` | Pause before the single Enter. The sender rechecks the staged wake after the delay. |
+| `SESSION_CHAT_SEND_MAX_LEN` | `1024` | Single-line character limit. The complete payload also has a 9000-byte ceiling to fit hook output. Use `dispatch` for larger or multiline content. |
+| `SESSION_CHAT_SEND_RETRIES` | `Legacy` | No automatic re-paste. |
+| `SESSION_CHAT_RETRY_BACKOFF_MS` | `Legacy` | No retry delay. |
 | `SESSION_CHAT_LOCK_TIMEOUT_MS` | Derived | Per-target send-lock wait budget. When unset, it is derived from the send budget and resets when the lock holder changes; an explicitly configured value is a hard cap. |
-| `SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS` | Derived | Delay before a recipient may surface a pre-live durable queue row. The default is the lock budget plus one send budget plus 1000 ms. |
-| `SESSION_CHAT_RECENT_ID_TTL_MS` | `600000` | How long surfaced message IDs suppress duplicate live and queued arrivals. |
+| `SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS` | `Legacy` | New requests are eligible immediately. |
+| `SESSION_CHAT_RECENT_ID_TTL_MS` | `600000` | Legacy duplicate suppression window. Managed ID history survives this window. |
 | `SESSION_CHAT_DISPATCH_INLINE_MAX` | `6000` | Maximum trusted dispatch-body characters shown inline. |
 | `SESSION_CHAT_ARCHIVE_RETENTION_DAYS` | `30` | Retention for daily searchable message-archive files. |
 | `SESSION_CHAT_KEEP_DRAFTS` | `0` | Set to `1` to retain eligible own-pane drafts after durable dispatch. Otherwise, the transport checks source identity and SHA-256 before removing them. Other prompt files are retained. |
-| `SESSION_CHAT_SKIP_VERIFY` | Unset (`0`) | Set to `1` to skip live marker verification. This weakens delivery guarantees. |
-| `SESSION_CHAT_ALLOW_SHELL_TARGET` | `0` | Set to `1` to permit sending to panes at a shell prompt. Use only for deliberate shell targets because the message may execute as shell input. |
+| `SESSION_CHAT_SKIP_VERIFY` | `Ignored` | Composer checks always apply. |
+| `SESSION_CHAT_ALLOW_SHELL_TARGET` | `0` | Set to `1` to allow durable queueing for a shell fixture. This never permits keystrokes. |
 | `SESSION_CHAT_PANE_NAME` | Unset | The engine supplies the expected pane name. A sender or verdict writer must match it to its process ancestry. Read-only name lookup can use it when tmux is unreachable. |
-| `SESSION_CHAT_TARGET_MESSAGES_DIR` | Auto-detected | Overrides the local mailbox and every target mailbox. Export the same absolute directory in all participating panes before starting their agents so live dispatch trust and queued recovery use one root. |
+| `SESSION_CHAT_TARGET_MESSAGES_DIR` | `Auto-detected` | Overrides every mailbox. Supply the same absolute directory at launch for each participant. |
 | `SESSION_CHAT_PRIORITY` | `normal` | Queue priority: `high` or `1` surfaces before normal messages. Prefer the `--priority` command option. |
-| `SESSION_CHAT_TTL_MS` | `0` | Queue expiry in milliseconds; `0` means no expiry. Prefer the `--ttl` command option, which accepts minutes. |
+| `SESSION_CHAT_TTL_MS` | `0` | Queue lifetime in milliseconds. `0` means no expiry. Expired rows remain available for reconciliation. Prefer the `--ttl` command option, which accepts minutes. |
 
 ### Provider-specific variables
 
@@ -833,7 +867,7 @@ or reload the session. Command-scoped exports affect only that invocation.
 |----------|----------|---------|---------|
 | `CODEX_HOME` | Both, for Codex storage | `$HOME/.codex` | Locates Codex sessions and the default Codex `messages/` directory when `SESSION_CHAT_TARGET_MESSAGES_DIR` is unset. |
 | `CLAUDE_HOME` | Both, for Claude storage | `$HOME/.claude` | Locates the default Claude `messages/` directory used by normal transport and cross-runtime routing when `SESSION_CHAT_TARGET_MESSAGES_DIR` is unset. |
-| `SESSION_CHAT_SURFACE_MAX` | Claude only | `9000` | Maximum combined queued-message surface budget before the hook stops selecting additional rows. |
+| `SESSION_CHAT_SURFACE_MAX` | Claude only | `9000` | Combined budget for additional queued rows. Values above 9000 or invalid values use 9000 so the hook cannot acknowledge unseen rows beyond the output limit. |
 | `SESSION_CHAT_REPLY_SCAN_BYTES` | Both | `4096` | Maximum prefix read from a trusted dispatch file for its leading reply envelope. An undecided envelope at the limit records no correlation. |
 
 `HOME` supplies the standard fallback roots, and `TMPDIR` selects the parent

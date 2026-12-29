@@ -61,6 +61,9 @@ sanitize_label() {
 # senders were pointed at, so the override applies to the local MESSAGES_DIR
 # itself — not just target_messages_dir_for_pane. Mirrors the Codex lib.
 MESSAGES_DIR="${SESSION_CHAT_TARGET_MESSAGES_DIR:-${CLAUDE_HOME:-$HOME/.claude}/messages}"
+# Strip trailing separators before checking the mailbox leaf for symlinks.
+# Never resolve an alias or change the inherited setting.
+while [[ "$MESSAGES_DIR" = */ && "$MESSAGES_DIR" != / ]]; do MESSAGES_DIR=${MESSAGES_DIR%/}; done
 
 # Lock the private messages tree to owner-only, and FAIL CLOSED on any unsafe
 # root. umask 077 already keeps *new* files/dirs private (0600/0700); this
@@ -210,7 +213,9 @@ messages_tmp_beside() {
 target_messages_dir_for_pane() {
   local pane_id="$1"
   if [ -n "${SESSION_CHAT_TARGET_MESSAGES_DIR:-}" ]; then
-    printf '%s\n' "$SESSION_CHAT_TARGET_MESSAGES_DIR"
+    local dir="$SESSION_CHAT_TARGET_MESSAGES_DIR"
+    while [[ "$dir" = */ && "$dir" != / ]]; do dir=${dir%/}; done
+    printf '%s\n' "$dir"
     return 0
   fi
   local command=""
@@ -551,29 +556,6 @@ parse_message_filename() {
   MF_TO="${rest##*-to-}"
 }
 
-clear_partial_input() {
-  local pane_id="$1"
-  # Claude/Codex TUIs can leave wrapped tail text behind if we only kill from
-  # the prompt start. Move to the logical end first, then kill backward.
-  tmux send-keys -t "$pane_id" C-e C-u >/dev/null 2>&1 || true
-  tmux send-keys -t "$pane_id" C-a C-k >/dev/null 2>&1 || true
-  tmux send-keys -t "$pane_id" C-e C-u >/dev/null 2>&1 || true
-}
-
-count_paste_placeholders() {
-  awk '{
-    while (match($0, /\[Pasted text #[0-9]+\]/)) {
-      count++
-      $0 = substr($0, RSTART + RLENGTH)
-    }
-  } END { print count + 0 }'
-}
-
-capture_paste_placeholder_count() {
-  local pane_id="$1"
-  tmux capture-pane -t "$pane_id" -p -S -200 2>/dev/null | count_paste_placeholders
-}
-
 sleep_ms() {
   local ms
   ms=$(normalize_positive_int "${1:-0}" 0)
@@ -581,14 +563,7 @@ sleep_ms() {
   sleep "$((ms / 1000)).$(printf '%03d' "$((ms % 1000))")"
 }
 
-# --- Submit verification ---
-# A successful `tmux send-keys Enter` only means tmux wrote the key to the pane,
-# not that the agent submitted the prompt. Codex buffers fast input as a paste
-# burst and turns an Enter that arrives inside the burst into a newline, which
-# leaves the whole message staged in its input line while the sender reports
-# success. These helpers read the agent's composer (input box) from the visible
-# screen so the transport can tell "submitted" from "still staged".
-
+# Delay before the single Enter and observation window after it.
 submit_verify_ms() { normalize_positive_int "${SESSION_CHAT_SUBMIT_VERIFY_MS:-1000}" 1000; }
 submit_retry_delay_ms() { normalize_positive_int "${SESSION_CHAT_SUBMIT_RETRY_DELAY_MS:-250}" 250; }
 
@@ -648,25 +623,6 @@ composer_holds() {
   return 1
 }
 
-# await_submit <pane_id> <marker> <window_ms>: 0 once the composer no longer
-# holds <marker> (the TUI moved the text into its transcript or its queue), 1
-# when it still holds it after <window_ms>. A screen that shows no composer at
-# the end of the window cannot prove the text is staged, so it counts as 0.
-await_submit() {
-  local pane_id="$1" marker="$2" window_ms="$3" waited=0 rc
-  while :; do
-    composer_holds "$pane_id" "$marker"
-    rc=$?
-    [ "$rc" -eq 1 ] && return 0
-    if [ "$waited" -ge "$window_ms" ]; then
-      [ "$rc" -eq 0 ] && return 1
-      return 0
-    fi
-    sleep 0.05
-    waited=$((waited + 50))
-  done
-}
-
 # composer_staged_id <pane_id>: print the id of a session-chat message that sits
 # unsubmitted in the pane's composer; return 1 when there is none.
 composer_staged_id() {
@@ -678,15 +634,11 @@ composer_staged_id() {
 }
 
 # --- Send budget ---
-# Worst-case duration of one send_text call: (retries+1) verify windows, the
-# two submit-verification windows and the pause before the extra Enter, plus a
-# little backoff/settle headroom. Lock waits derive from this so that fan-in
-# (many panes acking one orchestrator) queues instead of failing.
+# Bound lock waits using one paste, a settle pause and one submit check.
 per_send_budget_ms() {
-  local retries verify_ms
-  retries=$(normalize_positive_int "${SESSION_CHAT_SEND_RETRIES:-2}" 2)
+  local verify_ms
   verify_ms=$(normalize_positive_int "${SESSION_CHAT_VERIFY_TIMEOUT_MS:-4000}" 4000)
-  printf '%s' "$(( (retries + 1) * verify_ms + 2 * $(submit_verify_ms) + $(submit_retry_delay_ms) + 1500 ))"
+  printf '%s\n' "$(( verify_ms + $(submit_verify_ms) + $(submit_retry_delay_ms) + 1500 ))"
 }
 
 # --- Per-target send lock ---
@@ -858,9 +810,8 @@ release_lock() {
 }
 
 # --- Durable per-recipient inbox (delivery fallback) ---
-# Every message is enqueued BEFORE the live paste. A successful paste delivers
-# it live and the entry is removed; a failed paste (busy recipient) leaves the
-# entry so the recipient's UserPromptSubmit/Stop hooks recover it later.
+# Every request is enqueued before a wake. Only the verified recipient hook
+# can claim the request. Legacy row helpers remain available for migration.
 # Records are single-line TAB-separated. Canonical layout:
 #   <id>\t<type>\t<from>\t<ready_at>\tp<prio>:x<expires_ms>\t<payload>
 #   type=send     -> payload = the (single-line) message text
@@ -1087,11 +1038,9 @@ peek_inbox() {
   release_lock "queue:${recipient}" "$lock"
 }
 
-# claim_inbox_ids <recipient> <space-separated ids> — atomically remove exactly
-# these ids (plus any now-expired rows) from the queue and mark them recent,
-# under one lock. Rows not listed are re-emitted untouched, so overflow rows
-# never leave the queue. Call AFTER the surfaced rows have been emitted, so a
-# crash before the claim re-surfaces (dup) rather than loses.
+# claim_inbox_ids <recipient> <space-separated IDs> removes only the
+# emitted rows and marks IDs recent under the queue lock. A durable receipt
+# blocks replay if the hook crashes before this cleanup.
 claim_inbox_ids() {
   local recipient="$1" ids="$2"
   [ -n "$recipient" ] || return 0
@@ -1113,10 +1062,9 @@ claim_inbox_ids() {
     case " $ids " in
       *" $QR_ID "*) mark_recent_id_unlocked "$recipient" "$QR_ID" "$now"; continue ;;
     esac
-    if [ "$QR_EXPIRES" -gt 0 ] && [ "$QR_EXPIRES" -le "$now" ]; then
-      mark_recent_id_unlocked "$recipient" "$QR_ID" "$now"; continue
-    fi
-    emit_queue_record "$QR_ID" "$QR_TYPE" "$QR_FROM" "$QR_READY" "$QR_PRIO" "$QR_EXPIRES" "$QR_PAYLOAD" >> "$tmp"
+    # Keep unrelated rows byte-for-byte. Expiry blocks selection,
+    # never reconciliation of held or uncertain work.
+    printf '%s\n' "$line" >> "$tmp"
   done < "$qf"
   mv -f "$tmp" "$qf" 2>/dev/null || rm -f "$tmp" 2>/dev/null
   release_lock "queue:${recipient}" "$lock"
@@ -1325,7 +1273,7 @@ log_sent_message() {
   # log_sent_message <id> <from> <to> <type> <delivery> <excerpt-source>
   local id="$1" from="$2" to="$3" type="$4" delivery="$5"
   local excerpt slf task=""
-  excerpt=$(log_excerpt "$6")
+  if [ "${7:-}" = private ]; then excerpt='[private]'; else excerpt=$(log_excerpt "$6"); fi
   # Read task association from the leading envelope, including --task.
   if parse_reply_envelope "$6"; then task="$ENV_TASK"; fi
   ensure_messages_dir || return 0
@@ -1335,7 +1283,11 @@ log_sent_message() {
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     "$(now_ms)" "$id" "$from" "$to" "$type" "$delivery" "$excerpt" "$task" >> "$slf" 2>/dev/null || true
   trim_log_file "$slf"
-  archive_message "out" "$to" "$type" "$id" "$6"
+  if [ "${7:-}" = private ]; then
+    archive_message "out" "$to" "$type" "$id" "$excerpt"
+  else
+    archive_message "out" "$to" "$type" "$id" "$6"
+  fi
 }
 
 # --- Leading reply envelope ---
@@ -1549,6 +1501,7 @@ archive_retention_days() {
 archive_message() {
   # archive_message <direction> <peer> <type> <id> <text>
   local direction="$1" peer="$2" type="$3" id="$4" text="$5"
+  if [[ "$id" =~ ^[a-f0-9]{8,16}$ ]] && [ -e "$MESSAGES_DIR/deliveries/$id" ]; then text='[private]'; fi
   local dir day f
   # Fail closed: never create the archive under an unsafe (symlink/unowned)
   # messages root or through a redirected archive dir/day-file. Archiving is
@@ -1576,155 +1529,18 @@ ensure_agent_target() {
   cmd=$(tmux display-message -p -t "$target_pane" '#{pane_current_command}' 2>/dev/null || true)
   case "$cmd" in
     zsh|bash|fish|sh|dash|tcsh|ksh|-zsh|-bash)
-      echo "ERROR: pane '$target_name' is at a shell prompt ($cmd), not an agent TUI — pasting would execute the message in the shell. Start the agent there first, or set SESSION_CHAT_ALLOW_SHELL_TARGET=1 to override." >&2
+      echo "ERROR: pane '$target_name' is at a shell prompt ($cmd), not an agent TUI — pasting would execute the message in the shell. Start the agent there first. SESSION_CHAT_ALLOW_SHELL_TARGET=1 permits queueing only." >&2
       return 1
       ;;
   esac
   return 0
 }
 
-# Single paste→verify→Enter→submit-check attempt. Returns 0 submitted (or
-# unverifiable on a screen with no known composer), 2 retryable (paste failed
-# or never landed; partial input cleared), 1 Enter itself failed, 4 landed but
-# still unsubmitted after one extra Enter (text left staged). No error message;
-# the caller decides whether to retry.
-_send_text_attempt() {
-  local pane_id="$1"
-  local text="$2"
-  local marker="$3"
-  local paste_placeholders_before=0
-  local verify_submit=0
-  if [ "${SESSION_CHAT_SKIP_VERIFY:-0}" != "1" ]; then
-    paste_placeholders_before=$(capture_paste_placeholder_count "$pane_id")
-  fi
-  # A failed paste is RETRYABLE (return 2): clear any partial staging first so
-  # the retry starts from a clean composer rather than duplicating text.
-  if ! tmux send-keys -t "$pane_id" -l -- "$text"; then
-    clear_partial_input "$pane_id"
-    return 2
-  fi
-  if [ "${SESSION_CHAT_SKIP_VERIFY:-0}" != "1" ]; then
-    local timeout_ms="${SESSION_CHAT_VERIFY_TIMEOUT_MS:-4000}"
-    if [ -z "$marker" ]; then
-      marker="${text: -40}"
-    fi
-    # Wait for the END of the payload, not just the marker. Send and dispatch
-    # lines carry id:<uid> in the header and again at the end. A payload that
-    # reaches the TUI in two pieces shows the header's copy before the tail has
-    # arrived, and an Enter sent then submits the header alone, or (Codex)
-    # lands inside the tail's paste burst as a newline. Whitespace is ignored
-    # so a tail the TUI wrapped across lines still matches.
-    local tail="${text: -40}"
-    local elapsed=0
-    local landed=0
-    while [ "$elapsed" -lt "$timeout_ms" ]; do
-      local captured
-      captured=$(tmux capture-pane -t "$pane_id" -p -S -200 2>/dev/null || true)
-      if squashed_contains "$captured" "$marker" && squashed_contains "$captured" "$tail"; then
-        landed=1
-        break
-      fi
-      if [ "$(printf '%s\n' "$captured" | count_paste_placeholders)" -gt "$paste_placeholders_before" ]; then
-        landed=2
-        break
-      fi
-      sleep 0.05
-      elapsed=$((elapsed + 50))
-    done
-    if [ "$landed" -eq 0 ]; then
-      # Verify timeout — RETRYABLE (return 2). Clear the partial paste so a
-      # retry (or the caller's give-up) doesn't leave staged text behind.
-      clear_partial_input "$pane_id"
-      return 2
-    fi
-    # Check the submit only when the text is visibly inside a composer this
-    # library recognizes; anywhere else (a shell, a paste placeholder, an
-    # unknown TUI) there is nothing reliable to read, so keep the old contract.
-    if [ "$landed" -eq 1 ] && [ "$(submit_verify_ms)" -gt 0 ] \
-      && composer_holds "$pane_id" "$marker"; then
-      verify_submit=1
-    fi
-  fi
-  # Enter is the SUBMIT. If it fails, the text is staged but never sent — this
-  # is NON-retryable (return 1): retrying the whole paste would duplicate text
-  # in the composer. The caller must treat this as a failed live send and leave
-  # the durable copy queued, never dequeue it. Best-effort clear the staged text.
-  if ! tmux send-keys -t "$pane_id" Enter; then
-    clear_partial_input "$pane_id"
-    return 1
-  fi
-  if [ "$verify_submit" -eq 1 ] && ! await_submit "$pane_id" "$marker" "$(submit_verify_ms)"; then
-    # Still staged: the Enter most likely landed inside the TUI's paste burst
-    # and became a newline. Let the burst window close, then press Enter ONCE
-    # more. Never paste again: that would stage a second copy of the message.
-    sleep_ms "$(submit_retry_delay_ms)"
-    if ! tmux send-keys -t "$pane_id" Enter \
-      || ! await_submit "$pane_id" "$marker" "$(submit_verify_ms)"; then
-      return 4
-    fi
-  fi
-  local settle_ms="${SESSION_CHAT_SETTLE_MS:-300}"
-  if [ "$settle_ms" -gt 0 ] 2>/dev/null; then
-    local settle_s
-    settle_s=$(awk -v ms="$settle_ms" 'BEGIN { printf "%.3f", ms/1000 }')
-    sleep "$settle_s"
-  fi
-  return 0
-}
+acquire_wake_lock() { acquire_lock "$1" "$2"; }
+release_wake_lock() { release_lock "$1" "$2"; }
 
-send_text() {
-  local pane_id="$1"
-  local text="$2"
-  local marker="${3:-}"
-
-  acquire_lock "$pane_id" || return 1
-
-  local retries backoff_ms
-  retries=$(normalize_positive_int "${SESSION_CHAT_SEND_RETRIES:-2}" 2)
-  backoff_ms=$(normalize_positive_int "${SESSION_CHAT_RETRY_BACKOFF_MS:-200}" 200)
-  local attempt=0
-  local status=0
-  while :; do
-    _send_text_attempt "$pane_id" "$text" "$marker"
-    status=$?
-    if [ "$status" -eq 0 ]; then
-      release_lock "$pane_id"
-      return 0
-    fi
-    # status 1 = non-retryable submit (Enter) failure — bail now so the caller
-    # keeps the durable copy queued. Status 4 = landed but never submitted;
-    # retrying would paste a second copy. Only status 2 (paste fail / verify
-    # timeout) is retryable.
-    if [ "$status" -eq 4 ]; then
-      release_lock "$pane_id"
-      echo "ERROR: send to ${pane_id} landed in the recipient's input line but was not submitted after one extra Enter. The text is left staged there and the durable copy stays queued. Do not resend. If still blocked, ask the user to check and submit only the staged message (pane-health shows it as UNSUBMITTED)." >&2
-      return 4
-    fi
-    if [ "$status" -ne 2 ]; then
-      release_lock "$pane_id"
-      return "$status"
-    fi
-    if [ "$attempt" -ge "$retries" ]; then
-      release_lock "$pane_id"
-      local timeout_ms="${SESSION_CHAT_VERIFY_TIMEOUT_MS:-4000}"
-      echo "ERROR: send to ${pane_id} did not land within ${timeout_ms}ms after $((retries + 1)) attempts; recipient input cleared. Recipient may be busy or in an approval gate." >&2
-      return 1
-    fi
-    attempt=$((attempt + 1))
-    local wait_ms=$((backoff_ms * attempt))
-    local wait_s
-    wait_s=$(awk -v ms="$wait_ms" 'BEGIN { printf "%.3f", ms/1000 }')
-    sleep "$wait_s"
-  done
-}
-
-# --- Delivery notices ---
-# Evidence for other hooks in the recipient pane (Knowledge automatic recall)
-# that a prompt is one genuine live delivery and not text that looks like one.
-# <messages>/notices/<id>-<recipient> holds only the SHA-256 of the recipient
-# name, a newline and the exact envelope. It is written before the paste, so it
-# exists whichever UserPromptSubmit hook runs first. Its reader uses it once
-# and rejects it after 10 minutes. Best effort: no delivery step depends on it.
+# A notice binds the recipient and exact, payload-free wake for other hooks.
+# Delivery is independent of notice creation or consumption.
 
 # publish_notice <messages_dir> <recipient> <id> <envelope>
 publish_notice() {
@@ -1748,14 +1564,6 @@ drop_notice() {
 }
 
 SEND_MAX_LEN="${SESSION_CHAT_SEND_MAX_LEN:-1024}"
-
-# Return codes for send_message / dispatch_message:
-#   0 = delivered live (durable copy cleared)
-#   3 = recipient busy; message left in their durable inbox, arrives next turn
-#   4 = unsubmitted: the line landed in the recipient's input but its TUI never
-#       submitted it, even after one extra Enter. The text stays staged and the
-#       durable copy stays queued; an idle recipient needs a nudge (Enter).
-#   1 = hard failure (no name, unknown/ambiguous target, enqueue failed)
 
 # private_record_state <file> <dir>...: can an existing record be trusted?
 # 0 safe to read, 1 absent, 2 unsafe or unreadable. Every <dir>, outermost
@@ -1787,20 +1595,29 @@ send_message() {
   local origin my_name origin_pane
   origin=$(get_my_name --with-id) || return 1
   IFS=$'\t' read -r my_name origin_pane <<< "$origin"
-  # Length / newline guard: tmux send-keys -l truncates large literal pastes
-  # and the first \n submits a partial prompt. Refuse and steer to /dispatch.
+  # The single-line queue record has a bounded inline payload.
   case "$message" in
     *$'\n'*)
       echo "ERROR: /send payload contains newlines. Use /dispatch <target> <task> for multi-line content." >&2
       return 1
       ;;
   esac
+  is_nonnegative_int "$SEND_MAX_LEN" || SEND_MAX_LEN=1024
+  [ "$SEND_MAX_LEN" -le 9000 ] 2>/dev/null || SEND_MAX_LEN=9000
+  if ! delivery_send_fits "$message" "$my_name"; then
+    echo "ERROR: send exceeds the inline hook budget (9000 bytes maximum). Use dispatch for long content." >&2
+    return 1
+  fi
   if [ "${#message}" -gt "$SEND_MAX_LEN" ]; then
     echo "ERROR: /send payload is ${#message} chars (>${SEND_MAX_LEN}). Use /dispatch <target> <task> for long content." >&2
     return 1
   fi
-  local target_pane
+  local target_pane identity
   target_pane=$(resolve_pane "$target_name") || return 1
+  identity=$(delivery_identity "$target_pane" "$target_name") || {
+    echo "ERROR: Could not bind the recipient instance for $target_name. Nothing sent." >&2
+    return 1
+  }
   ensure_agent_target "$target_name" "$target_pane" || return 1
   # Durable rows land in the recipient runtime's dir so a Codex target drains
   # them on its next turn (Codex hooks read ~/.codex/messages, not ~/.claude).
@@ -1811,40 +1628,13 @@ send_message() {
     echo "ERROR: could not generate a message id (no usable /dev/urandom via od); nothing was sent." >&2
     return 1
   fi
-  # Durable copy first so a busy/failed paste is never a lost message.
-  if ! enqueue_message "$target_name" "$uid" "send" "$my_name" "$message" "$target_messages_dir"; then
-    echo "ERROR: cannot queue message — recipient messages dir is unsafe (symlink/unowned) or unavailable: $target_messages_dir" >&2
-    return 1
-  fi
-  local formatted="[from:${my_name} pane:${origin_pane} id:${uid}] ${message} [id:${uid}]"
-  local send_rc=0 noticed=0
-  publish_notice "$target_messages_dir" "$target_name" "$uid" "$formatted" 2>/dev/null && noticed=1
-  send_text "$target_pane" "$formatted" "id:${uid}" || send_rc=$?
-  if [ "$send_rc" -eq 0 ]; then
-    dequeue_message_id "$target_name" "$uid" "$target_messages_dir"
-    log_sent_message "$uid" "$my_name" "$target_name" "send" "live" "$message"
-    return 0
-  fi
-  # A staged line (4) can still be submitted. A cleared one cannot.
-  if [ "$noticed" -eq 1 ] && [ "$send_rc" -ne 4 ]; then
-    drop_notice "$target_messages_dir" "$target_name" "$uid" 2>/dev/null || true
-  fi
-  # Live paste failed or was never submitted; surface from the inbox on the
-  # recipient's next turn now.
-  mark_message_ready "$target_name" "$uid" "$target_messages_dir" || true
-  if [ "$send_rc" -eq 4 ]; then
-    log_sent_message "$uid" "$my_name" "$target_name" "send" "unsubmitted" "$message"
-    return 4
-  fi
-  log_sent_message "$uid" "$my_name" "$target_name" "send" "queued" "$message"
-  return 3
+  queue_and_wake "$target_name" "$uid" send "$my_name" "$message" "$target_messages_dir" \
+    "$target_pane" "$identity" "$origin_pane" "$message"
 }
 
-# dispatch_message sets DISPATCH_MESSAGE_ID to the transport message id it used,
-# only when it returns 0 (delivered), 3 (queued) or 4 (unsubmitted, still
-# queued); dispatch-to-session.sh
-# prints it so a sender can record the request id. Empty on any other result.
-# shellcheck disable=SC2034  # read by dispatch-to-session.sh
+# Return codes: 0 wake submission observed, 3 queued without a wake,
+# 4 staged or uncertain wake, 1 no request accepted.
+# shellcheck disable=SC2034
 DISPATCH_MESSAGE_ID=""
 # shellcheck disable=SC2034  # DISPATCH_MESSAGE_ID is read by dispatch-to-session.sh
 dispatch_message() {
@@ -1859,8 +1649,12 @@ dispatch_message() {
   local origin my_name origin_pane
   origin=$(get_my_name --with-id) || return 1
   IFS=$'\t' read -r my_name origin_pane <<< "$origin"
-  local target_pane
+  local target_pane identity
   target_pane=$(resolve_pane "$target_name") || return 1
+  identity=$(delivery_identity "$target_pane" "$target_name") || {
+    echo "ERROR: Could not bind the recipient instance for $target_name. Nothing sent." >&2
+    return 1
+  }
   ensure_agent_target "$target_name" "$target_pane" || return 1
   # Generate the id BEFORE touching the filesystem: a failure must leave no
   # directory, task file or queue row behind.
@@ -1912,38 +1706,12 @@ dispatch_message() {
     echo "ERROR: could not enforce owner-only mode on dispatch file: $msg_file" >&2
     return 1
   fi
-  local line_count
-  line_count=$(printf '%s\n' "$message" | wc -l | tr -d ' ')
-  # Durable copy first (points at the task file), then the live nudge.
-  enqueue_message "$target_name" "$uid" "dispatch" "$my_name" "$msg_file" "$target_messages_dir" || return 1
-  # Notification line: no truncated preview. Recipient hook + receiver agent
-  # are responsible for reading $msg_file. The 'id:' field is the verify marker.
-  # A reply's [re:<id>] token lives at the top of the task file, not here — the
-  # recipient correlates it by scanning a bounded prefix of the trusted file
-  # (see log_reply_ids_from_file / detect-incoming-message.sh), which covers both
-  # live and queued dispatches uniformly.
-  local formatted="[from:${my_name} pane:${origin_pane} msg:${msg_file} id:${uid}] dispatch (${line_count} lines) — read msg file for full task id:${uid}"
-  local send_rc=0 noticed=0
-  publish_notice "$target_messages_dir" "$target_name" "$uid" "$formatted" 2>/dev/null && noticed=1
-  send_text "$target_pane" "$formatted" "id:${uid}" || send_rc=$?
-  if [ "$send_rc" -eq 0 ]; then
-    dequeue_message_id "$target_name" "$uid" "$target_messages_dir"
-    log_sent_message "$uid" "$my_name" "$target_name" "dispatch" "live" "$message"
-    DISPATCH_MESSAGE_ID="$uid"
-    return 0
-  fi
-  # A staged line (4) can still be submitted. A cleared one cannot.
-  if [ "$noticed" -eq 1 ] && [ "$send_rc" -ne 4 ]; then
-    drop_notice "$target_messages_dir" "$target_name" "$uid" 2>/dev/null || true
-  fi
-  mark_message_ready "$target_name" "$uid" "$target_messages_dir" || true
-  DISPATCH_MESSAGE_ID="$uid"
-  if [ "$send_rc" -eq 4 ]; then
-    log_sent_message "$uid" "$my_name" "$target_name" "dispatch" "unsubmitted" "$message"
-    return 4
-  fi
-  log_sent_message "$uid" "$my_name" "$target_name" "dispatch" "queued" "$message"
-  return 3
+  local rc=0
+  queue_and_wake "$target_name" "$uid" dispatch "$my_name" "$msg_file" "$target_messages_dir" \
+    "$target_pane" "$identity" "$origin_pane" "$message" || rc=$?
+  # shellcheck disable=SC2034
+  if [ "$rc" != 1 ]; then DISPATCH_MESSAGE_ID="$uid"; fi
+  return "$rc"
 }
 
 # Own-draft consumption. A pane can stage a long reply as
@@ -2047,3 +1815,10 @@ read_pane() {
   local lines="${2:-50}"
   tmux capture-pane -t "$pane_id" -p | tail -"$lines"
 }
+
+
+# Keep each installed tree self-contained. Never source from the caller's cwd.
+# shellcheck source=/dev/null
+source "$(dirname "${BASH_SOURCE[0]}")/delivery.sh" || return 1
+# shellcheck source=/dev/null
+source "$(dirname "${BASH_SOURCE[0]}")/transport.sh" || return 1

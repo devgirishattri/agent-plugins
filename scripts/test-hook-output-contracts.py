@@ -221,7 +221,8 @@ def chat_queued_message(box, provider, plugin_dir):
     (messages / "queue").mkdir(parents=True)
     subprocess.run(["bash", "-c", 'source "$1/scripts/lib.sh"; export MESSAGES_DIR="$2"; '
                     'export SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS=0; '
-                    'enqueue_message me feedc0de send peer "queued hello from a contract test" "$2"; '
+                    'delivery_enqueue me feedc0de send peer "queued hello from a contract test" "$2" '
+                    '"77:100:%1:$TEST_PANE_PID" %42 || exit 1; '
                     'mark_message_ready me feedc0de "$2"', "_", str(plugin_dir), str(messages)],
                    cwd=box.repo, env=box.env(provider, plugin_dir, env), check=True, capture_output=True)
     return env, {}

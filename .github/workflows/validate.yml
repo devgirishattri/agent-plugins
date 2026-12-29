@@ -112,6 +112,11 @@ jobs:
           python3 -B scripts/test-session-chat-locks.py
           python3 -B scripts/test-session-workspace-locks.py
 
+      - name: Test cross-provider Chat receipts and recovery
+        run: |
+          python3 -B scripts/test-chat-receipt.py
+          python3 -B scripts/test-chat-transport.py --terminal
+
       - name: Run cross-provider scheduler/context parity test
         run: |
           mkdir -p "$RUNNER_TEMP/provider-parity"

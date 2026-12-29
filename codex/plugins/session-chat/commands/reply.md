@@ -32,7 +32,7 @@ and `-`. Follow the canonical skill for envelope and conflict behavior.
    your own draft directory in the configured messages store. Preserve the
    verbatim body as data and never interpolate it into shell source.
    Dispatch using the installed `dispatch-to-session.sh` helper with `--reply-to` and the supplied `--task`, if any.
-   After a delivered, durable queued or unsubmitted result, the transport consumes eligible
+   After durable enqueue, including exit 4, the transport consumes eligible
    own-pane drafts unless `SESSION_CHAT_KEEP_DRAFTS=1`. Do not delete retained
    drafts or resend successful messages. Preserve drafts after hard failure.
    Outside that namespace, remove your temporary file with `apply_patch` after

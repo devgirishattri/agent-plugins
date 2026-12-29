@@ -19,13 +19,15 @@ Run:
 bash "$PLUGIN_ROOT/scripts/pane-health.sh" [name] [--all]
 ```
 
-Present the tab-separated output as a table: Name, Pane, Status, Command, Location, Backlog, Send-Lock.
+Present the tab-separated output as a table: Name, Pane, Status, Command, Location, Backlog, Send-Lock, Wake-ID.
 If the script returns non-zero, relay its error rather than reporting an empty
 or healthy fleet. If it reports that a sandbox denied the tmux socket, rerun
 the whole script escalated/approved.
 Flag a `Location` that differs from the intended repository or worktree.
-`DEAD` means the pane's process exited — sends to it will queue forever. The user should restart it or remove the pane.
+`DEAD` means the pane exited. Reconcile pending work before assigning a replacement.
 `DUPLICATE` means two panes share a name — rename one with `$session-chat:whoami <name>` in that pane.
-`UNSUBMITTED` means a message is still in the input line. If still blocked on staged input, ask the user to verify the text and press Enter once if it matches. Do not resend the queued copy.
-Backlog `ready/total` shows messages waiting for the next turn. A nonempty queue alone does not mean the pane is stuck.
+`UNSUBMITTED`, `PARTIAL`, `DRAFT` and `PLACEHOLDER` indicate occupied or ambiguous input. Leave it untouched. Never press Enter or resend.
+`SETUP` and `TRUST` need user attention. Never accept a dialog. `HIDDEN`, `BUSY`, `SYNCHRONIZED` and `UNKNOWN` block input.
+For `UNCERTAIN` or a Wake-ID, check [delivery history](../send/references/delivery.md). The original sender can confirm a clear composer. After that sender retires, the exact recipient can also use `--confirm-clear` on that ID after verifying empty input. This sends no keys and leaves receipt unchanged.
+Backlog `ready/total` counts time-eligible rows, including held requests. `ok(backlog)` does not establish receipt.
 `STALE(pid)` means the recorded PID is no longer live. A subsequent send can reclaim a lock with a recorded dead PID. `STALE(?)` means the PID is missing or unreadable and leaves ownership unresolved.

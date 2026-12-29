@@ -7,6 +7,12 @@ case "$1|${!#}" in
   'display-message|#{pane_pid} #{@name}')
     [ "${4:-}" = '%1' ] || exit 1
     printf '%s %s\n' "${TEST_PANE_PID:?}" "${TEST_PANE_NAME:?}" ;;
+  'display-message|#{pid} #{session_created} #{pane_id} #{pane_pid} #{@name}')
+    case "$4" in
+      %1) printf '77 100 %%1 %s %s\n' "${TEST_PANE_PID:?}" "${TEST_PANE_NAME:?}" ;;
+      %42) printf '77 100 %%42 42 peer\n' ;;
+      *) exit 1 ;;
+    esac ;;
   'display-message|#{@name}')
     printf '%s\n' "${TEST_PANE_NAME:?}" ;;
   *) exit 1 ;;

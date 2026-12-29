@@ -4,10 +4,9 @@
 # Usage: pane-health.sh [name] [--all]
 #   name    check a single pane name (searched across all sessions)
 #   --all   check named panes in ALL sessions (default: current session)
-# Output: TSV rows  <name> <pane> <status> <command> <location> <backlog> <send-lock>
-#   status:   ok | DEAD (pane_dead) | DUPLICATE (name resolves to >1 pane) |
-#             UNSUBMITTED (unsubmitted input: a session-chat message sits in
-#             the pane's input line and was never submitted)
+# Output: name, pane, status, command, location, backlog, send-lock, wake ID.
+# Only a verified empty composer can report ok. A draft, ambiguous screen,
+# unresolved wake or setup prompt needs attention even if a backlog exists.
 #   location: pane's current working directory
 #   backlog:  ready/total rows waiting in that pane's durable inbox
 #   send-lock: - | held(pid) | STALE(pid) (stale = holder process is gone)
@@ -69,6 +68,10 @@ queue_backlog() {
   local dir qf
   dir=$(target_messages_dir_for_pane "$pane_id")
   qf=$(queue_file_for "$name" "$dir")
+  if [ -L "$dir" ] || [ -L "$dir/queue" ] || [ -L "$qf" ]; then
+    printf 'unsafe'
+    return 0
+  fi
   if [ ! -f "$qf" ]; then
     printf '0/0'
     return 0
@@ -83,10 +86,8 @@ queue_backlog() {
 }
 
 lock_state() {
-  # lock_state <pane_id> -> - | held(pid) | STALE(pid)
-  local pane_id="$1"
-  local lock pid
-  if ! lock=$(send_lock_path "$pane_id"); then
+  local lock="$1" pid
+  if [ -L "$lock" ] || [ -L "$lock/pid" ]; then
     printf 'UNSAFE'
     return 0
   fi
@@ -94,8 +95,8 @@ lock_state() {
     printf -- '-'
     return 0
   fi
-  pid=$(tr -d '[:space:]' < "$lock/pid" 2>/dev/null)
-  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+  pid=$( { tr -d '[:space:]' < "$lock/pid"; } 2>/dev/null )
+  if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
     printf 'held(%s)' "$pid"
   else
     printf 'STALE(%s)' "${pid:-?}"
@@ -104,24 +105,37 @@ lock_state() {
 
 OK=0
 PROBLEMS=0
-printf 'NAME\tPANE\tSTATUS\tCOMMAND\tLOCATION\tBACKLOG\tSEND-LOCK\n'
+printf 'NAME\tPANE\tSTATUS\tCOMMAND\tLOCATION\tBACKLOG\tSEND-LOCK\tWAKE-ID\n'
 while IFS=$'\t' read -r name pane_id dead cmd path; do
   [ -n "$name" ] || continue
-  status="ok"
+  status="ok"; pending="-"; backlog="-"; lock="-"
   if [ "$dead" = "1" ]; then
     status="DEAD"
   elif [ "$(printf '%s\n' "$NAME_LIST" | grep -Fxc "$name")" -gt 1 ]; then
     status="DUPLICATE"
   fi
-  backlog=$(queue_backlog "$name" "$pane_id")
-  lock=$(lock_state "$pane_id")
-  # A send in flight holds the lock while its text is briefly staged, so only
-  # an unlocked pane with a session-chat line in its composer is reported.
-  if [ "$status" = "ok" ]; then
-    case "$lock" in
-      held*) ;;
-      *) composer_staged_id "$pane_id" >/dev/null && status="UNSUBMITTED" ;;
-    esac
+  if validate_label "$name" >/dev/null 2>&1; then
+    dir=$(target_messages_dir_for_pane "$pane_id")
+    backlog=$(queue_backlog "$name" "$pane_id")
+    lock=$(lock_state "$(wake_lock_path "$name" "$dir")")
+  elif [ "$status" = ok ]; then
+    status=UNKNOWN
+  fi
+  if [ "$status" = ok ]; then
+    if identity=$(delivery_identity "$pane_id" "$name"); then
+      wake_frame "$pane_id" "$name" "$identity"
+      if [ "$FRAME_STATE" != EMPTY ]; then status="$FRAME_STATE"; fi
+      # Read only the ID. Health never emits captured text or edits a pane.
+      file="$dir/deliveries/.wake-$name-$identity"
+      if [ -L "$dir" ] || [ -L "$dir/deliveries" ] || [ -L "$file" ]; then
+        status=UNKNOWN
+      elif [ -f "$file" ] && [ -O "$file" ]; then
+        if read -r id _ < "$file" && [[ "$id" =~ ^[a-f0-9]{16}$ ]]; then pending="$id"; fi
+        if [ "$status" = ok ]; then status=UNCERTAIN; fi
+      fi
+    else
+      status=UNKNOWN
+    fi
   fi
   case "$backlog" in
     0/*) ;;
@@ -132,11 +146,11 @@ while IFS=$'\t' read -r name pane_id dead cmd path; do
   else
     PROBLEMS=$((PROBLEMS + 1))
   fi
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$pane_id" "$status" "$cmd" "${path:--}" "$backlog" "$lock"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$pane_id" "$status" "$cmd" "${path:--}" "$backlog" "$lock" "$pending"
 done <<EOF_ROWS
 $PANE_ROWS
 EOF_ROWS
 
 echo "—"
-echo "${OK} healthy, ${PROBLEMS} needing attention. DEAD = pane process exited; DUPLICATE = rename one via \$session-chat:whoami; UNSUBMITTED = unsubmitted input: a session-chat message is staged in that pane's input line and its agent never submitted it (its durable copy stays queued. Only if blocked, ask the user to check and submit the staged message); ready>0 backlog = messages waiting for that pane's next turn; STALE lock = clear with: rm -rf <lock-path>."
+echo "${OK} healthy, ${PROBLEMS} needing attention. UNSUBMITTED = unsubmitted input. Leave drafts, partial input and trust or setup choices to the user. For a pending wake, check delivery-status.sh ID before acting. Do not resend. Backlog counts time-eligible rows, including held requests."
 exit 0

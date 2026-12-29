@@ -70,6 +70,10 @@ shopt -u nullglob
 now=$(date +%s)
 threshold=$(( now - DAYS * 86400 ))
 
+delivery_cleanup_snapshot "$MESSAGES_DIR" || {
+  echo "ERROR: Cannot verify pending dispatches. Nothing was deleted." >&2
+  exit 1
+}
 candidates=()
 for f in ${files[@]+"${files[@]}"}; do
   base=$(basename "$f")
@@ -78,6 +82,7 @@ for f in ${files[@]+"${files[@]}"}; do
   if [ "$epoch" -ge "$threshold" ]; then continue; fi
   if [ -n "$FROM" ] && [ "$from" != "$FROM" ]; then continue; fi
   if [ -n "$TO" ] && [ "$to" != "$TO" ]; then continue; fi
+  delivery_cleanup_eligible "$MESSAGES_DIR" "$f" || continue
   candidates+=("$f")
 done
 

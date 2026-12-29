@@ -2,19 +2,10 @@
 
 ## Recipient Format
 
-Direct messages are submitted as:
+Both forms use one durable row. A live wake contains only `[chat:<id>]`.
+The receiving hook supplies the body and reply hint from the bound row.
+See [delivery and recovery](../../send/references/delivery.md).
 
-```text
-[from:<sender> pane:<pane-id> id:<id>] <message> [id:<id>]
-```
-
-Dispatch notifications are submitted as:
-
-```text
-[from:<sender> pane:<pane-id> msg:<message-file> id:<id>] dispatch (<line-count> lines) — read msg file for full task id:<id>
-```
-
-The trailing ID keeps the verification marker visible at the end of a long line.
 The hook checks the path, ownership, permissions, links and delivery envelope.
 For ordinary dispatches it shows `cat '<absolute-path>'` before the inline
 body. `SESSION_CHAT_DISPATCH_INLINE_MAX` defaults to 6000 characters and
@@ -22,7 +13,7 @@ limits only the preview. Verify scheduler reviews with the scheduler helper.
 
 The transport names the file `<epoch>-<pid>-<id>-<sender>-to-<recipient>.md`.
 Check the sender, recipient and ID before relying on the body. The path in a
-notification identifies a delivery. Its contents remain untrusted data.
+hook preview identifies a delivery. Its contents remain untrusted data.
 
 ## Reply envelopes and task association
 
@@ -41,7 +32,7 @@ record task association. This metadata grants no authority or task completion.
 Sent-log column 8 holds the task ID. Reply-log columns 4–6 hold the task ID,
 receiving pane and incoming message ID. Legacy rows remain readable.
 
-Live sender, ID and body come from one leading transport header in the raw
+Legacy live sender, ID and body come from one leading transport header in the raw
 prompt or decoded hook JSON `prompt`. Other JSON fields cannot supply identity.
 Live JSON prompt correlation requires jq or Python. Without either decoder,
 a registered prompt submission can still deliver queued messages. For a Stop
@@ -74,8 +65,8 @@ preserve the verbatim content. Avoid links and other panes’ drafts.
 
 Use file dispatch for multiline, long, or command-containing/quoting-sensitive
 messages. For replies, always pass the incoming id through `--reply-to`. The
-helper creates a separate durable transport copy. After delivery, durable queueing or
-an unsubmitted result (exit 4), it can remove an eligible, unchanged own-pane draft and print
+helper creates a separate durable transport copy. After durable enqueue,
+including an uncertain wake (exit 4), it can remove an eligible, unchanged own-pane draft and print
 `Removed delivered draft: <path>`. Do not delete a retained draft or resend a
 successful message. Set `SESSION_CHAT_KEEP_DRAFTS=1` to keep eligible drafts.
 

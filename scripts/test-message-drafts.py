@@ -8,7 +8,7 @@ import stat
 import subprocess
 import tempfile
 import unittest
-from tmux_test_fixtures import run_in_pane
+from tmux_test_fixtures import run_in_pane, start_recipient
 
 ROOT = Path(__file__).resolve().parents[1]
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("SESSION_", "KNOWLEDGE_")) and k not in ("TMUX", "TMUX_PANE")}
@@ -179,6 +179,7 @@ class DraftCases:
             recipient = tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "other", "-x", "240", "-y", "30", "cat")
             other = ROOT / ("plugins" if self.provider == "codex" else "codex/plugins") / "session-chat"
             env["TMUX"] = tmux("display-message", "-p", "-t", sender, "#{socket_path},#{pid},0")
+            channel = start_recipient(tmux, recipient, self.root)
             env["TMUX_PANE"] = sender
             for pane, keep_drafts in ((name, keep) for name in ("sample-reviewer", "sample-executor", "sample-owner") for keep in ("0", "1")):
                 # Cover the usual owner path and a different provider in
@@ -194,17 +195,18 @@ class DraftCases:
                 before = set(self.store.glob("*.md"))
                 result = run_in_pane(tmux, sender, args, env, self.root)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn("Dispatched task", result.stdout)
+                self.assertIn("Queued dispatch", result.stdout)
                 files = set(self.store.glob("*.md")) - before
                 self.assertEqual(len(files), 1)
                 delivered = files.pop()
                 self.assertEqual(delivered.read_text().rstrip("\n"), "[re:deadbeef] " + body.rstrip("\n"))
                 self.assertEqual(stat.S_IMODE(delivered.stat().st_mode), 0o600)
                 uid = delivered.name.split("-")[2]
-                notice = f"[from:{pane} pane:{sender} msg:{delivered} id:{uid}] dispatch"
+                self.assertIn("Message id: " + uid, result.stdout)
+                notice = f"[chat:{uid}]"
                 receive_env = dict(env, TMUX_PANE=recipient, PLUGIN_ROOT=str(receiver), CLAUDE_PLUGIN_ROOT=str(receiver))
                 received = run_in_pane(tmux, recipient, ["bash", str(receiver / "scripts/detect-incoming-message.sh")],
-                                       receive_env, self.root,
+                                       receive_env, self.root, channel=channel,
                                        input=json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": notice}))
                 self.assertEqual(received.returncode, 0, received.stderr)
                 self.assertIn("Read-only report", received.stdout)

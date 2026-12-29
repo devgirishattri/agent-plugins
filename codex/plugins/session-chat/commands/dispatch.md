@@ -31,16 +31,16 @@ and `-`. Follow the canonical skill for envelope and conflict behavior.
    your own draft directory in the configured messages store. Preserve the
    verbatim body as data and never interpolate it into shell source.
    Dispatch using the installed `dispatch-to-session.sh` helper.
-   After a delivered, durable queued or unsubmitted result, the transport consumes eligible
+   After durable enqueue, including exit 4, the transport consumes eligible
    own-pane drafts unless `SESSION_CHAT_KEEP_DRAFTS=1`. Do not delete retained
    drafts or resend successful messages. Preserve drafts after hard failure.
    Outside that namespace, remove your temporary file with `apply_patch` after
    success.
    Put complete verdicts in one file; corrections identify the replaced message.
 
-5. Relay the script's `Dispatched task ...` or `Queued dispatch ...` result accurately. Delivery alone does not establish completion.
+5. Report the ID and exact transport result. `Submitted` means Chat observed the wake in the transcript. The receiving hook supplies the body separately.
 6. If the target is not found, suggest `$session-chat:panes`.
 7. If there is an error about no name, suggest `$session-chat:whoami <name>`.
 8. For duplicate names, suggest `$session-chat:whoami <name>` in one pane.
-9. If a live timeout is followed by `Queued dispatch ...`, report durable queued success and do not retry. Raise `SESSION_CHAT_VERIFY_TIMEOUT_MS` only when immediate live delivery matters. Retry only a hard failure that did not queue, after fixing its cause.
-10. If the output is `Unsubmitted dispatch ...` (exit `4`), report it as **not** delivered: the notification sits unsubmitted in the recipient's input line and its durable copy stays queued. Do not re-dispatch. If still blocked on staged input, ask the user to verify the text and press Enter once if it matches. Use `$session-chat:pane-health <target>` only if delivery remains uncertain.
+9. The body is durable. To avoid duplicate work, do not retry a queued result. Retry only a confirmed failure before enqueue after fixing its cause.
+10. For `Unsubmitted` or `Uncertain` (exit 4), keep the ID. Leave the composer untouched. Do not resend or press Enter. See [delivery and recovery](../skills/send/references/delivery.md).

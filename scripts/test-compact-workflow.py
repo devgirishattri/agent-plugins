@@ -31,8 +31,9 @@ box = Path.home() / name
 box.mkdir()
 provider = Path(sys.argv[0]).name
 prompt = "❯ " if provider == "claude" else "› "
-def ready():
-    print("\033[2J\033[H" + prompt, end="", flush=True)
+def ready(submitted=""):
+    transcript = prompt + submitted if submitted else ""
+    print("\033[2J\033[H" + transcript + prompt, end="", flush=True)
 (box / "launch").write_text(json.dumps([provider, sys.argv[1:], str(Path.cwd()),
     os.environ["SESSION_CHAT_TARGET_MESSAGES_DIR"], os.environ["SESSION_SCHEDULER_HOME"]]))
 ready()
@@ -43,7 +44,7 @@ while True:
             sys.exit()
         with (box / "received").open("a") as stream:
             stream.write(line)
-        ready()
+        ready(line)
     job = box / "job"
     if job.is_file():
         argv, data, env = json.loads(job.read_text())
@@ -53,6 +54,17 @@ while True:
         out = box / "tmp"
         out.write_text(json.dumps([result.returncode, result.stdout, result.stderr]))
         out.rename(box / "result")
+'''
+
+# Only the foreground label is synthetic. Use Workspace's actual runtime
+# marker for the Python stand-in and delegate to the socket-pinned wrapper.
+# Capture, cursor, visibility, process ancestry and every key remain real.
+COMPOSER = r'''#!/usr/bin/env bash
+if [ "$1" = display-message ] && [[ "${!#}" = *'#{cursor_x}'* ]]; then
+    format="${!#}"
+    set -- "$1" "$2" "$3" "$4" "${format//'#{pane_current_command}'/'#{@session_workspace_runtime}'}"
+fi
+exec "${0%/*}/pinned-tmux" "$@"
 '''
 
 # Check the received object, never the checkout. The driver verifies the
@@ -133,6 +145,10 @@ class Compact(unittest.TestCase):
     def setUp(self):
         self.box = Sandbox()
         self.addCleanup(self.box.teardown)
+        wrapper = self.box.bin / "tmux"
+        wrapper.rename(self.box.bin / "pinned-tmux")
+        wrapper.write_text(COMPOSER)
+        wrapper.chmod(0o700)
         self.home = self.box.home
         self.root = self.box.root / "project"
         self.repo = self.root / "web"
@@ -146,7 +162,6 @@ class Compact(unittest.TestCase):
                                     SESSION_WORKSPACE_AGENT_READY_SETTLE_MS="100",
                                     SESSION_WORKSPACE_AGENT_READY_TIMEOUT="15"))
         self.installs = {}
-        self.received = {}
         for runtime, tree in PROVIDERS.items():
             stub = self.box.bin / runtime
             stub.write_text(TERMINAL)
@@ -249,26 +264,34 @@ class Compact(unittest.TestCase):
     def receive(self, pane, sender, request=None):
         runtime = self.runtimes[pane]
         chat = self.installs[runtime, "session-chat"]
-        path = self.home / pane / "received"
-        key = (pane, sender, request)
-        deadline = time.monotonic() + 10
-        while True:
-            lines = self.wait_file(path).splitlines()
-            incoming = [line for line in lines if line.startswith("[from:" + sender + " ")
-                        and (request is None or f"id:{request}]" in line)]
-            if len(incoming) > self.received.get(key, 0):
-                break
-            if time.monotonic() > deadline:
-                self.fail(f"No new delivery from {sender} to {pane}")
-            time.sleep(0.03)
-        self.received[key] = len(incoming)
-        prompt = incoming[-1]
+        # A wake contains no sender or body. Check the bound record first.
+        queue = self.root / ".tmp/messages/queue" / (pane + ".tsv")
+        ids = []
+        for row in queue.read_text().splitlines():
+            key, _, name, _ = row.split("\t", 3)
+            if name == sender and (request is None or request == key):
+                ids.append(key)
+        self.assertTrue(ids, (sender, pane, request))
+        uid = ids[-1]
+        before = self.helper(sender, "delivery-status", uid)
+        self.assertIn(f"sender={sender}@", before)
+        self.assertIn(f"recipient={pane}@", before)
+        self.assertIn("instance=matching", before)
+        self.assertIn("state=pending", before)
+        self.assertIn("transport=submitted", before)
+        lines = self.wait_file(self.home / pane / "received").splitlines()
+        for line in lines:
+            self.assertRegex(line, r"^\[chat:[a-f0-9]{16}\]$")
+        prompt = f"[chat:{uid}]"
+        self.assertEqual(lines.count(prompt), 1)
         data = json.dumps(dict(hook_event_name="UserPromptSubmit", prompt=prompt), separators=(",", ":"))
         var = "CLAUDE_PLUGIN_ROOT" if runtime == "claude" else "PLUGIN_ROOT"
         raw = self.helper(pane, "detect-incoming-message", "UserPromptSubmit", data=data, env={var: str(chat)})
+        self.assertIn("state=received", self.helper(sender, "delivery-status", uid))
+        self.assertNotIn(uid, queue.read_text())
         return prompt + "\n" + json.loads(raw)["hookSpecificOutput"]["additionalContext"]
 
-    def launch(self, runtime, other):
+    def launch(self, runtime, other, *, visible=True):
         owner, worker, reviewer = "x-orchestrator-1", "x-web-executor-a", "x-web-reviewer-b"
         self.runtimes = {owner: runtime, worker: runtime, reviewer: other}
         config = dict(project="x", repos={"web": "web"},
@@ -291,7 +314,8 @@ class Compact(unittest.TestCase):
         self.assertIn("Dispatch and commit reviewed changes. Push topic normally to origin",
                       self.invoke(owner, "cat", "web/AGENTS.md"))
         for role, label in (("executor", "a"), ("reviewer", "b")):
-            self.invoke(owner, *ws, "start", "--checkout", "web", "--role", role, "--label", label)
+            self.invoke(owner, *ws, "start", "--checkout", "web", "--role", role, "--label", label,
+                        "--show" if visible else "--hide")
         rows = json.loads(self.invoke(owner, *ws, "status", "--json"))
         for pane in (worker, reviewer):
             record, = [r["worker"] for r in rows if r["pane"] == pane]
@@ -402,28 +426,31 @@ class Compact(unittest.TestCase):
     def test_queued_review_recovery(self):
         # A queued Stop delivery has no visible prompt header. The reviewer
         # must be able to reconcile it even when Scheduler is unavailable.
-        owner, worker, reviewer, _ = self.launch("claude", "codex")
+        owner, worker, reviewer, _ = self.launch("claude", "codex", visible=False)
         mail = self.root / ".tmp/messages"
-        for pane in (owner, reviewer):
+        for index, pane in enumerate((owner, reviewer)):
             runtime = self.runtimes[pane]
             chat = self.installs[runtime, "session-chat"]
             var = "CLAUDE_PLUGIN_ROOT" if runtime == "claude" else "PLUGIN_ROOT"
             for key, bound, ledger in (("aaaabbbb", True, True), ("bbbbcccc", True, False),
                                        ("ccccdddd", False, True)):
                 with self.subTest(provider=runtime, bound=bound, ledger=ledger):
+                    key = f"{index:08x}{key}"
                     name = f"1-2-{key}-{worker}-to-{pane}.md" if bound else f"legacy-{key}.md"
                     path = mail / name
                     path.write_text("Review task ID: example-1\nPRIVATE_BODY\n")
                     path.chmod(0o600)
                     self.invoke(worker, "bash", "-c",
-                                'source "$1/scripts/lib.sh" && enqueue_message "$2" "$3" dispatch "$4" "$5" '
-                                '&& mark_message_ready "$2" "$3"', "_",
+                                'source "$1/scripts/lib.sh" && pane=$(resolve_pane "$2") && '
+                                'target=$(delivery_identity "$pane" "$2") && '
+                                'delivery_enqueue "$2" "$3" dispatch "$4" "$5" "$MESSAGES_DIR" "$target" "$TMUX_PANE"', "_",
                                 self.installs[self.runtimes[worker], "session-chat"], pane, key, worker, path)
                     env = {var: str(chat)}
                     if not ledger:
                         env["SESSION_SCHEDULER_HOME"] = ""
                     raw = self.helper(pane, "detect-incoming-message", "Stop", env=env,
                                       data='{"hook_event_name":"Stop","stop_hook_active":false}')
+                    self.assertIn("state=received", self.helper(worker, "delivery-status", key))
                     hint = json.loads(raw)["reason"]
                     self.assertNotIn("PRIVATE_BODY", hint)
                     self.assertNotIn(str(mail), hint)

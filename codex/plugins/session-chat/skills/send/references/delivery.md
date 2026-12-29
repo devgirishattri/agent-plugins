@@ -7,53 +7,157 @@ Keep Codex's configured approval reviewer. Auto-review can handle eligible
 requests. Avoid global rules tied to versioned cache paths. If a sandbox
 denies access, check for prior effects before requesting the exact operation.
 
+## Delivery evidence and recovery
 
-Session-chat takes a per-target lock before writing to a pane, sends text with `tmux send-keys -l`, and waits until `capture-pane -S -200` shows both the marker and the end of the line, or a newly-created `[Pasted text #N]` placeholder. Waiting for the end matters: a line that reaches the TUI in two pieces shows the header's `id:` before the tail arrives. On a timeout it sends a three-pair line-edit clear sequence (`C-e C-u`, `C-a C-k`, `C-e C-u`) for any partial paste, backs off, and retries before returning failure.
+Each send, dispatch or reply queues one private request for one recipient
+instance. The binding includes the tmux server PID, session creation time,
+pane ID and pane process ID. A different pane with the same name cannot
+drain the queue. A provider relaunched as a child of a surviving shell
+can retain all four values. Hold or retire old work before reusing that
+pane. Moving the pane between sessions or restarting tmux can invalidate
+the binding. Reconcile affected IDs with the user. A new pane cannot adopt
+an existing managed record. The recipient retains its existing permissions.
 
-A successful `tmux send-keys Enter` only means tmux wrote the key. Codex treats fast input as a paste burst and turns an Enter that arrives inside the burst into a newline, which leaves the whole line staged in its input. So when the line sits in a composer session-chat recognizes (Codex `›`, Claude Code `❯`), it checks after Enter that the composer no longer holds the line; a transcript copy above the composer does not count. If the line is still staged, it waits `SESSION_CHAT_SUBMIT_RETRY_DELAY_MS` and presses Enter once more. It never pastes again, because that would stage a second copy. If the line is still staged after that, the wrapper prints `Unsubmitted ...` and exits `4`: the line stays in the recipient's input, the durable copy stays queued, and `$session-chat:pane-health` shows the pane as `UNSUBMITTED`.
+Chat only types `[chat:<id>]` on a verified empty composer. It serializes
+sends to that recipient and rechecks the complete wake before one Enter.
+It never clears input, retries a partial paste, or answers setup and trust
+prompts. Concurrent human input during the last check remains a risk.
+Leave drafts to the user. Hidden windows, synchronized panes, ambiguous
+footers and unrecognized hints stay queued. An unverified foreground
+program cannot receive a wake. A generic `node` process alone cannot
+identify a Claude pane.
 
-Start every Codex agent pane that receives session-chat messages with `tui.disable_paste_burst = true` (in that pane's `config.toml`, or `codex -c tui.disable_paste_burst=true`). Codex then inserts typed characters as they arrive, so an early Enter submits the line instead of becoming a newline. The submit check stays as the fallback. The setting also changes how a human's fast paste behaves in that pane, so leave it off in panes a person types into.
+The recipient's hook reads the body on `UserPromptSubmit` or an eligible
+`Stop`, even after a missed wake. Large batches span multiple hooks.
+An idle pane with no further events has no delivery deadline. The wake
+contains no task keywords for Knowledge recall. Look up relevant decisions
+after the hook supplies the task.
 
-Codex TUI redraws, wrapping, approval prompts, and active command output can still hide typed markers from `capture-pane`. The wrapper converts that timeout into a durable `Queued ...` success when the fallback was recorded; do not retry a queued result. Raising the verification timeout only increases the chance of immediate live delivery.
+Keep the message ID. Do not resend a queued request, even after a delay.
+`Queued` means the request is durable and the wake was blocked.
+`Submitted` means the bound prompt hook saw the exact wake, or Chat
+observed the wake in the transcript with the composer clear. The recipient
+may already be busy.
+`Unsubmitted` or `Uncertain` (exit 4) means the wake stayed staged or
+the result could not be verified. None establishes hook receipt.
 
-| Delivery outcome | Required action |
+For a stuck request, inspect just the affected pane. Use existing permissions.
+Run one installed helper per invocation.
+
+```bash
+bash "$PLUGIN_ROOT/scripts/delivery-status.sh" --list RECIPIENT
+bash "$PLUGIN_ROOT/scripts/delivery-status.sh" ID
+bash "$PLUGIN_ROOT/scripts/delivery-status.sh" ID --history
+```
+
+Check the recorded sender and recipient instances, age, transport, state,
+queue, reply and next action. Age starts when the durable record is created.
+For older traffic, this is the time of adoption or retirement hold. The
+original enqueue time may be unknown. New status and archive records omit
+payloads. A missing archive entry cannot establish non-receipt.
+
+| State | Meaning |
 |---|---|
-| Live delivery succeeds | Continue. Do not resend. |
-| Durable `Queued ...` success | The fallback is recorded. Do not retry the message. |
-| `Unsubmitted ...`, exit `4` | Not success. The line sits unsubmitted in the recipient's input and its durable copy stays queued. Do not resend. If still blocked on staged input, ask the user to verify the text and press Enter once if it matches. Check the affected pane only if still uncertain. |
-| Hard failure without a queued success | Fix the reported cause before retrying. |
+| `pending` | A matching hook can claim an eligible row, subject to available space. If `queue=deferred`, wait for the ready time. |
+| `expired` | The requested lifetime ended. The hook skips this row. |
+| `oversized` | An older inline request exceeds the safe budget. Reconcile the ID, hold the old request and use a linked dispatch if still needed. |
+| `missing-row`, `unsafe-row`, `missing-dispatch`, `unsafe-dispatch` | Delivery is blocked. Reconcile the exact ID and private store with the owner. Hold the ID before replacing work. |
+| `emitting` | A hook reserved this ID. Even a crash after writing output cannot automatically replay it. |
+| `received` | The verified hook wrote its output. This leaves agent execution and task completion unverified. |
+| `confirmed` | The original sender resolved uncertain output as received. |
+| `held` | The sender paused delivery of this request alone. |
+| `superseded` | History links the old request to its replacement. Follow the replacement's own receipt and verdict. |
 
-A delivery receipt confirms transport, not task completion.
-Check the recipient's correlated reply or task evidence before reporting completion.
-If that evidence is unavailable, report task completion as unverified.
+The queue field describes the row itself. A held or emitting request stays
+reserved even if the row expires. Expiry never proves non-receipt. Retain
+expired rows until the owner resolves them.
 
-For durable fallback, the sender writes the queue row and dispatch file into the recipient runtime's message directory. Codex recipients use `${CODEX_HOME:-~/.codex}/messages`; Claude recipients use `${CLAUDE_HOME:-~/.claude}/messages`. When `SESSION_CHAT_TARGET_MESSAGES_DIR` is exported in every participating pane, it becomes the shared sender and receiver mailbox root instead. Queue operations lock under that message directory so mixed Codex/Claude fallback does not depend on both runtimes sharing the same `TMPDIR`.
+A correlated reply is separate evidence. An acknowledgement to the assigner
+cannot establish reviewer receipt. Check the exact review request ID and
+use Scheduler to verify the verdict. Superseding a Chat request grants no
+approval and does not change Scheduler state.
+
+### Owner decisions
+
+Only the original verified sender instance can decide receipt, release
+a held request or supersede work. Append the appropriate option to
+`delivery-status.sh ID`. Recheck history after each decision. If the
+owner has retired, leave unresolved assignments intact and report the IDs.
+
+- For an uncertain wake, have the user inspect the composer. Never press
+  Enter or edit it. After verifying the composer is empty, use `--confirm-clear`
+  to release that wake hold. This sends nothing and leaves receipt unchanged.
+  If the sender has retired, the original recipient can confirm this same
+  ID only after the old wake process has exited. The helper must verify
+  the sender pane is absent on the original server and observe a stable
+  empty composer. If these checks fail, leave the hold intact.
+- If `emitting` persists after the hook exits, reconcile the exact ID with
+  the user and recipient. Use `--confirm-received` only for verified receipt.
+  Use `--confirm-not-received` only after establishing that no output reached
+  the recipient. It permits another hook to claim the same row. If unsure,
+  leave it held.
+- To replace pending work, apply `--hold` to the old ID first. Verify `held`
+  before issuing a replacement. If the hook won the race, reconcile the old
+  work before proceeding. Verify the replacement ID and intended recipient.
+  Link the old ID with `--supersede REPLACEMENT_ID`. The replacement must
+  belong to the same sender instance. It needs its own receipt, confirmation
+  or an eligible pending row for a matching recipient. This retires only the
+  old row and preserves its history. To resume an eligible held assignment,
+  rule out replacement work and verify the original recipient before using
+  `--release`.
+- Older rows identify the sender and recipient by name alone. Reconcile
+  sender ownership, scope and non-receipt with the user first. The helper
+  checks the caller's pane and recorded sender name. It cannot verify the
+  original process for a legacy row.
+  - For retired work, use `--hold-legacy RECIPIENT` on the exact ID.
+    The old recipient can be offline. Verify `state=held` and
+    `instance=unbound` before sending a replacement. Only the sender
+    instance that made this hold can use `--supersede REPLACEMENT_ID`.
+    This hold cannot be released or adopted, even if the name is reused.
+  - For valid deferred work, verify the current recipient with the user.
+    Only then use `--adopt-legacy RECIPIENT` on the exact unbound ID.
+    A matching name alone cannot justify adoption.
+
+Ordinary sends default to 1024 characters. A 9000-byte ceiling also
+applies, including reply and task labels. For larger requests, dispatch a
+file. Cleanup excludes unresolved managed dispatches and queued bodies,
+including older rows. Keep active work out of manual cleanup.
+
+Pause senders and hooks before a coordinated upgrade. All participants
+must load compatible Chat versions. Back up private state and retain
+pending dispatch bodies. Never let an older name-only hook drain the new
+store. For rollback, isolate new records and reconcile completed work
+before restoring prior state.
+
+For delivery, the sender writes the queue row and dispatch file into the recipient runtime's message directory. Codex recipients use `${CODEX_HOME:-~/.codex}/messages`; Claude recipients use `${CLAUDE_HOME:-~/.claude}/messages`. When `SESSION_CHAT_TARGET_MESSAGES_DIR` is exported in every participating pane, it becomes the shared sender and receiver mailbox root instead. Queue operations lock under that message directory so mixed Codex/Claude fallback does not depend on both runtimes sharing the same `TMPDIR`.
 
 Session-chat uses umask `077`, enforces directories `0700` and files `0600`, and performs a one-time safe migration of an existing owner-owned, non-symlink message tree. Transport and trusted dispatch reads validate their target paths. History search scans archive files and top-level Markdown in the resolved mailbox. Dispatch files use atomic no-clobber creation and are revalidated before notification and before trusted reads.
 
-Before a live paste, the sender writes `notices/<id>-<recipient>` in the recipient's message directory. It holds one SHA-256 digest of the recipient name and the exact line, never the text. `KNOWLEDGE_RECALL_ON_AGENT_MESSAGES=false` uses it once to recognize a genuine delivery. A failed paste withdraws it. Later sends delete expired notices and no other files. A notice that cannot be written never delays or fails a delivery.
+The sender publishes an optional, short-lived digest of the exact wake and
+recipient in `notices/`. The legacy Knowledge filter recognizes old transport
+headers. A wake itself includes no message body.
 
 `send-update.sh` keeps one file per optional update in `updates/`. The file name is a digest of the sender, recipient, task, assignment, event and evidence. It holds the message ID and the sending process ID, never the text. Only the sent log or the recipient's archive proves a result. A queue row or the sender's own archive row shows that a durable copy was accepted, so the update stays unconfirmed. An unsafe or damaged record proves nothing. A file expires after the archive retention only if its name and whole content are generated. After that, the same update can be sent again. Scheduler files are only read.
 
 ## Tunables
 
-- `SESSION_CHAT_VERIFY_TIMEOUT_MS`: marker verification timeout in milliseconds. Default: `4000`.
-- `SESSION_CHAT_SETTLE_MS`: delay after a successful Enter. Default: `300`.
-- `SESSION_CHAT_SUBMIT_VERIFY_MS`: how long to wait, after each Enter, for the recipient's composer to stop holding the line. Default: `1000`; `0` turns the submit check off.
-- `SESSION_CHAT_SUBMIT_RETRY_DELAY_MS`: pause before the single extra Enter, so a Codex paste burst has closed. Default: `250`.
-- `SESSION_CHAT_SEND_MAX_LEN`: maximum `$session-chat:send` payload length. Default: `1024`.
-- `SESSION_CHAT_SKIP_VERIFY`: set to `1` to skip marker verification.
+- `SESSION_CHAT_VERIFY_TIMEOUT_MS` (4000) — Maximum wait to see the complete wake before Enter.
+- `SESSION_CHAT_SETTLE_MS` (300) — Pause after observing submission before releasing the wake lock.
+- `SESSION_CHAT_SUBMIT_VERIFY_MS` (1000) — Wait for evidence of wake submission after Enter. `0` checks once.
+- `SESSION_CHAT_SUBMIT_RETRY_DELAY_MS` (250) — Pause before the single Enter. The sender rechecks the staged wake after the delay.
+- `SESSION_CHAT_SEND_MAX_LEN`: character limit for `$session-chat:send`, default `1024`. The 9000-byte ceiling always applies.
+- `SESSION_CHAT_SKIP_VERIFY` (Ignored) — Composer checks always apply.
 - `SESSION_CHAT_KEEP_DRAFTS`: set to `1` to retain eligible own-pane drafts after
   durable dispatch. Default: `0`; read per invocation.
 - `SESSION_CHAT_LOCK_TIMEOUT_MS`: how long a sender waits for a per-pane send lock. Default: auto-derived from the send budget (~4× one send) and reset whenever the lock holder changes, so fan-in to one pane queues instead of failing. When set explicitly, it is a hard cap.
-- `SESSION_CHAT_SEND_RETRIES`: retry count after verify timeouts. Default: `2`.
-- `SESSION_CHAT_RETRY_BACKOFF_MS`: linear retry backoff base in milliseconds. Default: `200`.
-- `SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS`: how long a pre-live durable queue row waits before hook recovery if the sender dies mid-send. Default: auto-derived from lock plus send budget plus 1000ms; known live-send failures mark the row ready immediately.
-- `SESSION_CHAT_RECENT_ID_TTL_MS`: how long surfaced message ids suppress duplicate live arrivals. Default: `600000`.
+- `SESSION_CHAT_SEND_RETRIES` (Legacy) — No automatic re-paste.
+- `SESSION_CHAT_RETRY_BACKOFF_MS` (Legacy) — No retry delay.
+- `SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS` (Legacy) — New requests are eligible immediately.
+- `SESSION_CHAT_RECENT_ID_TTL_MS` (600000) — Legacy duplicate suppression window. Managed ID history survives this window.
 - `SESSION_CHAT_REPLY_SCAN_BYTES`: maximum dispatch prefix bytes for reply correlation. Default: `4096`; an undecided envelope records nothing.
 - `SESSION_CHAT_DISPATCH_INLINE_MAX`: maximum trusted dispatch-body characters shown inline. Default: `6000`; total hook context remains capped at `10000`.
 - `SESSION_CHAT_NOTIFICATIONS`: JSON object of optional update events to booleans, read only by `send-update.sh`. Only `false` mutes an event. Default: unset, so every update is sent.
-- `SESSION_CHAT_TARGET_MESSAGES_DIR`: overrides the local mailbox and every target mailbox. Export the same absolute directory in all participating panes before starting their agents; otherwise senders and receivers can resolve different queues.
+- `SESSION_CHAT_TARGET_MESSAGES_DIR` (Auto-detected) — Overrides every mailbox. Supply the same absolute directory at launch for each participant.
 
 ## Common Failures
 
@@ -62,10 +166,8 @@ Before a live paste, the sender writes `notices/<id>-<recipient>` in the recipie
   pane, or a missing target. Check for prior effects. Only for confirmed
   non-delivery, request scoped access for the exact installed helper if
   permitted. Never bypass a denial or replay an inner `tmux` command.
-- `did not land within Xms after N attempts` followed by `Queued ...`: target was busy through all live attempts, but the message is **not lost** — it is already in the recipient's resolved durable inbox. Without `SESSION_CHAT_TARGET_MESSAGES_DIR`, the defaults are `${CODEX_HOME:-~/.codex}/messages/queue/<name>.tsv` for Codex and `${CLAUDE_HOME:-~/.claude}/messages/queue/<name>.tsv` for Claude; with the override, the queue is under `$SESSION_CHAT_TARGET_MESSAGES_DIR/queue/<name>.tsv`. Do not retry the queued message. An eligible `UserPromptSubmit` or `Stop` hook processes the prefix that fits its output budget. Overflow waits for later hooks. An interruption after output and before cleanup can replay a row. Raise `SESSION_CHAT_VERIFY_TIMEOUT_MS` or `SESSION_CHAT_SEND_RETRIES` only when immediate live landing matters.
-- `landed in the recipient's input line but was not submitted` followed by `Unsubmitted ...`: the recipient's TUI kept the line staged through two Enters. The message is **not lost**: it is in the input line and in the durable inbox, and `$session-chat:pane-health` shows `UNSUBMITTED`. If still blocked on staged input, ask the user to verify the text and press Enter once if it matches. Do not resend.
 - `timed out waiting for send lock`: if `SESSION_CHAT_LOCK_TIMEOUT_MS` is set, that value is treated as an absolute cap.
-- `pane 'X' is at a shell prompt`: the recipient's agent exited; the message would have been executed by their shell. Restart the agent in that pane (set `SESSION_CHAT_ALLOW_SHELL_TARGET=1` only for deliberate shell targets, e.g. tests).
+- If the recipient is at a shell prompt, verify its identity and readiness with the owner.
 - `Multiple panes named X`: rename one pane with `$session-chat:whoami <name>` in that pane.
 - `No pane named X`: run `$session-chat:panes all` and confirm the recipient has a unique registered name; use `$session-chat:whoami <name>` there if SessionStart auto-naming did not provide one.
 - `$session-chat:send only supports single-line messages`: use `$session-chat:dispatch`.
@@ -79,11 +181,11 @@ Listing and cleanup skip ambiguous sender and recipient names and warn. Never wi
 
 ## Priorities and TTL
 
-`$session-chat:send` and `$session-chat:dispatch` accept `--priority high` (a queued message surfaces before normal ones when the recipient drains its inbox — use for abort signals and gating decisions) and `--ttl <minutes>` (a message still queued after the window is dropped unsurfaced — use for time-sensitive pings, never for tasks that must eventually run).
+`$session-chat:send` and `$session-chat:dispatch` accept `--priority high` (a queued message surfaces before normal ones when the recipient drains its inbox — use for abort signals and gating decisions) and `--ttl <minutes>` (suppress delivery after the window and retain the row for reconciliation — use for time-sensitive pings, never for tasks that must eventually run).
 
 ## Related operations
 
-- `$session-chat:message-search <pattern> [--days N] [--peer NAME]` searches archive rows and matching dispatch bodies. Archiving is best effort. Excerpts contain up to 200 characters. Retention runs on append (30 days by default). `--peer` filters only archive rows.
+- `$session-chat:message-search <pattern> [--days N] [--peer NAME]` searches archive rows and matching dispatch bodies. Archiving is best effort. Only legacy excerpts contain message text. Retention runs on append (30 days by default). `--peer` filters only archive rows.
 - `$session-chat:check-replies [--pending] [--since MIN] [--task TASK_ID]`: which sent messages have confirmed correlated replies. Use `$session-chat:reply <pane> <id> <message>` for responses; it generates `[re:<id>]` automatically. An unconfirmed row is not evidence that the peer still has an active task.
 - `$session-chat:pane-health [name] [--all]` checks liveness, location, staged input, inbox backlog and send locks on request or when delivery is uncertain. For a stuck message, check the named recipient. Skip routine scans and polling.
 

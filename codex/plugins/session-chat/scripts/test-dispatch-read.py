@@ -17,19 +17,28 @@ from tmux_sandbox import Sandbox  # noqa: E402
 
 
 sys.path.insert(0, str(next(parent / 'scripts' for parent in HERE.parents if (parent / 'scripts/tmux_test_fixtures.py').is_file())))
-from tmux_test_fixtures import run_in_pane  # noqa: E402
+from tmux_test_fixtures import run_in_pane, start_recipient  # noqa: E402
 
 
 class QueuedHook(unittest.TestCase):
     def test_registered_events_with_and_without_json_decoders(self):
-        hooks = json.loads((HERE.parent / 'hooks/hooks.json').read_text())['hooks']
+        for plugin, variable in ((HERE.parent, '$PLUGIN_ROOT'),
+                                 (HERE.parents[3] / 'plugins/session-chat', '${CLAUDE_PLUGIN_ROOT}')):
+            with self.subTest(plugin=plugin):
+                self.check_decoders(plugin, variable)
+
+    def check_decoders(self, plugin, variable):
+        hooks = json.loads((plugin / 'hooks/hooks.json').read_text())['hooks']
         with tempfile.TemporaryDirectory(prefix='chat-decoder-', dir='/tmp') as tmp:
             root = Path(tmp)
             (root / 'scripts').mkdir()
             (root / 'scripts/lib.sh').write_text(
-                "get_my_name() { echo sample-owner; }\n"
+                "get_my_name() { printf 'sample-owner\\t%%1\\n'; }\n"
+                "delivery_identity() { echo '77:100:%1:20'; }\n"
+                "delivery_accept_reply() { :; }\n"
+                "delivery_transition() { :; }\n"
                 "ensure_messages_dir() { :; }\n"
-                "inbox_candidates() { printf 'abcdef01\\tsend\\tsample-peer\\tqueued notice\\n'; }\n"
+                "delivery_candidates() { printf 'abcdef01\\tsend\\tsample-peer\\tqueued notice\\n'; }\n"
                 "claim_inbox_ids() { echo claimed >> \"$SESSION_CHAT_TARGET_MESSAGES_DIR/receipt\"; }\n"
                 "log_reply_ids() { :; }\narchive_message() { :; }\n"
             )
@@ -41,7 +50,7 @@ class QueuedHook(unittest.TestCase):
                 for tool in ('cat', 'tr', 'wc', 'sed', 'head', 'iconv', decoder):
                     if tool != 'none' and shutil.which(tool):
                         (commands / tool).symlink_to(shutil.which(tool))
-                env = dict(PATH=str(commands), PLUGIN_ROOT=tmp, TMUX='sample',
+                env = dict(PATH=str(commands), PLUGIN_ROOT=tmp, CLAUDE_PLUGIN_ROOT=tmp, TMUX='sample',
                            SESSION_CHAT_TARGET_MESSAGES_DIR=tmp, LC_ALL='C')
                 for event, active in (('UserPromptSubmit', False), ('Stop', False), ('Stop', True)):
                     with self.subTest(decoder=decoder, event=event, active=active):
@@ -49,8 +58,8 @@ class QueuedHook(unittest.TestCase):
                         if receipt.exists():
                             receipt.unlink()
                         command = shlex.split(hooks[event][0]['hooks'][0]['command'])
-                        self.assertEqual(command[:2], ['bash', '$PLUGIN_ROOT/scripts/detect-incoming-message.sh'])
-                        result = subprocess.run(['/bin/bash', str(HERE / 'detect-incoming-message.sh'), *command[2:]],
+                        self.assertEqual(command, ['bash', variable + '/scripts/detect-incoming-message.sh', event])
+                        result = subprocess.run(['/bin/bash', str(plugin / 'scripts/detect-incoming-message.sh'), event],
                                                 input=json.dumps(dict(hook_event_name=event, stop_hook_active=active), indent=2),
                                                 env=env, text=True, capture_output=True, timeout=5)
                         self.assertEqual(result.returncode, 0, result.stderr)
@@ -108,6 +117,7 @@ class DispatchRead(unittest.TestCase):
     def probe(self, role, limit):
         name = 'harness-sample-component-' + role
         env = dict(self.env, TMUX_PANE=self.panes[self.master])
+        channel = start_recipient(self.tmux, self.panes[name], self.root)
         result = run_in_pane(self.tmux, self.panes[self.master],
                              ['bash', str(HERE / 'dispatch-to-session.sh'), name, str(self.draft)], env, self.root, timeout=45)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -118,11 +128,12 @@ class DispatchRead(unittest.TestCase):
         delivered = files[0]
         self.assertEqual(delivered.read_bytes(), self.body)
         uid = re.match(r'^[0-9]+-[0-9]+-([a-f0-9]{8,16})-', delivered.name).group(1)
-        prompt = '[from:%s pane:%s msg:%s id:%s] dispatch (20 KB) — read msg file id:%s' % (
-            self.master, self.panes[self.master], delivered, uid, uid)
+        self.assertIn('Message id: ' + uid, result.stdout)
+        self.assertIn('Queued dispatch', result.stdout)
+        prompt = f'[chat:{uid}]'
         env.update(TMUX_PANE=self.panes[name], SESSION_CHAT_DISPATCH_INLINE_MAX=str(limit))
         hook = run_in_pane(self.tmux, self.panes[name], ['bash', str(HERE / 'detect-incoming-message.sh')], env, self.root,
-                           input=json.dumps({'hook_event_name': 'UserPromptSubmit', 'prompt': prompt}), timeout=20)
+                           input=json.dumps({'hook_event_name': 'UserPromptSubmit', 'prompt': prompt}), timeout=20, channel=channel)
         self.assertEqual(hook.returncode, 0, hook.stderr)
         output = json.loads(hook.stdout)
         text = output.get('systemMessage', output.get('hookSpecificOutput', {}).get('additionalContext', ''))

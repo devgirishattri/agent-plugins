@@ -7,7 +7,7 @@ elsewhere. A project can mute these copies. The helper sends each one once.
 Never use it for an assignment, approval request, required review or receipt,
 blocker that needs action, failure or safety report. Use `/send`, `/reply`,
 `/dispatch` or the Scheduler operation. Those routes ignore the setting and
-never remove duplicates.
+assign a new ID to each invocation.
 
 Resolve `${CLAUDE_PLUGIN_ROOT}` to the directory that contains this `references/`
 folder. Run the helper as one literal Bash segment. No command grants access to
@@ -33,8 +33,8 @@ result stays unconfirmed and nothing is sent.
 
 | Result | Action |
 |---|---|
-| `Sent to`, `Queued to`, `Already sent to` | Continue. Do not resend. |
+| `Submitted wake to`, `Queued to`, `Already sent to` | Continue. Do not resend. |
 | `Muted` | Nothing was sent. Continue. If the recipient must know, use an ordinary send. |
-| `Unsubmitted to`, exit `4` | Not delivered yet. The text waits in the recipient's input line and its durable copy stays queued. Do not resend. The same update reports this again until the recipient receives it. If it still blocks, ask the user to verify the text and press Enter once. |
+| `Unsubmitted` or `Uncertain`, exit `4` | Inspect the ID and wake hold. Do not resend or press Enter. |
 | `Unconfirmed`, exit `5` | An earlier attempt has no proven result. This includes a queued or staged copy whose sent-log row is missing. Check with the recipient before you use an ordinary send. |
 | Any other failure | This call sent nothing. Fix the reported cause, then retry. |

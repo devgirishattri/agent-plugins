@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
 # detect-incoming-message.sh — surface cross-session messages. Runs on two
 # hook events:
-#   UserPromptSubmit — reacts to a freshly-pasted [from:...] line AND drains
-#     this pane's durable inbox (recovering messages whose live paste failed
-#     because the pane was busy — the common orchestrator-misses-acks case).
-#   Stop — drains the durable inbox when a turn ends, so a pane that never
-#     submits another prompt (long-running executor, idle worker) still
-#     surfaces queued messages instead of stalling them indefinitely.
+#   UserPromptSubmit and Stop both recover eligible durable rows. A
+#   [chat:ID] prompt is a wakeup, never the message itself. Legacy live
+#   envelopes may still carry a body, but cannot claim a managed ID.
 # Supported platforms: macOS, Linux
 
 # Quick exit if not inside tmux
@@ -24,15 +21,57 @@ PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-}"
 # files a lib-sourcing sender wrote under a custom CLAUDE_HOME.
 MESSAGES_DIR="${SESSION_CHAT_TARGET_MESSAGES_DIR:-${CLAUDE_HOME:-$HOME/.claude}/messages}"
 
-HOOK_EVENT=$(printf '%s' "$HOOK_INPUT" | grep -o '"hook_event_name":"[^"]*"' | head -1 | cut -d'"' -f4)
-[ -n "$HOOK_EVENT" ] || HOOK_EVENT="UserPromptSubmit"
+# The first line is a fixed event tag. Only a submit event can carry prompt
+# text. A repeated Stop leaves queued messages for the next eligible event.
+decode_hook_event() {
+  if command -v jq >/dev/null 2>&1; then
+    jq -js '
+      select(length == 1) | .[0] | select(type == "object")
+      | (if has("hook_event_name") then .hook_event_name else "UserPromptSubmit" end) as $event
+      | if $event == "UserPromptSubmit" then
+          "UserPromptSubmit\n", (.prompt | strings)
+        elif $event == "Stop" and .stop_hook_active != true then "Stop"
+        else empty end'
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+event = data.get("hook_event_name", "UserPromptSubmit")
+if event == "UserPromptSubmit":
+    prompt = data.get("prompt")
+    sys.stdout.write("UserPromptSubmit\n" + (prompt if isinstance(prompt, str) else ""))
+elif event == "Stop" and data.get("stop_hook_active") is not True:
+    sys.stdout.write("Stop")'
+  elif [ "${1:-}" = UserPromptSubmit ]; then
+    # The registered event suffices to drain the queue. The live paste stays
+    # in the user's prompt when a JSON decoder is unavailable.
+    printf '%s' UserPromptSubmit
+  elif [ "${1:-}" = Stop ] && command -v perl >/dev/null 2>&1; then
+    # Minimal installations can still decide Stop re-entry with core JSON::PP.
+    perl -MJSON::PP -0777 -ne '
+      my $event = decode_json($_);
+      my $active = $event->{stop_hook_active};
+      print "Stop" if ($event->{hook_event_name} // "") eq "Stop"
+                   && !(JSON::PP::is_bool($active) && $active);'
+  else
+    return 1
+  fi
+}
 
-# Stop-hook re-entry guard: when this very hook already blocked a stop, never
-# block again on the follow-up turn — that way a steady message stream can't
-# pin the pane in an endless continuation loop.
-if [ "$HOOK_EVENT" = "Stop" ] && printf '%s' "$HOOK_INPUT" | grep -q '"stop_hook_active":[[:space:]]*true'; then
-  exit 0
-fi
+HOOK_EVENT=UserPromptSubmit
+LIVE_TEXT=""
+case "$HOOK_INPUT" in
+  '{'*|[[:space:]]*'{'*)
+    decoded=$(printf '%s' "$HOOK_INPUT" | decode_hook_event "${1:-}" 2>/dev/null) || exit 0
+    case "$decoded" in
+      Stop) HOOK_EVENT=Stop ;;
+      UserPromptSubmit) ;;
+      UserPromptSubmit$'\n'*) LIVE_TEXT=${decoded#*$'\n'} ;;
+      *) exit 0 ;;
+    esac ;;
+  *) LIVE_TEXT="$HOOK_INPUT" ;;  # Legacy plain-text submit.
+esac
+[ -z "${1:-}" ] || [ "$1" = "$HOOK_EVENT" ] || exit 0
 
 # Pull in queue/lock/name helpers; degrade to live-only if unavailable.
 # The recipient is the tmux pane that owns this hook process, verified through
@@ -47,7 +86,7 @@ MY_NAME=""
 if [ -n "$PLUGIN_ROOT" ] && [ -f "$PLUGIN_ROOT/scripts/lib.sh" ]; then
   # shellcheck source=/dev/null
   if source "$PLUGIN_ROOT/scripts/lib.sh" 2>/dev/null \
-     && MY_NAME=$(get_my_name 2>/dev/null) && [ -n "$MY_NAME" ]; then
+     && ACTOR=$(get_my_name --with-id 2>/dev/null) && IFS=$'\t' read -r MY_NAME MY_PANE <<< "$ACTOR" && [ -n "$MY_NAME" ]; then
     HAVE_LIB=1
   else
     MY_NAME=""
@@ -112,26 +151,27 @@ json_escape() {
 # Claude Code shows a top-level systemMessage only to the user, and "block" is
 # the only valid top-level decision (hooks reference, checked on 2.1.325: a
 # systemMessage never reached the model, additionalContext did).
-emit_prompt_context() {
-  local message="$1"
-  local suffix=" [truncated by session-chat]"
-  local max_len=10000
-  # Character-based cap: never split a multibyte glyph at the 10k boundary.
-  if [ "$(printf '%s' "$message" | utf8_char_count)" -gt "$max_len" ]; then
-    message="$(printf '%s' "$message" | utf8_char_head $((max_len - ${#suffix})))${suffix}"
+encode_context() {
+  local message="$1" suffix=" [truncated by session-chat]" max_len=10000 count
+  count=$(printf '%s' "$message" | utf8_char_count) || return 1
+  [[ "$count" =~ ^[0-9]+$ ]] && [ "$count" -gt 0 ] || return 1
+  if [ "$count" -gt "$max_len" ]; then
+    message=$(printf '%s' "$message" | utf8_char_head $((max_len - ${#suffix}))) || return 1
+    [ -n "$message" ] || return 1
+    message="${message}${suffix}"
   fi
-  message=$(json_escape "$message")
+  json_escape "$message"
+}
+
+emit_prompt_context() {
+  local message
+  message=$(encode_context "$1") && [ -n "$message" ] || return 1
   printf '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"%s"}}\n' "$message"
 }
 
 emit_stop_block() {
-  local message="$1"
-  local suffix=" [truncated by session-chat]"
-  local max_len=10000
-  if [ "$(printf '%s' "$message" | utf8_char_count)" -gt "$max_len" ]; then
-    message="$(printf '%s' "$message" | utf8_char_head $((max_len - ${#suffix})))${suffix}"
-  fi
-  message=$(json_escape "$message")
+  local message
+  message=$(encode_context "$1") && [ -n "$message" ] || return 1
   printf '{"decision":"block","reason":"%s"}\n' "$message"
 }
 
@@ -320,27 +360,13 @@ describe_record() {
   esac
 }
 
-# hook_prompt_text <hook-input> — print the "prompt" string of a provider hook
-# JSON object. Returns 1 when the input is not a JSON object with a string
-# prompt, or when no JSON decoder (python3, then jq) exists: without one the live
-# paste cannot be read from the JSON authoritatively, so it is not parsed at all
-# (no raw-text greps stand in for it) — the pasted text is still in the prompt
-# the agent sees, but there is no live hint, correlation or archive row.
-hook_prompt_text() {
-  if command -v python3 >/dev/null 2>&1; then
-    printf '%s' "$1" | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-p = d.get("prompt") if isinstance(d, dict) else None
-if not isinstance(p, str):
-    sys.exit(1)
-sys.stdout.write(p)' 2>/dev/null
-  elif command -v jq >/dev/null 2>&1; then
-    printf '%s' "$1" | jq -j 'select(type == "object" and (.prompt | type) == "string") | .prompt' 2>/dev/null
-  else
-    return 1
+MY_INSTANCE=""
+if [ "$HAVE_LIB" = 1 ]; then
+  MY_INSTANCE=$(delivery_identity "$MY_PANE" "$MY_NAME" 2>/dev/null) || MY_INSTANCE=""
+  if [ -n "$MY_INSTANCE" ] && [[ "$LIVE_TEXT" =~ ^\[chat:([a-f0-9]{16})\]$ ]]; then
+    delivery_wake_prompt "${BASH_REMATCH[1]}" "$MY_NAME" "$MY_INSTANCE" || true
   fi
-}
+fi
 
 LIVE_ID=""
 LINES=()
@@ -362,13 +388,6 @@ LIVE_BODY=""
 #    decoy in some other JSON field cannot supply a sender or an id.
 #      send:      [from:NAME pane:%N id:HEX] <body> [id:HEX]
 #      dispatch:  [from:NAME pane:%N msg:<file> id:HEX] dispatch (N lines) ...
-LIVE_TEXT=""
-if [ "$HOOK_EVENT" != "Stop" ]; then
-  case "$HOOK_INPUT" in
-    '{'*|[[:space:]]*'{'*) LIVE_TEXT=$(hook_prompt_text "$HOOK_INPUT") || LIVE_TEXT="" ;;
-    *) LIVE_TEXT="$HOOK_INPUT" ;;
-  esac
-fi
 live_hdr_send='^\[from:([a-zA-Z0-9_:-]+) pane:%[0-9]+ id:([a-f0-9]{8,16})\] '
 # The file path may contain spaces, so the msg: field runs to the LAST ` id:<hex>] `
 # of the header; its safety comes from trusted_message_file, not from this match.
@@ -380,7 +399,7 @@ if [[ "$LIVE_TEXT" =~ $live_hdr_send ]]; then
 elif [[ "$LIVE_TEXT" =~ $live_hdr_dispatch ]]; then
   s_name="${BASH_REMATCH[1]}"; s_msgfile="${BASH_REMATCH[2]}"; s_id="${BASH_REMATCH[3]}"
 fi
-if [ -n "$s_name" ]; then
+if [ -n "$s_name" ] && { [ "$HAVE_LIB" != 1 ] || delivery_legacy_live "$MY_NAME" "$s_id"; }; then
   LIVE_ID="$s_id"
   # Cross-turn dedup: READ-ONLY check whether this id already surfaced from the
   # inbox on an earlier turn. Marking is deferred to post-emit so a failed emit
@@ -403,50 +422,53 @@ if [ -n "$s_name" ]; then
   fi
 fi
 
-# 2) Recover anything still queued for this pane (failed / again-busy pastes).
-#    The combined message is capped at 10k on emit, so we must not remove more
-#    rows than we can show. PEEK (read-only), select the prefix that fits a
-#    budget below the cap (dispatch bodies are inlined, so measure the RENDERED
-#    line), and record only the selected ids. The actual removal happens AFTER
-#    the emit, atomically, for exactly those ids (see step 5) — overflow rows are
-#    never touched, so a mid-turn crash can never drop an unsurfaced message.
-SELECTED_IDS=""
-SEL_TYPES=(); SEL_FROMS=(); SEL_IDS=(); SEL_PAYLOADS=()
-if [ "$HAVE_LIB" = "1" ] && [ -n "$MY_NAME" ]; then
-  SURFACE_MAX="${SESSION_CHAT_SURFACE_MAX:-9000}"   # headroom below the 10k emit cap
-  surface_budget=40                                  # combined-message framing prefix
-  for _l in "${LINES[@]}"; do surface_budget=$((surface_budget + ${#_l} + 12)); done
-  while IFS=$'\t' read -r qid qtype qfrom qpayload; do
-    [ -z "$qid" ] && continue
-    if [ "$qtype" = "send" ]; then
-      line="$(describe_record send "$qfrom" "$qpayload" 1 "$qid")"
-    else
-      line="$(describe_record dispatch "$qfrom" "$qpayload" 0 "$qid")"
-    fi
-    # Always select at least one row (progress guarantee); after that, STOP once
-    # adding a row would blow the budget — the rest stay queued, untouched.
-    if [ "${#LINES[@]}" -gt 0 ] && [ $((surface_budget + ${#line} + 12)) -gt "$SURFACE_MAX" ]; then
-      break
-    fi
-    LINES+=("$line")
-    surface_budget=$((surface_budget + ${#line} + 12))
-    SELECTED_IDS="$SELECTED_IDS $qid"
-    # Remember the selected rows; their reply-correlation + archive WRITES are
-    # deferred to post-emit (step 5), so nothing is recorded for a row we don't
-    # actually output.
-    SEL_TYPES+=("$qtype"); SEL_FROMS+=("$qfrom"); SEL_IDS+=("$qid"); SEL_PAYLOADS+=("$qpayload")
-  done < <(peek_inbox "$LIVE_ID" "$MY_NAME")
-fi
-
-# 3) Nothing to surface. Still dequeue a lingering durable copy of the live
-#    message (its content is already shown in the prompt), so a queued LIVE_ID
-#    row — which peek_inbox deliberately skipped — cannot persist forever.
-if [ "${#LINES[@]}" -eq 0 ]; then
-  if [ "$HAVE_LIB" = "1" ] && [ -n "$MY_NAME" ] && [ -n "$LIVE_ID" ]; then
-    claim_inbox_ids "$MY_NAME" "$LIVE_ID" || true
+# Render a bounded snapshot. A competing hook or owner action can
+# still win the ID until delivery_transition reserves the selected rows.
+LIVE_LINES=("${LINES[@]}")
+select_inbox_batch() {
+  LINES=("${LIVE_LINES[@]}")
+  SELECTED_IDS=""
+  SEL_TYPES=(); SEL_FROMS=(); SEL_IDS=(); SEL_PAYLOADS=()
+  if [ "$HAVE_LIB" = "1" ] && [ -n "$MY_NAME" ]; then
+    # A larger override could reserve and acknowledge rows beyond the 10k
+    # output cap. Leave room for framing and Stop guidance on every batch.
+    SURFACE_MAX="${SESSION_CHAT_SURFACE_MAX:-9000}"
+    is_nonnegative_int "$SURFACE_MAX" && [ "$SURFACE_MAX" -le 9000 ] 2>/dev/null || SURFACE_MAX=9000
+    surface_budget=40                                  # combined-message framing prefix
+    for _l in "${LINES[@]}"; do surface_budget=$((surface_budget + ${#_l} + 12)); done
+    while IFS=$'\t' read -r qid qtype qfrom qpayload; do
+      [ -z "$qid" ] && continue
+      if [ "$qtype" = "send" ]; then
+        line="$(describe_record send "$qfrom" "$qpayload" 1 "$qid")"
+      else
+        line="$(describe_record dispatch "$qfrom" "$qpayload" 0 "$qid")"
+      fi
+      # Always select at least one row (progress guarantee); after that, STOP once
+      # adding a row would blow the budget — the rest stay queued, untouched.
+      if [ "${#LINES[@]}" -gt 0 ] && [ $((surface_budget + ${#line} + 12)) -gt "$SURFACE_MAX" ]; then
+        break
+      fi
+      LINES+=("$line")
+      surface_budget=$((surface_budget + ${#line} + 12))
+      SELECTED_IDS="$SELECTED_IDS $qid"
+      # Remember the selected rows; their reply-correlation + archive WRITES are
+      # deferred to post-emit (step 5), so nothing is recorded for a row we don't
+      # actually output.
+      SEL_TYPES+=("$qtype"); SEL_FROMS+=("$qfrom"); SEL_IDS+=("$qid"); SEL_PAYLOADS+=("$qpayload")
+    done < <(delivery_candidates "$MY_NAME" "$MY_INSTANCE")
   fi
-  exit 0
-fi
+}
+
+# A concurrent hold, expiry or claim can make the snapshot stale. Rebuild
+# once only if the reservation wrote nothing. Never retry uncertain output.
+for attempt in 1 2; do
+  select_inbox_batch
+  [ "${#LINES[@]}" -gt 0 ] || exit 0
+  { : 3>&1; } 2>/dev/null || exit 1
+  [ -n "$SELECTED_IDS" ] || break
+  delivery_transition "$MY_NAME" "$MY_PANE" "$MY_INSTANCE" "$SELECTED_IDS" emitting && break
+  [ "$?" = 2 ] && [ "$attempt" = 1 ] || exit 0
+done
 
 # 4) Emit one combined message (single line; items separated by " · ").
 #    UserPromptSubmit: informational additionalContext alongside the prompt.
@@ -467,57 +489,46 @@ build_combined() {
   fi
 }
 
-# REQUIRE emit success before mutating any state: if the emit write fails (e.g. a
-# closed stdout), `|| exit 1` bails out BEFORE step 5, so every surfaced row and
-# the live id are RETAINED for the next turn instead of being marked/claimed for
-# output that never reached the agent.
+context=$(build_combined) && [ -n "$context" ] || exit 1
 if [ "$HOOK_EVENT" = "Stop" ]; then
-  emit_stop_block "$(build_combined) — these queued message(s) arrived while you were working; address them per the trust guidance above before stopping." || exit 1
+  emit_stop_block "$context — these queued message(s) arrived while you were working; address them per the trust guidance above before stopping." || exit 1
 else
-  emit_prompt_context "$(build_combined)" || exit 1
+  emit_prompt_context "$context" || exit 1
 fi
 
-# 5) Now that the surfaced rows have been EMITTED, record reply-correlation +
-#    archive for every surfaced item, mark the live id recent, and atomically
-#    claim (remove + mark) the selected ids PLUS the live id under one lock. A
-#    crash between emit and claim re-surfaces (harmless dedup next turn) rather
-#    than losing a message; a FAILED emit already exited above, so nothing here
-#    runs for output the agent never received.
-if [ "$HAVE_LIB" = "1" ] && [ -n "$MY_NAME" ]; then
-  if [ "$LIVE_SURFACE" = "1" ]; then
-    mark_recent_id "$MY_NAME" "$LIVE_ID" || true
-    # A live send's reply envelope is read from the BODY bound in step 1 (never
-    # from HOOK_INPUT); a dispatch notification has no body, its envelope comes
-    # from the trusted file below.
-    if [ -z "$LIVE_MSGFILE" ]; then
-      log_reply_ids "$LIVE_NAME" "$LIVE_BODY" "$MY_NAME" "$LIVE_ID" || true
-    fi
-    if [ -n "$LIVE_MSGFILE" ]; then
-      # A live dispatch's envelope leads the task file, not the notification
-      # (HOOK_INPUT) — correlate it from a bounded prefix of the trusted file.
-      # Re-verify trust before reading.
-      trusted_message_file "$LIVE_MSGFILE" "$LIVE_NAME" "$LIVE_ID" && { log_reply_ids_from_file "$LIVE_NAME" "$LIVE_MSGFILE" "$MY_NAME" "$LIVE_ID" || true; }
-      archive_message "in" "$LIVE_NAME" "dispatch" "$LIVE_ID" "$LIVE_MSGFILE" || true
-    else
-      archive_message "in" "$LIVE_NAME" "send" "$LIVE_ID" "$LIVE_SNIPPET" || true
-    fi
-  fi
-  _i=0
-  while [ "$_i" -lt "${#SEL_IDS[@]}" ]; do
-    if [ "${SEL_TYPES[$_i]}" = "send" ]; then
-      # A queued send row's payload IS the body (no transport header).
-      log_reply_ids "${SEL_FROMS[$_i]}" "${SEL_PAYLOADS[$_i]}" "$MY_NAME" "${SEL_IDS[$_i]}" || true
-    elif [ "${SEL_TYPES[$_i]}" = "dispatch" ]; then
-      # Queued dispatch rows carry only the trusted file path (never the body),
-      # so correlate the reply token from a bounded prefix of that file — the
-      # same mechanism as the live path, giving queued dispatch replies parity.
-      trusted_message_file "${SEL_PAYLOADS[$_i]}" "${SEL_FROMS[$_i]}" "${SEL_IDS[$_i]}" && { log_reply_ids_from_file "${SEL_FROMS[$_i]}" "${SEL_PAYLOADS[$_i]}" "$MY_NAME" "${SEL_IDS[$_i]}" || true; }
-    fi
-    archive_message "in" "${SEL_FROMS[$_i]}" "${SEL_TYPES[$_i]}" "${SEL_IDS[$_i]}" "${SEL_PAYLOADS[$_i]}" || true
-    _i=$((_i + 1))
-  done
-  CLAIM_IDS="$SELECTED_IDS"
-  [ -n "$LIVE_ID" ] && CLAIM_IDS="$CLAIM_IDS $LIVE_ID"
-  [ -n "${CLAIM_IDS// /}" ] && { claim_inbox_ids "$MY_NAME" "$CLAIM_IDS" || true; }
+# Output is the commit point for the recipient hook, independent of
+# archive availability. Now that the surfaced rows have been EMITTED,
+# persist receipts before reclaiming their queue space.
+if [ -n "$SELECTED_IDS" ]; then
+  delivery_transition "$MY_NAME" "$MY_PANE" "$MY_INSTANCE" "$SELECTED_IDS" received || exit 1
+  claim_inbox_ids "$MY_NAME" "$SELECTED_IDS" || true
 fi
+
+# Archive and reply correlation are ancillary. A failure here never
+# retracts an emitted receipt or makes a completed row eligible again.
+record_receipt() {
+  local kind="$1" sender="$2" id="$3" payload="$4" excerpt="$5"
+  if [ "$kind" = send ]; then
+    if delivery_accept_reply "$sender" "$payload" "$MY_NAME" "$id" send; then
+      log_reply_ids "$sender" "$payload" "$MY_NAME" "$id" || true
+    fi
+  elif trusted_message_file "$payload" "$sender" "$id" &&
+       delivery_accept_reply "$sender" "$payload" "$MY_NAME" "$id" dispatch; then
+    log_reply_ids_from_file "$sender" "$payload" "$MY_NAME" "$id" || true
+  fi
+  archive_message in "$sender" "$kind" "$id" "$excerpt" || true
+}
+
+if [ "$HAVE_LIB" = 1 ] && [ "$LIVE_SURFACE" = 1 ]; then
+  mark_recent_id "$MY_NAME" "$LIVE_ID" || true
+  if [ -z "$LIVE_MSGFILE" ]; then
+    record_receipt send "$LIVE_NAME" "$LIVE_ID" "$LIVE_BODY" "$LIVE_SNIPPET"
+  else
+    record_receipt dispatch "$LIVE_NAME" "$LIVE_ID" "$LIVE_MSGFILE" "$LIVE_MSGFILE"
+  fi
+fi
+for i in "${!SEL_TYPES[@]}"; do
+  record_receipt "${SEL_TYPES[$i]}" "${SEL_FROMS[$i]}" "${SEL_IDS[$i]}" \
+    "${SEL_PAYLOADS[$i]}" "${SEL_PAYLOADS[$i]}"
+done
 exit 0

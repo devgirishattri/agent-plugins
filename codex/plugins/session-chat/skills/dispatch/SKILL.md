@@ -52,7 +52,7 @@ decisions check the Scheduler copy. Leave transport and ledger files alone.
    bash "$PLUGIN_ROOT/scripts/dispatch-to-session.sh" [--priority high] [--ttl <minutes>] [--reply-to <incoming-id>] [--task <task-id>] "<target>" "<draft-path>"
    ```
 
-3. After a delivered, durable queued or unsubmitted result, the transport removes eligible
+3. After durable enqueue, including exit 4, the transport removes eligible
    own-pane drafts and reports `Removed delivered draft: <path>`.
    Do not delete a retained draft yourself or resend a successful message.
    `SESSION_CHAT_KEEP_DRAFTS=1` opts out of consumption.
@@ -66,11 +66,13 @@ delivery: changed or ineligible source files remain for explicit later cleanup.
 
 If tmux is not active, explain that dispatch requires running Codex inside tmux.
 If the target is not found, suggest `$session-chat:panes`. If this pane has no name, suggest `$session-chat:whoami <name>`.
-Relay the script's `Dispatched task ...` or `Queued dispatch ...` result accurately. Delivery alone does not establish completion.
-If the output reports multiple panes named the same target, tell the user to rename one pane with `$session-chat:whoami <name>`.
-If a live timeout is followed by `Queued dispatch ...`, report durable queued success and do not retry. Raise `SESSION_CHAT_VERIFY_TIMEOUT_MS` only when immediate live delivery matters. Retry only a hard failure that did not queue, after fixing its cause.
-If the output is `Unsubmitted dispatch ...` (exit `4`), report it as **not** delivered: the notification sits unsubmitted in the recipient's input line and its durable copy stays queued. Do not re-dispatch. If still blocked on staged input, ask the user to verify the text and press Enter once if it matches. Use `$session-chat:pane-health <target>` only if delivery remains uncertain.
 
-After a delivered, durably queued or unsubmitted result, the helper prints
+If the output reports multiple panes named the same target, tell the user to rename one pane with `$session-chat:whoami <name>`.
+Report the ID and exact transport result. `Submitted` means Chat observed the wake in the transcript. The receiving hook supplies the body separately.
+The body is durable. To avoid duplicate work, do not retry a queued result. Retry only a confirmed failure before enqueue after fixing its cause.
+For `Unsubmitted` or `Uncertain` (exit 4), keep the ID. Leave the composer untouched. Do not resend or press Enter.
+See [delivery and recovery](../send/references/delivery.md) before resolving any hold.
+
+After durable enqueue, including exit 4, the helper prints
 `Message id: <hex>` with the transport ID. Hard failures print no ID.
 The scheduler can record this ID as the review request linkage.

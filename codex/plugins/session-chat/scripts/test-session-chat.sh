@@ -228,6 +228,24 @@ tmux set-option -p -t "$RECIPIENT" @name recipient-test
 tmux set-option -p -t "$OTHER_PANE" @name other-session-test
 TMUX_ENV="$(require_tmux_env "$SENDER")"
 
+receive_pending() {
+  printf '{"hook_event_name":"Stop"}' |
+    TMUX="$TMUX_ENV" TMUX_PANE="${1:-$RECIPIENT}" CODEX_HOME="$TEST_HOME" \
+      PLUGIN_ROOT="$PLUGIN_ROOT" bash "$SCRIPT_DIR/detect-incoming-message.sh"
+}
+# Bind hand-seeded hook inputs to this particular recipient. The actor
+# projection does not substitute for recording an actual pane incarnation.
+seed_bound() (
+  export CODEX_HOME="$TEST_HOME"
+  source "$SCRIPT_DIR/lib.sh"
+  local identity
+  identity=$(delivery_identity "$RECIPIENT" recipient-test)
+  enqueue_message recipient-test "$@"
+  mkdir -p "$MESSAGES_DIR/deliveries"
+  _delivery_create "$MESSAGES_DIR" "$1" recipient-test "$identity" "$3" "77:100:%42:42" "$2"
+  mark_message_ready recipient-test "$1"
+)
+
 # A reachable server without this caller as a descendant cannot supply an
 # actor, even for a name lookup. Only a socket failure permits the fallback.
 if env -u SMOKE_DRIVER_PID TMUX="$TMUX_ENV" TMUX_PANE="$SENDER" SESSION_CHAT_PANE_NAME=sender-test \
@@ -276,7 +294,9 @@ scripts=$1 store=$2 actual=$3 other=$4
   bash "$scripts/send-message.sh" --reply-to abcd1234 recipient-test 'verified reply'
   unset SESSION_CHAT_PANE_NAME
   bash "$scripts/dispatch-to-session.sh" --reply-to abcd1234 recipient-test "$store/draft.txt"
-  tmux capture-pane -J -p -t "$other" -S -100 | grep -F "[from:sender-test pane:$actual " >/dev/null
+  [ -z "$(tmux capture-pane -J -p -t "$other" -S -100)" ]
+  [ "$(awk -F'\t' -v pane="$actual" 'FNR==1 && $3=="sender-test" && $4 ~ (":" pane ":[0-9]+$") {n++}
+    END{print n+0}' "$store"/mail/deliveries/*)" = 2 ]
   [ "$(awk -F '\t' '$3 == "sender-test" && $4 == "recipient-test" {n++} END{print n+0}' "$store/mail/sent-log.tsv")" = 2 ]
 ) >"$store/result.log" 2>&1
 echo "$?" >"$store/result"
@@ -313,9 +333,7 @@ assert_file_contains "$ERR_FILE" "conflicting correlation token ([re:cafebabe])"
 QUEUED_REPLY_FILE="$TEST_HOME/messages/queued-reply.md"
 printf '%s\n' "[re:0badf00d] queued dispatch reply" > "$QUEUED_REPLY_FILE"
 chmod 600 "$QUEUED_REPLY_FILE"
-CODEX_HOME="$TEST_HOME" bash -c \
-  'source "$0"; enqueue_message recipient-test feedbabe dispatch sender-test "$1"; mark_message_ready recipient-test feedbabe' \
-  "$SCRIPT_DIR/lib.sh" "$QUEUED_REPLY_FILE"
+seed_bound feedbabe dispatch sender-test "$QUEUED_REPLY_FILE"
 QUEUED_REPLY_OUT="$(printf '%s' '{}' | \
   TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" \
   PLUGIN_ROOT="$PLUGIN_ROOT" \
@@ -382,7 +400,7 @@ assert_empty "$DUP_OUT" "recent duplicate live hook output"
 
 # Stop-event drain: a ready queued row must surface as a decision:block
 # envelope (live-verified Codex Stop schema), then the queue must be empty.
-CODEX_HOME="$TEST_HOME" bash -c 'source "$0"; enqueue_message recipient-test cafe0001 send sender-test "stop drain payload"; mark_message_ready recipient-test cafe0001' "$SCRIPT_DIR/lib.sh"
+seed_bound cafe0001 send sender-test "stop drain payload"
 STOP_OUT="$(printf '%s' '{"hook_event_name":"Stop","stop_hook_active":false}' | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" PLUGIN_ROOT="$PLUGIN_ROOT" bash "$SCRIPT_DIR/detect-incoming-message.sh")"
 assert_contains '"decision":"block"' "$STOP_OUT"
 assert_contains 'stop drain payload' "$STOP_OUT"
@@ -391,7 +409,7 @@ if printf '%s\n' "$STOP_OUT" | grep -F '"hookSpecificOutput"' >/dev/null; then
 fi
 STOP_EMPTY="$(printf '%s' '{"hook_event_name":"Stop","stop_hook_active":false}' | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" PLUGIN_ROOT="$PLUGIN_ROOT" bash "$SCRIPT_DIR/detect-incoming-message.sh")"
 assert_empty "$STOP_EMPTY" "Stop with empty inbox"
-CODEX_HOME="$TEST_HOME" bash -c 'source "$0"; enqueue_message recipient-test cafe0002 send sender-test "guarded payload"; mark_message_ready recipient-test cafe0002' "$SCRIPT_DIR/lib.sh"
+seed_bound cafe0002 send sender-test "guarded payload"
 STOP_GUARD="$(printf '%s\n' '{' '  "stop_hook_active": true,' '  "hook_event_name": "Stop"' '}' | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" PLUGIN_ROOT="$PLUGIN_ROOT" bash "$SCRIPT_DIR/detect-incoming-message.sh")"
 assert_empty "$STOP_GUARD" "stop_hook_active re-entry guard"
 # Guarded row must remain queued for the next UserPromptSubmit, not be lost.
@@ -477,15 +495,18 @@ assert_file_contains "$TEST_HOME/empty-health.out" "No named panes found"
 
 run_as_sender env SESSION_CHAT_SETTLE_MS=50 SESSION_CHAT_VERIFY_TIMEOUT_MS=5000 \
   bash "$SCRIPT_DIR/send-message.sh" recipient-test "send happy path"
-assert_contains "send happy path" "$(capture_recipient)"
+assert_empty "$(capture_recipient)" "unverified cat pane"
+assert_contains "send happy path" "$(receive_pending)"
 
 run_as_sender env SESSION_CHAT_SETTLE_MS=50 SESSION_CHAT_VERIFY_TIMEOUT_MS=5000 \
   bash "$SCRIPT_DIR/send-message.sh" --reply-to deadbeef recipient-test "reply happy path"
-assert_contains "[re:deadbeef] reply happy path" "$(capture_recipient)"
+assert_contains "[re:deadbeef] reply happy path" "$(receive_pending)"
 
 run_as_sender env SESSION_CHAT_SETTLE_MS=50 SESSION_CHAT_VERIFY_TIMEOUT_MS=5000 \
   bash "$SCRIPT_DIR/send-message.sh" --reply-to deadbeef recipient-test "[re:deadbeef] already correlated"
-if capture_recipient | grep -F "[re:deadbeef] [re:deadbeef]" >/dev/null; then
+REPLY_ONCE="$(receive_pending)"
+assert_contains "[re:deadbeef] already correlated" "$REPLY_ONCE"
+if echo "$REPLY_ONCE" | grep -F "[re:deadbeef] [re:deadbeef]" >/dev/null; then
   fail "send --reply-to duplicated an existing correlation token"
 fi
 
@@ -520,10 +541,10 @@ assert_file_contains "$ERR_FILE" '$session-chat:send payload exceeds 4 character
 printf '%s\n' "dispatch one" "dispatch two with special chars: \$foo, \`bar\`, \"baz\", 'qux'" > "$PROMPT_FILE"
 run_as_sender env SESSION_CHAT_SETTLE_MS=50 SESSION_CHAT_VERIFY_TIMEOUT_MS=5000 \
   bash "$SCRIPT_DIR/dispatch-to-session.sh" recipient-test "$PROMPT_FILE"
-CAPTURED="$(capture_recipient)"
-assert_contains "dispatch (2 lines)" "$CAPTURED"
-assert_contains "read msg file for full task" "$CAPTURED"
-MSG_FILE="$(printf '%s\n' "$CAPTURED" | grep -o 'msg:[^ ]*' | tail -1 | sed 's/^msg://')"
+MSG_FILE=$(awk -F'\t' '$2=="dispatch" {print $6}' "$TEST_HOME/messages/queue/recipient-test.tsv")
+CAPTURED="$(receive_pending)"
+assert_contains "dispatch one" "$CAPTURED"
+assert_contains "Full task read command:" "$CAPTURED"
 [ -f "$MSG_FILE" ] && ok || fail "dispatch message file not found"
 assert_file_contains "$MSG_FILE" "dispatch one"
 assert_file_contains "$MSG_FILE" "dispatch two with special chars"
@@ -533,15 +554,10 @@ file_mode=$(stat -c '%a' "$MSG_FILE" 2>/dev/null || stat -f '%Lp' "$MSG_FILE" 2>
 printf '%s\n' "dispatch reply" "second line" > "$PROMPT_FILE"
 run_as_sender env SESSION_CHAT_SETTLE_MS=50 SESSION_CHAT_VERIFY_TIMEOUT_MS=5000 \
   bash "$SCRIPT_DIR/dispatch-to-session.sh" --reply-to cafebabe recipient-test "$PROMPT_FILE"
-REPLY_CAPTURED="$(capture_recipient)"
-REPLY_MSG_FILE="$(printf '%s\n' "$REPLY_CAPTURED" | grep -o 'msg:[^ ]*' | tail -1 | sed 's/^msg://')"
+REPLY_MSG_FILE=$(awk -F'\t' '$2=="dispatch" {print $6}' "$TEST_HOME/messages/queue/recipient-test.tsv")
 [ -f "$REPLY_MSG_FILE" ] && ok || fail "reply dispatch message file not found"
 assert_file_contains "$REPLY_MSG_FILE" "[re:cafebabe] dispatch reply"
-REPLY_NOTICE="$(printf '%s\n' "$REPLY_CAPTURED" | grep -F "msg:$REPLY_MSG_FILE" | tail -1)"
-printf '%s\n' "$REPLY_NOTICE" | \
-  TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" \
-  PLUGIN_ROOT="$PLUGIN_ROOT" \
-  bash "$SCRIPT_DIR/detect-incoming-message.sh" >/dev/null
+assert_contains "[re:cafebabe] dispatch reply" "$(receive_pending)"
 assert_file_contains "$TEST_HOME/messages/replies-log.tsv" $'cafebabe\tsender-test'
 
 CHECK_REPLIES_OUT="$(CODEX_HOME="$TEST_HOME" bash "$SCRIPT_DIR/check-replies.sh" --since 60)"
@@ -736,8 +752,9 @@ assert_contains 'CUSTOM-LIVE-AUTO-INLINE' "$OVERRIDE_LIVE_OUT"
 
 OVERRIDE_QUEUE_FILE="$OVERRIDE_MESSAGES/queued-auto.md"
 SESSION_CHAT_TARGET_MESSAGES_DIR="$OVERRIDE_MESSAGES" bash -c \
-  'source "$0"; _write_private_message_file "$1" "CUSTOM-QUEUED-RECOVERY"; enqueue_message recipient-test eeaa0002 dispatch peer "$1"; mark_message_ready recipient-test eeaa0002' \
+  'source "$0"; _write_private_message_file "$1" "CUSTOM-QUEUED-RECOVERY"' \
   "$SCRIPT_DIR/lib.sh" "$OVERRIDE_QUEUE_FILE"
+SESSION_CHAT_TARGET_MESSAGES_DIR="$OVERRIDE_MESSAGES" seed_bound eeaa0002 dispatch peer "$OVERRIDE_QUEUE_FILE"
 OVERRIDE_QUEUE_OUT="$(printf '%s' '{"hook_event_name":"UserPromptSubmit"}' \
   | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" \
     PLUGIN_ROOT="$PLUGIN_ROOT" \
@@ -833,8 +850,7 @@ FAN_THREE="FANIN-THREE-$(head -c 3300 /dev/zero | tr '\0' 'c')"
 for fan_spec in "bbbb0001:$FAN_ONE" "bbbb0002:$FAN_TWO" "bbbb0003:$FAN_THREE"; do
   fan_id=${fan_spec%%:*}
   fan_payload=${fan_spec#*:}
-  CODEX_HOME="$TEST_HOME" bash -c 'source "$0"; enqueue_message recipient-test "$1" send sender-test "$2"; mark_message_ready recipient-test "$1"' \
-    "$SCRIPT_DIR/lib.sh" "$fan_id" "$fan_payload"
+  seed_bound "$fan_id" send sender-test "$fan_payload"
 done
 FAN_OUT="$(printf '%s' '{"hook_event_name":"UserPromptSubmit"}' | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" \
   CODEX_HOME="$TEST_HOME" PLUGIN_ROOT="$PLUGIN_ROOT" \
@@ -864,8 +880,7 @@ fi
 # Hook output is the commit point. Force its stdout closed so the final JSON
 # printf fails, then prove the selected row was neither dequeued nor marked
 # recent. A normal retry must surface and claim that same row.
-CODEX_HOME="$TEST_HOME" bash -c 'source "$0"; enqueue_message recipient-test cccc0001 send sender-test "POST-EMIT-RETRY"; mark_message_ready recipient-test cccc0001' \
-  "$SCRIPT_DIR/lib.sh"
+seed_bound cccc0001 send sender-test "POST-EMIT-RETRY"
 printf '%s' '{"hook_event_name":"UserPromptSubmit"}' > "$TEST_HOME/emit-failure-input.json"
 set +e
 TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" \
@@ -889,13 +904,13 @@ fi
 
 # A live prompt and its ready durable copy surface once. The live id joins the
 # same post-emit atomic claim even though inbox selection deliberately skips it.
-CODEX_HOME="$TEST_HOME" bash -c 'source "$0"; enqueue_message recipient-test dddd0001 send sender-test "queued live duplicate"; mark_message_ready recipient-test dddd0001' \
-  "$SCRIPT_DIR/lib.sh"
+seed_bound dddd0001 send sender-test "queued live duplicate"
 LIVE_COPY_OUT="$(printf '%s\n' '[from:sender-test pane:%999 id:dddd0001] live copy' \
   | TMUX="$TMUX_ENV" TMUX_PANE="$RECIPIENT" CODEX_HOME="$TEST_HOME" \
     PLUGIN_ROOT="$PLUGIN_ROOT" \
     bash "$SCRIPT_DIR/detect-incoming-message.sh")"
 assert_contains 'message from [sender-test]' "$LIVE_COPY_OUT"
+assert_contains 'queued live duplicate' "$LIVE_COPY_OUT"
 if grep -F 'dddd0001' "$TEST_HOME/messages/queue/recipient-test.tsv" >/dev/null; then
   fail "post-emit claim retained the redundant durable live id"
 fi
@@ -921,7 +936,7 @@ run_as_sender env SESSION_CHAT_SETTLE_MS=50 SESSION_CHAT_VERIFY_TIMEOUT_MS=5000 
 pid_two=$!
 wait "$pid_one"
 wait "$pid_two"
-CAPTURED="$(capture_recipient)"
+CAPTURED="$(receive_pending)"
 assert_contains "parallel one" "$CAPTURED"
 assert_contains "parallel two" "$CAPTURED"
 
@@ -930,7 +945,8 @@ RETRY_PANE="$(tmux list-panes -t "$SESSION:retry" -F '#{pane_id}' | sed -n '1p')
 tmux set-option -p -t "$RETRY_PANE" @name retry-recipient
 run_as_sender env SESSION_CHAT_SETTLE_MS=50 SESSION_CHAT_VERIFY_TIMEOUT_MS=100 SESSION_CHAT_SEND_RETRIES=4 SESSION_CHAT_RETRY_BACKOFF_MS=200 \
   bash "$SCRIPT_DIR/send-message.sh" retry-recipient "retry happy path"
-tmux capture-pane -J -t "$RETRY_PANE" -p -S -200 | grep -F "retry happy path" >/dev/null && ok || fail "retry send did not land"
+assert_empty "$(tmux capture-pane -J -t "$RETRY_PANE" -p -S -200)" "retry settings cannot authorize typing"
+assert_contains "retry happy path" "$(receive_pending "$RETRY_PANE")"
 
 CROSS_DIR="$TEST_HOME/recipient-runtime/messages"
 CROSS_PANE="$(tmux new-window -t "$SESSION" -n cross-runtime -P -F '#{pane_id}' "sh -c 'stty -echo; sleep 2; stty echo; cat'")"
@@ -974,31 +990,19 @@ NODE_ROUTE="$(CODEX_HOME="$TEST_HOME" CLAUDE_HOME="$TEST_HOME/claude-rt" bash -c
 ' "$SCRIPT_DIR/lib.sh")"
 [ "$NODE_ROUTE" = "$TEST_HOME/claude-rt/messages" ] && ok || fail "node-reporting pane must route to Claude dir, got: $NODE_ROUTE"
 
-# Enter (submit) failure must queue, not drop: a failed `send-keys Enter` must
-# NOT be reported as live delivery (which would dequeue the durable copy and
-# silently lose the message). Expect send_message rc 3 with the row retained.
-ENTER_FAIL_OUT="$(TMUX="$TMUX_ENV" TMUX_PANE="$SENDER" CODEX_HOME="$TEST_HOME" \
-  SESSION_CHAT_ALLOW_SHELL_TARGET=1 SESSION_CHAT_VERIFY_TIMEOUT_MS=1000 \
-  SESSION_CHAT_SETTLE_MS=50 SESSION_CHAT_SEND_RETRIES=1 \
-  bash -c '
-    set -u
+# An unverified target receives no keys. The internal API reports rc 3.
+ENTER_FAIL_OUT="$(run_as_sender bash -c '
     source "$0"
-    tmux() {
-      if [ "$1" = send-keys ]; then
-        local last="${@: -1}"
-        [ "$last" = Enter ] && return 1
-      fi
-      command tmux "$@"
-    }
-    export -f tmux
-    send_message recipient-test "enter-fail-probe"
+    send_message recipient-test "blocked-probe"
     echo "RC=$?"
   ' "$SCRIPT_DIR/lib.sh")"
 assert_contains "RC=3" "$ENTER_FAIL_OUT"
-assert_file_contains "$TEST_HOME/messages/queue/recipient-test.tsv" "enter-fail-probe"
+assert_empty "$(capture_recipient)" "blocked composer"
+assert_file_contains "$TEST_HOME/messages/queue/recipient-test.tsv" "blocked-probe"
+assert_contains "blocked-probe" "$(receive_pending)"
 
 # The own draft is consumed after a durable queue result, while its distinct
-# payload remains readable by recipient recovery. A live dispatch is the control.
+# payload remains readable by recipient recovery. Verify each copy by hook.
 DRAFT_DIR="$TEST_HOME/messages/drafts/sender-test"
 mkdir -p "$DRAFT_DIR"
 chmod 700 "$TEST_HOME/messages" "$TEST_HOME/messages/drafts" "$DRAFT_DIR"
@@ -1008,23 +1012,11 @@ chmod 644 "$LIVE_DRAFT"
 LIVE_DRAFT_OUT=$(run_as_sender bash "$SCRIPT_DIR/dispatch-to-session.sh" recipient-test "$LIVE_DRAFT")
 [ ! -e "$LIVE_DRAFT" ] && ok || fail "live own draft was not consumed"
 assert_contains "Removed delivered draft:" "$LIVE_DRAFT_OUT"
+assert_contains "draft live control" "$(receive_pending)"
 
 QUEUED_DRAFT="$DRAFT_DIR/queued.md"
 printf 'queued-own-draft-body\nqueued-second-line\n' > "$QUEUED_DRAFT"
-QUEUED_DRAFT_OUT=$(TMUX="$TMUX_ENV" TMUX_PANE="$SENDER" CODEX_HOME="$TEST_HOME" \
-  SESSION_CHAT_ALLOW_SHELL_TARGET=1 SESSION_CHAT_VERIFY_TIMEOUT_MS=1000 \
-  SESSION_CHAT_SETTLE_MS=50 SESSION_CHAT_SEND_RETRIES=0 \
-  bash -c '
-    tmux() {
-      if [ "$1" = send-keys ]; then
-        local last="${@: -1}"
-        [ "$last" = Enter ] && return 1
-      fi
-      command tmux "$@"
-    }
-    export -f tmux
-    bash "$1" recipient-test "$2"
-  ' draft-queue "$SCRIPT_DIR/dispatch-to-session.sh" "$QUEUED_DRAFT")
+QUEUED_DRAFT_OUT=$(run_as_sender bash "$SCRIPT_DIR/dispatch-to-session.sh" recipient-test "$QUEUED_DRAFT")
 assert_contains "Queued dispatch" "$QUEUED_DRAFT_OUT"
 [ ! -e "$QUEUED_DRAFT" ] && ok || fail "queued own draft was not consumed"
 QUEUED_COPY=$(awk -F'\t' '{for(i=1;i<=NF;i++) if ($i ~ /\.md$/) print $i}' \
@@ -1040,151 +1032,10 @@ RECOVERED_DRAFT=$(printf '%s' '{}' | \
 assert_contains "queued-own-draft-body" "$RECOVERED_DRAFT"
 assert_contains "queued-second-line" "$RECOVERED_DRAFT"
 
-# Submit verification: a pasted line can land in an agent's input line and
-# never be submitted. Codex buffers fast input as a paste burst and turns an
-# Enter inside the burst into a newline, so `send-keys Enter` succeeding proved
-# nothing. A fake composer TUI stands in for the agent: it draws a prompt glyph
-# at column 0, echoes submitted prompts into a transcript ABOVE the composer
-# with the same glyph (as Codex and Claude Code both do), and logs every Enter.
-SV_DIR="$TEST_HOME/submit"
-mkdir -p "$SV_DIR"
-cat > "$SV_DIR/fake-composer.sh" <<'FAKE'
-#!/usr/bin/env bash
-# fake-composer.sh <log> <mode> <glyph>
-#   submit         every Enter submits
-#   swallow-first  the first Enter becomes a newline (paste burst), later ones submit
-#   never          every Enter becomes a newline
-# Log lines: ENTER, NEWLINE, SUBMIT <text>.
-log="$1"; mode="$2"; glyph="$3"
-stty raw -echo 2>/dev/null
-buf=""; transcript=""; enters=0
-render() {
-  local rule="" body
-  [ "$glyph" = "❯" ] && rule="────────────────────"$'\r\n'
-  body="${buf//$'\n'/$'\r\n'  }"
-  printf '\033[H\033[2J%s\r\n%s%s %s\r\n%s\r\n  fake footer · ? for shortcuts' "$transcript" "$rule" "$glyph" "$body" "$rule"
-}
-render
-while IFS= read -r -n1 -d '' ch; do
-  case "$ch" in
-    $'\r'|$'\n')
-      enters=$((enters + 1)); echo ENTER >> "$log"
-      if [ "$mode" = never ] || { [ "$mode" = swallow-first ] && [ "$enters" -eq 1 ]; }; then
-        buf+=$'\n'; echo NEWLINE >> "$log"
-      else
-        sub="${buf%$'\n'}"; sub="${sub//$'\n'/ }"
-        echo "SUBMIT $sub" >> "$log"
-        transcript+="$glyph $sub"$'\r\n'
-        buf=""
-      fi
-      ;;
-    $'\003') exit 0 ;;
-    $'\025') buf="" ;;
-    $'\001'|$'\005'|$'\013') ;;
-    *) buf+="$ch" ;;
-  esac
-  render
-done
-FAKE
-sv_pane() { # sv_pane <name> <mode> <glyph> -> pane id of a fresh fake composer named <name>
-  : > "$SV_DIR/$1.log"
-  local p
-  p=$(tmux new-window -d -t "$SESSION" -n "$1" -P -F '#{pane_id}' "bash '$SV_DIR/fake-composer.sh' '$SV_DIR/$1.log' '$2' '$3'")
-  tmux set-option -p -t "$p" @name "$1"
-  local i=0
-  until tmux capture-pane -t "$p" -p | grep -q 'fake footer'; do
-    i=$((i + 1)); [ "$i" -lt 100 ] || fail "fake composer $1 did not start"; sleep 0.05
-  done
-  printf '%s\n' "$p"
-}
-sv_count() { grep -c -- "^$2" "$SV_DIR/$1.log" || true; }
-printf 'line one\nline two\n' > "$SV_DIR/prompt.txt"
-sv_dispatch() { # sv_dispatch <target> [env...] -> wrapper output then "RC=<rc>"
-  local target="$1" rc=0 out
-  shift
-  out=$(run_as_sender env SESSION_CHAT_SETTLE_MS=50 SESSION_CHAT_VERIFY_TIMEOUT_MS=3000 "$@" \
-    bash "$SCRIPT_DIR/dispatch-to-session.sh" "$target" "$SV_DIR/prompt.txt" 2>&1) || rc=$?
-  printf '%s\nRC=%s\n' "$out" "$rc"
-}
-sv_id() { printf '%s\n' "$1" | sed -n 's/^Message id: //p'; }
-
-# A pane that swallows the first Enter gets exactly one extra Enter and is
-# submitted; the line is pasted once and its durable copy is cleared.
-SV_A=$(sv_pane sv-swallow swallow-first '›')
-SV_OUT=$(sv_dispatch sv-swallow)
-SV_ID=$(sv_id "$SV_OUT")
-assert_contains "Dispatched task to 'sv-swallow'" "$SV_OUT"
-assert_contains "RC=0" "$SV_OUT"
-[ "$(sv_count sv-swallow ENTER)" = 2 ] && ok || fail "swallowed Enter: expected 2 Enters, log=$(cat "$SV_DIR/sv-swallow.log")"
-[ "$(sv_count sv-swallow SUBMIT)" = 1 ] && ok || fail "swallowed Enter: expected 1 submit"
-[ "$(grep '^SUBMIT ' "$SV_DIR/sv-swallow.log" | grep -o '\[from:' | wc -l | tr -d ' ')" = 1 ] && ok || fail "swallowed Enter: message pasted twice"
-grep '^SUBMIT ' "$SV_DIR/sv-swallow.log" | grep -F "full task id:$SV_ID" >/dev/null && ok || fail "swallowed Enter: submit missing the payload tail"
-assert_file_not_contains "$TEST_HOME/messages/queue/sv-swallow.tsv" "$SV_ID"
-
-# A pane that never submits: two Enters only, exit 4 (not success), the text
-# stays staged once, the durable copy stays queued, the sent log says
-# unsubmitted, and the message id is still printed.
-SV_B=$(sv_pane sv-never never '›')
-SV_OUT=$(sv_dispatch sv-never)
-SV_ID=$(sv_id "$SV_OUT")
-assert_contains "Unsubmitted dispatch to 'sv-never'" "$SV_OUT"
-assert_contains "was not submitted after one extra Enter" "$SV_OUT"
-assert_contains "RC=4" "$SV_OUT"
-[ -n "$SV_ID" ] && ok || fail "unsubmitted dispatch printed no message id"
-[ "$(sv_count sv-never ENTER)" = 2 ] && ok || fail "never-submits: expected exactly 2 Enters, log=$(cat "$SV_DIR/sv-never.log")"
-[ "$(sv_count sv-never SUBMIT)" = 0 ] && ok || fail "never-submits: unexpected submit"
-[ "$(tmux capture-pane -J -t "$SV_B" -p | grep -o '\[from:' | wc -l | tr -d ' ')" = 1 ] && ok || fail "never-submits: staged text pasted twice"
-assert_file_contains "$TEST_HOME/messages/queue/sv-never.tsv" "$SV_ID"
-awk -F'\t' -v id="$SV_ID" '$2 == id && $6 == "unsubmitted"' "$TEST_HOME/messages/sent-log.tsv" | grep . >/dev/null \
-  && ok || fail "sent log did not record the unsubmitted delivery"
-
-# pane-health: the staged pane is UNSUBMITTED (unsubmitted input), not ok.
-# Control: the submitted pane's transcript still shows its [from:...] line and
-# it stays ok, so the check reads the composer, not the whole screen.
-SV_PH=$(run_as_sender bash "$SCRIPT_DIR/pane-health.sh" sv-never)
-printf '%s\n' "$SV_PH" | awk -F'\t' '$1 == "sv-never" && $3 == "UNSUBMITTED"' | grep . >/dev/null \
-  && ok || fail "pane-health did not report UNSUBMITTED: $SV_PH"
-assert_contains "UNSUBMITTED = unsubmitted input" "$SV_PH"
-SV_PH=$(run_as_sender bash "$SCRIPT_DIR/pane-health.sh" sv-swallow)
-printf '%s\n' "$SV_PH" | awk -F'\t' '$1 == "sv-swallow" && $3 == "ok"' | grep . >/dev/null \
-  && ok || fail "pane-health flagged a submitted pane: $SV_PH"
-tmux capture-pane -t "$SV_A" -p | grep -F '› [from:sender-test' >/dev/null && ok || fail "control pane lost its transcript line"
-
-# Claude Code layout (❯ between rules): a pane that submits on the first Enter
-# gets exactly one Enter, so its behaviour is unchanged.
-sv_pane sv-claude submit '❯' >/dev/null
-SV_OUT=$(sv_dispatch sv-claude)
-assert_contains "RC=0" "$SV_OUT"
-[ "$(sv_count sv-claude ENTER)" = 1 ] && ok || fail "Claude layout: expected one Enter, log=$(cat "$SV_DIR/sv-claude.log")"
-
-# SESSION_CHAT_SUBMIT_VERIFY_MS=0 turns the check off: one Enter, exit 0.
-sv_pane sv-off never '›' >/dev/null
-SV_OUT=$(sv_dispatch sv-off SESSION_CHAT_SUBMIT_VERIFY_MS=0)
-assert_contains "RC=0" "$SV_OUT"
-[ "$(sv_count sv-off ENTER)" = 1 ] && ok || fail "verify off: expected one Enter"
-
-# A payload that reaches the pane in two pieces: the header (with its
-# id:<uid>) first, the tail 400 ms later. Enter must wait for the tail; firing
-# on the header's copy of the marker submitted the header alone.
-sv_pane sv-split submit '›' >/dev/null
-SV_OUT=$(run_as_sender env SESSION_CHAT_SETTLE_MS=50 SESSION_CHAT_VERIFY_TIMEOUT_MS=3000 bash -c '
-  tmux() {
-    if [ "$1" = send-keys ] && [ "$4" = -l ]; then
-      local t="${@: -1}" head
-      head="${t%%] *}] "
-      command tmux send-keys -t "$3" -l -- "$head" || return 1
-      ( sleep 0.4; command tmux send-keys -t "$3" -l -- "${t#"$head"}" ) &
-      return 0
-    fi
-    command tmux "$@"
-  }
-  export -f tmux
-  bash "$1" sv-split "$2"
-' split "$SCRIPT_DIR/dispatch-to-session.sh" "$SV_DIR/prompt.txt" 2>&1)
-SV_ID=$(sv_id "$SV_OUT")
-[ "$(sv_count sv-split SUBMIT)" = 1 ] && ok || fail "split delivery: expected one submit, log=$(cat "$SV_DIR/sv-split.log")"
-grep '^SUBMIT ' "$SV_DIR/sv-split.log" | grep -F "full task id:$SV_ID" >/dev/null && ok \
-  || fail "split delivery: Enter fired before the payload tail, log=$(cat "$SV_DIR/sv-split.log")"
+# Shared transport regression uses a private PTY and controlled frames.
+# Check both the no-action cases and successful single-Enter delivery.
+PATH="$smoke_tmux_dir:$PATH" python3 -B "$SCRIPT_DIR/../../../../scripts/test-chat-transport.py" --provider codex --terminal && ok \
+  || fail "transport regression failed"
 
 # Composer reads: transcript copies above the composer never count, and a
 # wrapped marker still matches.
@@ -1202,9 +1053,6 @@ SV_G=$(CODEX_HOME="$TEST_HOME" bash -c '
 ' "$SCRIPT_DIR/lib.sh")
 for want in transcript_only=1 staged_transcript_only=1 wrapped=0 staged_id=00112233aabbccdd no_composer=2; do
   printf '%s\n' "$SV_G" | grep -x "$want" >/dev/null && ok || fail "composer read: expected $want, got: $SV_G"
-done
-for w in sv-swallow sv-never sv-claude sv-off sv-split; do
-  tmux kill-window -t "$SESSION:$w" 2>/dev/null || true
 done
 
 python3 -B "$SCRIPT_DIR/test-dispatch-read.py" && ok || fail "20 KB dispatch read integration failed"

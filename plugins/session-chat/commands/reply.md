@@ -20,10 +20,10 @@ The token goes at the very start of the message body. Only that leading position
 For a courtesy acknowledgement that nobody requires, you can run `send-update.sh --event acknowledgement` with `--reply-to <message-id>`. See [optional task updates](../references/optional-updates.md). This command does not grant access to that helper. Keep every required answer, receipt, verdict and failure on `/reply`.
 
 1. Parse $ARGUMENTS as `[--task <task-id>] <pane> <message-id> <message>`. Pass `--task <task-id>` through to the script only when the user gave it. Then parse the rest:
-   - `<pane>` — the sender's pane name (the `[from:<name> …]` in the message you received)
-   - `<message-id>` — the `id:<hex>` from that same received message (8–16 lowercase hex)
+   - `<pane>` — the sender’s pane name in the hook’s reply hint
+   - `<message-id>` — the ID from that same reply hint (8–16 lowercase hex)
    - everything after — your reply text
-   If the message id is missing or is not 8–16 lowercase hex characters, stop. Tell the user: "`/reply <pane> <message-id> <message>` — the message id is the `id:<hex>` shown in the message you're answering."
+   If the message id is missing or is not 8–16 lowercase hex characters, stop. Tell the user: "`/reply <pane> <message-id> <message>` — the message id is the ID shown in the hook’s reply hint."
 
 2. Choose the transport by the reply's shape:
    - **Short and single-line** (no newlines, ≲1000 chars) → `/send` transport:
@@ -37,14 +37,14 @@ For a courtesy acknowledgement that nobody requires, you can run `send-update.sh
         ```
         bash "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch-to-session.sh" --reply-to <message-id> [--task <task-id>] "<pane>" "<prompt-file-path>"
         ```
-     4. After delivery, queueing or an unsubmitted result, the transport may remove an eligible unchanged own draft. Keep retained drafts. Clean up a separate temporary file after success. Preserve the source after a hard failure.
+     4. After durable enqueue, including exit 4, the transport may remove an eligible unchanged own draft. Keep retained drafts. Clean up a separate temporary file after success. Preserve the source after a hard failure.
    - Put a complete verdict or packet in **one** reply. Do not send a short reply and then follow-ups that complete it. A correction is one full replacement packet that names the message id it replaces.
 
 3. Report the result:
-   - Report `Sent to …`, `Dispatched task to …` or `Queued …` as the transport result. The sender's `/check-replies` can confirm a correlated reply after a receiving hook records it.
+   - Report the ID and exact transport result. `Submitted` means Chat observed the wake in the transcript. The receiving hook supplies the body separately.
    - If `--reply-to` reports an invalid id, re-check the `id:<hex>` from the received message.
    - If the error says the calling pane has an empty or unsafe name, tell the user to run `/whoami <name>` first. If it says `SESSION_CHAT_PANE_NAME disagrees with the calling tmux pane` or `No tmux pane owns the calling process`, report it verbatim. Do not change that variable, and do not retry through a wrapper.
    - If the target is not found, run `/panes` to show available targets.
    - If it mentions duplicate names, ask the user to rename one pane via `/whoami`.
    - `Queued …` is durable success. A receiving hook will process the row when it fits. Once it is queued, do not resend it.
-   - "Unsubmitted …" (exit status 4) is **not** success: the reply sits unsubmitted in the recipient's input line and its durable copy stays queued. Do not resend. If still blocked on staged input, ask the user to verify the text and press Enter once if it matches. Use `/pane-health <target>` only if delivery remains uncertain.
+   - For `Unsubmitted` or `Uncertain` (exit 4), keep the ID. Leave the composer untouched. Do not resend or press Enter. See [recovery](../references/delivery.md).

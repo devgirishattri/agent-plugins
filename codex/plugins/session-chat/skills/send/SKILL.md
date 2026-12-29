@@ -27,7 +27,7 @@ Usage: $session-chat:send <pane-name> <message>
 
 Send to one uniquely named agent on the same tmux server, including across providers, projects or roles. Use `$session-chat:panes all` for discovery. If overriding the mailbox, use the same private path on both ends. For delivery problems see [delivery settings](references/delivery.md).
 
-Use this skill only for single-line messages up to `SESSION_CHAT_SEND_MAX_LEN` characters, default 1024. For long, multi-line, or quoting-sensitive content, use `$session-chat:dispatch` instead.
+Use this skill only for single-line messages up to `SESSION_CHAT_SEND_MAX_LEN` characters, default 1024. The complete payload cannot exceed 9000 bytes. For long, multi-line, or quoting-sensitive content, use `$session-chat:dispatch` instead.
 If this message responds to an incoming session-chat message or dispatch, use
 `$session-chat:reply <pane> <incoming-id> <message>` instead so the transport
 records correlation automatically.
@@ -42,8 +42,10 @@ If tmux is not active, explain that messaging requires running Codex inside tmux
 If the target is not found, suggest `$session-chat:panes`. If this pane has no name, suggest `$session-chat:whoami <name>`.
 If the output reports a single-line or length limit, suggest `$session-chat:dispatch <pane-name> <task prompt>`.
 If the output reports multiple panes named the same target, tell the user to rename one pane with `$session-chat:whoami <name>`.
-If a live timeout is followed by `Queued ...`, report durable delivery. To prevent duplicates, do not retry a queued result. Raise `SESSION_CHAT_VERIFY_TIMEOUT_MS` only when immediate live delivery matters. Retry only a hard failure that did not queue, after fixing its cause.
-If the output is `Unsubmitted to ...` (exit `4`), report it as **not** delivered: the line sits unsubmitted in the recipient's input and its durable copy stays queued. Do not resend. If still blocked on staged input, ask the user to verify the text and press Enter once if it matches. Use `$session-chat:pane-health <target>` only if delivery remains uncertain.
+Report the ID and exact transport result. `Submitted` means Chat observed the wake in the transcript. The receiving hook supplies the body separately.
+The body is durable. To avoid duplicate work, do not retry a queued result. Retry only a confirmed failure before enqueue after fixing its cause.
+For `Unsubmitted` or `Uncertain` (exit 4), keep the ID. Leave the composer untouched. Do not resend or press Enter.
+See [delivery and recovery](references/delivery.md) before resolving any hold.
 
 ## Optional task updates
 
@@ -54,7 +56,7 @@ elsewhere. A project can mute these copies. The helper sends each one once.
 Never use it for an assignment, approval request, required review or receipt,
 blocker that needs action, failure or safety report. Use `$session-chat:send`, `$session-chat:reply`,
 `$session-chat:dispatch` or the Scheduler operation. Those routes ignore the setting and
-never remove duplicates.
+assign a new ID to each invocation.
 
 ```bash
 bash "$PLUGIN_ROOT/scripts/send-update.sh" --event <event> --task <task-id> --evidence <revision> --change "<what changed>" --next "<next action>" [--fallback "<summary>"] [--reply-to <message-id>] "<target-name>"
@@ -75,8 +77,8 @@ result stays unconfirmed and nothing is sent.
 
 | Result | Action |
 |---|---|
-| `Sent to`, `Queued to`, `Already sent to` | Continue. Do not resend. |
+| `Submitted wake to`, `Queued to`, `Already sent to` | Continue. Do not resend. |
 | `Muted` | Nothing was sent. Continue. If the recipient must know, use an ordinary send. |
-| `Unsubmitted to`, exit `4` | Not delivered yet. The text waits in the recipient's input line and its durable copy stays queued. Do not resend. The same update reports this again until the recipient receives it. If it still blocks, ask the user to verify the text and press Enter once. |
+| `Unsubmitted` or `Uncertain`, exit `4` | Inspect the ID and wake hold. Do not resend or press Enter. |
 | `Unconfirmed`, exit `5` | An earlier attempt has no proven result. This includes a queued or staged copy whose sent-log row is missing. Check with the recipient before you use an ordinary send. |
 | Any other failure | This call sent nothing. Fix the reported cause, then retry. |

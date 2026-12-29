@@ -1,0 +1,391 @@
+#!/usr/bin/env bash
+# Sourced by lib.sh. A new message has one durable inbox row. A wakeup
+# contains only its ID. Every state change uses the recipient's queue lock.
+# The delivery file survives removal of the inbox row and recent-ID expiry.
+#
+# Header: recipient, instance, sender, instance, type, created_ms, initial state.
+# Only a legacy hold may have an unbound recipient. It can never be released.
+# Events: time_ms, event, detail. No payloads in this ledger. A torn event
+# prevents further claims, including on restart.
+
+delivery_identity() {
+  local pane="$1" name="$2" line server created actual pid label
+  line=$(tmux display-message -p -t "$pane" '#{pid} #{session_created} #{pane_id} #{pane_pid} #{@name}' 2>/dev/null) || return 1
+  read -r server created actual pid label <<< "$line"
+  [[ "$line" == "$server $created $actual $pid $label" && "$label" == "$name" &&
+     "$actual" == "$pane" && "$pane" =~ ^%[0-9]+$ && "$server" =~ ^[0-9]+$ &&
+     "$created" =~ ^[0-9]+$ && "$pid" =~ ^[0-9]+$ ]] || return 1
+  printf '%s:%s:%s:%s\n' "$server" "$created" "$pane" "$pid"
+}
+
+# Use the provider's existing path checks, including nested directories.
+_delivery_dir() {
+  if declare -F safe_messages_subdir >/dev/null; then
+    safe_messages_subdir "$1" create
+  else
+    _require_private_message_dir "$1"
+  fi
+}
+
+_delivery_file() {
+  if declare -F safe_messages_file >/dev/null; then
+    safe_messages_file "$1"
+  else
+    _require_private_message_file_or_absent "$1"
+  fi
+}
+
+_delivery_lock() {
+  local dir="$1" name="$2"
+  validate_label "$name" >/dev/null 2>&1 || return 1
+  ensure_messages_dir "$dir" && _delivery_dir "$dir/deliveries" &&
+    _delivery_dir "$dir/queue" && _delivery_dir "$dir/queue/.locks" || return 1
+  D_LOCK=$(queue_lock_path "$name" "$dir") || return 1
+  if declare -F acquire_lock >/dev/null; then
+    acquire_lock "queue:$name" "$D_LOCK"
+  else
+    acquire_send_lock "$D_LOCK" "queue:$name"
+  fi
+}
+
+_delivery_unlock() {
+  _session_chat_release_lock "$D_LOCK" || true
+}
+
+# shellcheck disable=SC2034  # Also consumed by delivery-status.sh
+_delivery_read() {
+  local dir="$1" id="$2" file="$1/deliveries/$2" event detail when extra
+  local identity='^[0-9]+:[0-9]+:%[0-9]+:[0-9]+$'
+  [[ "$id" =~ ^[a-zA-Z0-9_-]+$ ]] || return 1
+  private_record_state "$file" "$dir" "$dir/deliveries" || return 1
+  D_TRANSPORT=queued D_REASON=none D_DETAIL=none D_REPLY=none
+  {
+    IFS=$'\t' read -r D_TO D_TARGET D_FROM D_ORIGIN D_KIND D_CREATED D_STATE extra || return 1
+    [[ "$D_TO" =~ ^[a-zA-Z0-9_-]+$ && "$D_FROM" =~ ^[a-zA-Z0-9_-]+$ &&
+       "$D_ORIGIN" =~ $identity && "$D_KIND" =~ ^(send|dispatch)$ &&
+       "$D_CREATED" =~ ^[0-9]+$ && -z "$extra" &&
+       ( ( "$D_TARGET" =~ $identity && "$D_STATE" == pending ) ||
+         ( "$D_TARGET" == unbound && "$D_STATE" == held ) ) ]] || return 1
+    while IFS=$'\t' read -r when event detail extra; do
+      [[ "$when" =~ ^[0-9]+$ && "$detail" =~ ^[a-zA-Z0-9_:%.-]+$ && -z "$extra" ]] || return 1
+      case "$event" in
+        staged|submitted|blocked|uncertain) D_TRANSPORT=$event D_REASON=$detail ;;
+        emitting|received|held|pending|confirmed|superseded) D_STATE=$event D_DETAIL=$detail ;;
+        reply|late-reply) D_REPLY="$event:$detail" ;;
+        clear|adopted) ;;
+        *) return 1 ;;
+      esac
+    done
+    [ -z "$when$event$detail$extra" ] &&
+      [[ "$D_TARGET" != unbound || "$D_STATE" =~ ^(held|superseded)$ ]]
+  } < "$file"
+}
+
+_delivery_event() {
+  [[ "$4" =~ ^[a-zA-Z0-9_:%.-]+$ ]] || return 1
+  printf '%s\t%s\t%s\n' "$(now_ms)" "$3" "$4" >> "$1/deliveries/$2"
+}
+
+_delivery_create() {
+  local initial=pending
+  [ "$4" != unbound ] || initial=held
+  ( set -o noclobber
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$3" "$4" "$5" "$6" "$7" "$(now_ms)" "$initial" > "$1/deliveries/$2"
+  ) 2>/dev/null
+}
+
+# Leave room for two sender labels, the reply hint, framing and Stop
+# guidance. Both receivers can fall back to a byte-based 10k output cap.
+delivery_send_fits() {
+  local LC_ALL=C
+  [ "${#1}" -le 9000 ] && [ "$((${#1} + 2 * ${#2}))" -le 9400 ]
+}
+
+# Publish the identity before making a complete row visible. An interrupted
+# write cannot leave a partial payload that a future hook might deliver.
+delivery_enqueue() {
+  local to="$1" id="$2" kind="$3" from="$4" payload="$5" dir="$6" target="$7" origin qf tmp rc=1
+  [[ "$id" =~ ^[a-f0-9]{8,16}$ && "$kind" =~ ^(send|dispatch)$ &&
+     "$payload" != *$'\n'* && "$payload" != *$'\r'* ]] || return 1
+  [ "$kind" != send ] || delivery_send_fits "$payload" "$from" || return 1
+  origin=$(delivery_identity "$8" "$from") || return 1
+  _delivery_lock "$dir" "$to" || return 1
+  qf=$(queue_file_for "$to" "$dir")
+  if _delivery_file "$qf" && tmp=$(mktemp "$qf.tmp.XXXXXXXX") &&
+     { [ ! -f "$qf" ] || cat "$qf" > "$tmp"; } &&
+     ! grep -q "^$id"$'\t' "$tmp" &&
+     emit_queue_record "$id" "$kind" "$from" "$(now_ms)" "$(queue_priority_value)" "$(queue_expires_at_ms)" "$payload" >> "$tmp" &&
+     _delivery_create "$dir" "$id" "$to" "$target" "$from" "$origin" "$kind" &&
+     mv -f "$tmp" "$qf"; then
+    rc=0
+  fi
+  [ -z "${tmp:-}" ] || rm -f "$tmp"
+  _delivery_unlock
+  return "$rc"
+}
+
+# A lost acknowledgement after paste must not let another sender append
+# to an input line which has not yet repainted. A Stop receipt alone does
+# not establish that the staged wakeup left the composer.
+delivery_pending_wake() {
+  local file="$2/deliveries/.wake-$1-$3" id pid
+  private_record_state "$file" "$2" "$2/deliveries" || return $?
+  read -r id pid < "$file" && [[ "$id" =~ ^[a-f0-9]{8,16}$ && "$pid" =~ ^[0-9]+$ ]] || return 2
+  printf '%s\n' "$id"
+}
+
+_delivery_clear() {
+  local file="$1/deliveries/.wake-$D_TO-$D_TARGET" id pid
+  _delivery_file "$file" && [ -f "$file" ] &&
+    read -r id pid < "$file" && [ "$id" = "$2" ] || return 1
+  if [ "$3" = owner ] || [ "$3" = recipient ]; then
+    [[ "$pid" =~ ^[0-9]+$ ]] && ! kill -0 "$pid" 2>/dev/null || return 1
+  fi
+  _delivery_event "$1" "$2" clear "$3" && rm -f "$file"
+}
+
+delivery_record() {
+  local to="$1" id="$2" dir="$3" phase="$4" why="$5" rc=1
+  [[ "$phase" =~ ^(blocked|staged|uncertain|submitted)$ ]] || return 1
+  _delivery_lock "$dir" "$to" || return 1
+  if _delivery_read "$dir" "$id" && [ "$D_TO" = "$to" ]; then
+    if [ "$why" = preparing ]; then
+      # Exclusive even across senders with different per-process TMPDIRs.
+      if [ "$D_STATE" = pending ] && (set -o noclobber; printf '%s %s\n' "$id" "$$" > "$dir/deliveries/.wake-$to-$D_TARGET") 2>/dev/null; then
+        _delivery_event "$dir" "$id" "$phase" "$why" && rc=0
+      fi
+    elif [ "$D_REASON" = prompt ]; then
+      rc=0
+    elif _delivery_event "$dir" "$id" "$phase" "$why"; then
+      rc=0
+      if [ "$phase" = blocked ] && [ "$D_REASON" = preparing ]; then _delivery_clear "$dir" "$id" blocked || true; fi
+      if [ "$phase" = submitted ]; then _delivery_clear "$dir" "$id" transcript || true; fi
+    fi
+  fi
+  _delivery_unlock
+  return "$rc"
+}
+
+delivery_wake_prompt() {
+  local id="$1" to="$2" target="$3"
+  _delivery_lock "$MESSAGES_DIR" "$to" || return 1
+  if _delivery_read "$MESSAGES_DIR" "$id" && [ "$D_TO" = "$to" ] && [ "$D_TARGET" = "$target" ] &&
+     _delivery_event "$MESSAGES_DIR" "$id" submitted prompt; then
+    _delivery_clear "$MESSAGES_DIR" "$id" prompt || true
+  fi
+  _delivery_unlock
+}
+
+# Legacy live headers cannot stand in for a managed ID or an unbound row.
+delivery_legacy_live() {
+  local qf
+  [ ! -e "$MESSAGES_DIR/deliveries/$2" ] && [ ! -L "$MESSAGES_DIR/deliveries/$2" ] || return 1
+  qf=$(queue_file_for "$1")
+  [ -f "$qf" ] || return 0
+  private_record_state "$qf" "$MESSAGES_DIR" "$MESSAGES_DIR/queue" || return 1
+  awk -F'\t' -v id="$2" '("x" $1) == ("x" id) {found=1} END {exit found}' "$qf"
+}
+
+# Look up exactly one row. Distinguish absence from unsafe or ambiguous
+# input. The row stays private, including when status is inspected.
+_delivery_queue_row() {
+  local dir="$1" name="$2" id="$3" qf row
+  qf=$(queue_file_for "$name" "$dir") || return 2
+  private_record_state "$qf" "$dir" "$dir/queue" || return $?
+  row=$(awk -F'\t' -v id="$id" '("x" $1) == ("x" id) {if (++n > 1) exit 2; print}' "$qf") || return 2
+  [ -n "$row" ] || return 1
+  parse_queue_record "$row" && [ "$QR_ID" = "$id" ] || return 2
+}
+
+# Older senders could append a slash to an already slash-terminated
+# mailbox. Ignore only redundant separators before the filename.
+_delivery_direct_child() {
+  local parent="${2%/*}"
+  [ "$parent" != "$2" ] || return 1
+  while [[ "$parent" = */ && "$parent" != / ]]; do parent=${parent%/}; done
+  [ "$parent" = "$1" ]
+}
+
+# Mirror the hook's direct-child, filename, ownership and mode checks.
+# Never repair permissions on a dispatch body when inspecting a status.
+_delivery_dispatch_safe() {
+  local dir="$1" id="$2" file="$3" base="${3##*/}" info
+  [[ "$base" = *.md && "$file" != *..* ]] && _delivery_direct_child "$dir" "$file" || return 1
+  if [[ "$base" =~ ^[0-9]+-[0-9]+-[a-f0-9]{8,16}- ]]; then
+    [ "${base#*-*-}" = "$id-$D_FROM-to-$D_TO.md" ] || return 1
+  elif [[ "$base" = *-to-* ]]; then
+    [ "${base#*-}" = "$D_FROM-to-$D_TO.md" ] || return 1
+  fi
+  [ -f "$file" ] && [ ! -L "$file" ] && [ -O "$file" ] && [ -r "$file" ] || return 1
+  info=$(stat -c '%a %h' "$file" 2>/dev/null || stat -f '%Lp %l' "$file" 2>/dev/null) || return 1
+  [[ "$info" =~ ^[0-7]00\ 1$ ]]
+}
+
+# A durable header alone doesn't make a request deliverable. Recheck
+# after taking the queue lock, including when time passed since selection.
+# shellcheck disable=SC2034  # D_QUEUE is read by delivery-status.sh
+_delivery_queue_state() {
+  local dir="$1" id="$2" now
+  D_QUEUE=unsafe-row
+  if _delivery_queue_row "$dir" "$D_TO" "$id"; then
+    [ "$QR_TYPE" = "$D_KIND" ] && [ "$QR_FROM" = "$D_FROM" ] && [ -n "$QR_PAYLOAD" ] || return 1
+  else
+    [ "$?" != 1 ] || D_QUEUE=missing-row
+    return 1
+  fi
+  now=$(now_ms)
+  if [ "$QR_EXPIRES" -gt 0 ] && [ "$QR_EXPIRES" -le "$now" ]; then
+    D_QUEUE=expired
+    return 1
+  fi
+  if [ "$D_KIND" = send ] && ! delivery_send_fits "$QR_PAYLOAD" "$D_FROM"; then
+    D_QUEUE=oversized
+    return 1
+  fi
+  if [ "$D_KIND" = dispatch ] && ! _delivery_dispatch_safe "$dir" "$id" "$QR_PAYLOAD"; then
+    D_QUEUE=unsafe-dispatch
+    if _delivery_direct_child "$dir" "$QR_PAYLOAD" && [[ ! -e "$QR_PAYLOAD" && ! -L "$QR_PAYLOAD" ]]; then
+      D_QUEUE=missing-dispatch
+    fi
+    return 1
+  fi
+  if [ "$QR_READY" -gt "$now" ]; then
+    D_QUEUE=deferred
+    return 1
+  fi
+  D_QUEUE=eligible
+}
+
+# Cleanup must not remove a body still referenced by a mailbox, including
+# a pre-binding row or one held over expiry. Index basenames rather than
+# paths since provider roots can be different names for the same directory.
+delivery_cleanup_snapshot() {
+  local dir="$1" qf row
+  D_CLEAN_KEEP=$'\n'
+  if [ -e "$dir/queue" ] || [ -L "$dir/queue" ]; then
+    _delivery_dir "$dir/queue" || return 1
+    for qf in "$dir"/queue/*.tsv; do
+      [ -e "$qf" ] || [ -L "$qf" ] || continue
+      private_record_state "$qf" "$dir" "$dir/queue" || return 1
+      while IFS= read -r row || [ -n "$row" ]; do
+        parse_queue_record "$row" && [ "$QR_TYPE" = dispatch ] || continue
+        D_CLEAN_KEEP="${D_CLEAN_KEEP}${QR_PAYLOAD##*/}"$'\n'
+      done < "$qf" || return 1
+    done
+  fi
+}
+
+# Also withhold unresolved managed bodies whose row is already missing.
+# A damaged ledger cannot establish that the file is safe to remove.
+delivery_cleanup_eligible() {
+  local dir="$1" base="${2##*/}" id
+  case "$D_CLEAN_KEEP" in *$'\n'"$base"$'\n'*) return 1 ;; esac
+  [[ "$base" =~ ^[0-9]+-[0-9]+-([a-f0-9]{8,16})- ]] || return 0
+  id=${BASH_REMATCH[1]}
+  if private_record_state "$dir/deliveries/$id" "$dir" "$dir/deliveries"; then
+    _delivery_read "$dir" "$id" && [[ "$D_STATE" =~ ^(received|confirmed|superseded)$ ]]
+  else
+    [ "$?" = 1 ]
+  fi
+}
+
+delivery_candidates() {
+  local recipient="$1" instance="$2" id type from payload seen=""
+  [ -n "$instance" ] || return 0
+  if declare -F peek_inbox >/dev/null; then
+    peek_inbox "" "$recipient"
+  else
+    inbox_candidates "" "$recipient"
+  fi | while IFS=$'\t' read -r id type from payload; do
+    case " $seen " in *" $id "*) continue ;; esac
+    _delivery_read "$MESSAGES_DIR" "$id" &&
+      [ "$D_TO" = "$recipient" ] && [ "$D_TARGET" = "$instance" ] &&
+      [ "$D_STATE" = pending ] && [ "$D_FROM" = "$from" ] && [ "$D_KIND" = "$type" ] || continue
+    # Do not let ambiguous or otherwise blocked rows consume a batch or
+    # prevent a separate, healthy ID from reaching this hook.
+    _delivery_queue_state "$MESSAGES_DIR" "$id" && [ "$QR_PAYLOAD" = "$payload" ] || continue
+    if [ "$type" = dispatch ]; then
+      trusted_message_file "$payload" "$from" "$id" || continue
+    fi
+    seen="$seen $id"
+    printf '%s\t%s\t%s\t%s\n' "$id" "$type" "$from" "$payload"
+  done
+}
+
+# Only one hook may reserve a given ID. On a crash after reservation,
+# including after writing stdout but before committing receipt, leave the
+# row held for explicit reconciliation. Never replay based on a timer.
+# Return 2 only for a stale selection, before any reservation attempt.
+delivery_transition() {
+  local name="$1" pane="$2" identity="$3" ids="$4" phase="$5" id rc=0
+  [ -n "${ids// /}" ] || return 0
+  _delivery_lock "$MESSAGES_DIR" "$name" || return 1
+  if [ "$(delivery_identity "$pane" "$name")" != "$identity" ]; then rc=1; fi
+  for id in $ids; do
+    if ! _delivery_read "$MESSAGES_DIR" "$id" || [ "$D_TO" != "$name" ] || [ "$D_TARGET" != "$identity" ]; then
+      rc=1; break
+    fi
+    case "$phase:$D_STATE" in
+      emitting:pending) _delivery_queue_state "$MESSAGES_DIR" "$id" || { rc=2; break; } ;;
+      emitting:*) rc=2; break ;;
+      received:emitting) [ "$D_DETAIL" = "$$" ] || rc=1 ;;
+      *) rc=1; break ;;
+    esac
+  done
+  if [ "$rc" = 0 ]; then
+    for id in $ids; do
+      _delivery_event "$MESSAGES_DIR" "$id" "$phase" "$$" || { rc=1; break; }
+    done
+  fi
+  _delivery_unlock
+  return "$rc"
+}
+
+# A pinned mailbox is exclusive. Otherwise the request can live in the
+# provider-specific mailbox while its reply lives in the other provider's.
+delivery_locate() {
+  local id="$1" dir found="" dirs=("$MESSAGES_DIR")
+  [[ "$id" =~ ^[a-zA-Z0-9_-]+$ ]] || return 2
+  if [ -z "${SESSION_CHAT_TARGET_MESSAGES_DIR:-}" ]; then
+    dirs=("${CLAUDE_HOME:-$HOME/.claude}/messages" "${CODEX_HOME:-$HOME/.codex}/messages")
+  fi
+  for dir in "${dirs[@]}"; do
+    if private_record_state "$dir/deliveries/$id" "$dir" "$dir/deliveries"; then
+      [ -z "$found" ] || [ "$dir" = "$found" ] || return 2
+      found="$dir"
+    else
+      [ "$?" = 1 ] || return 2
+    fi
+  done
+  [ -n "$found" ] || return 1
+  printf '%s\n' "$found"
+}
+
+# Check the direction and both pane instances, not just the [re:] token.
+# A stale reply is historical evidence only, never a current confirmation.
+delivery_accept_reply() {
+  local from="$1" body="$2" recipient="$3" id="$4" kind="$5"
+  local bytes size truncated=0 dir request origin target rc=1
+  if [ "$kind" = dispatch ]; then
+    bytes=$(normalize_positive_int "${SESSION_CHAT_REPLY_SCAN_BYTES:-4096}" 4096)
+    size=$(wc -c < "$body" | tr -d ' ') || return 1
+    [ "$size" -gt "$bytes" ] && truncated=1
+    body=$(head -c "$bytes" "$body") || return 1
+  fi
+  parse_reply_envelope "$body" "$truncated" && [ -n "$ENV_RE" ] || return 1
+  request="$ENV_RE"
+  # Only an absent request may use the legacy correlation rules.
+  dir=$(delivery_locate "$request") || { [ "$?" = 1 ]; return $?; }
+  _delivery_read "$MESSAGES_DIR" "$id" && [ "$D_STATE" = received ] || return 1
+  origin=$D_ORIGIN target=$D_TARGET
+  _delivery_lock "$dir" "$from" || return 1
+  if _delivery_read "$dir" "$request" && [ "$D_TO" = "$from" ] && [ "$D_FROM" = "$recipient" ] &&
+     [ "$D_TARGET" = "$origin" ] && [ "$D_ORIGIN" = "$target" ]; then
+    case "$D_STATE" in
+      superseded|held) _delivery_event "$dir" "$request" late-reply "$id" ;;
+      *) _delivery_event "$dir" "$request" reply "$id" && rc=0 ;;
+    esac
+  fi
+  _delivery_unlock
+  return "$rc"
+}

@@ -126,8 +126,8 @@ receipt() {
     2) missing=2 ;;
   esac
   case "$state" in
-    live|queued) printf '%s\n' "$state"; return 0 ;;
-    unsubmitted|"") ;;
+    live|submitted|queued) printf '%s\n' "$state"; return 0 ;;
+    unsubmitted|uncertain|"") ;;
     *) state=""; missing=2 ;;
   esac
   # The recipient's own archive row also settles an unsubmitted message.
@@ -160,12 +160,12 @@ STATE=""
 report_existing() {
   STATE=$(receipt "$1")
   case "$STATE" in
-    live|queued|received)
+    live|submitted|queued|received)
       echo "Already sent to $TARGET_NAME as $1 ($STATE). Not sent again."
       exit 0
       ;;
-    unsubmitted)
-      echo "Unsubmitted to $TARGET_NAME — the earlier copy $1 was staged in its input line but not submitted; its durable copy was queued. Not sent again."
+    unsubmitted|uncertain)
+      echo "Unsubmitted or uncertain wake to $TARGET_NAME for $1. Check delivery-status.sh. Not sent again."
       exit 4
       ;;
   esac
@@ -175,7 +175,7 @@ report_existing() {
 unconfirmed() {
   local known="no readable receipt"
   [ "$STATE" != accepted ] || known="a durable copy but no recorded result"
-  echo "Unconfirmed: a send of this update to $TARGET_NAME${1:+ as $1} has $known. Not sent again. Check with the recipient. If they still need it, use an ordinary send."
+  echo "Unconfirmed: a send of this update to $TARGET_NAME${1:+ as $1} has $known. Not sent again. Check delivery-status.sh and reconcile with the recipient."
   exit 5
 }
 
@@ -255,11 +255,10 @@ fi
 send_message "$TARGET_NAME" "$TEXT" "$MESSAGE_ID"
 rc=$?
 case "$rc" in
-  0) echo "Sent to $TARGET_NAME. Message id: $MESSAGE_ID" ;;
-  3) echo "Queued to $TARGET_NAME — recipient was busy; it will arrive on their next turn. Message id: $MESSAGE_ID" ;;
-  4)
-    echo "Unsubmitted to $TARGET_NAME — the message is staged in its input line but was not submitted; the durable copy stays queued. Message id: $MESSAGE_ID"
-    exit 4
+  0|3|4)
+    report_wake "$rc" "$TARGET_NAME"
+    printf ' Message id: %s\n' "$MESSAGE_ID"
+    if [ "$rc" = 4 ]; then exit 4; fi
     ;;
   *)
     # send_message printed the reason. It normally fails before anything is
