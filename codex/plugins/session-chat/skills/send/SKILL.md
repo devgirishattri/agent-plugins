@@ -38,7 +38,7 @@ Run:
 bash "$PLUGIN_ROOT/scripts/send-message.sh" [--quiet] [--priority high] [--ttl <minutes>] [--reply-to <incoming-id>] [--task <task-id>] "<target-name>" "<message>"
 ```
 
-`--quiet` is for information that needs no action. It wakes nobody and never continues a turn. The recipient sees it with its next message or prompt.
+`--quiet` is for information that needs no action and that nobody asked for. It wakes nobody and never continues a turn. The recipient sees it with its next message or prompt.
 If tmux is not active, explain that messaging requires running Codex inside tmux.
 If the target is not found, suggest `$session-chat:panes`. If this pane has no name, suggest `$session-chat:whoami <name>`.
 If the output reports a single-line or length limit, suggest `$session-chat:dispatch <pane-name> <task prompt>`.

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — Chat 0.25.3
+
+- An answer that another agent asked for no longer waits for that agent's next
+  message or prompt. The guides said to add `--quiet` to a reply that needs no
+  action, and an agent used it for a requested answer. They now limit `--quiet` to
+  information that nobody asked for.
+- No script, setting or stored data changes. To roll back, reinstall the previous
+  version.
+
 ## Unreleased — Scheduler 0.11.1
 
 - Overlapping assignments of one task no longer mix their texts. Before, the

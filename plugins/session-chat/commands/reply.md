@@ -17,7 +17,7 @@ The token goes at the very start of the message body. Only that leading position
 
 `/reply` is a command, not a shell executable. There is no `reply.sh` or `session-chat reply` binary. Always run the installed `send-message.sh` or `dispatch-to-session.sh` helper with `--reply-to` as shown below.
 
-For a courtesy acknowledgement that nobody requires, you can run `send-update.sh --event acknowledgement` with `--reply-to <message-id>`. See [optional task updates](../references/optional-updates.md). This command does not grant access to that helper. Keep every required answer, receipt, verdict and failure on `/reply`. Add `--quiet` to a reply that needs no action.
+For a courtesy acknowledgement that nobody requires, you can run `send-update.sh --event acknowledgement` with `--reply-to <message-id>`. See [optional task updates](../references/optional-updates.md). This command does not grant access to that helper. Keep every required answer, receipt, verdict and failure on `/reply`. Never add `--quiet` to an answer that the sender asked for. A quiet reply wakes nobody, so the sender could wait for it. Use `--quiet` only for information that nobody asked for.
 
 1. Parse $ARGUMENTS as `[--task <task-id>] <pane> <message-id> <message>`. Pass `--task <task-id>` through to the script only when the user gave it. Then parse the rest:
    - `<pane>` — the sender’s pane name in the hook’s reply hint
