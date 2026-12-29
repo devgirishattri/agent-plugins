@@ -595,17 +595,20 @@ detect_run() {
 printf 'PLEASE-BUILD-THE-WIDGET\nsecond line\n' > "$DMSGS/task-ok.md"
 chmod 600 "$DMSGS/task-ok.md"
 out=$(detect_run "$DMSGS/task-ok.md")
-if echo "$out" | grep -q 'Task content follows' && echo "$out" | grep -q 'PLEASE-BUILD-THE-WIDGET'; then
+if echo "$out" | grep -qF 'dispatch from [peer] (id abcd1234):' && echo "$out" | grep -q 'PLEASE-BUILD-THE-WIDGET' \
+   && ! echo "$out" | grep -qF "$DMSGS"; then
   pass "trust_inline_direct"
 else
   fail "trust_inline_direct" "expected inlined body, got: $out"
 fi
 
-# 13a: the exact literal read command (canonical path) precedes the inline body,
-# so a receiving pane can fetch the full task even when the emit cap cuts the tail.
+# 13a: a long body shows its start after the exact literal read command
+# (canonical path), so the receiving pane can fetch the full task.
 DMSGS_CANON="$(cd "$DMSGS" && pwd -P)"
-header=${out%%Task content follows*}
-if printf '%s' "$header" | grep -qF "Full task read command: cat '$DMSGS_CANON/task-ok.md'"; then
+{ printf 'LONG-TASK\n'; head -c 900 /dev/zero | tr '\0' 'x'; } > "$DMSGS/long.md"; chmod 600 "$DMSGS/long.md"
+out=$(detect_run "$DMSGS/long.md")
+header=${out%%LONG-TASK*}
+if [ "$header" != "$out" ] && printf '%s' "$header" | grep -qF "Read the full text before you act: cat '$DMSGS_CANON/long.md'"; then
   pass "inline_read_command_before_body"
 else
   fail "inline_read_command_before_body" "expected canonical cat command ahead of the body, got: ${out:0:300}"
@@ -614,15 +617,15 @@ fi
 # 13a4: an apostrophe in the messages path stays one literal single-quoted operand
 QHOME=$(mktemp -d)/"it's home"
 mkdir -p "$QHOME/.claude/messages"
-printf 'QUOTED-TASK\n' > "$QHOME/.claude/messages/q.md"
+{ printf 'QUOTED-TASK\n'; head -c 900 /dev/zero | tr '\0' 'x'; } > "$QHOME/.claude/messages/q.md"
 chmod 600 "$QHOME/.claude/messages/q.md"
 qout=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%%1 msg:%s id:abcd1235] dispatch (1 lines)"}' "$QHOME/.claude/messages/q.md" \
   | env HOME="$QHOME" TMUX="fake-socket,0,0" CLAUDE_PLUGIN_ROOT="" bash "$HERE/detect-incoming-message.sh")
 qcmd=$(printf '%s' "$qout" | python3 -c '
 import json,re,sys
-m=re.search(r"Full task read command: (cat .*?)\n", json.loads(sys.stdin.read()).get("hookSpecificOutput",{}).get("additionalContext",""))
+m=re.search(r"before you act: (cat .*?)\n", json.loads(sys.stdin.read()).get("hookSpecificOutput",{}).get("additionalContext",""))
 print(m.group(1) if m else "")' 2>/dev/null)
-if [ -n "$qcmd" ] && [ "$(bash -c "$qcmd" 2>/dev/null)" = "QUOTED-TASK" ]; then
+if [ -n "$qcmd" ] && [ "$(bash -c "$qcmd" 2>/dev/null | head -1)" = "QUOTED-TASK" ]; then
   pass "read_command_quotes_apostrophe"
 else
   fail "read_command_quotes_apostrophe" "cmd=[$qcmd] out=${qout:0:300}"
@@ -635,7 +638,7 @@ import json,sys
 d=json.loads(sys.stdin.read())
 h=d.get("hookSpecificOutput",{})
 ok=(set(d)=={"hookSpecificOutput"} and h.get("hookEventName")=="UserPromptSubmit"
-    and "Full task read command" in str(h.get("additionalContext","")))
+    and "Read the full text" in str(h.get("additionalContext","")))
 print("OK" if ok else "BAD")' 2>/dev/null)
 if [ "$qshape" = "OK" ]; then
   pass "prompt_output_is_additional_context"
@@ -666,16 +669,17 @@ fi
 { printf 'HEAD-MARKER\n'; head -c 8000 /dev/zero | tr '\0' 'x'; printf '\n'; } > "$DMSGS/big.md"
 chmod 600 "$DMSGS/big.md"
 out=$(detect_run "$DMSGS/big.md")
-if echo "$out" | grep -q 'dispatch body truncated at 6000'; then
+if echo "$out" | grep -qF '[… 200 of 8012 characters shown]'; then
   pass "inline_body_truncated"
 else
   fail "inline_body_truncated" "expected inline truncation notice, got: ${out:0:200}"
 fi
 
-# 17: total emitted context is capped (~10k) — raise inline cap past it to force
+# 17: a raised inline cap stays below the 10k context cap and keeps the command
 out=$({ printf 'BIGHEAD\n'; head -c 12000 /dev/zero | tr '\0' 'y'; } > "$DMSGS/huge.md"; chmod 600 "$DMSGS/huge.md"; \
       detect_run "$DMSGS/huge.md" SESSION_CHAT_DISPATCH_INLINE_MAX=12000)
-if echo "$out" | grep -q 'truncated by session-chat'; then
+if echo "$out" | grep -qF '[… 200 of 12008 characters shown]' && echo "$out" | grep -qF "cat '$DMSGS_CANON/huge.md'" \
+   && ! echo "$out" | grep -q 'truncated by session-chat'; then
   pass "emit_cap_10k"
 else
   fail "emit_cap_10k" "expected emit cap truncation, got len=${#out}"
@@ -740,10 +744,10 @@ else
 fi
 
 # --- Test 21: true CHARACTER cap — boundary glyph preserved, no U+FFFD ---
-# 5999 ASCII + an emoji at char 6000 (+ a tail) with an inline cap of 6000 chars:
+# 199 ASCII + an emoji at char 200 (+ a tail) in a body above the inline cap:
 # the emoji must be kept WHOLE, the tail truncated, no U+FFFD introduced, valid JSON.
 UHOME=$(mktemp -d); UMSGS="$UHOME/.claude/messages"; mkdir -p "$UMSGS"
-{ head -c 5999 /dev/zero | tr '\0' 'a'; printf '\xf0\x9f\x98\x80'; head -c 40 /dev/zero | tr '\0' 'Z'; } > "$UMSGS/emoji.md"
+{ head -c 199 /dev/zero | tr '\0' 'a'; printf '\xf0\x9f\x98\x80'; head -c 6000 /dev/zero | tr '\0' 'Z'; } > "$UMSGS/emoji.md"
 chmod 600 "$UMSGS/emoji.md"
 uout=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%%1 msg:%s id:abcd9999] dispatch (1 lines)"}' "$UMSGS/emoji.md" \
   | env HOME="$UHOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="" SESSION_CHAT_DISPATCH_INLINE_MAX=6000 \
@@ -765,17 +769,13 @@ fi
 rm -rf "$UHOME"
 
 # --- Test 22: fan-in atomic claim — select-before-mutate, overflow never removed ---
-# Three ~3.3k dispatch bodies: hook 1 shows/removes the first two (third overflows
+# Three ~3.3k messages: hook 1 shows/removes the first two (third overflows
 # the ~9k surface budget and STAYS queued); hook 2 shows/removes the third.
 FHOME=$(mktemp -d); FMSGS="$FHOME/.claude/messages"; mkdir -p "$FMSGS/queue"
 PLUGROOT="$(cd "$HERE/.." && pwd)"
-for n in 1 2 3; do
-  { printf 'BODY%s-' "$n"; head -c 3300 /dev/zero | tr '\0' "$n"; printf '\n'; } > "$FMSGS/ftask$n.md"
-  chmod 600 "$FMSGS/ftask$n.md"
-done
 (
   source "$HERE/lib.sh"; export MESSAGES_DIR="$FMSGS"; export SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS=0
-  for n in 1 2 3; do seed_bound me "fid$n" dispatch peer "$FMSGS/ftask$n.md" "$FMSGS"; mark_message_ready me "fid$n" "$FMSGS"; done
+  for n in 1 2 3; do seed_bound me "fid$n" send peer "BODY$n-$(head -c 3300 /dev/zero | tr '\0' "$n")" "$FMSGS"; mark_message_ready me "fid$n" "$FMSGS"; done
 )
 run_detect_fanin() {
   printf '{"hook_event_name":"Stop"}' | env HOME="$FHOME" TMUX="fake,0,0" \
@@ -1262,7 +1262,7 @@ chmod 600 "$SP_MSGS/task.md"
 sp_out=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pane:%%1 msg:%s id:abc12345] dispatch (1 lines) — read msg file for full task id:abc12345"}' "$SP_MSGS/task.md" \
   | env HOME="$SP_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="" \
     bash "$HERE/detect-incoming-message.sh")
-if echo "$sp_out" | grep -q 'SPACE-PATH-BODY-OK' && echo "$sp_out" | grep -q 'trusted task file'; then
+if echo "$sp_out" | grep -q 'SPACE-PATH-BODY-OK' && echo "$sp_out" | grep -qF 'dispatch from [peer]'; then
   pass "msg_path_with_space"
 else
   fail "msg_path_with_space" "out=$sp_out"
@@ -1852,7 +1852,7 @@ cmb_out=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer pan
   | env HOME="$CMB_HOME" TMUX="fake,0,0" CLAUDE_PLUGIN_ROOT="$PLUGROOT" SESSION_CHAT_PANE_NAME=me \
     SESSION_CHAT_TARGET_MESSAGES_DIR="$CMB_MSGS" \
     bash "$HERE/detect-incoming-message.sh")
-if echo "$cmb_out" | grep -q 'trusted task file' && echo "$cmb_out" | grep -q 'CUSTOM-DIR-TASK-BODY' \
+if echo "$cmb_out" | grep -qF 'dispatch from [peer]' && echo "$cmb_out" | grep -q 'CUSTOM-DIR-TASK-BODY' \
    && [ ! -d "$CMB_HOME/.claude/messages" ]; then
   pass "custom_mailbox_live_dispatch_trusted"
 else
@@ -1907,8 +1907,8 @@ chb_b_out=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:peer p
   | env HOME="$CHB_FAKEHOME" TMUX="fake-socket,0,0" CLAUDE_HOME="$CH" CLAUDE_PLUGIN_ROOT="" \
     SESSION_CHAT_TARGET_MESSAGES_DIR="$CHB_OV" bash "$HERE/detect-incoming-message.sh")
 
-if echo "$chb_a_out" | grep -q 'trusted task file' && echo "$chb_a_out" | grep -q 'CLAUDE-HOME-FALLBACK-BODY' \
-   && echo "$chb_b_out" | grep -q 'trusted task file' && echo "$chb_b_out" | grep -q 'OVERRIDE-BEATS-CLAUDE-HOME-BODY'; then
+if echo "$chb_a_out" | grep -qF 'dispatch from [peer]' && echo "$chb_a_out" | grep -q 'CLAUDE-HOME-FALLBACK-BODY' \
+   && echo "$chb_b_out" | grep -qF 'dispatch from [peer]' && echo "$chb_b_out" | grep -q 'OVERRIDE-BEATS-CLAUDE-HOME-BODY'; then
   pass "lib_less_claude_home_fallback_and_override_precedence"
 else
   fail "lib_less_claude_home_fallback_and_override_precedence" "a_out=$chb_a_out b_out=$chb_b_out"
@@ -2355,9 +2355,9 @@ printf '[re:bbbb2223] control task\n' > "$D_MSGS/control-task.md"; chmod 600 "$D
 d_out_d=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"[from:attacker pane:%%2 msg:%s id:22222225] dispatch (1 lines) — read msg file for full task id:22222225"}' \
   "$D_MSGS/control-task.md" | d_hook)
 if d_row_is bbbb2222 attacker 22222224 && d_row_is bbbb2223 attacker 22222225 && [ -z "$(d_rows cccc3333)" ] \
-   && echo "$d_out_c" | grep -qF 'real-task.md' && ! echo "$d_out_c" | grep -qF 'decoy-task.md' \
+   && echo "$d_out_c" | grep -qF 'real task' && ! echo "$d_out_c" | grep -qF 'decoy task' \
    && echo "$d_out_c" | grep -qF 'dispatch from [attacker]' && ! echo "$d_out_c" | grep -qF '[peer]' \
-   && echo "$d_out_d" | grep -qF 'control-task.md'; then
+   && echo "$d_out_d" | grep -qF 'control task'; then
   pass "incoming_dispatch_notification_metadata_decoy_ignored_with_control"
 else
   fail "incoming_dispatch_notification_metadata_decoy_ignored_with_control" "rows=$(cat "$D_MSGS/replies-log.tsv" 2>/dev/null) out=$d_out_c"

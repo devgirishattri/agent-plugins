@@ -6,7 +6,22 @@
 # Header: recipient, instance, sender, instance, type, created_ms, initial state.
 # Only a legacy hold may have an unbound recipient. It can never be released.
 # Events: time_ms, event, detail. No payloads in this ledger. A torn event
-# prevents further claims, including on restart.
+# prevents further claims, including on restart. Two events give the class of a
+# message: "blocked quiet" and "adopted task:ID:STATE[:COUNT]" for a Scheduler notice.
+
+# The sending helper sets the class of its message. An inherited variable never
+# does, because it would also change every later message.
+DELIVERY_QUIET=0 DELIVERY_NOTICE=""
+delivery_quiet() { DELIVERY_QUIET=1; }
+
+# delivery_notice <reply-id> <file or text>: Scheduler passes "MARK FILE" or
+# "MARK TEXT" in SESSION_CHAT_TASK_NOTICE. Accept the mark only for that same file
+# or text, and never for a reply. No child process inherits it.
+delivery_notice() {
+  local mark="${SESSION_CHAT_TASK_NOTICE:-}"
+  unset SESSION_CHAT_TASK_NOTICE
+  if [ -z "$1" ] && [[ "$mark" == *" $2" ]] && [[ "${mark%" $2"}" =~ ^[a-zA-Z0-9_.:-]+$ ]]; then DELIVERY_NOTICE=${mark%" $2"}; fi
+}
 
 delivery_identity() {
   local pane="$1" name="$2" line server created actual pid label
@@ -58,7 +73,7 @@ _delivery_read() {
   local identity='^[0-9]+:[0-9]+:%[0-9]+:[0-9]+$'
   [[ "$id" =~ ^[a-zA-Z0-9_-]+$ ]] || return 1
   private_record_state "$file" "$dir" "$dir/deliveries" || return 1
-  D_TRANSPORT=queued D_REASON=none D_DETAIL=none D_REPLY=none
+  D_TRANSPORT=queued D_REASON=none D_DETAIL=none D_REPLY=none D_TASK="" D_WAS="" D_COUNT=""
   {
     IFS=$'\t' read -r D_TO D_TARGET D_FROM D_ORIGIN D_KIND D_CREATED D_STATE extra || return 1
     [[ "$D_TO" =~ ^[a-zA-Z0-9_-]+$ && "$D_FROM" =~ ^[a-zA-Z0-9_-]+$ &&
@@ -72,7 +87,11 @@ _delivery_read() {
         staged|submitted|blocked|uncertain) D_TRANSPORT=$event D_REASON=$detail ;;
         emitting|received|held|pending|confirmed|superseded) D_STATE=$event D_DETAIL=$detail ;;
         reply|late-reply) D_REPLY="$event:$detail" ;;
-        clear|adopted) ;;
+        adopted)
+          if [[ "$detail" =~ ^task:([a-zA-Z0-9][a-zA-Z0-9_.-]*):(assigned|review|done|blocked)(:([0-9]+))?$ ]]; then
+            D_TASK=${BASH_REMATCH[1]} D_WAS=${BASH_REMATCH[2]} D_COUNT=${BASH_REMATCH[4]}
+          fi ;;
+        clear) ;;
         *) return 1 ;;
       esac
     done
@@ -116,6 +135,8 @@ delivery_enqueue() {
      ! grep -q "^$id"$'\t' "$tmp" &&
      emit_queue_record "$id" "$kind" "$from" "$(now_ms)" "$(queue_priority_value)" "$(queue_expires_at_ms)" "$payload" >> "$tmp" &&
      _delivery_create "$dir" "$id" "$to" "$target" "$from" "$origin" "$kind" &&
+     { [ "$DELIVERY_QUIET" != 1 ] || _delivery_event "$dir" "$id" blocked quiet; } &&
+     { [ -z "$DELIVERY_NOTICE" ] || _delivery_event "$dir" "$id" adopted "task:$DELIVERY_NOTICE"; } &&
      mv -f "$tmp" "$qf"; then
     rc=0
   fi
@@ -289,8 +310,31 @@ delivery_cleanup_eligible() {
   fi
 }
 
+# delivery_outdated <message-id>: a task can move on while its notice waits. If it
+# did, print the task and its state. Only the mark of Scheduler makes a message a
+# notice. Scheduler records a state before it sends the notice, and the mark counts
+# how often the ledger had recorded that state. It records an assignment after
+# sending it, together with the message ID. So an assignment stays current until
+# the ledger names its message. The contract engine records everything first. Every
+# notice stays current for the agent that has the task.
+delivery_outdated() {
+  local past
+  [ -n "$D_TASK" ] && [ -n "${SESSION_SCHEDULER_HOME:-}" ] && command -v jq >/dev/null 2>&1 || return 1
+  past=$(jq -er --arg id "$D_TASK" --arg was "$D_WAS" --arg me "$D_TO" --arg message "$1" --argjson known "${D_COUNT:-null}" '
+    select(.id == $id) | .status as $now | .assignee as $owner
+    | select(($now == "assigned" and $owner == $me) | not)
+    | select(if $was == "assigned" then has("contract") or any(.history[]?; .message == $message)
+        else $now != $was or ($known != null and ([.history[]? | select(.event == $was)] | length) > $known) end)
+    | "\($id) is now " + (if $now == "assigned" then "assigned to \($owner)" elif $now == "review" then "in review" else $now end)
+  ' "$SESSION_SCHEDULER_HOME/tasks/$D_TASK.json" 2>/dev/null) &&
+    [[ "$past" =~ ^[a-zA-Z0-9_.:\ -]+$ ]] && printf '%s\n' "$past"
+}
+
+# Print ID, type, sender, class and payload. Only the class "now" may wake an
+# agent or continue its turn. "quiet" is the choice of the sender. "past" names
+# the new state of a task that moved on.
 delivery_candidates() {
-  local recipient="$1" instance="$2" id type from payload seen=""
+  local recipient="$1" instance="$2" id type from payload class past seen=""
   [ -n "$instance" ] || return 0
   if declare -F peek_inbox >/dev/null; then
     peek_inbox "" "$recipient"
@@ -308,7 +352,10 @@ delivery_candidates() {
       trusted_message_file "$payload" "$from" "$id" || continue
     fi
     seen="$seen $id"
-    printf '%s\t%s\t%s\t%s\n' "$id" "$type" "$from" "$payload"
+    class=now
+    [ "$D_REASON" != quiet ] || class=quiet
+    if past=$(delivery_outdated "$id"); then class="past $past"; fi
+    printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$type" "$from" "$class" "$payload"
   done
 }
 

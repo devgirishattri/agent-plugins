@@ -15,8 +15,8 @@ Every plugin below ships for both providers at the same version number.
 | Plugin | Version | Purpose |
 |--------|---------|---------|
 | `session-manager` | 2.0.1 | List local sessions and delete sessions with explicit confirmation. |
-| `session-chat` | 0.24.2 | Name tmux panes, send messages and filter optional task updates |
-| `session-scheduler` | 0.10.1 | Assign and review tasks, retain decisions and reserve shared resources |
+| `session-chat` | 0.25.0 | Name tmux panes, send messages and filter optional task updates |
+| `session-scheduler` | 0.11.0 | Assign and review tasks, retain decisions and reserve shared resources |
 | `knowledge` | 0.10.0 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
 | `session-workspace` | 0.35.3 | Manage tmux workers, services and Chrome DevTools, report usage and coordinate reviews |
 | `chronos` | 0.2.0 | Inject fresh current date/time context with every prompt for time/day-aware agents |
@@ -397,9 +397,13 @@ A request can arrive after the recipient's `Stop` hook reads the inbox but
 before the pane becomes idle. The Claude monitor announces it. On Codex, it
 waits for the next `UserPromptSubmit` or `Stop` event.
 
+Only a message that needs action wakes an agent or continues its turn. A
+message sent with `--quiet`, a courtesy acknowledgement and a notice of a task
+that moved on wait for the next message or prompt.
+
 | Result | Evidence and action |
 |---|---|
-| `Queued` | The request is durable. The wake was blocked. Wait for the recipient hook. |
+| `Queued` | The request is durable. The wake was blocked, or the message is quiet. Wait for the recipient hook. |
 | `Unsubmitted` or `Uncertain`, exit 4 | The wake is staged or its outcome is unknown. Leave input alone. Reconcile the ID. |
 | `Submitted` | The bound hook saw the exact wake prompt, or Chat saw its transcript echo with the composer clear, including during a busy turn. Check receipt separately. |
 | `received` | The verified recipient hook wrote its output. Agent execution and completion remain unverified. |
@@ -754,10 +758,9 @@ before relaunching.
 
 With session-workspace 0.20.1 and session-chat 0.19.1 or later, executors and
 reviewers can read complete file dispatches using one literal command such as
-`cat '<absolute-message-path>'`. The incoming hook prints that command before
-the inline body, so the complete task remains available when either the
-`SESSION_CHAT_DISPATCH_INLINE_MAX` limit or the total hook-context limit is hit.
-The inline limit affects only the preview.
+`cat '<absolute-message-path>'`. The incoming hook prints that command for a
+body above `SESSION_CHAT_DISPATCH_INLINE_MAX`, with the first 200 characters.
+It shows a shorter body in full.
 
 The transport stores a separate copy. Stage long messages as data in a
 private temporary file or your own `drafts/<pane-name>/` directory inside
@@ -867,7 +870,7 @@ or reload the session. Command-scoped exports affect only that invocation.
 | `SESSION_CHAT_LOCK_TIMEOUT_MS` | Derived | Per-target send-lock wait budget. When unset, it is derived from the send budget and resets when the lock holder changes; an explicitly configured value is a hard cap. |
 | `SESSION_CHAT_QUEUE_RECOVERY_GRACE_MS` | `Legacy` | New requests are eligible immediately. |
 | `SESSION_CHAT_RECENT_ID_TTL_MS` | `600000` | Legacy duplicate suppression window. Managed ID history survives this window. |
-| `SESSION_CHAT_DISPATCH_INLINE_MAX` | `6000` | Maximum trusted dispatch-body characters shown inline. |
+| `SESSION_CHAT_DISPATCH_INLINE_MAX` | `600` | Largest dispatch body shown in full, from 256 to 8000 characters. A longer one shows its first 200 characters and the command that reads the file. |
 | `SESSION_CHAT_ARCHIVE_RETENTION_DAYS` | `30` | Retention for daily searchable message-archive files. |
 | `SESSION_CHAT_KEEP_DRAFTS` | `0` | Set to `1` to retain eligible own-pane drafts after durable dispatch. Otherwise, the transport checks source identity and SHA-256 before removing them. Other prompt files are retained. |
 | `SESSION_CHAT_SKIP_VERIFY` | `Ignored` | Composer checks always apply. |

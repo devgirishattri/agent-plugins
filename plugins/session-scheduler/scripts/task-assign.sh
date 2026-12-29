@@ -291,9 +291,12 @@ fi
 
 # A durable queue entry survives uncertain wake submission (status 4).
 # Keep the prompt and record the assignment. Only a hard failure rolls back.
-DISPATCH_UNSUBMITTED=0
-session_chat_dispatch "$PANE" "$PROMPT_FILE"
-DISPATCH_RC=$?
+# The caller already has its own work, so a self-assignment sends no message.
+DISPATCH_UNSUBMITTED=0 DISPATCH_RC=0 DISPATCH_OUT=""
+if [ "$PANE" != "$ASSIGNER" ]; then
+  DISPATCH_OUT=$(session_chat_dispatch "$PANE" "$PROMPT_FILE" "$ID:assigned"); DISPATCH_RC=$?
+  [ -z "$DISPATCH_OUT" ] || printf '%s\n' "$DISPATCH_OUT"
+fi
 if [ "$DISPATCH_RC" = "$SESSION_CHAT_UNSUBMITTED" ]; then
   DISPATCH_UNSUBMITTED=1
 elif [ "$DISPATCH_RC" != 0 ]; then
@@ -363,7 +366,7 @@ if ! task_write "$ID" "$UPDATED_JSON"; then
   echo "ERROR: dispatch succeeded but ledger update failed for $ID. Inspect $(task_path "$ID")." >&2
   exit 1
 fi
-if ! task_set_status_unlocked "$ID" "assigned" "$ASSIGNER" "dispatched to $PANE"; then
+if ! task_set_status_unlocked "$ID" "assigned" "$ASSIGNER" "dispatched to $PANE" "" "$(dispatch_message_id "$DISPATCH_OUT")"; then
   task_unlock "$ID"
   echo "ERROR: dispatch succeeded but status update failed for $ID. Inspect $(task_path "$ID")." >&2
   exit 1
@@ -380,6 +383,7 @@ echo "  ledger:   $SCHED_HOME_ABS"
 [ -n "$CONTEXT_DIR" ] && echo "  context:  $CONTEXT"
 [ -n "$REVIEWER" ] && echo "  reviewer: $REVIEWER (auto-dispatched on /task-review)"
 [ -n "$WORKFLOW" ] && echo "  workflow: $WORKFLOW"
+[ "$PANE" != "$ASSIGNER" ] || echo "  dispatch: none, this is your own task"
 [ "$DISPATCH_UNSUBMITTED" = 1 ] && echo "  dispatch: unsubmitted in $PANE (queued, do not re-run /task-assign)"
 echo
 echo "Track with: /task-status $ID"

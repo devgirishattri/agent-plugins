@@ -93,11 +93,15 @@ harden_messages_dir() {
   # trust an existing marker as proof the tree was already migrated.
   safe_messages_file "$marker" || return 1
   [ -e "$marker" ] && return 0
-  find "$dir" -type d ! -type l -exec chmod 700 {} + 2>/dev/null || return 1
-  find "$dir" -type f ! -type l -exec chmod 600 {} + 2>/dev/null || return 1
   # Atomic no-clobber create (O_EXCL) so a marker swapped in mid-migration is
-  # never followed, then re-validate what we actually created.
-  ( set -o noclobber; : > "$marker" ) 2>/dev/null || return 1
+  # never followed. Several first senders can migrate at once. A step can then
+  # fail because another sender finished, and only its marker proves that.
+  {
+    find "$dir" -type d ! -type l -exec chmod 700 {} + &&
+      find "$dir" -type f ! -type l -exec chmod 600 {} + &&
+      ( set -o noclobber; : > "$marker" )
+  } 2>/dev/null || [ -e "$marker" ] || return 1
+  # Validate the marker again, whoever created it.
   safe_messages_file "$marker" || return 1
   return 0
 }

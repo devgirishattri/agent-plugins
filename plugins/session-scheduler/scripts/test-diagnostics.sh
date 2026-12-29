@@ -582,8 +582,9 @@ finish "diag_duration_record_failed_with_control"
 # Ordinary ack outcomes for each helper: failed, inline-fallback, queued/delivered control.
 new_fx
 for h in $HELPERS; do
-  mk_task assigned rev1
-  [ "$h" = task-review.sh ] && TARGS=(sha) || TARGS=(why)
+  # A review tells the assigner only when no reviewer has the request.
+  if [ "$h" = task-review.sh ]; then TARGS=(sha) REV=""; else TARGS=(why) REV=rev1; fi
+  mk_task assigned $REV
   RUN_ENV=(DG_D_boss1=fail DG_S_boss1=fail); run worker1 "$h" "$TID" "${TARGS[@]}"
   ck "$h rc" [ "$RC" = 0 ]
   dg_expect 1 sched.notify.failed assigner_ack notify partial true; dg_notif 1 assigner_ack failed failed; human_first
@@ -591,13 +592,13 @@ for h in $HELPERS; do
   dg_n 1
   ck "$h transports" [ "$(tcount dispatch boss1)" = 1 ] ; ck "$h send" [ "$(tcount send boss1)" = 1 ]
   ck "$h ack recorded failed" [ "$(jq -r .meta.last_ack.status "$(tf "$TID")")" = failed ]
-  mk_task assigned rev1
+  mk_task assigned $REV
   RUN_ENV=(DG_D_boss1=fail DG_S_boss1=ok); run worker1 "$h" "$TID" "${TARGS[@]}"
   ck "$h inline rc" [ "$RC" = 0 ]
   dg_expect 1 sched.notify.inline_fallback assigner_ack notify partial true; dg_notif 1 assigner_ack inline-fallback inline-fallback
   ck "$h inline transports" [ "$(tcount dispatch boss1)" = 1 ] ; ck "$h inline send" [ "$(tcount send boss1)" = 1 ]
   for mode in delivered queued queued3; do
-    mk_task assigned rev1
+    mk_task assigned $REV
     RUN_ENV=(DG_D_boss1="$mode"); run worker1 "$h" "$TID" "${TARGS[@]}"
     ck "$h $mode control rc" [ "$RC" = 0 ]; dg_none
     ck "$h $mode recorded dispatched" [ "$(jq -r .meta.last_ack.status "$(tf "$TID")")" = dispatched ]
@@ -844,10 +845,12 @@ mk_task assigned rev1; run worker1 task-review.sh "$TID" "sha1"; ck "control rc"
 finish "diag_review_record_failed_with_control"
 
 # Failed dispatch AND failed attempt record: two independent operations, two lines.
+# The assigner is told instead, and the lock also blocks the record of that ack.
 new_fx
 mk_task assigned rev1
 RUN_ENV=(DG_D_rev1=fail DG_HOOK_rev1="$ROOT/hook-lock.sh" DG_LOCK_ID="$TID" SESSION_SCHEDULER_LOCK_TIMEOUT_SECS=1); run worker1 task-review.sh "$TID" "sha1"
-ck rc [ "$RC" = 0 ]; dg_n 2
+ck rc [ "$RC" = 0 ]; dg_n 3
+dg_expect 3 sched.bookkeeping.last_ack_failed bookkeeping notify partial true; dg_notif 3 assigner_ack delivered unknown
 dg_expect 1 sched.review.dispatch_failed reviewer_request notify partial true; dg_notif 1 reviewer_request failed unknown
 dg_expect 2 sched.bookkeeping.reviewer_metadata_failed bookkeeping notify partial true; dg_notif 2 reviewer_request failed unknown; dg_also 2 sched.lock.timeout
 ck "first line does not inherit the lock fault" [ "$(dgf 1 '.also | length')" = 0 ]
@@ -896,20 +899,21 @@ mk_task assigned rev1; run worker1 task-review.sh "$TID" "sha1"
 ck "control rc" [ "$RC" = 0 ]; dg_none; ck "control reviewer dispatched" [ "$(tcount dispatch rev1)" = 1 ]
 finish "fix2_review_packet_write_checked_no_dispatch_with_controls"
 
-# Independent operations: assigner failure never contaminates the reviewer line.
+# A queued request is at the reviewer, so the assigner is not told.
 new_fx
 mk_task assigned rev1
 RUN_ENV=(DG_D_boss1=fail DG_S_boss1=fail DG_D_rev1=queued); run worker1 task-review.sh "$TID" "sha1"
-ck rc [ "$RC" = 0 ]; dg_n 1
-dg_expect 1 sched.notify.failed assigner_ack notify partial true; dg_notif 1 assigner_ack failed failed
+ck rc [ "$RC" = 0 ]; dg_none
 ck "reviewer queued recorded" [ "$(rv_meta "$TID" review_dispatch_status)" = queued ]
-ck "assigner: 1 dispatch 1 send" [ "$(tcount dispatch boss1)" = 1 ] && ck "assigner send" [ "$(tcount send boss1)" = 1 ]
+ck "assigner: no dispatch" [ "$(tcount dispatch boss1)" = 0 ] && ck "assigner send" [ "$(tcount send boss1)" = 0 ]
 ck "reviewer: 1 dispatch 0 send" [ "$(tcount dispatch rev1)" = 1 ] && ck "reviewer send" [ "$(tcount send rev1)" = 0 ]
 mk_task assigned rev1
 RUN_ENV=(DG_D_boss1=fail DG_S_boss1=fail DG_D_rev1=fail DG_S_rev1=fail); run worker1 task-review.sh "$TID" "sha1"
-dg_n 2; dg_expect 1 sched.notify.failed assigner_ack notify partial true
-dg_expect 2 sched.review.dispatch_failed reviewer_request notify partial true
-ck "reviewer line has no assigner codes" [ "$(dgf 2 '.also | length')" = 0 ]
+# Independent operations: a failure of one never contaminates the line of the other.
+dg_n 2; dg_expect 1 sched.review.dispatch_failed reviewer_request notify partial true
+dg_expect 2 sched.notify.failed assigner_ack notify partial true; dg_notif 2 assigner_ack failed failed
+ck "reviewer line has no assigner codes" [ "$(dgf 1 '.also | length')" = 0 ]
+ck "assigner: 1 dispatch 1 send" [ "$(tcount dispatch boss1)" = 1 ] && ck "assigner send" [ "$(tcount send boss1)" = 1 ]
 ck "reviewer: no inline send" [ "$(tcount send rev1)" = 0 ]
 finish "diag_combination_assigner_failed_reviewer_queued_or_failed_independent"
 
@@ -1176,7 +1180,7 @@ ck "for is exactly assigner_ack" [ "$(dgf 1 .notification.for)" = assigner_ack ]
 release_locks
 mk_task assigned rev1
 RUN_ENV=(DG_D_rev1=fail DG_HOOK_rev1="$ROOT/hook-lock.sh" DG_LOCK_ID="$TID" SESSION_SCHEDULER_LOCK_TIMEOUT_SECS=1); run worker1 task-review.sh "$TID" "sha1"
-dg_n 2; dg_expect 2 sched.bookkeeping.reviewer_metadata_failed bookkeeping notify partial true; dg_notif 2 reviewer_request failed unknown
+dg_n 3; dg_expect 2 sched.bookkeeping.reviewer_metadata_failed bookkeeping notify partial true; dg_notif 2 reviewer_request failed unknown
 ck "for is exactly reviewer_request" [ "$(dgf 2 .notification.for)" = reviewer_request ]
 release_locks
 # no emitted record anywhere uses a value outside the closed enum (validator is the schema)
@@ -1199,11 +1203,11 @@ CHAT_USE="$CHAT_OLDVER"; run worker1 task-review.sh "$TID" "sha1"
 ck "floor: rc 0" [ "$RC" = 0 ]
 ck "floor: no dispatch script ran for either route" [ "$(tcount dispatch boss1)" = 0 ] && ck "floor: reviewer" [ "$(tcount dispatch rev1)" = 0 ]
 dg_n 2
-dg_expect 1 sched.notify.inline_fallback assigner_ack notify partial true; dg_notif 1 assigner_ack inline-fallback inline-fallback
+dg_expect 1 sched.review.dispatch_failed reviewer_request notify partial true; dg_notif 1 reviewer_request null failed
+dg_expect 2 sched.notify.inline_fallback assigner_ack notify partial true; dg_notif 2 assigner_ack inline-fallback inline-fallback
 ck "floor: the inline send really ran" [ "$(tcount send boss1)" = 1 ]
-dg_expect 2 sched.review.dispatch_failed reviewer_request notify partial true; dg_notif 2 reviewer_request null failed
 mk_task assigned rev1; run worker1 task-review.sh "$TID" "sha1"
-ck "floor control: supported install dispatches both routes" [ "$(tcount dispatch boss1)" = 1 ] && ck "control reviewer" [ "$(tcount dispatch rev1)" = 1 ]
+ck "floor control: supported install dispatches to the reviewer alone" [ "$(tcount dispatch boss1)" = 0 ] && ck "control reviewer" [ "$(tcount dispatch rev1)" = 1 ]
 dg_none
 # the ack alone: floor refusal then a failing inline send => the send script DID run => failed
 mk_task assigned

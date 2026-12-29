@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # dispatch-to-session.sh — Send a task to an existing named session via file-based messaging
-# Usage: dispatch-to-session.sh [--priority high|normal] [--ttl MINUTES] [--reply-to ID] [--task TASK_ID] <target-name> <prompt-file>
+# Usage: dispatch-to-session.sh [--priority high|normal] [--ttl MINUTES] [--reply-to ID] [--task TASK_ID] [--quiet] <target-name> <prompt-file>
 #   --priority high  queued recovery surfaces this before normal messages
 #   --ttl MINUTES    if still queued after this window, drop instead of surfacing
+#   --quiet          information that needs no action: it waits for the next
+#                    actionable message or prompt and never wakes the recipient
 #   --reply-to ID    prepend a single [re:ID] correlation token (8-16 hex) to the
 #                    task body; also surfaced into the notification so a long
 #                    (dispatched) reply correlates on the original sender's side
@@ -24,6 +26,7 @@ while [ $# -gt 0 ]; do
       shift
       export SESSION_CHAT_PRIORITY="${1:-normal}"
       ;;
+    --quiet) delivery_quiet ;;
     --ttl)
       shift
       _ttl_min=$(normalize_positive_int "${1:-0}" 0)
@@ -52,6 +55,7 @@ done
 
 TARGET_NAME="${1:-}"
 PROMPT_FILE="${2:-}"
+delivery_notice "$REPLY_TO" "$PROMPT_FILE"
 
 if [ -z "$TARGET_NAME" ] || [ -z "$PROMPT_FILE" ]; then
   echo "ERROR: Usage: dispatch-to-session.sh <target-name> <prompt-file>"

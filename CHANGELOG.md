@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased — Chat 0.25.0 and Scheduler 0.11.0
+
+- `Stop` continues a turn only for a message that needs action. The hook shows
+  the other waiting messages with it, or at the next prompt. The same rule
+  applies to the Claude monitor. See
+  [what can wake an agent](plugins/session-chat/references/delivery.md#what-can-wake-an-agent).
+- `--quiet` on `send`, `dispatch` and `reply` marks information that needs no
+  action. Chat types nothing for it. `routine` and `acknowledgement` updates
+  are quiet.
+- Scheduler marks its notices with their task and state. Chat checks waiting
+  notices against the ledger. Notices of a task that moved on share one line
+  with the task, its state and the message IDs. A reply never counts as such a
+  notice.
+- The hook shows a dispatch of up to 600 characters in full, down from 6000. A
+  longer one shows its first 200 characters and the command that reads the
+  file. Set `SESSION_CHAT_DISPATCH_INLINE_MAX` from 256 to 8000 to change the
+  limit. The rules for peer content appear once for each batch.
+- `delivery-status.sh` starts with `stage=`: `queued`, `received`,
+  `acknowledged` or `completed`. `pane-health` no longer counts quiet messages
+  as a backlog.
+- Scheduler 0.11.0 no longer sends "ready for REVIEW" to the assigner when a
+  reviewer received the request. The verdict still notifies the assigner. A
+  task that you assign to your own pane sends no message. Acknowledgements
+  contain one line.
+- The first messages to a new Claude message store no longer fail when several
+  agents send them at the same moment.
+- Dispatch files, the archive, delivery history and the ledger keep every
+  record. An assignment in the ledger now also names its message. The other
+  stored formats do not change. Sessions on an older version still
+  treat every message as actionable. To roll back, reinstall the previous
+  versions.
+- Start a new Claude session or run `/reload-plugins`. Restart Codex and review
+  its changed hooks. Codex can install an update while its sessions run. Those
+  sessions then lose their hooks until you restart them.
+
 ## Unreleased — Chat 0.24.2 and Workspace 0.35.3
 
 - Chat 0.24.2 can start a turn without the input line. Delivery no longer

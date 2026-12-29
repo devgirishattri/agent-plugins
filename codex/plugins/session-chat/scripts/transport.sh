@@ -258,6 +258,12 @@ queue_and_wake() {
   # shellcheck disable=SC2034  # consumed by send-message.sh
   CHAT_MESSAGE_ID="$id"
   WAKE_PENDING=""
+  # A task can move on before its notice is sent. That needs no wake either.
+  if [ "$DELIVERY_QUIET" = 1 ] || { _delivery_read "$dir" "$id" && delivery_outdated "$id" > /dev/null; }; then
+    WAKE_REASON=quiet
+    log_sent_message "$id" "$from" "$name" "$kind" queued "$body" private
+    return 3
+  fi
   WAKE_REASON=lock
   publish_notice "$dir" "$name" "$id" "$wake" 2>/dev/null && noticed=1
   if await_new_codex "$pane" "$name" "$identity"; then
@@ -287,7 +293,12 @@ report_wake() {
   if [ -n "${WAKE_PENDING:-}" ]; then pending=" $WAKE_PENDING"; fi
   case "$rc" in
     0) printf 'Submitted%s wake to %s. Check delivery-status.sh for recipient receipt.' "$action" "$target" ;;
-    3) printf 'Queued%s to %s (blocked: %s%s). Wait for the recipient hook. Do not resend.' "$action" "$target" "${WAKE_REASON:-unknown}" "$pending" ;;
+    3)
+      if [ "${WAKE_REASON:-}" = quiet ]; then
+        printf 'Queued%s to %s (quiet). It appears there with the next message or prompt.' "$action" "$target"
+        return
+      fi
+      printf 'Queued%s to %s (blocked: %s%s). Wait for the recipient hook. Do not resend.' "$action" "$target" "${WAKE_REASON:-unknown}" "$pending" ;;
     4)
       if [ "${WAKE_REASON:-}" = visible ] || [ "${WAKE_REASON:-}" = lock ]; then noun=Unsubmitted; else noun=Uncertain; fi
       printf '%s%s to %s (%s). Check delivery-status.sh and the pane. Do not resend or press Enter.' "$noun" "$action" "$target" "${WAKE_REASON:-unknown}" ;;

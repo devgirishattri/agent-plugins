@@ -59,7 +59,8 @@ The ordinary transition requires `assigned`. A contracted review requires the as
 The packet and transport records depend on the task type.
 An ordinary review routes to a distinct configured reviewer. It includes the note, shared ledger home and the original assignment when the stored prompt passes the read checks. A queued ordinary reviewer dispatch, including status 4, records `queued`. For status 4, involve the user only if staged input still blocks delivery. Never submit a provider choice. The contracted packet contains the task and generation, note, ledger path and review instructions. Its successful dispatch, including status 4, records `contract.review_delivery=delivered`. A reported contract delivery failure marks the task blocked and the phase uncertain. Inspect it and reconcile through the owner.
 
-On an ordinary task an eligible assigner can receive a separate lifecycle acknowledgement.
+On an ordinary task, the assigner gets an acknowledgement only when no reviewer
+received the request. Otherwise, the verdict notifies the assigner.
 `meta.last_ack` records the outcome independently of reviewer-dispatch metadata.
 A contracted review dispatches to the reviewer only.
 An assigner-ack failure does not undo review or authorize rerunning the transition.

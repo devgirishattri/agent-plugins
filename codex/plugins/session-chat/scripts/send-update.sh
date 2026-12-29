@@ -85,6 +85,9 @@ if [ "$KNOWN" -eq 1 ] && [ -n "${SESSION_CHAT_NOTIFICATIONS:-}" ]; then
   fi
 fi
 
+# These two never need an answer or an extra turn.
+case "$EVENT" in routine|acknowledgement) delivery_quiet ;; esac
+
 ensure_tmux
 SENDER=$(get_my_name) || exit 1
 # Two first users of a new store can collide while it is set up. The one that

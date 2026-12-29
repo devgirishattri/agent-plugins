@@ -399,9 +399,7 @@ expected_ack_file="$SESSION_SCHEDULER_HOME/prompts/$ID-ack-done.md"
 if [ "$status" = "done" ] && [ "$hist_last" = "done" ] \
    && [ "$ack_status" = "dispatched" ] && [ "$ack_event" = "done" ] && [ "$ack_target" = "test-orchestrator" ] \
    && [ "$ack_file" = "$expected_ack_file" ] && [ -f "$expected_ack_file" ] \
-   && grep -qF "task $ID (smoke-task-1) done by worker-actor — all done" "$expected_ack_file" \
-   && grep -qF "Claude: /session-scheduler:task-status $ID" "$expected_ack_file" \
-   && grep -qF "Codex:  \$session-scheduler:task-status $ID" "$expected_ack_file" \
+   && [ "$(cat "$expected_ack_file")" = "task $ID (smoke-task-1) done by worker-actor — all done" ] \
    && [ ! -f "$DONE_ACK_SEND_SENTINEL" ]; then
   pass "task_done"
 else
@@ -2070,7 +2068,7 @@ jq -e --arg ev "$VD_EV" --arg art "$VD_ART" --arg sha "$VD_DRAFT_SHA" --arg r "$
 VD_N="$VD_LOG/dispatch-1.md"
 [[ "$(head -1 "$VD_N")" == "[task:$VD_ID] [event:$VD_EV] Verdict-é"* ]] && [ -z "$(sed -n 2p "$VD_N")" ] \
   && grep -qF 'second line: $(touch' "$VD_N" && grep -qF 'third paragraph — ünïcode ✓' "$VD_N" \
-  && grep -qF "task-status $VD_ID" "$VD_N" && ! grep -qF '[re:' "$VD_N" && [ ! -e "$VD_LOG/send.log" ] || vd_bad="$vd_bad [notification body: $(head -3 "$VD_N")]"
+  && ! grep -qF "task-status $VD_ID" "$VD_N" && ! grep -qF '[re:' "$VD_N" && [ ! -e "$VD_LOG/send.log" ] || vd_bad="$vd_bad [notification body: $(head -3 "$VD_N")]"
 [ ! -e "$VD_ROOT/PWNED" ] || vd_bad="$vd_bad [body executed]"
 # the draft was consumed after the commit
 [ ! -e "$VD_DRAFT" ] && echo "$vd_done_out" | grep -qF "Removed delivered draft" || vd_bad="$vd_bad [draft not consumed: $vd_done_out]"
@@ -2545,16 +2543,16 @@ US_F=$(vd_tf "$us_id")
   && [ -f "$VD_HOME/prompts/$us_id.md" ] && [ "$(vd_ndisp)" = 1 ] && [ ! -e "$VD_LOG/send.log" ] \
   && echo "$us_out" | grep -qF "Check delivery and pane 'executor-1'" && echo "$us_out" | grep -qF 'dispatch: unsubmitted'; } \
   || vd_bad="$vd_bad [assign rc=$us_rc status=$(jq -r .status "$US_F") prompt=$([ -f "$VD_HOME/prompts/$us_id.md" ] && echo kept || echo gone) out=$us_out]"
-# task-review: the reviewer packet is recorded as queued with its request id, the
-# assigner ack is recorded dispatched/queued, no inline send, and a rerun does not
-# dispatch again.
+# task-review: the reviewer packet is recorded as queued with its request id, no
+# inline send, and a rerun does not dispatch again. The reviewer has the request,
+# so the assigner gets no ack.
 vd_reset_log
 ur_out=$(VD_MODE=unsubmitted4 vd executor-1 task-review.sh "$us_id" "sha abc" 2>&1); ur_rc=$?
 { [ "$ur_rc" = 0 ] && [ "$(jq -r .status "$US_F")" = review ] \
   && jq -e '.meta.review_dispatch_status == "queued" and (.meta.review_dispatched_at | type) == "string" and .meta.review_request_msg_id == "dddddddddddddddd" and .meta.review_dispatch_error == null' "$US_F" >/dev/null 2>&1 \
-  && jq -e '.meta.last_ack.status == "dispatched"' "$US_F" >/dev/null 2>&1 \
-  && [ "$(vd_ndisp)" = 2 ] && [ ! -e "$VD_LOG/send.log" ] \
-  && echo "$ur_out" | grep -qF "Check delivery and pane 'reviewer-1'" && echo "$ur_out" | grep -qF "Check delivery and pane 'master-1'"; } \
+  && jq -e '.meta.last_ack == null' "$US_F" >/dev/null 2>&1 \
+  && [ "$(vd_ndisp)" = 1 ] && [ ! -e "$VD_LOG/send.log" ] \
+  && echo "$ur_out" | grep -qF "Check delivery and pane 'reviewer-1'" && ! echo "$ur_out" | grep -qF "master-1"; } \
   || vd_bad="$vd_bad [review rc=$ur_rc meta=$(jq -c '.meta' "$US_F") dispatches=$(vd_ndisp) send=$([ -e "$VD_LOG/send.log" ] && echo yes) out=$ur_out]"
 vd_reset_log
 VD_MODE=unsubmitted4 vd executor-1 task-review.sh "$us_id" "sha abc" >/dev/null 2>&1

@@ -35,9 +35,10 @@ records correlation automatically.
 Run:
 
 ```bash
-bash "$PLUGIN_ROOT/scripts/send-message.sh" [--priority high] [--ttl <minutes>] [--reply-to <incoming-id>] [--task <task-id>] "<target-name>" "<message>"
+bash "$PLUGIN_ROOT/scripts/send-message.sh" [--quiet] [--priority high] [--ttl <minutes>] [--reply-to <incoming-id>] [--task <task-id>] "<target-name>" "<message>"
 ```
 
+`--quiet` is for information that needs no action. It wakes nobody and never continues a turn. The recipient sees it with its next message or prompt.
 If tmux is not active, explain that messaging requires running Codex inside tmux.
 If the target is not found, suggest `$session-chat:panes`. If this pane has no name, suggest `$session-chat:whoami <name>`.
 If the output reports a single-line or length limit, suggest `$session-chat:dispatch <pane-name> <task prompt>`.
@@ -53,6 +54,8 @@ See [delivery and recovery](references/delivery.md) before resolving any hold.
 Use this route only for a copy that the recipient can do without: routine progress,
 a courtesy acknowledgement, or a note about a change that is already recorded
 elsewhere. A project can mute these copies. The helper sends each one once.
+`routine` and `acknowledgement` updates are quiet: the recipient sees them with
+its next message or prompt.
 
 Never use it for an assignment, approval request, required review or receipt,
 blocker that needs action, failure or safety report. Use `$session-chat:send`, `$session-chat:reply`,

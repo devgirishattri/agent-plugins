@@ -149,7 +149,7 @@ class Envelope(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn('delivery file failed verification', result.stdout)
                 self.assertNotIn('unrelated-body', result.stdout)
-                self.assertNotIn('Full task read command', result.stdout)
+                self.assertNotIn('Read the full text', result.stdout)
                 self.assertFalse((messages / 'replies-log.tsv').exists())
 
     def test_reporter_checks_all_senders_recipients_and_tasks(self):

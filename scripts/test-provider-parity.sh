@@ -476,10 +476,8 @@ for provider in claude codex; do
   [ -f "$ack_file" ] || fail "$provider done-ack packet missing: $ack_file"
   head -1 "$ack_file" | grep -Fx "task $ack_id (Ack parity task) done by parity-worker — ack parity note" >/dev/null \
     || fail "$provider done-ack first line is not canonical"
-  grep -F "Claude: /session-scheduler:task-status $ack_id" "$ack_file" >/dev/null \
-    || fail "$provider done-ack missing Claude task-status form"
-  grep -F "Codex:  \$session-scheduler:task-status $ack_id" "$ack_file" >/dev/null \
-    || fail "$provider done-ack missing Codex task-status form"
+  [ "$(wc -l < "$ack_file" | tr -d ' ')" = 1 ] \
+    || fail "$provider done-ack has more than its one line"
   jq -e --arg file "$ack_file" '
     .meta.last_ack.event == "done"
     and .meta.last_ack.target == "parity-orchestrator"

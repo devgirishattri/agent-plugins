@@ -118,21 +118,6 @@ else
     exit 1
   fi
   sched_diag_residual task="$ID"
-  if [ -n "$ASSIGNER" ] && [ "$ASSIGNER" != "?" ] && [ "$ASSIGNER" != "$ACTOR" ]; then
-    # Durable file-backed dispatch first (queued to the assigner's inbox when
-    # busy — the same transport task-assign uses), inline /send as a
-    # last-resort fallback. This ack is independent of reviewer routing below:
-    # a failure here never blocks or retries the review transition, and never
-    # collides with the review_dispatch_* bookkeeping reviewer routing owns.
-    session_chat_ack "$ASSIGNER" "$ID" "review" "task ${ID} (${NAME}) ready for REVIEW by ${ACTOR}: ${NOTE}"
-    sched_diag_reset
-    task_record_last_ack "$ID" "review" "$ASSIGNER" "$SESSION_CHAT_ACK_STATUS" "$SESSION_CHAT_ACK_FILE"
-    if [ "$SESSION_CHAT_ACK_STATUS" = "failed" ]; then
-      echo "WARN: durable ack to assigner '$ASSIGNER' failed — the assigner notification that task $ID is ready for review was not delivered." >&2
-      echo "  Reviewer routing proceeds independently; task $ID stays in review. Do not rerun the transition to repair the notification." >&2
-    fi
-    sched_diag_ack_report true "$ID"
-  fi
 fi
 
 # Reviewer routing: if a reviewer pane was recorded at assignment, auto-dispatch
@@ -210,7 +195,7 @@ EOF
   # Record the exact normalized packet with the request. Without a digest,
   # ordinary dispatch can still proceed but supersession is disabled.
   REVIEW_SHA=$(python3 -I -B "$SCHEDULER_SCRIPTS_DIR/review/evidence.py" --packet-digest "$REVIEW_PROMPT" 2>/dev/null) || REVIEW_SHA=""
-  _rv_out=$(session_chat_dispatch "$REVIEWER" "$REVIEW_PROMPT" 2>/dev/null)
+  _rv_out=$(session_chat_dispatch "$REVIEWER" "$REVIEW_PROMPT" "$(notice_mark "$(task_path "$ID")" "$ID" review)" 2>/dev/null)
   dc=$?
   _rv_attempt=1
   if [ "$dc" = "$SESSION_CHAT_DISPATCH_NOT_INVOKED" ]; then _rv_attempt=0; dc=1; fi
@@ -312,4 +297,20 @@ fi
 [ -n "$ROUTE_WARN" ] && echo "WARN: $ROUTE_WARN" >&2
 [ "${#RV_DIAG1[@]}" -gt 0 ] && sched_diag_emit "${RV_DIAG1[@]}"
 [ "${#RV_DIAG2[@]}" -gt 0 ] && sched_diag_emit "${RV_DIAG2[@]}"
+
+# With the request at the reviewer, the assigner has nothing to do until the
+# verdict, which notifies them. The ledger already shows the review. Tell them
+# only when no reviewer has the request and the task is still in review. A
+# failure here never changes the task.
+if [ "$RETRY" = 0 ] && [ -z "$ROUTED" ] && [ -n "$ASSIGNER" ] && [ "$ASSIGNER" != "?" ] && [ "$ASSIGNER" != "$ACTOR" ] &&
+   [ "$(jq -r .status "$(task_path "$ID")" 2>/dev/null)" = review ]; then
+  session_chat_ack "$ASSIGNER" "$ID" "review" "task ${ID} (${NAME}) ready for REVIEW by ${ACTOR}: ${NOTE}"
+  sched_diag_reset
+  task_record_last_ack "$ID" "review" "$ASSIGNER" "$SESSION_CHAT_ACK_STATUS" "$SESSION_CHAT_ACK_FILE"
+  if [ "$SESSION_CHAT_ACK_STATUS" = "failed" ]; then
+    echo "WARN: durable ack to assigner '$ASSIGNER' failed — the assigner notification that task $ID is ready for review was not delivered." >&2
+    echo "  Reviewer routing proceeds independently; task $ID stays in review. Do not rerun the transition to repair the notification." >&2
+  fi
+  sched_diag_ack_report true "$ID"
+fi
 exit 0

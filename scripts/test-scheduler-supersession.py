@@ -31,7 +31,11 @@ case "$1|${!#}" in
   *) exit 1 ;;
 esac
 '''
-DISPATCH = r'''if [ "$1" = first ]; then
+DISPATCH = r'''case "${SESSION_CHAT_TASK_NOTICE:-}" in  # Chat accepts a mark only with the same file.
+  *" $2") printf '%s %s\n' "$1" "${SESSION_CHAT_TASK_NOTICE%% *}" >> "$HOME/notices" ;;
+esac
+[ "$1 ${PAUSE_OWNER:-}" != 'owner 1' ] || bash "$HOME/wait-for-owner" owner || exit 1
+if [ "$1" = first ]; then
   printf '%s\n' "${PAUSE_DISPATCH:-normal}" >> "$HOME/wakes"
   if [ -n "${PAUSE_DISPATCH:-}" ]; then
     bash "$HOME/wait-for-owner" transport || exit 1
@@ -45,7 +49,7 @@ fi
 first) echo 'Uncertain dispatch'; echo "Message id: ${{FORCED_REQUEST:-{OLD}}}"; exit 4 ;;
 worker) bash "$HOME/wait-for-owner" assignment || exit 1; echo 'Queued dispatch to worker' ;;
 second) echo 'Submitted dispatch wake to second.'; echo "Message id: {NEW}" ;;
-owner) echo 'Dispatched to owner'; echo "Message id: {ACK}" ;;
+owner) touch "$HOME/owner-told"; echo 'Dispatched to owner'; echo "Message id: {ACK}" ;;
 *) exit 1 ;;
 esac
 '''
@@ -69,6 +73,7 @@ done
 exit 1
 ''')
         for name, code in [('tmux', TMUX), ('date', """#!/usr/bin/env bash
+[ -z "${REAL_CLOCK:-}" ] || exec /bin/date "$@"
 case "$1" in
   +%s) echo 1700000000 ;;
   +%Y-%m-%dT*) echo 2023-11-14T22:13:20+0000 ;;
@@ -119,11 +124,80 @@ esac
             self.ok(self.dispatch[request])
             record = json.loads(path.read_text())
             self.assertEqual(record['status'], 'review')
-            # An owner acknowledgement must never set the review request ID.
-            self.assertEqual(record['meta']['last_ack']['target'], 'owner')
+            # The reviewer has the request, so the owner hears nothing yet.
+            self.assertNotIn('last_ack', record['meta'])
+            self.assertFalse((self.root / 'owner-told').exists())
             self.assertEqual(record['meta']['review_request_msg_id'], request)
         self.ok(self.run_task('second', 'done', 'alternate',
                               f'APPROVE {SUBJECT} {NEW} inspected' if git else 'independently inspected'))
+        # Each notice carries its task and state for Chat.
+        self.assertEqual((self.root / 'notices').read_text().splitlines(),
+                         ['first original:review:1', 'second alternate:review:1', 'owner alternate:done:1'])
+
+    def test_own_task_needs_no_message(self):
+        (self.root / 'resume').touch()
+        sent = self.root / 'assignment.ready'
+        for path, actor in ((self.old, 'worker'), (self.new, 'owner')):
+            path.write_text(json.dumps(dict(id=path.stem, name='Sample', status='created', stage='execute',
+                                            assigner=actor, meta={}, history=[])))
+            path.chmod(0o600)
+            shown = self.ok(self.run_task(actor, 'assign', 'worker', path.stem, 'do the work'))
+            self.assertEqual('own task' in shown, actor == 'worker', shown)
+            self.assertEqual(sent.exists(), actor == 'owner')
+            if actor == 'owner':
+                self.assertEqual((self.root / 'notices').read_text(), 'worker alternate:assigned\n')
+            record = json.loads(path.read_text())
+            self.assertEqual((record['status'], record['assignee']), ('assigned', 'worker'))
+            self.assertIn('do the work', Path(record['prompt_file']).read_text())
+
+    def test_failed_review_request_reaches_the_owner_while_it_matters(self):
+        lock = self.root / 'locks/original.lock'
+        # The reviewer never got the request. A verdict can still come first, and
+        # a busy ledger can refuse the record of the failure.
+        for case, told in (('verdict', 'blocked'), ('busy ledger', 'review')):
+            with self.subTest(case=case):
+                for name in ('transport.ready', 'resume', 'notices'):
+                    (self.root / name).unlink(missing_ok=True)
+                self.old.write_text(json.dumps(dict(
+                    id='original', stage='execute', status='assigned', name='Sample', assigner='owner',
+                    assignee='worker', reviewer='first', meta={}, history=[dict(event='assigned', actor='owner', note='go')])))
+                self.old.chmod(0o600)
+                with concurrent.futures.ThreadPoolExecutor(1) as pool:
+                    job = pool.submit(self.run_task, 'worker', 'review', 'original', 'ready',
+                                      PAUSE_DISPATCH='failure', REAL_CLOCK='1', SESSION_SCHEDULER_LOCK_TIMEOUT_SECS='1')
+                    try:
+                        self.await_pause(job, 'transport')
+                        if case == 'verdict':
+                            self.ok(self.run_task('first', 'block', 'original', 'needs work'))
+                        else:
+                            lock.mkdir(mode=0o700)
+                            (lock / 'pid').write_text(str(os.getpid()))
+                    finally:
+                        (self.root / 'resume').touch()
+                    job.result()
+                shutil.rmtree(lock, ignore_errors=True)
+                notices = (self.root / 'notices').read_text().splitlines()
+                self.assertEqual([line for line in notices if line.startswith('owner ')], [f'owner original:{told}:1'])
+                record = json.loads(self.old.read_text())
+                self.assertEqual(record['status'], told)
+                if case == 'verdict':
+                    self.assertEqual(record['meta']['last_ack']['event'], 'blocked')
+
+    def test_late_review_notice_keeps_the_newer_record(self):
+        self.old.write_text(json.dumps(dict(
+            id='original', stage='execute', status='assigned', name='Sample', assigner='owner', assignee='worker',
+            reviewer='nobody', meta={}, history=[dict(event='assigned', actor='owner', note='go')])))
+        self.old.chmod(0o600)
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            job = pool.submit(self.run_task, 'worker', 'review', 'original', 'ready', PAUSE_OWNER='1')
+            try:
+                self.await_pause(job, 'owner')
+                self.ok(self.run_task('nobody', 'block', 'original', 'needs work'))
+            finally:
+                (self.root / 'resume').touch()
+            self.ok(job.result())
+        record = json.loads(self.old.read_text())
+        self.assertEqual((record['status'], record['meta']['last_ack']['event']), ('blocked', 'blocked'))
 
     def recover(self, actor='owner', old=OLD, new=NEW, **env):
         return self.run_task(actor, 'block', 'original', '--supersede-review', old,
@@ -265,6 +339,23 @@ esac
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('route changed during delivery', result.stderr)
         self.assertEqual(self.old.read_bytes(), before)
+
+    def test_overlapping_assignments_name_their_messages(self):
+        self.prepare()
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            job = pool.submit(self.run_task, 'owner', 'assign', 'worker', 'original', '--force', '--prompt', 'slow')
+            try:
+                self.await_pause(job, 'assignment')
+                shown = self.ok(self.run_task('owner', 'assign', 'second', 'original', '--force', '--prompt', 'fast'))
+            finally:
+                (self.root / 'resume').touch()
+            self.ok(job.result())
+        self.assertIn(f'Message id: {NEW}', shown)
+        record = json.loads(self.old.read_text())
+        self.assertEqual((record['status'], record['assignee']), ('assigned', 'worker'))
+        # The helper gives no ID for the message to worker, so none is recorded.
+        self.assertEqual([entry.get('message', '') for entry in record['history'][-2:]], [NEW, ''])
+        self.assertNotIn('message', record['history'][-1])
 
     def test_forced_plan_review_binds_fresh_request(self):
         self.prepare(stage='plan')

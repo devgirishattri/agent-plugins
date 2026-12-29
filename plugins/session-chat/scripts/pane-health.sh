@@ -88,10 +88,17 @@ queue_backlog() {
     printf '0/0'
     return 0
   fi
-  awk -F'\t' -v now="$NOW" '
+  # A quiet message waits for the next prompt, so it needs no attention.
+  awk -F'\t' -v now="$NOW" -v ledger="$dir/deliveries/" '
+    function quiet(id,    line, last) {
+      if (id !~ /^[a-zA-Z0-9_-]+$/) return 0
+      while ((getline line < (ledger id)) > 0) if (line ~ /\t(staged|submitted|blocked|uncertain)\t/) last = line
+      close(ledger id)
+      return last ~ /\tblocked\tquiet$/
+    }
     $1 != "" {
       total++
-      if ($4 !~ /^[0-9]+$/ || $4 <= now) ready++
+      if (($4 !~ /^[0-9]+$/ || $4 <= now) && !quiet($1)) ready++
     }
     END { printf "%d/%d", ready + 0, total + 0 }
   ' "$qf" 2>/dev/null || printf '0/0'

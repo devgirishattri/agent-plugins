@@ -15,10 +15,10 @@ Use `/send` for a new single-line message to one named agent on this tmux server
 
 If the recipient is busy, the message stays queued until the next eligible hook event. Internally that returns 3. The public `/send` and `/dispatch` wrappers translate that to a normal success exit. Check the receipt before reporting live delivery.
 
-1. Parse $ARGUMENTS. Optional flags come first. `--priority high` surfaces the message before normal messages if queued. `--ttl <minutes>` blocks delivery after the window. Expired rows remain available for reconciliation. `--task <task-id>` tags the message with a task (letters, digits, `_`, `-`) by putting a `[task:<task-id>]` token at the very start of the message. `/check-replies --task <task-id>` then lists the tagged requests and replies. Then comes the target pane name. Everything after is the message.
+1. Parse $ARGUMENTS. Optional flags come first. `--priority high` surfaces the message before normal messages if queued. `--ttl <minutes>` blocks delivery after the window. Expired rows remain available for reconciliation. `--quiet` is for information that needs no action. It wakes nobody and never continues a turn. The recipient sees it with its next message or prompt. `--task <task-id>` tags the message with a task (letters, digits, `_`, `-`) by putting a `[task:<task-id>]` token at the very start of the message. `/check-replies --task <task-id>` then lists the tagged requests and replies. Then comes the target pane name. Everything after is the message.
 2. Run the send script with properly quoted arguments:
    ```
-   bash "${CLAUDE_PLUGIN_ROOT}/scripts/send-message.sh" [--priority high] [--ttl <minutes>] [--task <task-id>] "<target-name>" "<message>"
+   bash "${CLAUDE_PLUGIN_ROOT}/scripts/send-message.sh" [--quiet] [--priority high] [--ttl <minutes>] [--task <task-id>] "<target-name>" "<message>"
    ```
 3. Report the ID and exact transport result. `Submitted` means Chat observed the wake in the transcript. The receiving hook supplies the body separately. For `Unsubmitted` or `Uncertain` (exit 4), keep the ID. Leave the composer untouched. Do not resend or press Enter. See [recovery](../references/delivery.md).
 4. If the error mentions newlines or length, retry with `/dispatch <target> <message>`.

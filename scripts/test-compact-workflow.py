@@ -261,7 +261,7 @@ class Compact(unittest.TestCase):
         path = self.installs[self.runtimes[pane], plugin] / "scripts" / (action + ".sh")
         return self.invoke(pane, "bash", path, *args, **kwargs)
 
-    def receive(self, pane, sender, request=None):
+    def receive(self, pane, sender, request=None, notice=True):
         runtime = self.runtimes[pane]
         chat = self.installs[runtime, "session-chat"]
         # A wake contains no sender or body. Check the bound record first.
@@ -287,9 +287,19 @@ class Compact(unittest.TestCase):
         data = json.dumps(dict(hook_event_name="UserPromptSubmit", prompt=prompt), separators=(",", ":"))
         var = "CLAUDE_PLUGIN_ROOT" if runtime == "claude" else "PLUGIN_ROOT"
         raw = self.helper(pane, "detect-incoming-message", "UserPromptSubmit", data=data, env={var: str(chat)})
-        self.assertIn("state=received", self.helper(sender, "delivery-status", uid))
+        history = self.helper(sender, "delivery-status", uid, "--history")
+        self.assertIn("state=received", history)
+        # Every notice of Scheduler has its mark, and an ordinary message has none.
+        marks = re.findall(r"\tadopted\ttask:(task-[0-9a-f-]+):(assigned|(?:review|done|blocked):[0-9]+)\n", history)
+        self.assertEqual((len(marks), history.count("\tadopted\t")), (notice, notice), history)
+        if marks and marks[0][1] == "assigned":
+            task = json.loads((self.root / f".tmp/scheduler/tasks/{marks[0][0]}.json").read_text())
+            self.assertEqual([entry["event"] for entry in task["history"] if entry.get("message") == uid], ["assigned"])
         self.assertNotIn(uid, queue.read_text())
-        return prompt + "\n" + json.loads(raw)["hookSpecificOutput"]["additionalContext"]
+        shown = json.loads(raw)["hookSpecificOutput"]["additionalContext"]
+        # Follow the read command of a shortened dispatch, as the agent does.
+        path = re.search(r"Read the full text before you act: cat '([^']+)'", shown)
+        return prompt + "\n" + shown + (Path(path[1]).read_text() if path else "")
 
     def launch(self, runtime, other, *, visible=True):
         owner, worker, reviewer = "x-orchestrator-1", "x-web-executor-a", "x-web-reviewer-b"
@@ -399,7 +409,7 @@ class Compact(unittest.TestCase):
 
         # The synthetic project's instructions authorize only a normal topic push.
         h(owner, "send-message", worker, "Commit the reviewed answer and push topic to origin")
-        self.assertIn("Commit the reviewed answer", self.receive(worker, owner))
+        self.assertIn("Commit the reviewed answer", self.receive(worker, owner, notice=False))
         def git(*args):
             return self.invoke(worker, "git", *args).strip()
 

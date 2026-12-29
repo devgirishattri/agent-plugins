@@ -44,6 +44,7 @@ class Verdicts(unittest.TestCase):
             (chat / meta / 'plugin.json').write_text('{"version":"0.17.24"}')
         (scripts / 'get-my-name.sh').write_text('printf "%s" "$TEST_PANE_NAME"\n')
         (scripts / 'dispatch-to-session.sh').write_text('''printf '%s\\n' "$1" >> "$PROBE_LOG/dispatch.log"
+[ "${SESSION_CHAT_TASK_NOTICE#* }" != "$2" ] || printf '%s\\n' "${SESSION_CHAT_TASK_NOTICE%% *}" >> "$PROBE_LOG/notice.log"
 cp "$2" "$PROBE_LOG/payload.md"
 [ "${PROBE_DISPATCH:-ok}" != fail ] || { printf '%s\\n' 'fixture: no pane named reviewer' "${PROBE_ID_STDERR:-}" >&2; exit 1; }
 if [ "${PROBE_DISPATCH:-ok}" = queued ]; then echo "Queued dispatch to '$1'"; else echo "Dispatched task to '$1'"; fi
@@ -51,7 +52,7 @@ if [ "${PROBE_DISPATCH:-ok}" = queued ]; then echo "Queued dispatch to '$1'"; el
 [ -z "${PROBE_ID_STDERR:-}" ] || printf '%s\\n' "$PROBE_ID_STDERR" >&2
 exit 0
 ''')
-        (scripts / 'send-message.sh').write_text('printf "%s\\n" "$2" >> "$PROBE_LOG/send.log"\nexit "${PROBE_SEND_RC:-0}"\n')
+        (scripts / 'send-message.sh').write_text('[ "${SESSION_CHAT_TASK_NOTICE#* }" != "$2" ] || printf "%s\\n" "${SESSION_CHAT_TASK_NOTICE%% *}" >> "$PROBE_LOG/notice.log"\nprintf "%s\\n" "$2" >> "$PROBE_LOG/send.log"\nexit "${PROBE_SEND_RC:-0}"\n')
         bindir = base / 'bin'; bindir.mkdir()
         (bindir / 'tmux').symlink_to(ROOT / 'scripts/fixtures/pane-actor/tmux')
         messages = base / 'messages'
@@ -208,6 +209,7 @@ exit 0
                     self.assertEqual(self.event(f,task)['notification']['state'],wanted)
                     self.assertEqual((f['log']/'dispatch.log').read_text(),'master\n')
                     self.assertEqual((f['log']/'send.log').exists(),dispatch=='fail')
+                    self.assertEqual(set((f['log']/'notice.log').read_text().split()),{f'{task}:done:1'})
                     if dispatch == 'fail':
                         pointer = (f['log']/'send.log').read_text()
                         ve = next(iter(self.data(f, task)['meta']['verdict_events']))

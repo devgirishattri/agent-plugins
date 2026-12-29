@@ -7,9 +7,10 @@ The receiving hook supplies the body and reply hint from the bound row.
 See [delivery and recovery](../../send/references/delivery.md).
 
 The hook checks the path, ownership, permissions, links and delivery envelope.
-For ordinary dispatches it shows `cat '<absolute-path>'` before the inline
-body. `SESSION_CHAT_DISPATCH_INLINE_MAX` defaults to 6000 characters and
-limits only the preview. Verify scheduler reviews with the scheduler helper.
+It shows a dispatch of up to 600 characters in full. For a longer one, it shows
+`cat '<absolute-path>'` and the first 200 characters. To change the 600, set
+`SESSION_CHAT_DISPATCH_INLINE_MAX` from 256 to 8000. Verify scheduler reviews
+with the scheduler helper.
 
 The transport names the file `<epoch>-<pid>-<id>-<sender>-to-<recipient>.md`.
 Check the sender, recipient and ID before relying on the body. The path in a

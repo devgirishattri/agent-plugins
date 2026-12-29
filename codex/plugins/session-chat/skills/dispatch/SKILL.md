@@ -49,8 +49,10 @@ decisions check the Scheduler copy. Leave transport and ledger files alone.
 2. Run:
 
    ```bash
-   bash "$PLUGIN_ROOT/scripts/dispatch-to-session.sh" [--priority high] [--ttl <minutes>] [--reply-to <incoming-id>] [--task <task-id>] "<target>" "<draft-path>"
+   bash "$PLUGIN_ROOT/scripts/dispatch-to-session.sh" [--quiet] [--priority high] [--ttl <minutes>] [--reply-to <incoming-id>] [--task <task-id>] "<target>" "<draft-path>"
    ```
+
+   `--quiet` is for information that needs no action. It wakes nobody and never continues a turn. The recipient sees it with its next message or prompt.
 
 3. After durable enqueue, including exit 4, the transport removes eligible
    own-pane drafts and reports `Removed delivered draft: <path>`.

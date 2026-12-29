@@ -352,10 +352,7 @@ fi
 [ "$(path_mode "$DONE_ACK_FILE")" = "600" ] && ok || fail "done ack file is not mode 600"
 grep -Fx "task $TASK_ID (Smoke task) done by scheduler-executor — completed" "$DONE_ACK_FILE" >/dev/null \
   && ok || fail "done ack canonical first line is wrong"
-grep -F "Claude: /session-scheduler:task-status $TASK_ID" "$DONE_ACK_FILE" >/dev/null \
-  && ok || fail "done ack missing Claude task-status form"
-grep -F "Codex:  \$session-scheduler:task-status $TASK_ID" "$DONE_ACK_FILE" >/dev/null \
-  && ok || fail "done ack missing Codex task-status form"
+[ "$(wc -l < "$DONE_ACK_FILE" | tr -d ' ')" = 1 ] && ok || fail "done ack has more than its one line"
 jq -e --arg file "$DONE_ACK_FILE" '
   .meta.last_ack.event == "done"
   and .meta.last_ack.target == "scheduler-orchestrator"
@@ -926,10 +923,10 @@ jq -e --arg file "$TEST_HOME/scheduler/prompts/$PARTIAL_REVIEW_ID-ack-review.md"
   && ok || fail "task-review failed ack metadata was not recorded"
 
 # Unsubmitted (session-chat status 4): the line is staged in the recipient's
-# input and its durable copy is queued. Assignment, reviewer dispatch and the
-# assigner ack record it as a durable (queued) outcome, keep the prompt the
-# staged line points to, send no inline copy, and name the pane needing
-# attention. The failstub and fallback-ack cases above are the hard-failure controls.
+# input and its durable copy is queued. Assignment and reviewer dispatch
+# record it as a durable (queued) outcome, keep the prompt the staged line
+# points to, send no inline copy, and name the pane needing attention. The
+# reviewer has the request, so the assigner gets no ack. The failstub and fallback-ack cases above are the hard-failure controls.
 UNSUB_ROOT="$TEST_HOME/unsubmitted-stub"
 UNSUB_LOG="$TEST_HOME/unsubmitted.log"
 mkdir -p "$UNSUB_ROOT/.codex-plugin" "$UNSUB_ROOT/scripts"
@@ -965,9 +962,9 @@ jq -e '
   and (.meta.review_dispatched_at // "") != ""
   and .meta.review_dispatch_error == null
   and .meta.review_request_msg_id == "dddddddddddddddd"
-  and .meta.last_ack.status == "dispatched"
-' "$UNSUB_FILE" >/dev/null && ok || fail "unsubmitted review dispatch or ack was not recorded as durable: $(jq -c '.meta' "$UNSUB_FILE")"
-[ "$(grep -c '^dispatch:' "$UNSUB_LOG")" -eq 2 ] && ok || fail "unsubmitted review did not dispatch exactly the packet and the ack"
+  and .meta.last_ack == null
+' "$UNSUB_FILE" >/dev/null && ok || fail "unsubmitted review dispatch was not recorded as durable: $(jq -c '.meta' "$UNSUB_FILE")"
+[ "$(grep -c '^dispatch:' "$UNSUB_LOG")" -eq 1 ] && ok || fail "unsubmitted review did not dispatch exactly the packet"
 ! grep -q '^send:' "$UNSUB_LOG" && ok || fail "unsubmitted dispatch sent an inline fallback copy"
 grep -F "Check delivery and pane 'scheduler-reviewer'" "$TEST_HOME/unsub-review.err" >/dev/null \
   && ok || fail "unsubmitted review did not name the reviewer pane"

@@ -496,7 +496,7 @@ session_chat_send() {
     return 1
   fi
   SESSION_CHAT_SEND_ATTEMPTED=1
-  if ! bash "$root/scripts/send-message.sh" "$target" "$message" >/dev/null 2>&1; then
+  if ! SESSION_CHAT_TASK_NOTICE="${3:-} $message" bash "$root/scripts/send-message.sh" "$target" "$message" >/dev/null 2>&1; then
     echo "WARN: session-chat /send to '$target' failed (recipient busy or absent)." >&2
     return 1
   fi
@@ -531,16 +531,32 @@ session_chat_dispatch_ready() {
   return 0
 }
 
-# session_chat_dispatch <target> <prompt-file>: the readiness check and, in the SAME call,
+# session_chat_dispatch <target> <prompt-file> [<mark>]: the readiness check and, in the SAME call,
 # the invocation of the dispatch script (the public helper protocol, used by task-assign).
 # The install is resolved once. Typed result: return status 125 means "refused before any
 # invocation" (no install, or below the durable-inbox floor); any other status comes from
 # the invoked script. Callers inside a command substitution read the attempt from this
-# status, never from an earlier or later check.
+# status, never from an earlier or later check. The task and the state that the
+# notice reports let session-chat see later that the task moved on. The mark names
+# its file, so no other message can take it over.
 SESSION_CHAT_DISPATCH_NOT_INVOKED=125
 session_chat_dispatch() {
   session_chat_dispatch_ready || return "$SESSION_CHAT_DISPATCH_NOT_INVOKED"
-  bash "$_SC_ROOT/scripts/dispatch-to-session.sh" "$1" "$2"
+  SESSION_CHAT_TASK_NOTICE="${3:-} $2" bash "$_SC_ROOT/scripts/dispatch-to-session.sh" "$1" "$2"
+}
+
+# dispatch_message_id <output of a dispatch>: the message ID. Prints nothing if the
+# output has none, or more than one.
+dispatch_message_id() {
+  local id
+  id=$(printf '%s\n' "$1" | sed -n 's/^Message id: \([a-f0-9]\{8,16\}\)$/\1/p')
+  if [[ "$id" =~ ^[a-f0-9]+$ ]]; then printf '%s\n' "$id"; fi
+}
+
+# notice_mark <task-file> <task-id> <state>: the mark of a notice for a state that
+# the ledger already has. The number tells how often it was recorded so far.
+notice_mark() {
+  printf '%s:%s:%s' "$2" "$3" "$(jq -r --arg state "$3" '[.history[]? | select(.event == $state)] | length' "$1" 2>/dev/null)"
 }
 
 # packet_contract_block <scheduler-home-abs>: the environment and transport
@@ -583,19 +599,13 @@ EOF
 # shellcheck disable=SC2034  # these globals are read by the sourcing task-* scripts
 session_chat_ack() {
   local target="$1" id="$2" event="$3" first_line="$4"
-  local ack_file dc dack attempted=0
+  local ack_file dc dack mark attempted=0
   SESSION_CHAT_ACK_STATUS="failed"
   SESSION_CHAT_ACK_FILE=""
   SESSION_CHAT_ACK_OBSERVED=""
+  mark=$(notice_mark "$(task_path "$id")" "$id" "$event")
   ack_file=$(prompt_path "${id}-ack-${event}")
-  if cat > "$ack_file" <<EOF
-${first_line}
-
-Ack only: the ledger is updated; no dispatch action needed. Check status:
-  Claude: /session-scheduler:task-status ${id}
-  Codex:  \$session-scheduler:task-status ${id}
-EOF
-  then
+  if printf '%s\n' "$first_line" > "$ack_file"; then
     chmod 600 "$ack_file" 2>/dev/null || true
     SESSION_CHAT_ACK_FILE="$ack_file"
     # Same durable transport task-assign uses for the outbound leg; exit 0 =
@@ -603,7 +613,7 @@ EOF
     # dispatch-to-session.sh already normalizes a queued send to rc 0. Status 4
     # (unsubmitted, durable copy queued) is recorded as queued, with no
     # inline fallback: that would be a second copy.
-    dack=$(session_chat_dispatch "$target" "$ack_file" 2>/dev/null)
+    dack=$(session_chat_dispatch "$target" "$ack_file" "$mark" 2>/dev/null)
     dc=$?
     if [ "$dc" = "$SESSION_CHAT_DISPATCH_NOT_INVOKED" ]; then dc=1; else attempted=1; fi
     case "$dc" in
@@ -621,7 +631,7 @@ EOF
     rm -f "$ack_file" 2>/dev/null
   fi
 
-  if session_chat_send "$target" "$first_line"; then
+  if session_chat_send "$target" "$first_line" "$mark"; then
     SESSION_CHAT_ACK_STATUS="inline-fallback"
     SESSION_CHAT_ACK_OBSERVED="inline-fallback"
     echo "WARN: durable ack dispatch to '$target' failed; ack delivered inline instead." >&2
@@ -1086,13 +1096,13 @@ task_record_last_ack() {
     --arg status "$status" \
     --arg ts "$(iso_now)" \
     --arg file "$file" \
-    '.meta.last_ack = {
+    'if $event == "review" and .status != "review" then . else .meta.last_ack = {
        event: $event,
        target: $target,
        status: $status,
        at: $ts,
        file: (if $file == "" then null else $file end)
-     }') || { task_unlock "$id"; return 0; }
+     } end') || { task_unlock "$id"; return 0; }
   task_write "$id" "$updated" && SCHED_LAST_ACK_RECORD="ok"
   task_unlock "$id"
   return 0
@@ -1498,11 +1508,12 @@ sched_warn_unsubmitted() {
 # session-chat install that was missing or below the durable-inbox floor). Other callers
 # (the contract engine) leave it unset and see the single word as before.
 verdict_notify() {
-  local id="$1" ve="$2" ev to artifact sha line notice dc dout limit pointer footer vf sent attempted=no
+  local id="$1" ve="$2" ev to artifact sha line notice dc dout limit pointer vf sent mark attempted=no
   _vn_out() { [ "${_SCHED_NOTIFY_TYPED:-0}" = 1 ] && echo "attempt:$attempted"; echo "$1"; }
   vf="$SCHEDULER_SCRIPTS_DIR/verdict-file.py"
   ev=$(jq -c --arg ve "$ve" '((.meta | objects | .verdict_events) // {})[$ve] // empty' "$(task_path "$id")" 2>/dev/null)
   to=$(printf '%s' "$ev" | jq -r '.route_to // empty' 2>/dev/null)
+  mark=$(notice_mark "$(task_path "$id")" "$id" "$(printf '%s' "$ev" | jq -r '.transition // empty' 2>/dev/null)")
   artifact=$(printf '%s' "$ev" | jq -r '.artifact // empty' 2>/dev/null)
   sha=$(printf '%s' "$ev" | jq -r '.artifact_sha256 // empty' 2>/dev/null)
   if [ -z "$to" ] || ! validate_pane_name "$to" "verdict route" 2>/dev/null \
@@ -1515,9 +1526,6 @@ verdict_notify() {
     _vn_out failed; return 0
   fi
   notice=$(verdict_notice_path "$id" "$ve")
-  footer="Ack only: the ledger is updated; no dispatch action needed. Check status:
-  Claude: /session-scheduler:task-status ${id}
-  Codex:  \$session-scheduler:task-status ${id}"
   # Exclusive create (O_EXCL via noclobber): an existing file, symlink or
   # directory at this path is refused and left untouched. Only a file this call
   # created is ever removed.
@@ -1527,14 +1535,14 @@ verdict_notify() {
   fi
   if ! ( printf '[task:%s] [event:%s] %s\n\n' "$id" "$ve" "$line"
          python3 -I "$vf" show --path "$artifact" --sha "$sha" || exit 1
-         printf '\n\n%s\n' "$footer"
+         printf '\n'
        ) > "$notice" 2>/dev/null; then
     rm -f "$notice" 2>/dev/null
     echo "WARN: could not compose the verdict notification; no notification was sent." >&2
     _vn_out failed; return 0
   fi
   chmod 600 "$notice" 2>/dev/null || true
-  dout=$(session_chat_dispatch "$to" "$notice"); dc=$?
+  dout=$(session_chat_dispatch "$to" "$notice" "$mark"); dc=$?
   if [ "$dc" = "$SESSION_CHAT_DISPATCH_NOT_INVOKED" ]; then dc=1; else attempted=yes; fi
   if [ "$dc" = "$SESSION_CHAT_UNSUBMITTED" ]; then
     sched_warn_unsubmitted "$to" "verdict notification"
@@ -1552,7 +1560,7 @@ verdict_notify() {
   if pointer=$(python3 -I "$vf" pointer --task "$id" --event "$ve" --line "$line" --max-bytes "$limit"); then
     # session_chat_send reports through SESSION_CHAT_SEND_ATTEMPTED (a direct call here)
     # whether it reached the send script; no discovery is repeated.
-    session_chat_send "$to" "$pointer"; sent=$?
+    session_chat_send "$to" "$pointer" "$mark"; sent=$?
     [ "${SESSION_CHAT_SEND_ATTEMPTED:-0}" = 1 ] && attempted=yes
     if [ "$sent" = 0 ]; then
       echo "WARN: durable verdict dispatch to '$to' failed; a bounded pointer was sent inline (a duplicate pointer is possible)." >&2
@@ -1656,6 +1664,8 @@ task_set_status_unlocked() {
   # event. It is recorded in the SAME atomic ledger write as the transition
   # (see verdict_event_filter); absent or empty means no event.
   local verdict_json="${5:-null}"
+  # Optional 6th argument: the ID of the message that carried the assignment.
+  local message="${6:-}"
   local current_status
   contract_legacy_guard "$id" "$(cat "$(task_path "$id")")" || return 1
   current_status=$(task_get "$id" '.status')
@@ -1679,6 +1689,7 @@ task_set_status_unlocked() {
     --arg status "$status" \
     --arg actor "$actor" \
     --arg note "$note" \
+    --arg message "$message" \
     --argjson ve "$verdict_json" \
     '.status = $status
      | .updated_at = $ts
@@ -1694,7 +1705,7 @@ task_set_status_unlocked() {
               .review_dispatched_at, .review_dispatch_status, .review_dispatch_error,
               .review_dispatch_attempt_at, .review_last_dispatch_attempt_at, .review_dispatch_attempts)
         else . end)
-     | .history += [{ts: $ts, event: $status, actor: $actor, note: $note}]
+     | .history += [{ts: $ts, event: $status, actor: $actor, note: $note} + (if $message == "" then {} else {message: $message} end)]
      | '"$VERDICT_EVENT_FILTER")
   task_write "$id" "$updated"
 }

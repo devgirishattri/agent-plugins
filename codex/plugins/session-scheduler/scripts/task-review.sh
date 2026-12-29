@@ -136,6 +136,28 @@ else
   sched_diag_residual task="$ID"
 fi
 
+# With the request at the reviewer, the assigner has nothing to do until the
+# verdict, which notifies them. The ledger already shows the review. Tell them
+# only when no reviewer has the request and the task is still in review.
+tell_assigner() {
+  [ "$RETRY_REVIEW_DISPATCH" -eq 0 ] && [ "$REVIEW_DISPATCHED" -eq 0 ] && [ -n "$ASSIGNER" ] && [ "$ASSIGNER" != "?" ] &&
+    [ "$ASSIGNER" != "$ACTOR" ] && [ "$(jq -r .status "$FILE" 2>/dev/null)" = review ] || return 0
+  TASK_NAME=$(jq -r '.name // ""' "$FILE")
+  ACK_FIRST_LINE="task $ID ($TASK_NAME) ready for REVIEW by $ACTOR: $NOTE"
+  if ! session_chat_ack "$ASSIGNER" "$ID" "review" "$ACK_FIRST_LINE"; then
+    echo "WARN: Durable assigner notification failed after task $ID reached review; reviewer routing proceeds independently (task remains in review)." >&2
+    echo "Do NOT rerun task-review or use --force to repair the assigner notification." >&2
+  fi
+  sched_diag_reset
+  # shellcheck disable=SC2034  # consumed by sched_diag_ack_report
+  SCHED_LAST_ACK_RECORD=ok
+  record_last_ack "$FILE" "review" "$ASSIGNER" "$SESSION_CHAT_ACK_STATUS" "$SESSION_CHAT_ACK_FILE" || {
+    # shellcheck disable=SC2034  # consumed by sched_diag_ack_report
+    SCHED_LAST_ACK_RECORD=failed
+  }
+  sched_diag_ack_report "$RV_COMMITTED" "$ID"
+}
+
 ASSIGNER=$(jq -r '.assigner // ""' "$FILE")
 REVIEW_DISPATCHED=0
 RV_RECOVERY="Check task-status $ID and Chat delivery. Recipient receipt is unconfirmed. Do not resend."
@@ -205,7 +227,7 @@ if [ -n "$REVIEWER" ] && [ "$REVIEWER" != "$ACTOR" ]; then
     # Record the exact normalized packet with the request. Without a digest,
     # ordinary dispatch can still proceed but supersession is disabled.
     REVIEW_SHA=$(python3 -I -B "$SCHEDULER_SCRIPTS_DIR/review/evidence.py" --packet-digest "$REVIEW_PROMPT" 2>/dev/null) || REVIEW_SHA=""
-    DISPATCH_OUTPUT=$(bash "$CHAT_ROOT/scripts/dispatch-to-session.sh" "$REVIEWER" "$REVIEW_PROMPT")
+    DISPATCH_OUTPUT=$(SESSION_CHAT_TASK_NOTICE="$(notice_mark "$FILE" "$ID" review) $REVIEW_PROMPT" bash "$CHAT_ROOT/scripts/dispatch-to-session.sh" "$REVIEWER" "$REVIEW_PROMPT")
     DISPATCH_RC=$?
     REVIEW_REQUEST_ID=""
     if [ "$(printf '%s\n' "$DISPATCH_OUTPUT" | grep -cE '^Message id: [a-f0-9]{8,16}$')" = "1" ]; then
@@ -264,6 +286,7 @@ if [ -n "$REVIEWER" ] && [ "$REVIEWER" != "$ACTOR" ]; then
         echo "ERROR: Could not record the failed review dispatch for task $ID. $RV_RECOVERY" >&2
         sched_diag_emit reason=sched.review.dispatch_failed committed="$RV_COMMITTED" nfor=reviewer_request nobs=failed npers=unknown task="$ID" lib=0
         sched_diag_emit reason=sched.bookkeeping.reviewer_metadata_failed committed="$RV_COMMITTED" nfor=reviewer_request nobs=failed npers=unknown task="$ID"
+        tell_assigner
         exit 1
       }
       [ -n "$DISPATCH_OUTPUT" ] && printf '%s\n' "$DISPATCH_OUTPUT" >&2
@@ -291,6 +314,7 @@ if [ -n "$REVIEWER" ] && [ "$REVIEWER" != "$ACTOR" ]; then
       echo "ERROR: Could not record the unavailable reviewer transport for task $ID. $RV_RECOVERY" >&2
       sched_diag_emit reason=sched.review.dispatch_failed committed="$RV_COMMITTED" nfor=reviewer_request npers=unknown task="$ID" lib=0
       sched_diag_emit reason=sched.bookkeeping.reviewer_metadata_failed committed="$RV_COMMITTED" nfor=reviewer_request npers=unknown task="$ID"
+      tell_assigner
       exit 1
     }
     echo "WARN: Task moved to review, but session-chat is unavailable for reviewer dispatch." >&2
@@ -298,22 +322,7 @@ if [ -n "$REVIEWER" ] && [ "$REVIEWER" != "$ACTOR" ]; then
     sched_diag_residual committed="$RV_COMMITTED" task="$ID"
   fi
 fi
-if [ "$RETRY_REVIEW_DISPATCH" -eq 0 ] && [ -n "$ASSIGNER" ] && [ "$ASSIGNER" != "?" ] && [ "$ASSIGNER" != "$ACTOR" ]; then
-  TASK_NAME=$(jq -r '.name // ""' "$FILE")
-  ACK_FIRST_LINE="task $ID ($TASK_NAME) ready for REVIEW by $ACTOR: $NOTE"
-  if ! session_chat_ack "$ASSIGNER" "$ID" "review" "$ACK_FIRST_LINE"; then
-    echo "WARN: Durable assigner notification failed after task $ID reached review; reviewer routing proceeds independently (task remains in review)." >&2
-    echo "Do NOT rerun task-review or use --force to repair the assigner notification." >&2
-  fi
-  sched_diag_reset
-  # shellcheck disable=SC2034  # consumed by sched_diag_ack_report
-  SCHED_LAST_ACK_RECORD=ok
-  record_last_ack "$FILE" "review" "$ASSIGNER" "$SESSION_CHAT_ACK_STATUS" "$SESSION_CHAT_ACK_FILE" || {
-    # shellcheck disable=SC2034  # consumed by sched_diag_ack_report
-    SCHED_LAST_ACK_RECORD=failed
-  }
-  sched_diag_ack_report "$RV_COMMITTED" "$ID"
-fi
+tell_assigner
 
 if [ "$RETRY_REVIEW_DISPATCH" -eq 1 ] && [ "$REVIEW_DISPATCHED" -eq 1 ]; then
   echo "Retried review dispatch for task $ID to $REVIEWER."

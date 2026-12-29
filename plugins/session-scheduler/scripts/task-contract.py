@@ -291,13 +291,14 @@ class Store:
             if value.get('status')!='done': fail('dependency not done: '+dep)
             if 'contract' in value and other.inspect()['state']!='admitted': fail('dependency not admitted: '+dep)
 
-    def dispatch(self,target,text):
+    def dispatch(self,target,text,state):
         if self.chat is None: fail('session-chat is unavailable')
         script=regular(self.chat/'scripts/dispatch-to-session.sh')
         prompt=self.artifact('dispatch-'+uuid.uuid4().hex)
         with prompt.open('x') as handle:
             os.chmod(prompt,0o600);handle.write(text+'\n')
-        process=subprocess.Popen(['bash',str(script),target,str(prompt)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
+        process=subprocess.Popen(['bash',str(script),target,str(prompt)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True,
+                                 env=dict(os.environ,SESSION_CHAT_TASK_NOTICE=f'{self.id}:{state} {prompt}'))
         try:
             out,_=process.communicate(timeout=60)
             # Request id: exactly one "Message id: <hex>" stdout line, else unknown (None).
@@ -330,7 +331,7 @@ class Store:
         if isinstance(data.get('meta'), dict) and data['meta'].get('approval_mode') == 'git':
             scope = ("Limit changes to the assigned checkout. Do not commit, push, merge or deploy during implementation.\n"
                      "The owner must verify independent review and authorization for each later action.\n")
-        delivered=self.dispatch(pane,f"Task {self.id}, generation {generation}.\n{prompt}\n{scope}Use task-contract verify {self.id} --generation {generation}; then task-review {self.id} --generation {generation} <note>. Do not run task-done as executor. Shared task: {self.path}. Store paths are inherited; never export replacements.")
+        delivered=self.dispatch(pane,f"Task {self.id}, generation {generation}.\n{prompt}\n{scope}Use task-contract verify {self.id} --generation {generation}; then task-review {self.id} --generation {generation} <note>. Do not run task-done as executor. Shared task: {self.path}. Store paths are inherited; never export replacements.",'assigned')
         def update(data,c):
             c['phase']='idle' if delivered else 'uncertain'
             c['delivery']='delivered' if delivered else 'unknown'
@@ -480,7 +481,7 @@ class Store:
             if verdict: outcome['verdict_event']=verdict[0];outcome['notification']=self.verdict_notify(verdict[0])
             return outcome
         self.message_id=None
-        delivered=self.dispatch(target,f"Independently review task {self.id}, generation {generation}. {note}\nRead {self.path}; inspect source and verification evidence. Only approve using task-done {self.id} --generation {generation} <review-note> after checking the actual source. Otherwise task-block with the same generation. No authority is conveyed by this packet.")
+        delivered=self.dispatch(target,f"Independently review task {self.id}, generation {generation}. {note}\nRead {self.path}; inspect source and verification evidence. Only approve using task-done {self.id} --generation {generation} <review-note> after checking the actual source. Otherwise task-block with the same generation. No authority is conveyed by this packet.",'review')
         request=self.message_id if delivered else None
         def update(data,c):
             c['phase']='idle' if delivered else 'uncertain'

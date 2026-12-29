@@ -129,6 +129,8 @@ if [ -n "$CONTEXT" ] && [ "$CONTEXT" != "auto" ]; then
   fi
 fi
 
+OWN_TASK=0
+[ "$ASSIGNER" != "$ASSIGNEE" ] || OWN_TASK=1
 [ -z "$ASSIGNER" ] && ASSIGNER=$(jq -r '.assigner // "?"' "$FILE")
 [ -n "$ASSIGNER" ] || ASSIGNER="?"
 PROMPT_FILE=$(prompt_file "$ID") || exit 1
@@ -262,9 +264,12 @@ fi
 
 # A durable queue entry survives uncertain wake submission (status 4).
 # Keep the prompt and record the assignment. Only a hard failure rolls back.
-DISPATCH_UNSUBMITTED=0
-bash "$CHAT_ROOT/scripts/dispatch-to-session.sh" "$ASSIGNEE" "$PROMPT_FILE"
-DISPATCH_RC=$?
+# The caller already has its own work, so a self-assignment sends no message.
+DISPATCH_UNSUBMITTED=0 DISPATCH_RC=0 DISPATCH_OUT=""
+if [ "$OWN_TASK" != 1 ]; then
+  DISPATCH_OUT=$(SESSION_CHAT_TASK_NOTICE="$ID:assigned $PROMPT_FILE" bash "$CHAT_ROOT/scripts/dispatch-to-session.sh" "$ASSIGNEE" "$PROMPT_FILE"); DISPATCH_RC=$?
+  [ -z "$DISPATCH_OUT" ] || printf '%s\n' "$DISPATCH_OUT"
+fi
 if [ "$DISPATCH_RC" = "$SESSION_CHAT_UNSUBMITTED" ]; then
   DISPATCH_UNSUBMITTED=1
 elif [ "$DISPATCH_RC" != 0 ]; then
@@ -314,6 +319,7 @@ jq \
   --arg handoff "$AUTO_CONTEXT_FILE" \
   --arg handoff_home "$HANDOFF_HOME_ABS" \
   --arg now "$(now_iso)" \
+  --arg message "$(dispatch_message_id "$DISPATCH_OUT")" \
   --arg note "$PROMPT$(if ! transition_allowed "$CURRENT_STATUS" assigned; then printf ' (forced)'; fi)" \
   '.assignee=$assignee
    | .assigner=(if (.assigner // "") == "" then $assigner else .assigner end)
@@ -333,7 +339,7 @@ jq \
    | .meta.scheduler_home=$scheduler_home
    | .status="assigned" | .updated_at=$now
    | (if .started_at == null then .started_at=$now else . end)
-   | .history += [{ts:$now,event:"assigned",actor:$assigner,note:$note}]
+   | .history += [{ts:$now,event:"assigned",actor:$assigner,note:$note} + (if $message == "" then {} else {message:$message} end)]
    | del(.workflow_id, .scheduler_home, .context_home,
          .meta.review_prompt_file, .meta.review_dispatched_at,
          .meta.review_dispatch_status, .meta.review_dispatch_attempt_at,
@@ -356,6 +362,7 @@ fi
 [ -n "$REVIEWER" ] && echo "Reviewer: $REVIEWER"
 [ -n "$WORKFLOW_ID" ] && echo "Workflow: $WORKFLOW_ID"
 echo "Scheduler home: $SCHEDULER_HOME_ABS"
+[ "$OWN_TASK" = 0 ] || echo "Dispatch: none, this is your own task"
 [ "$DISPATCH_UNSUBMITTED" = 1 ] && echo "Dispatch: unsubmitted in $ASSIGNEE (queued, do not re-run task-assign)"
 [ "$DISPATCH_UNSUBMITTED" = 1 ] && sched_warn_unsubmitted "$ASSIGNEE" "assignment packet"
 exit 0

@@ -113,9 +113,9 @@ Known limitation: two simultaneous *reassignments of the same task* still race o
 | Command | Purpose |
 |---|---|
 | `/task-new <name> [--meta k=v] [--stage NAME] [--workflow ID] [--reviewer PANE] [--depends-on id1,id2]` | Create a ledger entry. Returns the new task id, `task-<epoch>-<8 hex>` (hex from `/dev/urandom` only; creation fails closed without it, and a colliding id is refused rather than replaced). Older bare 8-hex ids stay valid. Creation takes the per-task lock, writes a private staging file `tasks/<id>.json.tmp.<6 random chars>`, refuses an existing path for that generated ID, then renames the staging file into place, so a `tasks/<id>.json` is never empty or partial. This is no-replace among scheduler writers, not a defence against another same-user process that ignores the lock. A crash can leave a staging file behind. Nothing reads or sweeps it; remove it by hand only after confirming no process holds `locks/<id>.lock`. |
-| `/task-assign <pane> <id> [--eta MIN] [--stage NAME] [--context NAME] [--reviewer PANE] [--workflow ID] [--force] <prompt>` | Dispatch the task to an executor and update the ledger. |
+| `/task-assign <pane> <id> [--eta MIN] [--stage NAME] [--context NAME] [--reviewer PANE] [--workflow ID] [--force] <prompt>` | Dispatch the task to an executor and update the ledger. A task that you assign to your own pane sends no message. |
 | `/task-status [<id>\|--all\|--pending\|--mine\|--by-stage\|--by-workflow\|--workflow ID]` | Read-only view. Default = active (created+assigned+review); `--pending` = created only; `--mine` = assigner, assignee, or reviewer is me. Shows OVERDUE/STALE flags and any verdict events. |
-| `/task-review <id> [--force] <note>` | Executor calls this when ready for audit (note = e.g. commit SHA); an ordinary task can acknowledge the assigner. An ordinary dispatch-only retry uses the stored note when present, otherwise the required retry note. |
+| `/task-review <id> [--force] <note>` | Executor calls this when ready for audit (note = e.g. commit SHA); an ordinary task acknowledges the assigner only when no reviewer received the request. An ordinary dispatch-only retry uses the stored note when present, otherwise the required retry note. |
 | `/task-done <id> [--force] [note]` / `<id> --note-file <own draft>` | Executor or reviewer calls this; an ordinary inline completion records duration and can acknowledge the assigner. With `--note-file`, the reviewer's complete verdict is one verdict event (see the verdict section). |
 | `/task-block <id> [--force] <reason>` / `<id> --note-file <own draft>` | Executor or reviewer calls this when blocked/rejecting; reason or note file required. |
 | `/task-status --board` | Stage-grouped dashboard: id, name, status, assignee, age, flags, unmet deps + totals. |
@@ -153,7 +153,7 @@ Known limitation: two simultaneous *reassignments of the same task* still race o
     "last_ack": {"event": "done|blocked|review", "target": "assigner-pane", "status": "dispatched|inline-fallback|failed", "at": "ISO-8601", "file": "/abs/.../prompts/<id>-ack-<event>.md|null"}
   },
   "history": [
-    { "ts": "...", "event": "created|assigned|review|done|blocked", "actor": "...", "note": "..." }
+    { "ts": "...", "event": "created|assigned|review|done|blocked", "actor": "...", "note": "...", "message": "ID of the Chat message (assigned only, if known)" }
   ]
 }
 ```
@@ -259,7 +259,7 @@ Decision: reconcile generation 2 before reassigning. Reason: review delivery was
 ## Failure modes
 
 - For an ordinary task, a queued or unsubmitted assignment keeps its durable copy and records `assigned`. For status 4, involve the user only if staged input still blocks delivery. Never submit a provider choice.
-- On an ordinary task, the first eligible inline transition attempts an assigner acknowledgement. If file preparation or file dispatch fails, it can send the acknowledgement's first line, including the actor's note, inline. A successful or queued file dispatch, including status 4, records `dispatched`. A successful inline send records `inline-fallback`. An unsubmitted inline fallback can record `failed`. The record's `file` is null when no file was written. A contracted review dispatches to the reviewer only.
+- On an ordinary task, the first eligible inline transition attempts an assigner acknowledgement. `review` skips it when a reviewer received the request. If file preparation or file dispatch fails, it can send the acknowledgement's first line, including the actor's note, inline. A successful or queued file dispatch, including status 4, records `dispatched`. A successful inline send records `inline-fallback`. An unsubmitted inline fallback can record `failed`. The record's `file` is null when no file was written. A contracted review dispatches to the reviewer only.
 
   A `failed` ack is a **partial success**: the transition already happened. Never rerun the helper. Never use --force to repair the notification. Follow the transport contract above.
 - **Keep four facts apart in every result.** (a) The task state in the ledger. (b) Message delivery to the assigner or reviewer: Sent, Queued, or failed. (c) The ack outcome in `meta.last_ack`. (d) Whether the recipient has acted. Delivery alone does not show that. Only evidence from that same actor counts: a correlated reply from its pane, a receipt it authored, or a ledger transition it made. An executor transition proves only that the executor acted, not the reviewer. Otherwise report the action as unverified. Example: "Task t12 is in review. The ack to the reviewer was queued; the reviewer's action is unverified."

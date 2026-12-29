@@ -40,7 +40,7 @@ or context store.
 
 ## Transport contract
 
-`task-assign` dispatches through session-chat/tmux. For a task without a verification contract, it writes the assignment transition after dispatch.
+`task-assign` dispatches through session-chat/tmux. A task that you assign to your own pane sends no message. The prompt file keeps its text. For a task without a verification contract, it writes the assignment transition after dispatch.
 Use existing grants. Request scoped access only if the provider requires it for this exact helper.
 Invoke the installed helper as one literal Bash segment. Never bypass the sandbox.
 

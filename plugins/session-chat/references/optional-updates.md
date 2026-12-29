@@ -3,6 +3,8 @@
 Use this route only for a copy that the recipient can do without: routine progress,
 a courtesy acknowledgement, or a note about a change that is already recorded
 elsewhere. A project can mute these copies. The helper sends each one once.
+`routine` and `acknowledgement` updates are quiet: the recipient sees them with
+its next message or prompt.
 
 Never use it for an assignment, approval request, required review or receipt,
 blocker that needs action, failure or safety report. Use `/send`, `/reply`,

@@ -57,12 +57,20 @@ class Contracts(ContractFixture):
                 self.write(task)
                 self.store.dispatch = Mock(return_value=True)
                 self.assertEqual(self.assign()['state'], 'assigned')
-                pane, packet = self.store.dispatch.call_args[0]
-                self.assertEqual(pane, 'executor')
+                pane, packet, state = self.store.dispatch.call_args[0]
+                self.assertEqual((pane, state), ('executor', 'assigned'))
                 self.assertIn('task-contract verify T1 --generation 1', packet)
                 self.assertEqual('Limit changes to the assigned checkout' in packet, git)
                 self.assertEqual('Do not commit, push, merge or deploy during implementation' in packet, git)
                 self.assertEqual('independent review and authorization for each' in packet, git)
+
+    def test_notices_carry_task_and_state(self):
+        scripts=self.base/'chat/scripts';scripts.mkdir(parents=True)
+        (scripts/'dispatch-to-session.sh').write_text(
+            f'[ "${{SESSION_CHAT_TASK_NOTICE#* }}" != "$2" ] || echo "$1 ${{SESSION_CHAT_TASK_NOTICE%% *}}" >> "{self.base}/notices"\n')
+        del self.store.dispatch;self.store.chat=self.base/'chat'
+        self.assign();self.verify();self.review()
+        self.assertEqual((self.base/'notices').read_text(),'executor T1:assigned\nreviewer T1:review\n')
 
     def test_full_cycle_and_source_log_receipt_expiry_tampering(self):
         self.assign();self.assertEqual(self.verify()['state'],'passed');self.review();self.complete()
@@ -124,8 +132,8 @@ class Contracts(ContractFixture):
         self.assign()
         self.verify()
         note = "Keep the original assignment. The second receipt matched the source.\nReview is pending."
-        def uncertain_delivery(target, packet):
-            self.assertEqual(target, 'reviewer')
+        def uncertain_delivery(target, packet, state):
+            self.assertEqual((target, state), ('reviewer', 'review'))
             self.assertIn(note, packet)
             event = self.read()['history'][-1]
             self.assertEqual((event['event'], event['note']), ('review-dispatching', note))

@@ -179,8 +179,8 @@ class Cases:
         for number, value in enumerate(settings, 1):
             with self.subTest(sends=value):
                 env = {} if value is None else {"SESSION_CHAT_NOTIFICATIONS": value}
-                self.assertIn("Submitted wake to iris", self.update(event="routine", evidence=f"r{number}", env=env).stdout)
-                self.assertEqual(len(self.pasted()), number)
+                self.assertIn("Queued to iris (quiet)", self.update(event="routine", evidence=f"r{number}", env=env).stdout)
+                self.assertEqual((len(self.records()), self.pasted()), (number, []))
         # Turning a muted event on again sends it.
         self.assertIn("Submitted wake to iris", self.update(event="blocker").stdout)
 
@@ -629,15 +629,16 @@ PATH="${{PATH#*:}}"; exec rm "$@"
         longest = ("--fallback", "x" * 320, "--next", "n" * 160, "--reply-to", "1234567890abcdef")
         self.update(*longest, event="acknowledgement", evidence="e" * 128, change="c" * 240)
         self.assertIn("If you cannot open the task: x", self.queued()[0])
-        self.assertRegex(self.pasted()[0], r"^\[chat:[0-9a-f]{16}\]$")
+        self.assertEqual(self.pasted(), [])  # information types nothing
         self.update(evidence="plain")
+        self.assertRegex(self.pasted()[0], r"^\[chat:[0-9a-f]{16}\]$")
         self.assertNotIn("cannot open", self.queued()[1])
         for fields in ({"change": "two\nlines"}, {"change": "c" * 241}, {"evidence": "two words"}, {"task": "../x"},
                        {"event": "Bad Event"}, {"to": "../x"}, {"change": ""}):
             with self.subTest(**fields):
                 self.update(code=1, **fields)
         self.run_pane(["bash", str(self.stub / "send-update.sh"), "--event", "routine", "iris"], code=1)
-        self.assertEqual(len(self.pasted()), 2)
+        self.assertEqual((len(self.queued()), len(self.pasted())), (2, 1))
 
 
 class Claude(Cases, unittest.TestCase):

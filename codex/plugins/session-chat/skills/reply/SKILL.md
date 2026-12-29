@@ -38,7 +38,8 @@ adds it exactly once through `--reply-to`.
 For a courtesy acknowledgement that nobody requires, you can run
 `send-update.sh --event acknowledgement` with `--reply-to <message-id>`. See
 "Optional task updates" in `$session-chat:send`. Keep every required answer,
-receipt, verdict and failure on this reply path.
+receipt, verdict and failure on this reply path. Add `--quiet` to a reply
+that needs no action.
 
 For a safe single-line reply within `SESSION_CHAT_SEND_MAX_LEN`, run:
 

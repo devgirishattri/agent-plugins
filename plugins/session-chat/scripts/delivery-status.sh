@@ -60,6 +60,27 @@ instance_state() {
   fi
 }
 
+# Scheduler records whether the work of its notice is finished.
+task_done() {
+  [ -n "$D_TASK" ] && [ -n "${SESSION_SCHEDULER_HOME:-}" ] &&
+    [ "$(jq -r .status "$SESSION_SCHEDULER_HOME/tasks/$D_TASK.json" 2>/dev/null)" = "done" ]
+}
+
+# One word for the progress: queued, received, acknowledged by a correlated
+# reply, or completed in Scheduler. Any other word is the state that stopped it.
+stage() {
+  case "$state" in
+    pending) echo queued ;;
+    emitting) echo uncertain ;;
+    received|confirmed)
+      if task_done; then echo completed
+      elif [ "$D_REPLY" != none ]; then echo acknowledged
+      else echo received
+      fi ;;
+    *) printf '%s\n' "$state" ;;
+  esac
+}
+
 report() {
   local dir="$1" id="$2" now age next wake='' instance state="$D_STATE" D_QUEUE=closed
   now=$(now_ms)
@@ -72,7 +93,9 @@ report() {
   case "$D_STATE" in
     pending)
       case "$D_QUEUE" in
-        eligible) next=wait-for-recipient-hook ;;
+        eligible)
+          next=wait-for-recipient-hook
+          [ "$D_REASON" != quiet ] || next=appears-with-next-message ;;
         deferred) next=wait-for-ready-time ;;
         oversized) state=$D_QUEUE; next=hold-and-reconcile-before-dispatch ;;
         *) state=$D_QUEUE; next=reconcile-with-owner-before-replacement ;;
@@ -90,8 +113,8 @@ report() {
   else
     if [ "$?" = 2 ]; then next=inspect-unsafe-wake-state; fi
   fi
-  printf 'id=%s sender=%s@%s recipient=%s@%s instance=%s age_s=%s transport=%s reason=%s state=%s detail=%s queue=%s reply=%s wake_hold=%s next=%s\n' \
-    "$id" "$D_FROM" "$D_ORIGIN" "$D_TO" "$D_TARGET" "$instance" "$age" "$D_TRANSPORT" "$D_REASON" \
+  printf 'id=%s stage=%s sender=%s@%s recipient=%s@%s instance=%s age_s=%s transport=%s reason=%s state=%s detail=%s queue=%s reply=%s wake_hold=%s next=%s\n' \
+    "$id" "$(stage)" "$D_FROM" "$D_ORIGIN" "$D_TO" "$D_TARGET" "$instance" "$age" "$D_TRANSPORT" "$D_REASON" \
     "$state" "$D_DETAIL" "$D_QUEUE" "$D_REPLY" "${wake:-none}" "$next"
 }
 

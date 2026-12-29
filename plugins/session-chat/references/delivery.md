@@ -45,6 +45,33 @@ may already be busy.
 `Unsubmitted` or `Uncertain` (exit 4) means the wake stayed staged or
 the result could not be verified. None establishes hook receipt.
 
+### What can wake an agent
+
+Only a message that needs action wakes an agent or continues its turn.
+
+| Class | Examples | Effect |
+|---|---|---|
+| Actionable | Assignment, review request, verdict, blocker, reply or ordinary message | Wakes the agent. `Stop` continues the turn for it and adds the waiting messages of the other classes. |
+| Information | `--quiet`, routine update or courtesy acknowledgement | Appears with the next actionable message or prompt. |
+| Outdated | Scheduler notice of a task that moved on | One shared line gives the task, its state and the message IDs. |
+
+Scheduler 0.11.0 and later marks each notice with its task and state. Chat checks
+marked notices against the ledger in `SESSION_SCHEDULER_HOME`. A notice is
+outdated when its task has another state now, when the task reached the same
+state again, or when an assigned task has another owner. An assignment stays
+actionable until the ledger names its message. Every notice stays actionable for
+the agent that has the task. Without a mark or a readable ledger, a message stays
+actionable. Replies never have a mark.
+
+A batch keeps the order of the inbox. If not everything fits, actionable messages
+go first and the others stay in the inbox.
+
+The hook shows a dispatch of up to 600 characters in full. For a longer one, it
+shows the command that reads the file and the first 200 characters. Every
+message keeps its dispatch file, archive row and delivery history.
+
+### Check a request
+
 For a stuck request, inspect just the affected pane. Use existing permissions.
 Run one installed helper per invocation.
 
@@ -59,6 +86,11 @@ queue, reply and next action. Age starts when the durable record is created.
 For older traffic, this is the time of adoption or retirement hold. The
 original enqueue time may be unknown. New status and archive records omit
 payloads. A missing archive entry cannot establish non-receipt.
+
+`stage` gives the progress in one word. `queued` means that no hook showed the
+message yet. `received` means that a hook showed it. `acknowledged` means that
+a correlated reply exists. `completed` means that Scheduler records the task of
+this dispatch as done. Any other word is the state that stopped the message.
 
 | State | Meaning |
 |---|---|
