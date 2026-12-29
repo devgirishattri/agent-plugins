@@ -40,8 +40,9 @@ A request can arrive after the recipient's `Stop` hook reads the inbox but
 before the pane becomes idle. The Claude monitor announces it. On Codex, it
 waits for the next `UserPromptSubmit` or `Stop` event.
 
-The recipient's hook reads the body on `UserPromptSubmit` or an eligible
-`Stop`, even after a missed wake. Large batches span multiple hooks.
+The recipient's hook reads the body on `UserPromptSubmit`, after each step of a
+turn, or on an eligible `Stop`, even after a missed wake. Large batches span
+multiple hooks.
 Without either route, an idle pane has no delivery deadline. The wake
 contains no task keywords for Knowledge recall. Look up relevant decisions
 after the hook supplies the task.
@@ -54,13 +55,31 @@ may already be busy.
 `Unsubmitted` or `Uncertain` (exit 4) means the wake stayed staged or
 the result could not be verified. None establishes hook receipt.
 
+### A working agent
+
+Chat types nothing into the pane of a working agent, because an approval dialog
+can open there at any moment. The hook of the recipient reads the inbox after the
+current step instead: `PostToolBatch` on Claude and `PostToolUse` on Codex. The
+agent gets the message with the result of that step. A draft, the pane size and
+the visible window do not matter.
+
+A long command is one step, and so is the sleep tool of Codex. A message that
+arrives after the last step waits for `Stop`. Codex runs a new or changed hook
+only after you approve it in `/hooks`. Until then, a message waits for `Stop`.
+
+A subagent does not take messages from its parent. An agent that runs as a
+command of another agent, such as `claude -p` or `codex exec`, does not take them
+either. The hooks compare its parent processes with the recorded process of the
+main agent. This needs a readable process list, and an earlier prompt or step of
+the main agent.
+
 ### What can wake an agent
 
 Only a message that needs action wakes an agent or continues its turn.
 
 | Class | Examples | Effect |
 |---|---|---|
-| Actionable | Assignment, review request, verdict, blocker, reply or ordinary message | Wakes the agent. `Stop` continues the turn for it and adds the waiting messages of the other classes. |
+| Actionable | Assignment, review request, verdict, blocker, reply or ordinary message | Wakes an idle agent. A working agent gets it after the current step, or `Stop` continues the turn for it. The waiting messages of the other classes come with it. |
 | Information | `--quiet`, routine update or courtesy acknowledgement | Appears with the next actionable message or prompt. |
 | Outdated | Scheduler notice of a task that moved on | One shared line gives the task, its state and the message IDs. |
 

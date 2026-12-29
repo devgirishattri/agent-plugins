@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased — Chat 0.25.1
+
+- A working agent gets a message after its current step again. Since 0.23.0,
+  Chat types nothing into a busy pane, and the message waited for the end of the
+  turn. Now the recipient's own hook reads the inbox after each step:
+  `PostToolBatch` on Claude and `PostToolUse` on Codex. It needs no input line,
+  so it cannot touch a draft or answer an approval dialog. See
+  [a working agent](plugins/session-chat/references/delivery.md#a-working-agent).
+- Information and outdated notices still wait for the next prompt or for a
+  message that needs action.
+- A subagent no longer takes messages from its parent, on any hook event. The same
+  applies to an agent that runs as a command of another agent in the same pane,
+  such as `claude -p` or `codex exec`. This needs a readable process list, and an
+  earlier prompt or step of the main agent.
+- The sender now reads that the agent is working and gets the message after the
+  current step.
+- Start a new Claude session or run `/reload-plugins`. Restart Codex and approve
+  the new hook in `/hooks`. Without that approval, a message still waits for the
+  end of the turn. Stored formats do not change. To roll back, reinstall the
+  previous version.
+
 ## Unreleased — Chat 0.25.0 and Scheduler 0.11.0
 
 - `Stop` continues a turn only for a message that needs action. The hook shows

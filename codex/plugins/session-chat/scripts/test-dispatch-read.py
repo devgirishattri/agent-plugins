@@ -35,6 +35,7 @@ class QueuedHook(unittest.TestCase):
             (root / 'scripts/lib.sh').write_text(
                 "get_my_name() { printf 'sample-owner\\t%%1\\n'; }\n"
                 "delivery_identity() { echo '77:100:%1:20'; }\n"
+                "delivery_main_agent() { :; }\n"
                 "delivery_accept_reply() { :; }\n"
                 "delivery_transition() { :; }\n"
                 "ensure_messages_dir() { :; }\n"

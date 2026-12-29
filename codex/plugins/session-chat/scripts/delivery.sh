@@ -33,6 +33,31 @@ delivery_identity() {
   printf '%s:%s:%s:%s\n' "$server" "$created" "$pane" "$pid"
 }
 
+# delivery_main_agent <pane>: an agent can start another agent as a command. That
+# one shares the pane but not the conversation, so its hooks must not read the
+# inbox. The main agent runs a hook before its first command and records its
+# process on the pane. Fail below that process. Set AGENT_PID.
+delivery_main_agent() {
+  local pane="$1" top main pid
+  read -r top main <<< "$(tmux display-message -p -t "$pane" '#{pane_pid} #{@session_chat_agent}' 2>/dev/null)"
+  AGENT_PID=$PPID
+  # The provider can run a hook through shells.
+  while [ "$AGENT_PID" != "$top" ]; do
+    case "$(ps -o comm= -p "$AGENT_PID" 2>/dev/null)" in
+      *sh) AGENT_PID=$(ps -o ppid= -p "$AGENT_PID" 2>/dev/null | tr -d ' ') ;;
+      '') return 0 ;;  # An unknown process never holds a message back.
+      *) break ;;
+    esac
+  done
+  [ "$main" != "$AGENT_PID" ] || return 0
+  pid=$AGENT_PID
+  while [ -n "$main" ] && [[ "$pid" =~ ^[0-9]+$ ]] && [ "$pid" -gt 1 ] && [ "$pid" != "$top" ]; do
+    pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+    [ "$pid" != "$main" ] || return 1
+  done
+  tmux set-option -p -t "$pane" @session_chat_agent "$AGENT_PID" 2>/dev/null || true
+}
+
 # Use the provider's existing path checks, including nested directories.
 _delivery_dir() {
   if declare -F safe_messages_subdir >/dev/null; then

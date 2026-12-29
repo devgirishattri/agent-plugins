@@ -15,7 +15,7 @@ Every plugin below ships for both providers at the same version number.
 | Plugin | Version | Purpose |
 |--------|---------|---------|
 | `session-manager` | 2.0.1 | List local sessions and delete sessions with explicit confirmation. |
-| `session-chat` | 0.25.0 | Name tmux panes, send messages and filter optional task updates |
+| `session-chat` | 0.25.1 | Name tmux panes, send messages and filter optional task updates |
 | `session-scheduler` | 0.11.0 | Assign and review tasks, retain decisions and reserve shared resources |
 | `knowledge` | 0.10.0 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
 | `session-workspace` | 0.35.3 | Manage tmux workers, services and Chrome DevTools, report usage and coordinate reviews |
@@ -380,7 +380,8 @@ restart can invalidate both bindings. Reconcile old IDs before reassigning work.
 The only text the sender can type is `[chat:<id>]`. It requires a recognized
 empty composer. The sender rechecks that exact wake before a single Enter.
 A matching `UserPromptSubmit` or eligible `Stop` hook can deliver the queued body
-even if no wake arrives. A pane in an unselected window can receive a wake.
+even if no wake arrives. A working agent gets it after the current step, without
+its input line. A pane in an unselected window can receive a wake.
 Copy mode, a pane behind a zoomed pane, synchronized panes and unrecognized
 layouts cannot receive a typed wake.
 Treat an uncertain composer as user input. Never clear it or force submission.
@@ -836,8 +837,11 @@ and health notices. These hooks do not approve or deny operations.
 `Stop` on both providers. `chronos` differs by provider: Claude registers
 `UserPromptSubmit` plus a throttled `PostToolBatch` refresh, while Codex registers
 only `UserPromptSubmit`, so `CHRONOS_INTERVAL_MIN` has no effect there.
-On Claude, `session-chat` also runs one plugin monitor in each session, and the
-footer shows `1 monitor`. A new session or `/reload-plugins` starts it.
+`session-chat` also reads its inbox after each step of a turn, with
+`PostToolBatch` on Claude and `PostToolUse` on Codex. Without a new message, this
+hook prints nothing. On Claude, `session-chat` also runs one plugin monitor in
+each session, and the footer shows `1 monitor`. A new session or
+`/reload-plugins` starts it.
 
 A registered hook does not turn a feature on. `knowledge`'s automatic recall and
 Stop nudge are opt-in. Its SessionStart snapshot detector is automatic, but is

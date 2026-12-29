@@ -41,7 +41,7 @@ while alive; do
     case "$announced" in *" $id "*) continue ;; esac
     _delivery_read "$MESSAGES_DIR" "$id" || continue
     case "$turn:$D_TRANSPORT" in
-      open:*) wait_ms=120000 ;;   # Stop reads the inbox when the turn ends
+      open:*) wait_ms=120000 ;;   # the hooks read the inbox during a turn
       *:blocked) wait_ms=2000 ;;  # no wake was typed
       *) wait_ms=20000 ;;         # a typed wake can still arrive
     esac

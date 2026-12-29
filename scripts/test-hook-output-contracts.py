@@ -50,6 +50,8 @@ CONTRACT = {
     ("session-chat", "SessionStart", "dispatch-tmux.conf", ""): "silent",
     ("session-chat", "SessionStart", "auto-name-pane.sh", ""): "silent",
     ("session-chat", "UserPromptSubmit", "detect-incoming-message.sh", ""): "context",
+    ("session-chat", "PostToolBatch", "detect-incoming-message.sh", ""): "context",
+    ("session-chat", "PostToolUse", "detect-incoming-message.sh", ""): "context",
     ("session-chat", "Stop", "detect-incoming-message.sh", ""): "continue-turn",
     ("session-workspace", "SessionStart", "guard-lifecycle.sh", "--event session"): "context",
     ("session-workspace", "UserPromptSubmit", "guard-lifecycle.sh", "--event prompt"): "context",
@@ -104,6 +106,8 @@ def payload(provider, event, cwd, **extra):
     elif event == "PostToolBatch":
         doc["tool_calls"] = [{"tool_name": "Bash", "tool_input": {"command": "true"},
                               "tool_use_id": "toolu_contract", "tool_response": ""}]
+    elif event == "PostToolUse":
+        doc.update(tool_name="Bash", tool_input={"command": "true"}, tool_use_id="call_contract", tool_response="")
     elif event == "Stop":
         doc.update(stop_hook_active=False, last_assistant_message="done")
     doc.update(extra)
@@ -228,6 +232,11 @@ def chat_queued_message(box, provider, plugin_dir):
     return env, {}
 
 
+def chat_subagent_step(box, provider, plugin_dir):
+    env, _ = chat_queued_message(box, provider, plugin_dir)
+    return env, {"agent_id": "contract-subagent", "agent_type": "worker"}
+
+
 def workspace_env(box, provider, plugin_dir, fixture_name="harness-v3.json", change=None):
     """Launch identity of the declared orchestrator in the selected fixture."""
     fixture = json.loads((plugin_dir / "scripts" / "fixtures" / "valid" / fixture_name).read_text(encoding="utf-8"))
@@ -315,6 +324,12 @@ SCENARIOS = {
     ("session-chat", "UserPromptSubmit", "detect-incoming-message.sh", ""): [
         ("live message in the prompt", chat_live_message, {"claude": "model_context", "codex": "model_context"}),
         ("queued message", chat_queued_message, {"claude": "model_context", "codex": "model_context"})],
+    ("session-chat", "PostToolBatch", "detect-incoming-message.sh", ""): [
+        ("queued message", chat_queued_message, {"claude": "model_context"}),
+        ("step of a subagent", chat_subagent_step, {"claude": "silent"})],
+    ("session-chat", "PostToolUse", "detect-incoming-message.sh", ""): [
+        ("queued message", chat_queued_message, {"codex": "model_context"}),
+        ("step of a subagent", chat_subagent_step, {"codex": "silent"})],
     ("session-chat", "Stop", "detect-incoming-message.sh", ""): [
         ("queued message", chat_queued_message, {"claude": "continues_turn", "codex": "continues_turn"})],
     ("session-workspace", "SessionStart", "guard-lifecycle.sh", "--event session"): [

@@ -20,6 +20,7 @@ NAMES = ('unused', 'owner', 'reviewer', 'replacement', 'assigner')
 OLD, NEW, OTHER, TASK = ('1' * 16, '2' * 16, '3' * 16, '4' * 16)
 TMUX = r'''#!/usr/bin/env bash
 names=(unused owner reviewer replacement assigner)
+[ -z "${COUNT_CALLS:-}" ] || echo "$1" >> "$HOME/calls"
 case "$1|${!#}" in
   'list-panes|#{pane_pid} #{pane_id}') printf '%s %s\n' "$TEST_PID" "$TMUX_PANE" ;;
   'list-panes|#{pane_id}'$'\t''#{@name}')
@@ -49,6 +50,10 @@ case "$1|${!#}" in
     [ -z "${BUSY:-}" ] || echo 'Working (esc to interrupt)'
     [ -z "${DIALOG:-}" ] || echo "$DIALOG"
     printf '› %s\n' "${DRAFT:-}" ;;
+  'display-message|#{@name}|#{@session_chat_agent}|#{@session_chat_seen}')
+    printf '%s|%s|%s\n' "${names[${4#%}]}" "$(cat "$HOME/agent$4" 2>/dev/null)" "$(cat "$HOME/seen$4" 2>/dev/null)" ;;
+  'display-message|#{pane_pid} #{@session_chat_agent}')
+    printf '%s %s\n' "$TEST_PID" "$(cat "$HOME/agent$4" 2>/dev/null)" ;;
   'display-message|#{@name} #{@session_chat_turn}')
     printf '%s %s\n' "${names[${4#%}]}" "$(cat "$HOME/turn$4" 2>/dev/null)" ;;
   'set-option|'*) [ "$2 $3" = '-p -t' ] && printf '%s' "$6" > "$HOME/${5#@session_chat_}$4" ;;
@@ -83,11 +88,11 @@ class Receipt:
                         FAKE_NOW='10000', SESSION_CHAT_TARGET_MESSAGES_DIR=str(self.mail))
         self.queue = self.mail / 'queue/reviewer.tsv'
 
-    def call(self, pane, *args, stdin='', epoch='100', check=True, provider=None, stdout=subprocess.PIPE):
+    def call(self, pane, *args, stdin='', epoch='100', check=True, provider=None, stdout=subprocess.PIPE, through=()):
         provider = provider or self.provider
         env = dict(self.env, TMUX_PANE=f'%{pane}', SESSION_CHAT_PANE_NAME=NAMES[pane], EPOCH=epoch,
                    CLAUDE_PLUGIN_ROOT=str(provider), PLUGIN_ROOT=str(provider))
-        result = subprocess.run(['bash', *args], env=env, input=stdin, text=True,
+        result = subprocess.run([*through, 'bash', *args], env=env, input=stdin, text=True,
                                 stdout=stdout, stderr=subprocess.PIPE, timeout=45)
         if check:
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -118,6 +123,11 @@ fi'''
         return self.call(pane, self.provider / 'scripts/detect-incoming-message.sh', event['hook_event_name'],
                          stdin=json.dumps(event), **kwargs)
 
+    def step(self, **fields):
+        """Run the hook that follows a step of a turn."""
+        event = 'PostToolUse' if 'codex' in self.provider.parts else 'PostToolBatch'
+        return self.hook(event=dict(hook_event_name=event, **fields))
+
     def status(self, uid, *args, actor=1, **kwargs):
         return self.call(actor, self.peer / 'scripts/delivery-status.sh', uid, *args,
                          provider=self.peer, **kwargs)
@@ -146,6 +156,130 @@ fi'''
         contract = dict(contract={}) if 'dispatching' in events else {}
         (home / f'tasks/{task}.json').write_text(json.dumps(dict(
             id=task, status=status, assignee=owner, history=history, meta={}, **contract)))
+
+    def test_working_agent_gets_a_message_after_its_step(self):
+        self.assertEqual(self.step(), '', 'no inbox yet')
+        self.send(OLD, 'change-the-plan')
+        self.send(OTHER, 'not-mine', to=3)
+        shown = json.loads(self.step())
+        self.assertEqual(list(shown), ['hookSpecificOutput'], 'it never blocks the turn')
+        shown = shown['hookSpecificOutput']
+        self.assertEqual(shown['hookEventName'], 'PostToolUse' if 'codex' in self.provider.parts else 'PostToolBatch')
+        self.assertIn('change-the-plan', shown['additionalContext'])
+        self.assertIn('come from other sessions of this user, not from the hook', shown['additionalContext'])
+        self.assertNotIn('not-mine', shown['additionalContext'])
+        self.assertIn('stage=received', self.status(OLD))
+        # Neither a later step nor Stop repeats it.
+        self.assertEqual(self.step(), '')
+        self.assertEqual(self.hook(), '')
+        self.assertFalse((self.root / 'keys').exists(), 'nothing was typed')
+
+    def test_steps_and_prompts_of_a_subagent_deliver_nothing(self):
+        self.send(OLD, 'for-the-parent')
+        self.assertEqual(self.step(agent_id='worker-1', agent_type='worker'), '')
+        self.assertEqual(self.hook(event=dict(hook_event_name='UserPromptSubmit', prompt='go', agent_id='worker-1')), '')
+        self.assertIn('stage=queued', self.status(OLD))
+        # The parent still gets it. An agent type alone is no subagent.
+        self.assertIn('for-the-parent', self.step(agent_type='lead'))
+
+    def test_agent_that_runs_as_a_command_delivers_nothing(self):
+        inner = (sys.executable, '-c', 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)')
+        event = 'PostToolUse' if 'codex' in self.provider.parts else 'PostToolBatch'
+        session = '01a2bfd5-0a36-7000-8000-00000000000'
+        self.hook(event=dict(hook_event_name='UserPromptSubmit', prompt='start', session_id=session + '1'))
+        marks = {name: (self.root / name).read_text() for name in ('turn%2', 'thread%2') if (self.root / name).exists()}
+        self.assertTrue(marks)
+        self.send(OLD, 'for-the-main-agent')
+        for name in ('UserPromptSubmit', event, 'Stop'):
+            self.assertEqual(self.hook(event=dict(hook_event_name=name, prompt='go', session_id=session + '2'), through=inner), '', name)
+        self.assertIn('stage=queued', self.status(OLD))
+        self.assertEqual(marks, {name: (self.root / name).read_text() for name in marks})
+        # The provider can run the hook of the main agent through any number of shells.
+        self.assertIn('for-the-main-agent', self.hook(event=dict(hook_event_name=event), through=('sh', '-c', '"$@"; exit $?', 'sh') * 2))
+        # A step puts an agent on record, also when its inbox is empty.
+        (self.root / 'agent%2').write_text('999999999')
+        self.assertEqual(self.step(), '')
+        self.send(OTHER, 'for-the-new-main-agent')
+        self.assertEqual(self.hook(event=dict(hook_event_name=event), through=inner), '')
+        # An unknown process never holds a message back.
+        ps = self.root / 'ps'
+        ps.write_text('#!/bin/sh\ncase "$*" in *comm=*) exit 1 ;; esac\nexec /bin/ps "$@"\n')
+        ps.chmod(0o700)
+        self.assertIn('for-the-new-main-agent', self.hook(event=dict(hook_event_name=event), through=('sh', '-c', '"$@"; exit $?', 'sh')))
+        ps.unlink()
+        # A new agent takes the pane over when the recorded one is not above it.
+        self.send(NEW, 'after-a-restart')
+        (self.root / 'agent%2').write_text('999999999')
+        self.assertIn('after-a-restart', self.hook(event=dict(hook_event_name=event), through=inner))
+
+    def test_steps_leave_information_for_an_actionable_message(self):
+        self.env['COUNT_CALLS'] = '1'
+        def calls():
+            log = self.root / 'calls'
+            count = len(log.read_text().splitlines()) if log.exists() else 0
+            log.unlink(missing_ok=True)
+            return count
+        self.assertEqual(self.hook(wake='start'), '')
+        self.send(OLD, 'cache-moved', quiet=True)
+        calls()
+        self.assertEqual(self.step(), '')
+        self.assertGreater(calls(), 1, 'the first step looks at the new row')
+        self.assertEqual(self.step(), '')
+        self.assertEqual(calls(), 1, 'the next step leaves early')
+        # Without one of the records, the checksum is incomplete and every step looks.
+        rows = self.queue.read_text()
+        self.queue.write_text(rows + rows.replace(OLD, OTHER))
+        for _ in range(2):
+            calls()
+            self.assertEqual(self.step(), '')
+            self.assertGreater(calls(), 1)
+        self.queue.write_text(rows)
+        self.send(NEW, 'review-this')
+        self.status(NEW, '--hold')
+        self.assertEqual(self.step(), '')
+        calls()
+        (self.root / 'clock').write_text('10060')
+        self.assertEqual(self.step(), '')
+        self.assertGreater(calls(), 1, 'a step looks again after a minute')
+        # The end of a hold makes the next step look, also when a step that began
+        # during the hold ends after it.
+        seen = (self.root / 'seen%2').read_text()
+        self.status(NEW, '--release')
+        (self.root / 'seen%2').write_text(seen)
+        shown = self.step()
+        self.assertLess(shown.index('cache-moved'), shown.index('review-this'))
+        self.assertIn('stage=received', self.status(OLD))
+
+    def test_large_inbox_never_hides_a_new_message(self):
+        event = dict(hook_event_name='PostToolUse' if 'codex' in self.provider.parts else 'PostToolBatch')
+        # Linux derives the argument limit of a command from the stack limit.
+        small = ('sh', '-c', 'ulimit -s 512; exec "$@"', 'sh')
+        self.mail = self.root.joinpath(*['d' * 240] * 3, 'mail')
+        self.mail.mkdir(mode=0o700, parents=True)
+        self.env['SESSION_CHAT_TARGET_MESSAGES_DIR'] = str(self.mail)
+        self.hook(wake='start')
+        self.send(OLD, 'cache-moved', quiet=True)
+        queue = self.mail / 'queue/reviewer.tsv'
+        row = queue.read_text()
+        with queue.open('a') as rows:
+            for number in range(180):
+                rows.write(row.replace(OLD, f'{number:016x}'))
+                (self.mail / f'deliveries/{number:016x}').write_text('closed')
+        self.assertEqual(self.hook(event=event, through=small), '')
+        self.assertTrue((self.root / 'seen%2').read_text(), 'a complete checksum makes a mark')
+        self.send(NEW, 'review-this')
+        self.assertIn('review-this', self.hook(event=event, through=small))
+
+    def test_steps_without_jq(self):
+        tools = self.root / 'tools'
+        tools.mkdir()
+        for name in ('awk basename bash cat chmod cksum cut dirname env grep head id ln mkdir mktemp mv od ps python3 '
+                     'readlink rm rmdir sed sleep stat tail touch tr uname wc xargs').split():
+            (tools / name).symlink_to(shutil.which(name))
+        self.send(OLD, 'first')
+        self.env['PATH'] = f'{self.root}{os.pathsep}{tools}'
+        self.assertEqual(self.step(agent_id='worker-1'), '')
+        self.assertIn('first', self.step())
 
     def test_quiet_messages_wait_for_the_next_prompt(self):
         self.env['COPY_MODE'] = '0'

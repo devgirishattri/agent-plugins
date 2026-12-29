@@ -13,6 +13,8 @@ case "$1|${!#}" in
       %42) printf '77 100 %%42 42 peer\n' ;;
       *) exit 1 ;;
     esac ;;
+  'display-message|#{@name}|#{@session_chat_agent}|#{@session_chat_seen}')
+    printf '%s||\n' "${TEST_PANE_NAME:?}" ;;
   'display-message|#{@name}')
     printf '%s\n' "${TEST_PANE_NAME:?}" ;;
   *) exit 1 ;;

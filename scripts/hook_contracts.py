@@ -179,6 +179,8 @@ CODEX_OUTPUT = {
     "SessionStart": (frozenset(), frozenset({"additionalContext"}), True),
     "UserPromptSubmit": (frozenset({"block"}), frozenset({"additionalContext"}), True),
     "PreToolUse": (frozenset({"approve", "block"}), frozenset({"permissionDecision", "permissionDecisionReason", "updatedInput", "additionalContext"}), False),
+    # updatedMCPToolOutput is parsed, but it fails the hook run.
+    "PostToolUse": (frozenset({"block"}), frozenset({"additionalContext"}), False),
     "Stop": (frozenset({"block"}), None, False),
 }
 PERMISSION_DECISIONS = {"claude": frozenset({"allow", "deny", "ask", "defer"}), "codex": frozenset({"allow", "deny", "ask"})}

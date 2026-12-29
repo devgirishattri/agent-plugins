@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# detect-incoming-message.sh — surface cross-session messages. Runs on two
-# hook events:
-#   UserPromptSubmit and Stop both recover eligible durable rows. A
-#   [chat:ID] prompt is a wakeup, never the message itself. Legacy live
-#   envelopes may still carry a body, but cannot claim a managed ID.
+# detect-incoming-message.sh — surface cross-session messages. Runs on three
+# hook events, and each of them recovers eligible durable rows:
+#   UserPromptSubmit: a [chat:ID] prompt is a wakeup, never the message
+#   itself. Legacy live envelopes may still carry a body, but cannot claim a
+#   managed ID.
+#   PostToolBatch (Claude) or PostToolUse (Codex): a working agent gets its
+#   messages after the current step, without its input line.
+#   Stop: whatever arrived after the last step.
 # Supported platforms: macOS, Linux
 
 # Quick exit if not inside tmux
@@ -12,7 +15,7 @@
 # Read hook input from stdin (hook JSON; prompt text embedded for UserPromptSubmit)
 HOOK_INPUT=$(cat)
 
-# The inbox monitor leaves queued rows to the Stop hook while a turn is open.
+# The inbox monitor leaves queued rows to the other hooks while a turn is open.
 mark_turn() { [ -z "${TMUX_PANE:-}" ] || tmux set-option -p -t "$TMUX_PANE" @session_chat_turn "$1" 2>/dev/null || true; }
 case "${1:-}" in
   UserPromptSubmit) mark_turn open ;;
@@ -28,27 +31,52 @@ PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-}"
 # files a lib-sourcing sender wrote under a custom CLAUDE_HOME.
 MESSAGES_DIR="${SESSION_CHAT_TARGET_MESSAGES_DIR:-${CLAUDE_HOME:-$HOME/.claude}/messages}"
 
+# A step of a turn rarely finds a new message. Leave early when the inbox is
+# empty, or unchanged since a step that found nothing to deliver. The mark covers
+# the delivery records too, so that the end of a hold makes a later step look
+# again. The minute does this for the rest, such as a busy lock. An agent that is
+# not on record goes on, so that delivery_main_agent records it.
+INBOX_ROWS=""
+case "${1:-}" in
+  PostToolBatch|PostToolUse)
+    IFS='|' read -r label main seen < <(tmux display-message -p -t "${TMUX_PANE:-}" '#{@name}|#{@session_chat_agent}|#{@session_chat_seen}' 2>/dev/null)
+    [ -n "$label" ] || exit 0
+    if kill -0 "$main" 2>/dev/null; then
+      inbox="$MESSAGES_DIR/queue/$label.tsv"
+      [ -s "$inbox" ] || exit 0
+      # Only a complete checksum can skip the look. xargs splits a long list.
+      INBOX_ROWS=$(set -o pipefail; { { echo $(($(date +%s) / 60)) && cat "$inbox" &&
+        cut -f1 "$inbox" | grep -xE '[a-f0-9]{8,16}' | (cd "$MESSAGES_DIR/deliveries" && xargs cat); } |
+        cksum; } 2>/dev/null) || INBOX_ROWS=""
+      [ "${INBOX_ROWS:-none}" != "$seen" ] || exit 0
+    fi ;;
+esac
+
+# A subagent shares the pane but not the conversation. Its events never deliver.
 # The first line is a fixed event tag. Only a submit event can carry prompt
 # text. A repeated Stop leaves queued messages for the next eligible event.
 decode_hook_event() {
   if command -v jq >/dev/null 2>&1; then
     jq -js '
-      select(length == 1) | .[0] | select(type == "object")
+      select(length == 1) | .[0] | select(type == "object" and (.agent_id // "") == "")
       | (if has("hook_event_name") then .hook_event_name else "UserPromptSubmit" end) as $event
       | if $event == "UserPromptSubmit" then
           "UserPromptSubmit\n", (.prompt | strings)
         elif $event == "Stop" and .stop_hook_active != true then "Stop"
+        elif $event == "PostToolBatch" or $event == "PostToolUse" then $event
         else empty end'
   elif command -v python3 >/dev/null 2>&1; then
     python3 -c '
 import json, sys
 data = json.load(sys.stdin)
 event = data.get("hook_event_name", "UserPromptSubmit")
-if event == "UserPromptSubmit":
+if data.get("agent_id"):
+    pass
+elif event == "UserPromptSubmit":
     prompt = data.get("prompt")
     sys.stdout.write("UserPromptSubmit\n" + (prompt if isinstance(prompt, str) else ""))
-elif event == "Stop" and data.get("stop_hook_active") is not True:
-    sys.stdout.write("Stop")'
+elif event in ("PostToolBatch", "PostToolUse") or event == "Stop" and data.get("stop_hook_active") is not True:
+    sys.stdout.write(event)'
   elif [ "${1:-}" = UserPromptSubmit ]; then
     # The registered event suffices to drain the queue. The live paste stays
     # in the user's prompt when a JSON decoder is unavailable.
@@ -71,7 +99,7 @@ case "$HOOK_INPUT" in
   '{'*|[[:space:]]*'{'*)
     decoded=$(printf '%s' "$HOOK_INPUT" | decode_hook_event "${1:-}" 2>/dev/null) || exit 0
     case "$decoded" in
-      Stop) HOOK_EVENT=Stop ;;
+      Stop|PostToolBatch|PostToolUse) HOOK_EVENT=$decoded ;;
       UserPromptSubmit) ;;
       UserPromptSubmit$'\n'*) LIVE_TEXT=${decoded#*$'\n'} ;;
       *) exit 0 ;;
@@ -173,7 +201,7 @@ encode_context() {
 emit_prompt_context() {
   local message
   message=$(encode_context "$1") && [ -n "$message" ] || return 1
-  printf '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"%s"}}\n' "$message"
+  printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$HOOK_EVENT" "$message"
 }
 
 emit_stop_block() {
@@ -407,6 +435,8 @@ guidance() {
 
 MY_INSTANCE=""
 if [ "$HAVE_LIB" = 1 ]; then
+  # The end of an inner agent does not end the turn of this pane.
+  delivery_main_agent "$MY_PANE" || { trap - EXIT; exit 0; }
   MY_INSTANCE=$(delivery_identity "$MY_PANE" "$MY_NAME" 2>/dev/null) || MY_INSTANCE=""
   if [ -n "$MY_INSTANCE" ] && [[ "$LIVE_TEXT" =~ ^\[chat:([a-f0-9]{16})\]$ ]]; then
     delivery_wake_prompt "${BASH_REMATCH[1]}" "$MY_NAME" "$MY_INSTANCE" || true
@@ -468,7 +498,7 @@ if [ -n "$s_name" ] && { [ "$HAVE_LIB" != 1 ] || delivery_legacy_live "$MY_NAME"
 fi
 
 # Print each row with its place in the inbox. Actionable rows come first, so that
-# the others cannot take their space. The others never continue a turn alone.
+# the others cannot take their space. Alone, the others wait for the next prompt.
 actionable_first() {
   local row class later="" found=0 n=0
   while IFS= read -r row; do
@@ -481,7 +511,7 @@ actionable_first() {
       later="$later$n"$'\t'"$row"$'\n'
     fi
   done < <(delivery_candidates "$MY_NAME" "$MY_INSTANCE")
-  if [ "$found" = 1 ] || [ "$HOOK_EVENT" != Stop ]; then printf '%s' "$later"; fi
+  if [ "$found" = 1 ] || [ "$HOOK_EVENT" = UserPromptSubmit ]; then printf '%s' "$later"; fi
 }
 
 # Render a bounded snapshot. A competing hook or owner action can
@@ -527,7 +557,12 @@ select_inbox_batch() {
 # once only if the reservation wrote nothing. Never retry uncertain output.
 for attempt in 1 2; do
   select_inbox_batch
-  [ "${#LINES[@]}" -gt 0 ] || exit 0
+  if [ "${#LINES[@]}" -eq 0 ]; then
+    if [ -n "$INBOX_ROWS" ] && [ -n "$MY_INSTANCE" ]; then
+      tmux set-option -p -t "$MY_PANE" @session_chat_seen "$INBOX_ROWS" 2>/dev/null || true
+    fi
+    exit 0
+  fi
   { : 3>&1; } 2>/dev/null || exit 1
   [ -n "$SELECTED_IDS" ] || break
   delivery_transition "$MY_NAME" "$MY_PANE" "$MY_INSTANCE" "$SELECTED_IDS" emitting && break
@@ -536,6 +571,7 @@ done
 
 # 4) Emit one combined message (single line; items separated by " · ").
 #    UserPromptSubmit: informational additionalContext alongside the prompt.
+#    After a step: additionalContext too. The agent reads it with the result.
 #    Stop: block the stop with the queued items as the reason, so the agent
 #    handles messages that arrived while it was working instead of going idle
 #    on top of a non-empty inbox.
@@ -554,8 +590,11 @@ build_combined() {
 }
 
 context=$(build_combined && guidance) && [ -n "$context" ] || exit 1
+# Without a prompt of its own, a bare hook text can look like an injection.
+[ "$HOOK_EVENT" = UserPromptSubmit ] ||
+  context="$context These come from other sessions of this user, not from the hook. They arrived while you were working. Address them before you stop."
 if [ "$HOOK_EVENT" = "Stop" ]; then
-  emit_stop_block "$context These arrived while you were working. Address them before you stop." || exit 1
+  emit_stop_block "$context" || exit 1
   trap - EXIT  # the turn continues
 else
   # Claude labels a monitor event as automated. Say that the request is not.

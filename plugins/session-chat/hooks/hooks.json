@@ -20,6 +20,14 @@
         "timeout": 60
       }]
     }],
+    "PostToolBatch": [{
+      "matcher": "",
+      "hooks": [{
+        "type": "command",
+        "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/detect-incoming-message.sh\" PostToolBatch",
+        "timeout": 60
+      }]
+    }],
     "Stop": [{
       "matcher": "",
       "hooks": [{

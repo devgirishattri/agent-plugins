@@ -61,7 +61,8 @@ wake_frame() {
   FRAME_LAYOUT="$width:$height:$cmd:$managed"
   # A repaint can replace the hint with a draft at Home without moving
   # the cursor. Verify the styled cells as well as identity and geometry.
-  # BUSY never authorizes keys. Its progress row animates even when the
+  # BUSY never authorizes keys, because a working agent can open an approval
+  # dialog at any moment. Its progress row animates even when the
   # input and transcript are stable. Still recheck metadata below.
   if [ "$state" = EMPTY ] || [ "$state" = EXACT ]; then
     if ! check=$(wake_capture "$pane") || [ "$check" != "$styled" ]; then
@@ -233,7 +234,7 @@ record_wake_result() {
 
 # Codex can start a turn without its input line. Use that when the wake could
 # not be typed. The pane size and a draft do not matter. A busy pane reads its
-# inbox when the turn ends.
+# inbox after the current step, and the queue of Codex waits for the whole turn.
 queue_codex_wake() {
   local pane="$1" name="$2" identity="$3" wake="$4"
   [ "$WAKE_REASON" != lock ] || return 1
@@ -296,6 +297,10 @@ report_wake() {
     3)
       if [ "${WAKE_REASON:-}" = quiet ]; then
         printf 'Queued%s to %s (quiet). It appears there with the next message or prompt.' "$action" "$target"
+        return
+      fi
+      if [ "${WAKE_REASON:-}" = BUSY ]; then
+        printf 'Queued%s to %s (blocked: BUSY). The agent is working and gets it after the current step. Do not resend.' "$action" "$target"
         return
       fi
       printf 'Queued%s to %s (blocked: %s%s). Wait for the recipient hook. Do not resend.' "$action" "$target" "${WAKE_REASON:-unknown}" "$pending" ;;
