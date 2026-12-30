@@ -18,7 +18,7 @@ Every plugin below ships for both providers at the same version number.
 | `session-chat` | 0.25.5 | Name tmux panes, send messages and filter optional task updates |
 | `session-scheduler` | 0.11.3 | Assign and review tasks, retain decisions and reserve shared resources |
 | `knowledge` | 0.10.1 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.35.6 | Manage tmux workers, services and Chrome DevTools, report usage and coordinate reviews |
+| `session-workspace` | 0.35.7 | Manage tmux workers, services and Chrome DevTools, report usage and coordinate reviews |
 | `chronos` | 0.2.1 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.4.2 | Guide users through changed controls with a live, clickable tour in a running app |
 
@@ -50,7 +50,7 @@ under WSL. The scripts run on the bash 3.2 that macOS ships.
 | `python3` | `knowledge` search and recall | Hard. `memory-search.sh` calls it unguarded, so `/knowledge:search`, `/knowledge:recall`, and auto-recall all need it. |
 | `python3` | `knowledge` v2 handoffs | Required to save or regenerate structured scope/items. Legacy v1 and plain snapshot writes retain their existing behavior. |
 | `python3` | `session-manager` on Codex | Required for session listing and deletion previews, including names from `session_index.jsonl`. |
-| `python3` | `session-workspace` | Used by project layout, environment and lifecycle helpers. The usage report needs Python 3.9 or newer. |
+| `python3` | `session-workspace` | Used by project layout, environment and lifecycle helpers, and to start Codex panes. The usage report needs Python 3.9 or newer. |
 | `python3` | `knowledge` doctor, `session-chat` message surfacing | Optional. Both degrade rather than fail. |
 | `python3` | `session-chat` wakes | Reads the recipient's input line. Without it the pane is `UNKNOWN`, Chat types nothing and the request stays queued. |
 | `codex` CLI | `session-manager` on Codex | Required for native deletion. Single-session deletion exits 127 if the CLI is unavailable. Bulk deletion can return 1 when planning or deletion fails. |
@@ -169,8 +169,9 @@ explicit error when they are unset; they do not guess a path.
 
 Start Codex with `codex --no-daemon`. Without this option, Codex can run the session
 in a shared background server, which keeps the variables of the terminal that started
-it. Workspace panes are not affected, because Workspace starts Codex with `-c`
-settings, and Codex then runs in the pane.
+it. Workspace panes are not affected. Workspace
+[adds this option](plugins/session-workspace/README.md#options-added-at-launch)
+if the installed Codex has it. Its `-c` settings also keep Codex in the pane.
 
 In a workspace config, include `scheduler`, `contexts` or `messages` in
 `stores.pin`. Set `pin_to_session: true` on each pane group that needs the
@@ -406,7 +407,7 @@ Codex can run a session that starts with plain `codex` or `codex resume` in its
 shared background server. The hooks of that session run outside its pane, so it
 cannot read its messages. Start it with `codex --no-daemon` or
 `codex --no-daemon resume <id>`. Workspace panes are not affected, because
-Workspace starts Codex with `-c` settings, and Codex then runs in the pane.
+Workspace starts Codex so that it runs in the pane.
 
 A draft containing only spaces can look empty when the cursor is at Home.
 

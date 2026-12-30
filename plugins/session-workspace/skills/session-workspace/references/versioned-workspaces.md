@@ -12,7 +12,10 @@ A project opts in by creating `.agent-workspace/workspace.json`. Set
 - `roles` — per-role runtime, optional `agent.{model,effort,profile}`,
   coordination stores and an environment group. Claude inherits the provider
   mode by default. Set `agent.permission_mode` to `auto` on the role or pane
-  to request Auto explicitly. Codex keeps its own approval configuration.
+  to request Auto explicitly, or to `manual` to make Claude ask before most
+  actions. Codex keeps its own approval configuration.
+- `behavior.claude_session_names` — `true` starts Claude panes with `--name` and
+  their pane name. The default is `false`.
 - `stores` — which coordination stores (`messages`, `scheduler`, `contexts`)
   get exported/session-pinned, plus memory topology (`shared` vs `per-pane`)
   - `stores.base` accepts a project-relative path or an absolute path inside

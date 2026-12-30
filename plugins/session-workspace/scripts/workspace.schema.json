@@ -64,6 +64,7 @@
     "properties": {
       "project": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
       "orchestrator": {"type": "string", "minLength": 1, "default": "."},
+      "claude_session_names": {"type": "boolean", "default": false},
       "repos": {
         "type": "object",
         "default": {"main": "."},
@@ -838,6 +839,16 @@
     },
     "runtimes": {
       "type": "object",
+      "allOf": [{
+        "properties": {
+          "codex": {"properties": {"args": {"items": {
+            "not": {"pattern": "^--(yolo|dangerously-bypass-approvals-and-sandbox|dangerously-bypass-hook-trust)(=|$)"}
+          }}}},
+          "claude": {"properties": {"args": {"items": {
+            "not": {"pattern": "^--(dangerously-skip-permissions|allow-dangerously-skip-permissions)(=|$)"}
+          }}}}
+        }
+      }],
       "additionalProperties": {
         "type": "object",
         "required": [
@@ -852,7 +863,8 @@
           "args": {
             "type": "array",
             "items": {
-              "type": "string"
+              "type": "string",
+              "not": {"pattern": "\\u0000|^(--permission-mode=)?bypassPermissions$"}
             }
           }
         }
@@ -888,6 +900,7 @@
                 "enum": [
                   "inherit",
                   "default",
+                  "manual",
                   "plan",
                   "acceptEdits",
                   "auto",
@@ -1245,6 +1258,7 @@
                       "enum": [
                         "inherit",
                         "default",
+                        "manual",
                         "plan",
                         "acceptEdits",
                         "auto",
@@ -1280,6 +1294,10 @@
         },
         "save_before_stop": {
           "type": "boolean"
+        },
+        "claude_session_names": {
+          "type": "boolean",
+          "default": false
         },
         "session_chat_helper": {
           "type": "object",

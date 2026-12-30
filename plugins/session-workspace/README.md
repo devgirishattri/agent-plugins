@@ -1002,7 +1002,7 @@ entry points check for compatibility.
 | Verb | Signature | Mutates tmux? | Purpose |
 |---|---|---|---|
 | `doctor` | `workspace-doctor [--config PATH] [--json]` | Never | Read-only health check: tooling versions, config validity, plugin dependency versions, pane cwds, secrets-file gates, state-dir writability, runtime resolution, coordination-base drift, session-chat helper resolution, and the [configured models and efforts](#what-doctor-checks). |
-| `plan` | `workspace-plan [TARGET\|all] [--config PATH] [--json] [--running]` | Never | Deterministic dry-run: resolves and prints exactly what `start` would do (sessions, panes, argv, env var *names*, grants) without touching tmux. `--running` adds a read-only `running` field per pane, the only form that reads tmux. It is [`null` when tmux is not installed or did not answer](#when-tmux-does-not-answer). |
+| `plan` | `workspace-plan [TARGET\|all] [--config PATH] [--json] [--running]` | Never | Deterministic dry-run: resolves and prints what `start` would do (sessions, panes, configured runtime settings, env var *names*, grants) without touching tmux or running an agent CLI. At launch, the pane can [adjust the agent options](#options-added-at-launch) to the installed CLI. `--running` adds a read-only `running` field per pane, the only form that reads tmux. It is [`null` when tmux is not installed or did not answer](#when-tmux-does-not-answer). |
 | `start` | `workspace-start [TARGET\|all] [--config PATH] [--no-agents] [--no-services] [--no-attach] [--adopt --confirmed]`<br>`workspace-start SESSION --pane NAME [--pane NAME...] [--config PATH] [--no-attach]`<br>`workspace-start SESSION-N [--no-attach]`<br>`workspace-start --checkout ID --role executor\|reviewer [--label L] [--show] [--owner PANE] [--config PATH] [--no-attach]` | Yes | Creates only what is missing and leaves healthy managed panes alone. In the default layout, each worker start without a label creates a new pane. Workers and orchestrators also accept [`--runtime`, `--model` and `--effort`](#model-and-effort), and workers accept `--hide`. With `lead`, start applies the [caps](#caps). `--pane` starts only the named service panes or `launch: "on_demand"` workers (a full start leaves those down); see "Single service panes on demand" and "On-demand workers". Schema 6 with `peers`: `SESSION-N` (N 2-999, the user only) starts an extra orchestrator copy, and `--checkout` starts a worker owned by the calling orchestrator (`--owner` is for the user). In versioned files, `start` and `start all` never start copies. See "Peer orchestrators". In the default layout, a terminal start [numbers orchestrators](#orchestrator-sessions). |
 | `status` | `workspace-status [TARGET\|all] [--config PATH] [--json] [--pane NAME...]` | Never | Reports session/pane/role/runtime/model/effort/cwd/process/health/running for every planned pane, one CDP health line per browser, and each idle-stop pane's watcher and last stop. A failed tmux listing gives [`unknown`](#uncertain-stop-and-status-results). |
 | `restart` | `workspace-restart [TARGET\|all] [--config PATH] [--no-save] [--no-agents] [--no-services] [--no-attach]` | Yes | Check the effective stop and start sets. With `behavior.stop_scope: all` a named restart can stop all project sessions and restart just the named one. In the default layout an orchestrator starts again with its [recorded choice](#launch-flags-of-orchestrators-and-workers). |
@@ -1331,8 +1331,10 @@ the task within that mode.
 
 For versioned Claude roles or panes, set `agent.permission_mode` to `auto` to
 request [Auto](https://code.claude.com/docs/en/permission-modes) explicitly.
+Set it to `manual` to make Claude ask before most actions. `default` means the
+same and also works in older CLIs.
 Leave it unset to inherit the provider default. Codex uses its native approval
-configuration. Independent review, protected secrets, managed pane ownership,
+configuration. Workspace refuses the [flags that skip approvals](#argv-safety-rules-validated-regardless-of-the-above). Independent review, protected secrets, managed pane ownership,
 Scheduler contracts and explicit release approvals keep their own rules.
 
 In [compact projects](#coordination-stores), Workspace sets grants and pins automatically.
@@ -1685,13 +1687,17 @@ by tmux and overwritten on the next successful start.
 
 Named launch profiles. A pane's role picks one of these by key; there is no
 free-form "custom command" anywhere, and no interactive runtime menu — what a
-pane launches is entirely decided by the config, so `plan` can show it exactly
-and `start` is reproducible.
+pane launches comes from the config, and `plan` shows these configured settings.
+At launch, the pane can [adjust some options](#options-added-at-launch) to the
+installed CLI.
 
 | Field | Type | Required | Default | Meaning |
 |---|---|---|---|---|
 | `runtimes.<name>.program` | string | yes | — | Executable name or path (looked up on `PATH` if not absolute). |
 | `runtimes.<name>.args` | array of strings | no | `[]` | Static argv appended after `program`, before any engine-built flags. Validated to never contain a dangerous flag (see below). |
+
+Arguments after a `--` entry stay last, and Workspace puts its own options before
+that entry.
 
 A Codex pane also gets `-c tui.disable_paste_burst=true` after its other
 engine-built flags. Codex's paste burst turns an Enter that arrives inside
@@ -1699,6 +1705,89 @@ fast input into a newline, so a session-chat message typed into the pane
 could stay in the input line without being submitted. If
 `runtimes.<name>.args` already mentions `disable_paste_burst`, the engine adds
 nothing and the configured value stands. Claude panes never get this flag.
+
+#### Options added at launch
+
+Just before Codex starts, the pane checks the installed CLI. The result can add
+these options before the configured arguments, or change the form of the effort:
+
+| Option | Used when | Left out when |
+|---|---|---|
+| `--no-daemon` | `codex --help` lists it. Codex then runs in the pane without a warning about the `-c` options. | The arguments already choose a connection: `--no-daemon`, `--remote`, `--cloud` or the `daemon_auto_start` feature. |
+| `-c plugins.unified-computer-use@openai-bundled.enabled=false` | The bundled computer-use plugin provides the enabled `cua_repl` server, but its `node_repl` or `node` file does not exist. Codex then starts without a server that cannot run. | The server works, is disabled or is your own, or the answer is unclear. Also when the arguments choose a remote or cloud connection, a profile, a directory, a worktree, a feature, a plugin or an MCP server. |
+| `--effort LEVEL` instead of `-c model_reasoning_effort=LEVEL` | The options in `codex --help` include `--effort`. This applies only to the effort that Workspace adds. | Help does not list it, fails or is unclear. The `-c` form then stays, so the effort is not lost. |
+
+- The options apply to that launch only. Workspace changes no saved configuration.
+- `workspace plan` never runs Codex. It shows the configured settings, not
+  these options.
+- The check makes up to three CLI calls, and each one ends after 0.4 seconds:
+  1. `codex --help` shows whether the CLI has `--no-daemon` and `--effort`.
+  2. `codex mcp get cua_repl --json` shows the server and its program files.
+  3. If a file is missing, the second call runs again with the plugin disabled.
+     The server must then be gone, which proves that the plugin provides it.
+- If a call fails or gives no clear answer, Codex starts without the change that
+  depends on it.
+- A CLI without `--no-daemon` gets neither of the first two options.
+- A `program` whose file name is not `codex` starts unchanged.
+- To keep the plugin in every case, add
+  `"-c", "plugins.unified-computer-use@openai-bundled.enabled=true"` to
+  `runtimes.codex.args`. Do not put quotes around the plugin name.
+- A pane that already runs keeps its options until you restart it.
+
+With [`claude_session_names`](#claude-session-names), a Claude pane makes one
+similar call, `claude --help`. Without that setting, it makes no call.
+
+#### Effort in each CLI
+
+Workspace starts interactive sessions. The same CLI can accept other options in
+its other modes, so do not copy an option from one mode to another:
+
+| Mode | Codex | Claude Code |
+|---|---|---|
+| Interactive, as in a Workspace pane | `-c model_reasoning_effort=LEVEL`. Codex 0.180.0 refuses `--effort` here. | `--effort LEVEL` |
+| One run without a terminal | `codex exec --effort LEVEL` or `codex review --effort LEVEL`, from 0.180.0 | `claude -p --effort LEVEL` |
+| Background | A thread in the shared background server. Workspace panes use `--no-daemon` instead. | `claude agents --effort LEVEL` sets the default for the sessions that you dispatch there |
+
+- Effort settings in `runtimes.codex.args` stay as written. Codex applies the
+  last `-c` value. Workspace puts the effort of the role or pane after yours, so
+  the role or pane wins.
+- An `--effort` option in `runtimes.codex.args` replaces the effort of the role
+  or pane. Workspace then adds no effort of its own. Use this option only with an
+  interactive CLI that accepts it.
+- For Claude, `CLAUDE_CODE_EFFORT_LEVEL` overrides `--effort`. The `--effort`
+  option overrides saved effort settings for that session. See the
+  [effort order](https://code.claude.com/docs/en/model-config#adjust-effort-level).
+- An organization limit or the model can lower the level that Claude uses.
+
+#### Claude session names
+
+Workspace can start each Claude pane with `--name PANE`, where `PANE` is the
+resolved Workspace pane name. Claude then shows this name in its prompt box, in
+`/resume` and as the terminal title. The setting is off by default.
+
+In the default layout, add a top-level field:
+
+```json
+{"project": "x", "claude_session_names": true}
+```
+
+In a versioned file, add it to `behavior`:
+
+```json
+"behavior": {"claude_session_names": true}
+```
+
+- The value must be `true` or `false`. Any other value is an error.
+- Your own name in `runtimes.claude.args` stands: `-n VALUE`, `-nVALUE`,
+  `--name VALUE` or `--name=VALUE`.
+- The pane adds the name only if `claude --help` lists `--name`. An older CLI
+  starts without it.
+- A `program` whose file name is not `claude` starts unchanged. Codex panes do
+  not change.
+- Workspace renames no tmux session, window or pane. A running pane keeps its
+  name until you restart it.
+- Remove the field before you go back to a version before 0.35.7. Earlier
+  versions refuse it.
 
 The runtime *key* itself (e.g. `claude`, `codex`) is what a role's
 `roles.<r>.runtime` field references. A `roles.<r>.runtime` of `shell`
@@ -1712,9 +1801,9 @@ configured `command`) with no engine-built agent flags at all.
 |---|---|---|---|---|
 | `roles.<r>.runtime` | string | yes | — | A key from `runtimes`, or `shell`. |
 | `roles.<r>.agent.model` | string | no | no flag emitted | Passed as `--model VALUE` (claude and codex). `"inherit"`, `"null"`, or omitted all mean "emit nothing" — resolved identically to an omitted value. |
-| `roles.<r>.agent.effort` | string | no | no flag emitted | Claude: `--effort VALUE`. Codex: `-c model_reasoning_effort=VALUE`. Same `"inherit"`/omitted-means-nothing rule. |
-| `roles.<r>.agent.profile` | string | no | no flag emitted | Claude: `--agent VALUE`. Codex: `-p VALUE`. Same rule. |
-| `roles.<r>.agent.permission_mode` | enum: `inherit`, `default`, `plan`, `acceptEdits`, `auto`, `dontAsk` | no | no flag emitted | Claude only, emitted as `--permission-mode VALUE`; never emitted for codex even if set. `bypassPermissions` is **not** in the allowed enum at all — it is rejected at the schema level, and `adapters.sh` additionally refuses to build argv containing it even if fed unvalidated input directly (defense in depth). |
+| `roles.<r>.agent.effort` | string | no | no flag emitted | Claude: `--effort VALUE`. Codex: `-c model_reasoning_effort=VALUE`, or [`--effort VALUE` if the interactive CLI lists it](#effort-in-each-cli). Same `"inherit"`/omitted-means-nothing rule. |
+| `roles.<r>.agent.profile` | string | no | no flag emitted | Claude: `--agent VALUE`. Codex: `-p VALUE`, which loads `$CODEX_HOME/VALUE.config.toml` over your user configuration. Codex 0.134.0 and later [ignore a `[profiles.VALUE]` table](https://developers.openai.com/codex/config-advanced#profiles) in `config.toml`. Same rule. |
+| `roles.<r>.agent.permission_mode` | enum: `inherit`, `default`, `manual`, `plan`, `acceptEdits`, `auto`, `dontAsk` | no | no flag emitted | Claude only, emitted as `--permission-mode VALUE`; never emitted for codex even if set. `manual` is Claude's newer name for `default`. For an older CLI that does not accept `manual`, use `default`. `bypassPermissions` is **not** in the allowed enum at all — it is rejected at the schema level, and `adapters.sh` additionally refuses to build argv containing it even if fed unvalidated input directly (defense in depth). |
 | `roles.<r>.grants` | array of strings | no | `[]` | Store names (`messages`, `scheduler`, `contexts`, `memory`) used to set up [shared storage](#permissions-and-shared-stores) for agent runtimes. |
 | `roles.<r>.env_group` | string | no | `"none"` | Key into `env.groups`. `"none"` resolves to `{values: {}, pin_to_session: false}` if that key isn't defined. |
 
@@ -1817,6 +1906,7 @@ hand-added pane in that session present itself as a different pane.
 | `behavior.attach` | enum: `if_terminal`, `never` | no | `if_terminal` | Interactive-attach policy, applied by `start` only after a fully successful run. `if_terminal`: attach to the started session when stdout is a terminal — `switch-client` when already inside tmux, `attach-session` otherwise; a non-terminal (automated) run attaches nothing and reports `attach: skipped (not a terminal)`. `never`: never attach. `--no-attach` on the CLI forces it off regardless of this field. Every branch prints one `attach: ...` line, so the decision is always visible. |
 | `behavior.stop_scope` | enum: `selected`, `all` | no | `selected` | `selected`: `stop`/`restart` only touch the target session(s). `all`: widen to every session on the server carrying this project's marker. `--all` on the `stop` CLI forces `all` regardless of this field. |
 | `behavior.save_before_stop` | boolean | no | `false` | If true, `stop` saves the window layout (when `retain_layout: true`) and invokes tmux-resurrect's save script (if installed) before killing anything. `--no-save` on the CLI forces this off regardless of the config value. |
+| `behavior.claude_session_names` | boolean | no | `false` | If true, Claude panes start with [`--name` and their pane name](#claude-session-names). The default layout uses the top-level field `claude_session_names` instead. |
 | `behavior.session_chat_helper.resolve` | string | no | `"always"` | `"never"` skips the session-chat helper-resolution check in `doctor` entirely (reported `OK`, not consulted). Any other value resolves the helper via the plugin cache/source tree. |
 | `behavior.session_chat_helper.on_missing` | enum: `warn`, `fail` | no | `"warn"` | What happens when the session-chat helper does not resolve. `fail`: `start` aborts non-zero *before* taking the project lock or touching tmux (nothing is half-created), and `doctor` reports `ERROR`. `warn`: `start` proceeds with a warning and panes come up without inter-pane messaging; `doctor` reports `WARN`. Both verbs resolve the helper through the same function, so `doctor`'s verdict and `start`'s behavior cannot disagree. |
 
@@ -1858,10 +1948,17 @@ These rules explain why some values are rejected:
 
 - Any static arg in `runtimes.<r>.args`, and any resolved
   `agent.permission_mode`, is rejected if it matches a hard-coded dangerous
-  set: Claude's `bypassPermissions` (any spelling — bare, `--permission-mode`
-  flag, or `=`-joined), and codex's
-  `--dangerously-bypass-approvals-and-sandbox` /
-  `--dangerously-bypass-hook-trust`.
+  set:
+  - Claude: `bypassPermissions` (bare, after `--permission-mode` or joined with
+    `=`), `--dangerously-skip-permissions` and
+    `--allow-dangerously-skip-permissions`.
+  - Codex: `--yolo`, `--dangerously-bypass-approvals-and-sandbox` and
+    `--dangerously-bypass-hook-trust`.
+
+  A flag with `=VALUE` is refused too. Both config validation and `adapters.sh`
+  make this check. Other approval and sandbox options, such as Codex
+  `--ask-for-approval` and `--sandbox`, pass unchanged. The check covers only these
+  spellings. It does not read provider settings files or `-c` values.
 - `env.groups.*.values` keys, `env.pane_name_aliases` entries, and
   `secrets.allow` entries are charset-restricted (uppercase-snake-case for env
   names, identifier shape for secret keys) so a *name* cannot break out of the

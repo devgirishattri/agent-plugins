@@ -78,7 +78,15 @@ def secret_validation_errors:
        "secrets.env_file must be a string" else empty end)
   end;
 
-def perm_allowed: ["inherit", "default", "plan", "acceptEdits", "auto", "dontAsk"];
+def perm_allowed: ["inherit", "default", "manual", "plan", "acceptEdits", "auto", "dontAsk"];
+
+# Keep the independent check in adapters.sh for callers that skip validation.
+def dangerous_arg($runtime):
+  (split("=")[0]) as $flag |
+  . == "bypassPermissions" or . == "--permission-mode=bypassPermissions" or
+  ($runtime == "codex" and ($flag | IN("--yolo", "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"))) or
+  ($runtime == "claude" and ($flag | IN("--dangerously-skip-permissions", "--allow-dangerously-skip-permissions")));
+
 def ref_name_valid:
   type == "string"
   and test("\\A[A-Za-z0-9][A-Za-z0-9._/-]*\\z")
@@ -197,7 +205,9 @@ def harness_engine_vars: [
   chk(.stores.memory.shard // {}; ["strip_prefix", "strip_suffixes", "fallback"]; []; "stores.memory.shard"),
   chk(.env // {}; ["groups", "pane_name_aliases"]; []; "env"),
   chk(.secrets // {}; ["env_file", "allow", "visible_to_roles", "on_missing"]; []; "secrets"),
-  chk(.behavior // {}; ["default_start_target", "attach", "stop_scope", "save_before_stop", "session_chat_helper"]; []; "behavior"),
+  chk(.behavior // {}; ["default_start_target", "attach", "stop_scope", "save_before_stop", "session_chat_helper", "claude_session_names"]; []; "behavior"),
+  (.behavior | objects | select(has("claude_session_names") and (.claude_session_names | type) != "boolean")
+   | "behavior.claude_session_names must be a boolean"),
   chk(.behavior.session_chat_helper // {}; ["resolve", "on_missing"]; []; "behavior.session_chat_helper"),
   (if has("browser") then chk(.browser; ["session_id", "pane_name", "port", "chrome_program", "mcp_package", "mcp_server_name", "mcp_port"]; ["session_id", "port", "chrome_program", "mcp_package"]; "browser") else empty end),
 
@@ -215,7 +225,13 @@ def harness_engine_vars: [
     else empty end),
 
   ((.runtimes // {}) | to_entries[] | . as $e |
-    chk($e.value; ["program", "args"]; ["program"]; "runtimes." + $e.key)),
+    chk($e.value; ["program", "args"]; ["program"]; "runtimes." + $e.key),
+    ($e.value | objects | select(has("args")) |
+     if (.args | type) != "array" or any(.args[]; type != "string" or index("\u0000") != null) then
+       "runtimes." + $e.key + ".args must be an array of strings without NUL"
+     elif any(.args[]; dangerous_arg($e.key)) then
+       "runtimes." + $e.key + ".args contains a dangerous flag"
+     else empty end)),
 
   ((.roles // {}) | to_entries[] | . as $e | (
     chk($e.value; ["runtime", "agent", "grants", "env_group"]; ["runtime"]; "roles." + $e.key),

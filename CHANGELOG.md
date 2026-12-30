@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased — Workspace 0.35.7
+
+- Workspace starts Codex panes with `--no-daemon` if the installed Codex has that
+  option. Previously Codex warned at each start, because the `-c` options of
+  Workspace rule out the shared background server. Your own `--no-daemon`,
+  `--remote`, `--cloud` or `daemon_auto_start` choice stands.
+- A Codex pane starts without the bundled computer-use plugin when the program
+  files of its `cua_repl` server do not exist. Previously Codex tried to start that
+  server and warned. This applies to that launch only and changes no saved
+  configuration. A working, disabled or custom server stays as it is. So does one
+  that Workspace cannot check, or any server when your arguments choose a profile,
+  directory, feature, plugin or MCP server.
+- The checks run in the pane just before Codex starts. They make up to three CLI
+  calls with a limit of 0.4 seconds each. `workspace plan` still never runs Codex.
+  Claude panes, custom programs, permissions, stores and explicit model or effort
+  settings do not change.
+- Workspace passes its Codex effort as `--effort` if the interactive `codex --help`
+  lists that option. Codex 0.180.0 has it only for `codex exec` and `codex review`, so
+  its panes keep `-c model_reasoning_effort`. Effort settings in your own arguments
+  stay as written.
+- Versioned files accept `manual` for `agent.permission_mode`. It is Claude's newer
+  name for `default`.
+- Workspace also refuses `--yolo` for Codex, and `--dangerously-skip-permissions` and
+  `--allow-dangerously-skip-permissions` for Claude, in `runtimes.<name>.args`.
+  Config validation now makes this check too. Previously only the launch made it.
+- New option `claude_session_names` starts Claude panes with `--name` and their pane
+  name. It is off by default. Versioned files set it in `behavior`. Your own `--name`
+  or `-n` stands.
+- Workspace puts its options before a `--` entry in `runtimes.<name>.args`.
+  Previously it put them after that entry, so the CLI did not read them as options.
+
+Restart panes to use this version. No configuration change is needed unless a file
+has one of the newly refused flags. Remove that flag first, because Workspace no
+longer loads such a file. To roll back, first remove `claude_session_names` and
+change `manual` to `default`, because earlier versions refuse them. Then install the
+previous version and restart the panes. No saved state changes.
+
 ## Unreleased — Chat 0.25.5, Scheduler 0.11.3 and Workspace 0.35.6
 
 - Chat handles a backlog of outdated task notices faster. Previously, 1,600

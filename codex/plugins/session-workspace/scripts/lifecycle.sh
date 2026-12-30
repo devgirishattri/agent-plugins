@@ -276,7 +276,7 @@ _sw_launch_pane() {
   if [ "$runtime" != "shell" ]; then
     while IFS= read -r -d '' a; do
       argv+=("$a")
-    done < <(bash "$HERE/adapters.sh" agent-argv --config "$CONFIG_PATH" --pane "$pane_name")
+    done < <(bash "$HERE/adapters.sh" agent-argv --for-launch --config "$CONFIG_PATH" --pane "$pane_name")
     if [ "${#argv[@]}" -eq 0 ]; then
       echo "ERROR: could not build agent argv for pane \"$pane_name\"" >&2
       return 1

@@ -151,7 +151,7 @@ fail() { FAIL=$((FAIL + 1)); FAILURES+=("$1: $2"); echo "  FAIL  $1 — $2"; }
 # --- parts ----------------------------------------------------------------------
 # SESSION_WORKSPACE_TEST_PART runs one part of this file, so that a machine can run
 # both at the same time: `shell` is everything below up to the end, and `python` the
-# five Python files of run_python_files. Unset runs everything.
+# seven Python files of run_python_files. Unset runs everything.
 PART="${SESSION_WORKSPACE_TEST_PART-all}"
 case "$PART" in
   all|shell|python) ;;
@@ -189,6 +189,18 @@ run_python_files() {
     pass "stop and status report only what tmux confirmed"
   else
     fail "stop and status report only what tmux confirmed" "see unittest output"
+  fi
+
+  if python3 -B "$HERE/test-codex-launch.py"; then
+    pass "managed Codex launch: optional startup flags, explicit choices and the real pane"
+  else
+    fail "managed Codex launch: optional startup flags, explicit choices and the real pane" "see unittest output"
+  fi
+
+  if python3 -B "$HERE/test-launch-options.py"; then
+    pass "launch options: opt-in Claude names, permission modes and refused flags"
+  else
+    fail "launch options: opt-in Claude names, permission modes and refused flags" "see unittest output"
   fi
 }
 

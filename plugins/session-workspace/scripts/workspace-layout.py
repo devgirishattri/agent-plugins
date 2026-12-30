@@ -304,9 +304,13 @@ def lead_role(lead, orchestrator, models):
 
 def expand(layout, base):
     fields = ("project", "orchestrator", "repos", "runtimes", "defaults", "stores", "knowledge", "notifications",
-              "services", "browser", "browsers", "reviewed_git", "models", "efforts", "workers", "lead")
+              "services", "browser", "browsers", "reviewed_git", "models", "efforts", "workers", "lead",
+              "claude_session_names")
     if set(layout) - set(fields):
         raise ValueError("unsupported project field or mixed schemas. Use " + ", ".join(fields))
+    claude_session_names = layout.get("claude_session_names", False)
+    if type(claude_session_names) is not bool:
+        raise ValueError("claude_session_names must be true or false")
     project = layout.get("project")
     repos = layout.get("repos", {"main": "."})
     runtimes = layout.get("runtimes", {})
@@ -374,7 +378,8 @@ def expand(layout, base):
         "environments": [{"id": name, "cwd": cwd, "services": [], "executors": "many"}
                          for name, cwd in checkouts.items()],
         "peers": {"session": "development", "advisory": True, **lists},
-        "behavior": {"default_start_target": "development", "stop_scope": "selected", "attach": "if_terminal"},
+        "behavior": {"default_start_target": "development", "stop_scope": "selected", "attach": "if_terminal",
+                     "claude_session_names": claude_session_names},
         "harness": {"enabled": False, "roles": {r: r for r in ROLES}},
     }
     if "lead" in lists:

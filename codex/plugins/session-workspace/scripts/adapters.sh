@@ -15,7 +15,7 @@
 # test-session-workspace.sh to assert exact argv/env against stub `claude`/
 # `codex` executables on PATH:
 #
-#   adapters.sh agent-argv   --config PATH --pane NAME [--exec]
+#   adapters.sh agent-argv   --config PATH --pane NAME [--exec|--for-launch]
 #   adapters.sh env-exports  --config PATH --pane NAME [--tmux-pane ID]
 #   adapters.sh session-env  --config PATH --pane NAME
 #   adapters.sh secret-value --config PATH --pane NAME --key KEY
@@ -50,14 +50,11 @@
 # cannot do this: hidden variables are never passed into the environment of
 # new processes, per the tmux(1) manual).
 #
-# `agent-argv --exec` execs the resolved runtime program with the built argv
-# array directly (no `%q`, no `eval` — a real `exec "${ARR[@]}"`). Tests point
-# PATH at stub `claude`/`codex` binaries that dump their argv, so this never
-# launches a real agent; it is also exactly what a future Phase D
-# `workspace-start` will do to actually launch a pane's agent.
+# `agent-argv --exec` runs the same command that `--for-launch` supplies
+# to lifecycle.sh. Without either flag, print the static runtime argv.
 set -uo pipefail
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/lib.sh"
 source "$HERE/config.sh"
 source "$HERE/validate-config.sh"
@@ -66,38 +63,35 @@ source "$HERE/validate-config.sh"
 # 1. Runtime argv construction
 # ============================================================================
 
-# Flags rejected outright, regardless of where they appear (runtimes.*.args,
-# or the resolved permission_mode value). Defense in depth: validate-config.sh
-# already rejects permission_mode=bypassPermissions at the schema level, but
-# adapters.sh must refuse to build dangerous argv even if fed unvalidated
-# input directly (e.g. a future caller that skips validation).
+# Mirror validate-structural.jq for direct callers that skip validation.
 CLAUDE_DANGEROUS_PERMISSION_MODE="bypassPermissions"
-CODEX_DANGEROUS_FLAGS="--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust"
-
-# _flag_token FLAG=VALUE or FLAG -> FLAG (strip a trailing =VALUE so
-# "--flag=bad" is caught the same as "--flag bad").
-_flag_token() {
-  printf '%s' "${1%%=*}"
-}
 
 # _static_args_have_dangerous_flag RUNTIME ARG...
 # Prints nothing; returns 0 (found) or 1 (clean).
 _static_args_have_dangerous_flag() {
   local runtime="$1"
   shift
-  local a tok banned
+  local a
   for a in "$@"; do
-    tok="$(_flag_token "$a")"
-    if [ "$runtime" = "codex" ]; then
-      for banned in $CODEX_DANGEROUS_FLAGS; do
-        [ "$tok" = "$banned" ] && return 0
-        [ "$a" = "$banned" ] && return 0
-      done
-    fi
+    case "$runtime:${a%%=*}" in
+      codex:--yolo|codex:--dangerously-bypass-approvals-and-sandbox|codex:--dangerously-bypass-hook-trust) return 0 ;;
+      claude:--dangerously-skip-permissions|claude:--allow-dangerously-skip-permissions) return 0 ;;
+    esac
     # bypassPermissions can show up as a bare static arg on any runtime
     # (e.g. a project mistakenly listing it in runtimes.claude.args).
     [ "$a" = "$CLAUDE_DANGEROUS_PERMISSION_MODE" ] && return 0
-    [ "$tok" = "--permission-mode" ] && [ "${a#*=}" = "$CLAUDE_DANGEROUS_PERMISSION_MODE" ] && return 0
+    [ "$a" = "--permission-mode=$CLAUDE_DANGEROUS_PERMISSION_MODE" ] && return 0
+  done
+  return 1
+}
+
+_claude_has_name() {
+  local arg
+  for arg in "$@"; do
+    case "$arg" in
+      --) break ;;
+      -n*|--name|--name=*) return 0 ;;
+    esac
   done
   return 1
 }
@@ -166,11 +160,13 @@ _append_store_grants() {
 #   ADAPT_PERMISSION_MODE  agent.permission_mode (Claude only)
 #   ADAPT_CWD              canonical working directory of the launched pane
 #   ADAPT_GRANT_DIRS       array — resolved store directories, in order
-# Writes ADAPT_ARGV (array) on success; returns 0.
+# Writes ADAPT_ARGV and the index of the engine's Codex -c effort pair
+# within that array (zero means absent, since index zero is the program).
 # On a dangerous flag, prints an error to stderr, leaves ADAPT_ARGV unset,
 # and returns 1. Never launches, never evals — pure array construction.
 build_agent_argv() {
   ADAPT_ARGV=()
+  ADAPT_EFFORT_INDEX=0
 
   if [ "${ADAPT_PERMISSION_MODE:-}" = "$CLAUDE_DANGEROUS_PERMISSION_MODE" ]; then
     echo "ERROR: adapters: permission_mode \"$CLAUDE_DANGEROUS_PERMISSION_MODE\" is never allowed" >&2
@@ -182,9 +178,14 @@ build_agent_argv() {
   fi
 
   ADAPT_ARGV+=("$ADAPT_PROGRAM")
-  local a
-  for a in "${ADAPT_STATIC_ARGS[@]:-}"; do
-    [ -n "$a" ] && ADAPT_ARGV+=("$a")
+  # Insert generated options before a user-supplied end of options.
+  local a tail=()
+  for a in ${ADAPT_STATIC_ARGS[@]+"${ADAPT_STATIC_ARGS[@]}"}; do
+    if [ "$a" = -- ] || [ "${#tail[@]}" -gt 0 ]; then
+      tail+=("$a")
+    else
+      ADAPT_ARGV+=("$a")
+    fi
   done
 
   case "$ADAPT_RUNTIME" in
@@ -197,16 +198,25 @@ build_agent_argv() {
     codex)
       _settable "${ADAPT_MODEL:-}" && ADAPT_ARGV+=("--model" "$ADAPT_MODEL")
       _settable "${ADAPT_PROFILE:-}" && ADAPT_ARGV+=("-p" "$ADAPT_PROFILE")
-      _settable "${ADAPT_EFFORT:-}" && ADAPT_ARGV+=("-c" "model_reasoning_effort=$ADAPT_EFFORT")
+      # Preserve the order of -c / --config overrides, including identical
+      # pairs. An explicit --effort suppresses only the generated pair.
+      local s has_pb=0 has_effort=0
+      for s in "${ADAPT_STATIC_ARGS[@]:-}"; do
+        case "$s" in
+          --) break ;;
+          --effort|--effort=*) has_effort=1 ;;
+          *disable_paste_burst*) has_pb=1 ;;
+        esac
+      done
+      if _settable "${ADAPT_EFFORT:-}" && [ "$has_effort" -eq 0 ]; then
+        ADAPT_EFFORT_INDEX=${#ADAPT_ARGV[@]}
+        ADAPT_ARGV+=("-c" "model_reasoning_effort=$ADAPT_EFFORT")
+      fi
       # Codex's paste burst turns an Enter that arrives inside fast input into
       # a newline, so a session-chat dispatch typed into the pane can stay
       # staged unsubmitted. Engine panes always turn the burst off, unless
       # runtime.args already sets disable_paste_burst (the configured value
       # then stands).
-      local s has_pb=0
-      for s in "${ADAPT_STATIC_ARGS[@]:-}"; do
-        case "$s" in *disable_paste_burst*) has_pb=1 ;; esac
-      done
       [ "$has_pb" -eq 1 ] || ADAPT_ARGV+=("-c" "tui.disable_paste_burst=true")
       # Codex has no --permission-mode equivalent: never emit one, even if a
       # config sets roles.<codex-role>.agent.permission_mode.
@@ -222,7 +232,8 @@ build_agent_argv() {
       ;;
   esac
 
-  _append_store_grants
+  _append_store_grants || return 1
+  if [ "${#tail[@]}" -gt 0 ]; then ADAPT_ARGV+=("${tail[@]}"); fi
 }
 
 # ============================================================================
@@ -628,7 +639,7 @@ resolve_secret_value() {
 usage() {
   cat >&2 <<'EOF'
 Usage:
-  adapters.sh agent-argv   --config PATH --pane NAME [--exec]
+  adapters.sh agent-argv   --config PATH --pane NAME [--exec|--for-launch]
   adapters.sh env-exports  --config PATH --pane NAME [--tmux-pane ID]
   adapters.sh session-env  --config PATH --pane NAME
   adapters.sh secret-value --config PATH --pane NAME --key KEY
@@ -677,12 +688,12 @@ _load_plan_and_pane() {
 }
 
 cmd_agent_argv() {
-  local config_override="" pane_name="" do_exec=0
+  local config_override="" pane_name="" mode=inspect
   while [ $# -gt 0 ]; do
     case "$1" in
       --config) config_override="${2:-}"; shift 2 ;;
       --pane) pane_name="${2:-}"; shift 2 ;;
-      --exec) do_exec=1; shift ;;
+      --exec|--for-launch) mode="$1"; shift ;;
       *) echo "ERROR: unknown argument: $1" >&2; return 1 ;;
     esac
   done
@@ -692,12 +703,11 @@ cmd_agent_argv() {
 
   ADAPT_RUNTIME="$(printf '%s' "$PANE_PLAN" | jq -r '.runtime.name')"
   ADAPT_PROGRAM="$(printf '%s' "$PANE_PLAN" | jq -r '.runtime.program // ""')"
-  local static_args_json
-  static_args_json="$(printf '%s' "$PANE_PLAN" | jq -c '.runtime.args // []')"
+  local a
   ADAPT_STATIC_ARGS=()
-  while IFS= read -r a; do
-    [ -n "$a" ] && ADAPT_STATIC_ARGS+=("$a")
-  done < <(printf '%s' "$static_args_json" | jq -r '.[]')
+  while IFS= read -r -d '' a; do
+    ADAPT_STATIC_ARGS+=("$a")
+  done < <(printf '%s' "$PANE_PLAN" | jq -j '.runtime.args[] | ., "\u0000"')
 
   ADAPT_MODEL="$(printf '%s' "$PANE_PLAN" | jq -r '.agent.model // ""')"
   ADAPT_EFFORT="$(printf '%s' "$PANE_PLAN" | jq -r '.agent.effort // ""')"
@@ -712,7 +722,20 @@ cmd_agent_argv() {
 
   build_agent_argv || return 1
 
-  if [ "$do_exec" -eq 1 ]; then
+  # Defer capability checks to the pane, after tmux sets its cwd and the
+  # launch script exports its environment. Leave custom programs alone.
+  if [ "$mode" != inspect ]; then
+    case "$ADAPT_RUNTIME:${ADAPT_PROGRAM##*/}" in
+      codex:codex)
+        ADAPT_ARGV=(python3 -IB "$HERE/codex-launch.py" --effort-index "$ADAPT_EFFORT_INDEX" "${ADAPT_ARGV[@]}") ;;
+      claude:claude)
+        if printf '%s' "$CONFIG_JSON" | jq -e '.behavior.claude_session_names == true' >/dev/null &&
+           ! _claude_has_name "${ADAPT_STATIC_ARGS[@]:-}"; then
+          ADAPT_ARGV=(python3 -IB "$HERE/codex-launch.py" --claude-name "$pane_name" "${ADAPT_ARGV[@]}")
+        fi ;;
+    esac
+  fi
+  if [ "$mode" = --exec ]; then
     exec "${ADAPT_ARGV[@]}"
   fi
   local x
