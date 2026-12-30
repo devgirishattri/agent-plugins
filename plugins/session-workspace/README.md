@@ -1083,11 +1083,11 @@ Each refusal says that tmux did not answer. Run the command again when it does.
   the worker runs.
 - `label` exits 1 and keeps the label when tmux does not list the panes. That no
   server runs is an answer.
-- `stop --pane` reports an on-demand worker as `[busy]` when its screen cannot be
-  read: `tmux did not answer, so it is unknown whether a turn is running`. In
-  versioned configs `stop --worker` does the same. A user override with `--force`
-  bypasses the busy check. If a worker's status is uncertain, orchestrators
-  must leave it running.
+- In versioned configs, `stop --pane` and `stop --worker` can report `[busy]`
+  when tmux cannot read a worker's screen or the pane disappears during the
+  check. Both can give the same message, `tmux did not answer, so it is unknown
+  whether a turn is running`. Check `workspace status --json` before any retry.
+  If the status is uncertain, orchestrators must leave the worker alone.
 - `plan --running` gives `running: null` when tmux is not installed or did not
   answer. `false` means that tmux answered without the running pane, or that no
   server runs.
@@ -1205,9 +1205,12 @@ workspace stop development --pane web-executor --confirmed
   `assigned`, a task it reviews is in `review`, its session-chat inbox queue
   holds unread messages (the plan's messages store and both providers' default
   inboxes), its screen shows a running turn (`esc to interrupt` or the live
-  status row), or tmux does not answer whether one is running. Reserve
-  `--force` for a user-directed override. After a pane stops, the session's
-  standard layout is applied again.
+  status row), or Workspace cannot confirm idle input for a live worker.
+  A draft, a setup or trust prompt, a failed cursor query, tmux copy mode,
+  a zoomed sibling or a pane narrower than 26 columns can prevent confirmation.
+  Leave drafts and choices to the user. Only the user may override the busy
+  check with `--force`. Orchestrators must never use it. After a pane stops,
+  Workspace restores the session's standard layout.
 - **Where it applies.** Only the mapped executor and reviewer roles, and never
   in a `split_tree` session (validation refuses both). A full start does not
   create a session that holds only on-demand workers; `start --pane` creates it

@@ -61,9 +61,27 @@ Acquisition waits up to `SESSION_SCHEDULER_LOCK_TIMEOUT_SECS` (default 10).
 A timeout names the lock path. The helper reclaims a lock only when its holder is verified dead.
 Permission-denied PID checks count as alive.
 The private `locks/` directory is outside the vetted content subtrees.
-Codex publishes ordinary assignment metadata and status together under this lock. Claude publishes metadata and status separately while holding the same lock. New task files are written atomically.
+New task files are written atomically. Transport runs outside the task lock.
 
-Reassignment without `--context` clears all four attachment keys: `meta.context`, `meta.context_home`, `meta.handoff_file`, and `meta.handoff_home`. Locks cover ledger read-modify-write operations only, not transport. Each assignment writes its own draft `locks/<id>.prompt.XXXXXX`. Under the lock the draft becomes `prompts/<id>.md`, together with the ledger record. If two assignments of one task overlap, both recipients get their text and the last recorded assignment counts, so coordinate assignments to each task serially.
+Reassignment without `--context` clears `meta.context`, `meta.context_home`, `meta.handoff_file` and `meta.handoff_home`.
+
+### Ordinary assignment recovery
+
+Each ordinary assignment writes its own draft `locks/<id>.prompt.XXXXXX`.
+Under the task lock, one JSON write records the status, history, route, attachments and `meta.assignment_prompt_sha256`.
+The digest covers the full prompt, including its final newline. Both providers use `sha256sum` or `shasum -a 256`.
+The helper then moves the draft to `prompts/<id>.md`. An interruption can leave the previous prompt in place.
+If the move fails, rollback requires both the draft and evidence that the previous prompt stayed unchanged.
+
+`task-review` checks the saved prompt against the digest before submission and on a dispatch-only retry.
+If verification fails, stop. Check `task-status` and Chat delivery with the assigner.
+Match the recipient and assignment message ID, when available, to the accepted packet.
+The assigner needs the exact prompt bytes and matching digest for an authorized restore.
+If the packet cannot be verified, keep review on hold. Never resend accepted work or remove the digest to bypass verification.
+
+Older assignments without a digest retain their existing prompt checks until reassignment.
+Upgrade both providers together. Older readers ignore the digest, so reconcile interrupted assignments before reverting.
+Coordinate assignments serially. If assignments overlap, both recipients can get their text and the last recorded assignment counts.
 
 ## Scope
 

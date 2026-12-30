@@ -1778,6 +1778,42 @@ assign_created_task() {
   return "$rc"
 }
 
+# Hash the exact assignment bytes, including the final newline. Read stdin so
+# filenames never enter the checksum utility's output.
+assignment_prompt_digest() {
+  local result
+  if command -v sha256sum >/dev/null; then
+    result=$(sha256sum) || return 1
+  else
+    result=$(shasum -a 256) || return 1
+  fi
+  result=${result%% *}
+  [[ "$result" =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf '%s\n' "$result"
+}
+
+assignment_prompt_state() {
+  [ ! -L "$1" ] || return 1
+  if [ ! -e "$1" ]; then
+    printf 'absent\n'
+  else
+    [ -f "$1" ] && assignment_prompt_digest < "$1"
+  fi
+}
+
+# The caller holds the task lock. Failures after a rename are ambiguous.
+# Never restore an unbound legacy record over a changed or missing prompt.
+publish_assignment() {
+  local file="$1" record="$2" previous="$3" draft="$4" prompt="$5" before after
+  before=$(assignment_prompt_state "$prompt") || return 1
+  write_json_atomic "$file" <<< "$record" || return 1
+  mv -f "$draft" "$prompt" && return 0
+  if [ -f "$draft" ] && after=$(assignment_prompt_state "$prompt") && [ "$before" = "$after" ]; then
+    write_json_atomic "$file" <<< "$previous" || echo "ERROR: assignment rollback unconfirmed." >&2
+  fi
+  return 1
+}
+
 # Reassignment cannot demote a reviewed execution to a direct-completion task.
 assignment_route() {
   local file="$1" worker="$2" reviewer="$3" stage="$4" owner="$5"
@@ -1798,6 +1834,12 @@ assignment_route() {
 check_review_transition() {
   local file="$1" status="$2" actor="$3" note="$4" event="$5" route verdict late
   case "$status" in review|done|blocked) ;; *) return 0 ;; esac
+  if [ "$status" = review ] && declare -F review_round_current >/dev/null &&
+     ! review_round_current "$file" "$REVIEW_FROM_STATUS" 1; then
+    review_assignment_error
+    _sched_diag_note sched.transition.illegal
+    return 1
+  fi
   route=$(jq -er --arg action "$status" --arg actor "$actor" '
     if .meta.review_supersession != null then error("a superseded review is terminal")
     elif .meta.approval_mode != "git" and (.stage != "execute" or (.reviewer // "") == "")

@@ -244,6 +244,11 @@ EOF
   then exit 1; fi
 fi
 
+PROMPT_SHA=$(assignment_prompt_digest < "$PROMPT_DRAFT") || {
+  echo "ERROR: could not hash the assignment prompt. Check sha256sum or shasum. Nothing was dispatched." >&2
+  exit 1
+}
+
 # A durable queue entry survives uncertain wake submission (status 4).
 # Keep the prompt and record the assignment. Only a hard failure rolls back.
 # The caller already has its own work, so a self-assignment sends no message.
@@ -289,10 +294,10 @@ if ! transition_allowed "$CURRENT_STATUS" assigned && ! scheduler_force_enabled;
   exit 1
 fi
 RECORDED=$(cat "$FILE") || exit 1
-jq \
+if ! UPDATED_JSON=$(jq \
   --arg assignee "$ASSIGNEE" \
   --arg assigner "$ASSIGNER" \
-  --arg prompt_file "$PROMPT_FILE" \
+  --arg prompt_file "$PROMPT_FILE" --arg prompt_sha "$PROMPT_SHA" \
   --arg eta "$ETA_AT" \
   --arg stage "$STAGE" \
   --arg ctx "$CONTEXT" \
@@ -311,6 +316,7 @@ jq \
    | (if $eta != "" then .eta_at=$eta else . end)
    | (if $stage != "" then .stage=$stage else . end)
    | (.meta //= {})
+   | .meta.assignment_prompt_sha256=$prompt_sha
    | (if $ctx == "auto" then
         del(.meta.context, .meta.context_home)
         | .meta.handoff_file=$handoff | .meta.handoff_home=$handoff_home
@@ -332,11 +338,9 @@ jq \
          .review_prompt_file, .review_dispatched_at,
          .review_dispatch_status, .review_dispatch_attempt_at,
          .review_last_dispatch_attempt_at, .review_dispatch_attempts,
-         .review_dispatch_error, .review_request_msg_id)' \
-  "$FILE" | write_json_atomic "$FILE" || exit 1
-if ! mv -f "$PROMPT_DRAFT" "$PROMPT_FILE"; then
-  printf '%s\n' "$RECORDED" | write_json_atomic "$FILE"
-  echo "ERROR: dispatch succeeded but the prompt could not be saved; assignment not committed." >&2
+         .review_dispatch_error, .review_request_msg_id, .review_packet_sha256)' \
+  "$FILE") || ! publish_assignment "$FILE" "$UPDATED_JSON" "$RECORDED" "$PROMPT_DRAFT" "$PROMPT_FILE"; then
+  echo "ERROR: assignment publication unconfirmed. Check task-status $ID and Chat delivery with the assigner. Do not resend." >&2
   exit 1
 fi
 

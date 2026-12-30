@@ -115,8 +115,10 @@ payloads. A missing archive entry cannot establish non-receipt.
 
 `stage` gives the progress in one word. `queued` means that no hook showed the
 message yet. `received` means that a hook showed it. `acknowledged` means that
-a correlated reply exists. `completed` means that Scheduler records the task of
-this dispatch as done. Any other word is the state that stopped the message.
+a correlated reply exists. A reply that came during a hold or after a
+replacement stays in the history as `late-reply` and acknowledges nothing.
+`completed` means that Scheduler records the task of this dispatch as done. Any
+other word is the state that stopped the message.
 
 | State | Meaning |
 |---|---|

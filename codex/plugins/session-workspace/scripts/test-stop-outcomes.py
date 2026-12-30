@@ -49,6 +49,9 @@ if 'before' in fault and verb == fault['before'][0] and fault['before'][1] in li
         subprocess.check_call([REAL] + command)
 if verb in fault.get('refuse', []):
     sys.exit('refused by the test')
+if verb == 'capture-pane' and 'screen' in fault:
+    print(fault['screen'])
+    sys.exit(0)
 for name, part in fault.get('fail_after', []):
     if verb == name and part in line:  # the normal answer, but a failure
         subprocess.call([REAL] + args)
@@ -312,6 +315,34 @@ class Workers(Faults):
                 self.assert_kept()
         self.inject()
         self.assertIn('[stopped]', self.ok(self.stop(*args)))
+
+    def test_turn_without_interrupt_hint(self):
+        # Keep the stand-in's real cursor (2, 2). Only replace the screen.
+        rule = '─' * self.pane(self.NAME)['cols']
+        screen = '\n'.join(['✻ Thinking… (12s · ↓ 1.2k tokens)', rule, '❯ ', rule])
+        for case in ('normal', 'lost cursor', 'copy mode', 'zoomed sibling'):
+            with self.subTest(case=case):
+                if case == 'copy mode':
+                    self.tmux('copy-mode', '-t', self.pane_id)
+                elif case == 'zoomed sibling':
+                    self.tmux('send-keys', '-t', self.pane_id, '-X', 'cancel')
+                    sibling = self.tmux('split-window', '-v', '-t', self.pane_id, '-P', '-F', '#{pane_id}', 'sleep 600').strip()
+                    self.tmux('resize-pane', '-Z', '-t', sibling)
+                lost = [['display-message', '#{cursor_x}']] if case == 'lost cursor' else []
+                self.inject(screen=screen, lose=lost, refuse=['send-keys', 'kill-pane'])
+                result = (self.stop('development', '--pane', self.NAME) if case == 'copy mode'
+                          else self.stop_worker())
+                out = self.ok(result, 1)
+                self.assertIn('[busy]', out)
+                self.assertIn('turn is running' if case == 'normal' else 'unknown whether a turn is running', out)
+                self.assertEqual((self.calls('send-keys'), self.calls('kill-pane')), (0, 0))
+                self.assertEqual(self.pane(self.NAME)['id'], self.pane_id)
+                self.assert_kept()
+        # The user's explicit override still works while the sibling is zoomed.
+        self.inject(screen=screen)
+        self.assertIn('[stopped]', self.ok(self.stop('--worker', self.NAME, '--force')))
+        self.assertIsNone(self.pane(self.NAME))
+        self.assertEqual(self.labels(), [])
 
     def test_session_stop_refused(self):
         self.inject(refuse=['kill-session', 'send-keys'])

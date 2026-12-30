@@ -68,13 +68,14 @@ task_done() {
 
 # One word for the progress: queued, received, acknowledged by a correlated
 # reply, or completed in Scheduler. Any other word is the state that stopped it.
+# A late reply came while the message was on hold or replaced. It acknowledges nothing.
 stage() {
   case "$state" in
     pending) echo queued ;;
     emitting) echo uncertain ;;
     received|confirmed)
       if task_done; then echo completed
-      elif [ "$D_REPLY" != none ]; then echo acknowledged
+      elif [[ "$D_REPLY" == reply:* ]]; then echo acknowledged
       else echo received
       fi ;;
     *) printf '%s\n' "$state" ;;

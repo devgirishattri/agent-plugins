@@ -35,6 +35,7 @@ esac
 DISPATCH = r'''case "${SESSION_CHAT_TASK_NOTICE:-}" in  # Chat accepts a mark only with the same file.
   *" $2") printf '%s %s\n' "$1" "${SESSION_CHAT_TASK_NOTICE%% *}" >> "$HOME/notices" ;;
 esac
+[ -z "${SAVE_PACKET:-}" ] || cp "$2" "$HOME/$SAVE_PACKET" || exit 1
 [ "$1 ${PAUSE_OWNER:-}" != 'owner 1' ] || bash "$HOME/wait-for-owner" owner || exit 1
 [ -z "${CRASH:-}" ] || kill -KILL 0
 [ -z "${READ_ONLY:-}" ] || chmod 500 "$HOME/$READ_ONLY"
@@ -96,7 +97,8 @@ esac
     def run_task(self, actor, helper, *args, reviewer='gone', scripts=None, **env):
         return subprocess.run(['bash', str((scripts or self.scripts) / f'task-{helper}.sh'), *args],
                               env=dict(self.env, TEST_ACTOR=actor, REVIEWER=reviewer, **env),
-                              timeout=45, capture_output=True, text=True, start_new_session='CRASH' in env)
+                              timeout=45, capture_output=True, text=True,
+                              start_new_session='CRASH' in env or 'RENAME_FAULT' in env)
 
     def ok(self, result):
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -439,6 +441,142 @@ esac
                                env=self.env, timeout=45, capture_output=True, text=True))
         self.assertEqual([path.exists() for path in (self.old, saved, draft, holder)], [False] * 3 + [True])
 
+    def initial_assignment(self):
+        self.peer = Codex.scripts if self.scripts == Claude.scripts else Claude.scripts
+        self.old.write_text(json.dumps(dict(
+            id='original', status='created', stage='execute', name='Sample', assigner='owner',
+            reviewer='first', meta=dict(workflow_id='previous'), history=[])))
+        self.old.chmod(0o600)
+        (self.root / 'resume').touch()
+        self.ok(self.run_task('owner', 'assign', 'worker', 'original', 'previous instructions'))
+        self.prompt = self.root / 'prompts/original.md'
+        self.previous = self.prompt.read_bytes()
+
+    def assignment_fault(self, fault):
+        # The other provider must be able to review the recorded assignment,
+        # or refuse before submission. Capture the packet handed to Chat.
+        self.initial_assignment()
+        # Simulate an existing assignment from a release without prompt binding.
+        legacy = json.loads(self.old.read_text())
+        legacy['meta'].pop('assignment_prompt_sha256', None)
+        self.old.write_text(json.dumps(legacy, indent=2) + '\n')
+        for name in ('reviewed', 'renames', 'published', 'sent'):
+            (self.root / name).unlink(missing_ok=True)
+        self.before = self.old.read_bytes()
+        self.sent = self.root / 'sent'
+        self.env['REAL_MV'] = shutil.which('mv')
+        shim = self.root / 'mv'
+        shim.write_text(r'''#!/usr/bin/env bash
+case "${!#}" in
+  "$HOME/tasks/original.json") target=ledger ;;
+  "$HOME/prompts/original.md") target=prompt ;;
+  *) exec "$REAL_MV" "$@" ;;
+esac
+echo "$target" >> "$HOME/renames"
+case "${RENAME_FAULT:-}:$target" in
+  crash:ledger)
+    "$REAL_MV" "$@" || exit 1
+    kill -KILL 0 ;;
+  after-$target:$target) "$REAL_MV" "$@" || exit 1; exit 1 ;;
+  before-$target:$target|rollback:prompt) exit 1 ;;
+  rollback:ledger) [ ! -e "$HOME/published" ] || exit 1; touch "$HOME/published" ;;
+esac
+exec "$REAL_MV" "$@"
+''')
+        shim.chmod(0o700)
+        result = self.run_task('owner', 'assign', 'first', 'original', '--reviewer', 'second',
+                               '--workflow', 'next', '--context', 'auto', 'replacement instructions',
+                               RENAME_FAULT=fault, SAVE_PACKET='sent')
+        self.assertIn(b'replacement instructions', self.sent.read_bytes())
+        self.assertEqual(result.returncode, -signal.SIGKILL if fault == 'crash' else 1, result)
+        return result
+
+    def review_recorded(self, ok):
+        before = self.old.read_bytes()
+        task = json.loads(before)
+        notices = (self.root / 'notices').read_bytes()
+        result = self.run_task(task['assignee'], 'review', 'original', 'ready',
+                               scripts=self.peer, SAVE_PACKET='reviewed')
+        packet = self.root / 'reviewed'
+        if ok:
+            self.ok(result)
+            expected = self.sent.read_bytes() if task['assignee'] == 'first' else self.previous
+            self.assertTrue(packet.read_bytes().endswith(expected), 'sent the wrong assignment for review')
+            self.assertIn(task['reviewer'] + ' original:review:', (self.root / 'notices').read_text())
+        else:
+            self.assertNotEqual(result.returncode, 0, 'review accepted the previous assignment prompt')
+            self.assertIn('assignment prompt', result.stderr)
+            self.assertIn('task-status', result.stderr)
+            self.assertFalse(packet.exists())
+            self.assertEqual((self.root / 'notices').read_bytes(), notices)
+            self.assertEqual(self.old.read_bytes(), before)
+
+    def test_interrupted_assignment_publication(self):
+        for fault in ('crash', 'after-ledger', 'rollback'):
+            with self.subTest(fault=fault):
+                self.assignment_fault(fault)
+                expected = ['ledger', 'prompt', 'ledger'] if fault == 'rollback' else ['ledger']
+                self.assertEqual((self.root / 'renames').read_text().splitlines(), expected)
+                self.assertEqual(self.prompt.read_bytes(), self.previous)
+                self.review_recorded(False)
+                task, old = json.loads(self.old.read_text()), json.loads(self.before)
+                self.assertEqual((task['status'], task['assignee'], task['reviewer']), ('assigned', 'first', 'second'))
+                self.assertEqual(task['history'][:-1], old['history'])
+                self.assertEqual(task['history'][-1]['message'], OLD)
+                self.assertEqual(task['started_at'], old['started_at'])
+                self.assertEqual(task['meta']['workflow_id'], 'next')
+                self.assertIn(str(task['meta']['handoff_file']).encode(), self.sent.read_bytes())
+                self.assertEqual(task['meta']['assignment_prompt_sha256'], hashlib.sha256(self.sent.read_bytes()).hexdigest())
+                # Simulate owner reconciliation with the exact accepted packet.
+                self.prompt.write_bytes(self.sent.read_bytes())
+                self.review_recorded(True)
+                self.assertFalse((self.root / 'locks/original.lock').exists())
+
+    def test_assignment_rename_failure(self):
+        for fault in ('after-prompt', 'before-prompt', 'before-ledger'):
+            with self.subTest(fault=fault):
+                result = self.assignment_fault(fault)
+                if fault != 'after-prompt':
+                    self.assertEqual(self.old.read_bytes(), self.before)
+                self.review_recorded(True)
+                if fault == 'after-prompt':
+                    self.assertEqual(self.prompt.read_bytes(), self.sent.read_bytes())
+                    self.assertNotIn('not committed', result.stderr)
+                else:
+                    self.assertEqual(self.prompt.read_bytes(), self.previous)
+                    self.assertEqual(json.loads(self.old.read_text())['history'][:-1], json.loads(self.before)['history'])
+                self.assertIn('task-status', result.stderr)
+
+    def test_bound_prompt_required_on_retry(self):
+        self.initial_assignment()
+        self.ok(self.run_task('worker', 'review', 'original', 'first note', PAUSE_DISPATCH='failure'))
+        task = json.loads(self.old.read_text())
+        self.assertEqual(task['status'], 'review')
+        self.assertTrue(task['meta']['review_dispatch_error'])
+        self.prompt.unlink()
+        self.review_recorded(False)
+        self.prompt.write_bytes(self.previous + b'wrong instructions\n')
+        self.review_recorded(False)
+        self.prompt.write_bytes(self.previous)
+        self.review_recorded(True)
+        self.assertIn('first note', (self.root / 'reviewed').read_text())
+        self.assertEqual(json.loads(self.old.read_text())['history'], task['history'])
+
+    def test_bound_prompt_path_and_digest(self):
+        self.initial_assignment()
+        before = self.old.read_bytes()
+        for field in ('path', 'digest'):
+            with self.subTest(field=field):
+                task = json.loads(before)
+                if field == 'path':
+                    task['prompt_file'] = str(self.root / 'prompts/../sample.md')
+                else:
+                    task['meta']['assignment_prompt_sha256'] = None
+                self.old.write_text(json.dumps(task))
+                self.review_recorded(False)
+        self.old.write_bytes(before)
+        self.review_recorded(True)
+
     def test_forced_plan_review_binds_fresh_request(self):
         self.prepare(stage='plan')
         self.ok(self.run_task('first', 'block', 'original', 'revise plan'))
@@ -525,10 +663,7 @@ esac
             self.assertEqual(wakes.read_text().splitlines(), ['failure', 'normal'])
             self.ok(self.recover())
 
-    def test_late_forced_verdict_and_attach(self):
-        self.prepare()
-        # Pause after actor/argv/status preflight but before taking the task
-        # lock. An owner decision must survive both competing verdicts.
+    def pause_before_lock(self):
         shim = self.root / 'mkdir'
         self.env['REAL_MKDIR'] = shutil.which('mkdir')
         shim.write_text('''#!/usr/bin/env bash
@@ -538,6 +673,32 @@ fi
 exec "$REAL_MKDIR" "$@"
 ''')
         shim.chmod(0o700)
+
+    def test_reassignment_during_review_preflight(self):
+        self.initial_assignment()
+        self.ok(self.run_task('owner', 'assign', 'second', 'original', 'first round'))
+        (self.root / 'resume').unlink()
+        self.pause_before_lock()
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            job = pool.submit(self.run_task, 'second', 'review', 'original', 'first round complete',
+                              scripts=self.peer, PAUSE_BEFORE_LOCK='review')
+            try:
+                self.await_pause(job, 'review')
+                self.ok(self.run_task('owner', 'assign', 'second', 'original', 'new round'))
+                current = self.old.read_bytes()
+            finally:
+                (self.root / 'resume').touch()
+            self.assertNotEqual(job.result().returncode, 0)
+        self.assertEqual(self.old.read_bytes(), current)
+        self.assertFalse((self.root / 'prompts/original-review.md').exists())
+        self.ok(self.run_task('second', 'review', 'original', 'new round complete', scripts=self.peer))
+        self.assertIn('new round', (self.root / 'prompts/original-review.md').read_text())
+
+    def test_late_forced_verdict_and_attach(self):
+        self.prepare()
+        # Pause after actor/argv/status preflight but before taking the task
+        # lock. An owner decision must survive both competing verdicts.
+        self.pause_before_lock()
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             jobs = {op: pool.submit(self.run_task, 'first', op, 'original', '--force', 'late',
                                     PAUSE_BEFORE_LOCK=op) for op in ('done', 'block')}

@@ -509,11 +509,11 @@ actionable_first() {
   [ "$HOOK_EVENT" != UserPromptSubmit ] || show=1
   while IFS=$'\t' read -r rank row; do
     IFS=$'\t' read -r _ _ _ _ class _ <<< "$row"
-    if [ "$rank" = 1 ]; then  # Only quiet rows follow.
-      [ "$show" = 1 ] || return 0
-    elif [ "$class" = now ]; then
+    if [ "$class" = now ]; then
       show=1
-    else
+    elif [ "$rank" != 0 ]; then  # Only quiet rows and then outdated ones follow.
+      [ "$show" = 1 ] || return 0
+    else  # Its task moved on after the sort.
       later="$later$row"$'\n'
       continue
     fi

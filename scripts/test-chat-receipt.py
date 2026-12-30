@@ -312,6 +312,157 @@ fi'''
         self.assertEqual(self.queue.read_text().count('\n'), 1003 - 20, 'one batch')
         self.assertLess(time.monotonic() - start, 60, 'the time limit of one hook')
 
+    def wrap_jq(self, after=''):
+        """Log each jq call by its options, then run these commands."""
+        tool = self.root / 'jq'
+        tool.write_text(f'#!/bin/sh\necho "$1" >> "$HOME/jq-calls"\n{shutil.which("jq")} "$@"\ncode=$?\n{after}\nexit $code\n')
+        tool.chmod(0o700)
+
+    def test_outdated_notices_never_delay_a_message(self):
+        self.hook(wake='start')
+        self.send(OTHER, 'old-notice', notice='task-7:review:1')
+        self.ledger('task-7', 'worker', 'assigned', 'review', 'done')
+        self.copy(OTHER, range(1599))[0].unlink()
+        self.send(OLD, 'for-later', quiet=True)
+        self.send(NEW, 'do-this')
+        self.wrap_jq()
+        start = time.monotonic()
+        shown = self.step()
+        self.assertLess(time.monotonic() - start, 60, 'the time limit of one hook')
+        # The time depends on the computer. The number of processes does not.
+        self.assertLess(len((self.root / 'jq-calls').read_text().split()), 40, 'one ledger check for each notice')
+        self.assertIn('do-this', shown)
+        self.assertIn('for-later', shown)
+        self.assertNotIn('old-notice', shown)
+        self.assertEqual(shown.count('task-7 is now done'), 1)
+        rows = self.queue.read_text().splitlines()
+        self.assertEqual(len(rows), 1602 - 20, 'one batch')
+        # The outdated ones alone neither interrupt a turn nor continue it.
+        self.assertEqual(self.step(), '')
+        self.assertEqual(self.hook(), '')
+        self.assertEqual(self.queue.read_text().splitlines(), rows)
+        self.assertIn('task-7 is now done', self.hook(wake='continue'))
+        # Control: the same rows are actionable while the review is current.
+        self.ledger('task-7', 'worker', 'assigned', 'review')
+        self.assertEqual(self.step().count('old-notice'), 20)
+        rest = self.queue.read_text().splitlines()
+        self.assertEqual(len(rest), 1602 - 60)
+        self.assertEqual(rest, [row for row in rows if row in set(rest)], 'the others keep their order')
+        self.assertIn(f'{0:016x}', rest[0], 'the row without a record stays')
+
+    def test_task_that_changes_after_the_sort(self):
+        # The first check of the ledger sorts the inbox. The next one decides.
+        ledger = self.root / 'ledger/tasks/task-7.json'
+        change = f'case "$*" in *"--arg me "*) [ ! -f "$HOME/next" ] || mv "$HOME/next" "{ledger}" ;; esac'
+        current, done = ('worker', 'assigned', 'review'), ('worker', 'assigned', 'review', 'done')
+        mine = ('reviewer', 'assigned', 'review', 'blocked', 'assigned')
+        for uid, first, then, body in ((OLD, current, done, False), (NEW, done, mine, True)):
+            with self.subTest(then=then):
+                self.send(uid, 'please-review', notice='task-7:review:1')
+                self.ledger('task-7', *then)
+                ledger.rename(self.root / 'next')
+                self.ledger('task-7', *first)
+                self.wrap_jq(change)
+                self.assertEqual('please-review' in self.step(), body)
+                self.assertFalse((self.root / 'next').exists(), 'the task did not change')
+                (self.root / 'jq').unlink()
+                self.assertEqual('task-7 is now done' in self.hook(wake='continue'), not body)
+
+    def test_damaged_task_keeps_its_notice_actionable(self):
+        tasks = self.root / 'ledger/tasks'
+        self.ledger('task-5', 'worker', 'assigned', 'done')
+        (tasks / 'task-1.json').write_text('{"id": "task-1", "status": "do')
+        (tasks / 'task-3.json').write_text('"text"')
+        (tasks / 'task-4.json').write_text('{"id": "task-4", "status": "done", "history": ["text"]}')
+        (tasks / 'task-6.json').write_text('{"id": "task-9", "status": "done"}')
+        def notices(first):
+            for number in range(1, 7):
+                self.send(f'{first + number:016x}', f'body-{number}-', notice=f'task-{number}:assigned')
+            self.send(f'{first:016x}', 'body-7-', notice='task-5:review:1')
+        def bodies(shown):
+            return [number for number in range(1, 8) if f'body-{number}-' in shown]
+        notices(16)
+        shown = self.step()
+        self.assertEqual(bodies(shown), [1, 2, 3, 4, 5, 6])
+        # Control: a damaged task does not hide the state of another one.
+        self.assertIn(f'task-5 is now done (id {16:016x})', shown)
+        notices(32)
+        self.only('python3')
+        self.assertEqual(bodies(self.step()), [1, 2, 3, 4, 5, 6, 7], 'without jq')
+
+    def test_line_break_in_a_task(self):
+        # JSON allows a raw line break between values, but not in a string.
+        def task(name, note):
+            self.ledger(name, 'worker', 'assigned', 'review', 'done')
+            path = self.root / f'ledger/tasks/{name}.json'
+            record = json.loads(path.read_text())
+            record['history'][0]['note'] = 'NOTE'
+            path.write_text(json.dumps(record, indent=2).replace('NOTE', note))
+            return path
+        def notices(first):
+            self.dispatch(f'{first:016x}', 'body-7', notice='task-7:review:1')
+            self.dispatch(f'{first + 1:016x}', 'body-8', notice='task-8:review:1')
+            self.send(f'{first + 2:016x}', 'do-this')
+        damaged = task('task-7', 'one\ntwo')
+        task('task-8', r'one\ntwo')
+        # A jq that accepts the damaged file can read that the task is done.
+        unreadable = subprocess.run(['jq', '.', damaged], capture_output=True).returncode != 0
+        def check(shown, first):
+            self.assertIn('do-this', shown)
+            self.assertEqual('body-7' in shown, unreadable)
+            self.assertEqual('task-7 is now done' in shown, not unreadable)
+            # Control: the valid task has as many lines, and its notice is outdated.
+            self.assertNotIn('body-8', shown)
+            self.assertIn(f'task-8 is now done (id {first + 1:016x})', shown)
+        for first, run in ((16, self.step), (32, lambda: self.hook(wake='continue'))):
+            with self.subTest(first=first):
+                notices(first)
+                check(run(), first)
+        # The sort can read the task, but the full check of the row cannot.
+        notices(48)
+        damaged.rename(self.root / 'next')
+        task('task-7', r'one\ntwo')
+        self.wrap_jq(f'case "$*" in *"--arg me "*) [ ! -f "$HOME/next" ] || mv "$HOME/next" "{damaged}" ;; esac')
+        check(self.step(), 48)
+        self.assertFalse((self.root / 'next').exists(), 'the task did not change')
+
+    def test_nul_byte_in_a_task(self):
+        # JSON allows this byte nowhere. Some awks end the line there and hide it.
+        def task(name, change=lambda text: text):
+            self.ledger(name, 'worker', 'assigned', 'review', 'done')
+            path = self.root / f'ledger/tasks/{name}.json'
+            path.write_text(change(json.dumps(json.loads(path.read_text()), indent=2)))
+        task('task-6')
+        task('task-7', lambda text: text.replace('"status": ', '"status":\0'))
+        task('task-8', lambda text: text + '\n\0\0')
+        task('task-9', lambda text: text.replace('"meta"', '"me\0ta"'))
+        real, awk = shutil.which('awk'), self.root / 'awk'
+        # Not each computer has such an awk. This one gets a space for each NUL byte.
+        blind = f'''if [ -n "$D_LEDGER" ]; then
+  mkdir -p "$HOME/spaces"
+  for file in "$D_LEDGER"*; do tr '\\000' ' ' < "$file" > "$HOME/spaces/${{file##*/}}"; done
+  D_LEDGER=$HOME/spaces/
+fi
+exec {real} "$@"'''
+        awks = dict(default=f'exec {real} "$@"', blind=blind)
+        if shutil.which('busybox') and not subprocess.run(['busybox', 'awk', 'BEGIN { exit }'], capture_output=True).returncode:
+            awks['busybox'] = f'exec {shutil.which("busybox")} awk "$@"'
+        first = 0
+        for name, code in awks.items():
+            awk.write_text(f'#!/bin/sh\n{code}\n')
+            awk.chmod(0o700)
+            for run in (self.step, lambda: self.hook(wake='continue')):
+                first += 16
+                with self.subTest(awk=name, first=first):
+                    for number in range(6, 10):
+                        self.send(f'{first + number:016x}', f'body-{number}', notice=f'task-{number}:review:1')
+                    self.send(f'{first:016x}', 'do-this')
+                    shown = run()
+                    self.assertIn('do-this', shown)
+                    self.assertEqual([number for number in range(6, 10) if f'body-{number}' in shown], [7, 8, 9])
+                    # Control: the valid task has as many lines, and its notice is outdated.
+                    self.assertIn(f'task-6 is now done (id {first + 6:016x})', shown)
+
     def test_a_batch_repairs_modes_without_repetition(self):
         self.send(OLD, 'read-this')
         record = self.copy(OLD, range(9))[0]
@@ -559,6 +710,29 @@ done'''
         self.send(OTHER, 'late')
         self.env['FAKE_NOW'] = '10002'
         self.assertIn(' stage=expired ', self.status(OTHER))
+
+    def test_only_a_current_reply_acknowledges(self):
+        def reply(uid, text):
+            self.send(uid, f'[re:{OLD}] {text}', to=1, sender=2)
+            self.assertIn(text, self.hook(1))
+        self.dispatch(OLD, 'work', notice='task-7:assigned')
+        self.ledger('task-7', 'reviewer', 'assigned')
+        self.status(OLD, '--hold')
+        reply(NEW, 'too-early')
+        self.assertRegex(self.status(OLD), f' stage=held .* reply=late-reply:{NEW} ')
+        self.status(OLD, '--release')
+        self.assertRegex(self.status(OLD), f' stage=queued .* reply=late-reply:{NEW} ')
+        self.assertIn('work', self.hook())
+        self.assertRegex(self.status(OLD), f' stage=received .* reply=late-reply:{NEW} ')
+        # Scheduler decides about the task, with or without a current reply.
+        self.ledger('task-7', 'reviewer', 'assigned', 'done')
+        self.assertIn(' stage=completed ', self.status(OLD))
+        self.ledger('task-7', 'reviewer', 'assigned')
+        reply(OTHER, 'started')
+        self.assertRegex(self.status(OLD), f' stage=acknowledged .* reply=reply:{OTHER} ')
+        self.assertIn(f'\tlate-reply\t{NEW}\n', self.status(OLD, '--history'))
+        self.ledger('task-7', 'reviewer', 'assigned', 'done')
+        self.assertIn(' stage=completed ', self.status(OLD))
 
     def test_simultaneous_messages_arrive_once(self):
         with concurrent.futures.ThreadPoolExecutor(6) as pool:

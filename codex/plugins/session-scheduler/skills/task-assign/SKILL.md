@@ -50,6 +50,10 @@ For a contracted task, the helper accepts only the pane, task ID and one prompt.
 
 ## Assignments without a verification contract
 
+The ledger records the assignment and prompt digest before the helper replaces the prompt file.
+If publication fails or stops after dispatch, check `task-status` and Chat delivery.
+Never resend accepted work. Follow [ordinary assignment recovery](references/ledger.md#ordinary-assignment-recovery).
+
 On a hard dispatch failure, the ledger and the prompt file
 are not updated, the automatic handoff file is rolled back,
 and the per-task handoff directory is removed if empty. Fix the hard transport

@@ -114,7 +114,13 @@ if [ "$CURRENT" = "review" ]; then
     NOTE="$ORIGINAL_NOTE"
     NOTE_SUFFIX=" (original review note reused on retry)"
   fi
-else
+fi
+REVIEW_FROM_STATUS="$CURRENT"
+if ! review_assignment_snapshot "$(task_path "$ID")" "$REVIEW_FROM_STATUS"; then
+  review_assignment_error
+  exit 1
+fi
+if [ "$RETRY" = 0 ]; then
   sched_diag_reset
   if ! task_set_status "$ID" "review" "$ACTOR" "$NOTE"; then
     sched_transition_failed "$ID" "moved to review."
@@ -145,7 +151,9 @@ if [ -n "$REVIEWER" ] && [ "$REVIEWER" != "null" ] && [ "$REVIEWER" != "$ACTOR" 
   # Only inline the original prompt if it is a real, regular file that canonically
   # lives inside PROMPTS_DIR (ID is already charset-validated; this is defense in
   # depth so a review packet never carries content from outside the ledger).
-  if [ -f "$ORIG_PROMPT_FILE" ] && [ ! -L "$ORIG_PROMPT_FILE" ]; then
+  if [ -n "$REVIEW_ASSIGNMENT" ]; then
+    ORIG_ASSIGNMENT=${REVIEW_ASSIGNMENT%$'\n'}
+  elif [ -f "$ORIG_PROMPT_FILE" ] && [ ! -L "$ORIG_PROMPT_FILE" ]; then
     op_dir=$(cd "$(dirname "$ORIG_PROMPT_FILE")" 2>/dev/null && pwd -P)
     canon_prompts=$(cd "$PROMPTS_DIR" 2>/dev/null && pwd -P)
     if [ -n "$op_dir" ] && [ "$op_dir" = "$canon_prompts" ]; then
@@ -201,6 +209,7 @@ EOF
   # Record the exact normalized packet with the request. Without a digest,
   # ordinary dispatch can still proceed but supersession is disabled.
   REVIEW_SHA=$(python3 -I -B "$SCHEDULER_SCRIPTS_DIR/review/evidence.py" --packet-digest "$REVIEW_PROMPT" 2>/dev/null) || REVIEW_SHA=""
+  review_round_current "$(task_path "$ID")" review 0 || { review_assignment_error; exit 1; }
   _rv_out=$(session_chat_dispatch "$REVIEWER" "$REVIEW_PROMPT" "$(notice_mark "$(task_path "$ID")" "$ID" review)" 2>/dev/null)
   dc=$?
   _rv_attempt=1

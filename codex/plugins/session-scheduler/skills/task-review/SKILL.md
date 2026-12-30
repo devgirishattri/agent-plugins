@@ -55,6 +55,10 @@ cannot distinguish that state on a later call: do not retry until recipient or
 outbox evidence proves no packet was delivered; never duplicate a delivered
 review packet.
 
+For an ordinary assignment with a prompt digest, submission and dispatch-only retries require the matching prompt.
+If verification fails, check `task-status` and Chat delivery with the assigner.
+Never resend accepted work. Follow [ordinary assignment recovery](../task-assign/references/ledger.md#ordinary-assignment-recovery).
+
 The ordinary transition requires `assigned`. A contracted review requires the assignee, the current generation and its passing verification. Ambiguous contracted delivery requires inspection and owner reconciliation.
 The packet and transport records depend on the task type.
 An ordinary review routes to a distinct configured reviewer. It includes the note, shared ledger home and the original assignment when the stored prompt passes the read checks. A queued ordinary reviewer dispatch, including status 4, records `queued`. For status 4, involve the user only if staged input still blocks delivery. Never submit a provider choice. The contracted packet contains the task and generation, note, ledger path and review instructions. Its successful dispatch, including status 4, records `contract.review_delivery=delivered`. A reported contract delivery failure marks the task blocked and the phase uncertain. Inspect it and reconcile through the owner.

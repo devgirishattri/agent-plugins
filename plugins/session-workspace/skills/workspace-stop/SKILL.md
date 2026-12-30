@@ -65,7 +65,8 @@ Real flags:
 - `--worker NAME --confirmed`: schema 6 with `peers`. Stop one peer worker.
   `NAME` is the full pane name or the part after `<project.id>-`. The owner or
   the user may run it; another orchestrator gets `[held] ... owner X` (exit 3).
-  It follows the same busy check as `--pane`. The worker's record is removed.
+  It follows the same busy check as `--pane`. Workspace removes the worker's
+  record after tmux confirms the pane is gone.
 - In versioned projects, stopping an orchestrator session, declared or a copy (`SESSION-N`), is the
   user's: it ends all that session's workers and removes their records. An
   orchestrator pane gets `orchestrator.peer_lifecycle`.
@@ -73,10 +74,17 @@ Real flags:
   peer projects only the user can pass it. An orchestrator cannot use it
   even when asked.
 
-By default, a versioned worker stays running if busy. A worker with a task
-still `assigned` to it, a task it reviews in `review`, unread session-chat
-messages, a running turn on screen, or a screen that tmux could not read is
-reported `[busy] ... left running: <reasons>`, and the command exits 1. Relay the reasons.
+Without `--force`, a versioned worker stop reports `[busy] ... left running: <reasons>`
+and exits 1 if the worker has a task still `assigned` to it, a task in
+`review` awaiting its verdict, unread session-chat messages or a running turn.
+It also reports `[busy]` if it cannot confirm idle input for a live worker.
+A draft, a setup or trust prompt, a failed cursor query, tmux copy mode,
+a zoomed sibling or a pane narrower than 26 columns can prevent confirmation.
+Relay the reasons. Leave drafts and prompt decisions to the user.
+
+A pane that disappears during the check can also produce a generic `[busy]`
+message. Check `workspace status --json` before any retry. If the status
+remains uncertain, leave the worker alone.
 
 Stop is destructive. It validates config, takes the project lock, and targets
 tmux sessions by exact name. It kills only sessions carrying this project's

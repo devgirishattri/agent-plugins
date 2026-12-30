@@ -25,13 +25,15 @@
 #
 # `--pane NAME` (repeatable) stops only the named service panes, or
 # executor/reviewer panes marked launch "on_demand", of ONE session (a NAME is
-# the full pane name or the part after "<project.id>-"). An on-demand worker
-# is refused, and left running, while it is busy: a scheduler task assigned to
-# it is still `assigned`, a task it reviews is in `review`, its session-chat
-# inbox holds unread messages, or its screen shows a running turn. `--force`
-# stops it anyway (a user-directed override).
-# each pane carrying this project's markers for that name is asked to stop
-# (C-c), given up to the grace period to exit, then its pane is killed. The
+# the full pane name or the part after "<project.id>-"). A versioned worker
+# stays running for an assigned task, a pending review, unread session-chat
+# messages or a running turn. Unless the user overrides this check with
+# --force, a live worker also needs confirmed idle input. Drafts, setup or
+# trust prompts, copy mode, a zoomed sibling or fewer than 26 columns can
+# prevent confirmation. A pane that disappears during the check can also
+# yield [busy]. Check workspace status --json before any retry.
+# Each selected pane with this project's markers that passes the checks is
+# asked to stop (C-c). After the grace period, the pane is killed. The
 # rest of the session keeps running; killing a session's last pane ends the
 # session, as tmux always does. A stopped browser pane releases its DevTools
 # port claim. The stop is recorded (when, why) in the pane's run record that

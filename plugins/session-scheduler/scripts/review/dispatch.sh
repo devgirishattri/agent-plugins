@@ -22,6 +22,48 @@ review_dispatch_begin() {
   REVIEW_ROUND=$(jq -er '(.history | length) + (if .status == "review" then 0 else 1 end)' "$file")
 }
 
+# Capture the prompt before the transition or a dispatch-only retry. The
+# packet must use these checked bytes even if the path is later replaced.
+# Only records without a binding use the provider's legacy prompt reader.
+review_assignment_snapshot() {
+  local file="$1" status="$2" prompt="$PROMPTS_DIR/$ID.md" expected actual
+  expected=$(jq -er --argjson round "$REVIEW_ROUND" --arg status "$status" \
+    --arg reviewer "$REVIEWER" --arg path "$prompt" '
+      select(.status == $status and (.reviewer // "") == $reviewer and
+             (.history | length) + (if .status == "review" then 0 else 1 end) == $round)
+      | if (.meta | type) == "object" and (.meta | has("assignment_prompt_sha256")) then
+          select(.prompt_file == $path) | .meta.assignment_prompt_sha256
+          | select(type == "string" and length == 64 and test("^[a-f0-9]{64}$"))
+        else "" end' "$file") || return 1
+  REVIEW_ASSIGNMENT_SHA="$expected"
+  REVIEW_ASSIGNMENT=""
+  [ -n "$expected" ] || return 0
+  [ -f "$prompt" ] && [ ! -L "$prompt" ] || return 1
+  if declare -F trusted_recorded_prompt_file >/dev/null; then
+    trusted_recorded_prompt_file "$ID" "$prompt" >/dev/null || return 1
+  fi
+  # Keep the final newline through command substitution and the digest check.
+  REVIEW_ASSIGNMENT=$(cat "$prompt" && printf .) || return 1
+  REVIEW_ASSIGNMENT=${REVIEW_ASSIGNMENT%.}
+  actual=$(printf '%s' "$REVIEW_ASSIGNMENT" | assignment_prompt_digest) || return 1
+  [ "$actual" = "$expected" ] && [ -n "$REVIEW_ASSIGNMENT" ]
+}
+
+review_assignment_error() {
+  echo "ERROR: cannot verify the assignment prompt for $ID. Check task-status $ID and Chat delivery. Ask the assigner to reconcile the exact prompt. Do not resend." >&2
+}
+
+# A reassignment appends history, even when the assignee stays the same.
+# Check under the transition lock and again before sending a prepared packet.
+review_round_current() {
+  local file="$1" status="$2" offset="$3"
+  jq -e --argjson round "$REVIEW_ROUND" --argjson offset "$offset" \
+    --arg reviewer "$REVIEWER" --arg status "$status" --arg digest "$REVIEW_ASSIGNMENT_SHA" '
+      .status == $status and (.history | length) + $offset == $round and
+      (.reviewer // "") == $reviewer and
+      (.meta.assignment_prompt_sha256 // "") == $digest' "$file" >/dev/null
+}
+
 # Both writers evaluate the predicate against the current file while locked.
 # A late transport result must never replace a newer stamp or clear an old
 # request after a verdict, reassignment or explicit owner supersession.

@@ -15,10 +15,10 @@ Every plugin below ships for both providers at the same version number.
 | Plugin | Version | Purpose |
 |--------|---------|---------|
 | `session-manager` | 2.0.2 | List local sessions and delete sessions with explicit confirmation. |
-| `session-chat` | 0.25.4 | Name tmux panes, send messages and filter optional task updates |
-| `session-scheduler` | 0.11.2 | Assign and review tasks, retain decisions and reserve shared resources |
+| `session-chat` | 0.25.5 | Name tmux panes, send messages and filter optional task updates |
+| `session-scheduler` | 0.11.3 | Assign and review tasks, retain decisions and reserve shared resources |
 | `knowledge` | 0.10.1 | Manage project docs, memory and handoffs with local search, deterministic recall, reviewed consolidation, a backlink graph and evidence checks |
-| `session-workspace` | 0.35.5 | Manage tmux workers, services and Chrome DevTools, report usage and coordinate reviews |
+| `session-workspace` | 0.35.6 | Manage tmux workers, services and Chrome DevTools, report usage and coordinate reviews |
 | `chronos` | 0.2.1 | Inject fresh current date/time context with every prompt for time/day-aware agents |
 | `session-walkthrough` | 0.4.2 | Guide users through changed controls with a live, clickable tour in a running app |
 
@@ -37,6 +37,7 @@ under WSL. The scripts run on the bash 3.2 that macOS ships.
 | `jq` | Optional Chat updates | Reads preferences and assignment metadata. Without it the optional message goes through without filtering or duplicate detection. |
 | `python3`, `tmux`, `ps` | Scheduler reservations | The helper verifies a named tmux caller. Cleanup checks reservation records with Python when present. |
 | `python3`, `git` | `session-scheduler` | Python 3 validates prompt drafts and reviewed Git evidence. Verification contracts require both tools. |
+| `sha256sum` or `shasum -a 256` | `session-scheduler` | Required for ordinary assignments and for reviews that verify a stored prompt checksum. |
 | `node`, `python3` | `session-walkthrough` tests | Required to run the plugin suite and the live tour overlay tests (`node:test`, no packages). The tour itself runs in the browser and needs neither. |
 | `python3`, `gh` | `session-workspace` PR status | Python is required; live GitHub reads additionally require authenticated `gh`. |
 | `python3`, `bash`, `tmux`, `jq`, `git`, `rg` | Scheduler verification pilot | Required by the source-checkout runner; not an installed helper. |

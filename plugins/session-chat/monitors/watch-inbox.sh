@@ -37,7 +37,7 @@ while alive; do
   IFS=$'\t' read -r name pane <<< "$actor"
   instance=$(delivery_identity "$pane" "$name" 2>/dev/null) || continue
   while IFS=$'\t' read -r rank _ id _ _ class _; do
-    [ "$rank" = 0 ] || break  # Only quiet rows follow.
+    [ "$rank" = 0 ] || break  # Only quiet and outdated rows follow.
     [ "$class" = now ] || continue
     case "$announced" in *" $id "*) continue ;; esac
     _delivery_read "$MESSAGES_DIR" "$id" || continue

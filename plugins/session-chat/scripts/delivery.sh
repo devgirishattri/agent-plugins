@@ -335,35 +335,70 @@ delivery_cleanup_eligible() {
   fi
 }
 
-# delivery_outdated <message-id>: a task can move on while its notice waits. If it
-# did, print the task and its state. Only the mark of Scheduler makes a message a
-# notice. Scheduler records a state before it sends the notice, and the mark counts
-# how often the ledger had recorded that state. It records an assignment after
-# sending it, together with the message ID. So an assignment stays current until
-# the ledger names its message. The contract engine records everything first. Every
-# notice stays current for the agent that has the task.
+# _delivery_moved_on <recipient>: a task can move on while its notice waits. Read
+# lines of MESSAGE:task:ID:STATE[:COUNT]. If the task did, print the message, a tab
+# and the task with its state. One jq process checks all lines, because an inbox
+# can hold very many notices. It gets each task before the notices of that task, so
+# a missing or damaged task affects no other one. Bash reads the tasks, because it
+# finds a NUL byte, which some awks take for the end of a line. The text must stay
+# as it is, or a damaged task could become valid. The separator is never valid JSON.
+#
+# Only the mark of Scheduler makes a message a notice. Scheduler records a state
+# before it sends the notice, and the mark counts how often the ledger had recorded
+# that state. It records an assignment after sending it, together with the message
+# ID. So an assignment stays current until the ledger names its message. The
+# contract engine records everything first. Every notice stays current for the
+# agent that has the task.
+_delivery_moved_on() {
+  [ -n "${SESSION_SCHEDULER_HOME:-}" ] && command -v jq >/dev/null 2>&1 || return 0
+  awk -F: '
+    !/\t/ && NF > 3 { notices[$3] = notices[$3] $0 "\n" }
+    END { for (task in notices) printf "task\t%s\n%s", task, notices[task] }' 2>/dev/null | {
+    # Read bytes. A damaged character must not take the NUL byte behind it.
+    LC_ALL=C
+    while IFS= read -r line; do
+      if [[ "$line" == task$'\t'* ]]; then
+        text=""
+        # This succeeds only at a NUL byte. The end of the file is a failure.
+        IFS= read -r -d '' text < "$SESSION_SCHEDULER_HOME/tasks/${line#*$'\t'}.json" && text=""
+        [[ "$text" != *$'\036'* ]] || text=""
+        line=task$'\t'$text
+      fi
+      printf '%s\036' "$line"
+    done
+  } 2>/dev/null | jq -Rsr --arg me "$1" '
+    foreach split("\u001e")[:-1][] as $line (null;
+      if $line | startswith("task\t") then $line[5:] | fromjson? // null else . end;
+      ( select($line | startswith("task\t") | not)
+        | ($line / ":") as [$message, $kind, $id, $was, $known]
+        | select(.id == $id) | .status as $now | .assignee as $owner
+        | select(($now == "assigned" and $owner == $me) | not)
+        | select(if $was == "assigned" then has("contract") or any(.history[]?; .message == $message)
+            else $now != $was or ($known != null and ([.history[]? | select(.event == $was)] | length) > ($known | tonumber)) end)
+        | [$message, "\($id) is now " + (if $now == "assigned" then "assigned to \($owner)" elif $now == "review" then "in review" else $now end)]
+        | @tsv )?)
+  ' 2>/dev/null
+}
+
+# delivery_outdated <message-id>: print the task and its state if the task of the
+# record that _delivery_read just read has moved on.
 delivery_outdated() {
   local past
-  [ -n "$D_TASK" ] && [ -n "${SESSION_SCHEDULER_HOME:-}" ] && command -v jq >/dev/null 2>&1 || return 1
-  past=$(jq -er --arg id "$D_TASK" --arg was "$D_WAS" --arg me "$D_TO" --arg message "$1" --argjson known "${D_COUNT:-null}" '
-    select(.id == $id) | .status as $now | .assignee as $owner
-    | select(($now == "assigned" and $owner == $me) | not)
-    | select(if $was == "assigned" then has("contract") or any(.history[]?; .message == $message)
-        else $now != $was or ($known != null and ([.history[]? | select(.event == $was)] | length) > $known) end)
-    | "\($id) is now " + (if $now == "assigned" then "assigned to \($owner)" elif $now == "review" then "in review" else $now end)
-  ' "$SESSION_SCHEDULER_HOME/tasks/$D_TASK.json" 2>/dev/null) &&
-    [[ "$past" =~ ^[a-zA-Z0-9_.:\ -]+$ ]] && printf '%s\n' "$past"
+  [ -n "$D_TASK" ] || return 1
+  past=$(printf '%s\n' "$1:task:$D_TASK:$D_WAS${D_COUNT:+:$D_COUNT}" | _delivery_moved_on "$D_TO")
+  past=${past#"$1"$'\t'}
+  [[ "$past" =~ ^[a-zA-Z0-9_.:\ -]+$ ]] && printf '%s\n' "$past"
 }
 
 # The full check of a row starts many processes. So first read all records in one
 # pass, and keep the rows that wait for this instance. Print the rank and the place
-# before each. Rank 0 can need action. Rank 1 is quiet and comes last. This only
-# sorts and skips. It prints at the end, because a reader that stops early must not
-# end the inbox reader while that holds the lock.
+# before each. Rank 0 can need action. Rank 1 is quiet and comes last. For a notice
+# of rank 0, also print a line for _delivery_moved_on. It has no tab, and each row
+# has. This only sorts and skips.
 _delivery_waiting() {
   D_RECORDS="$MESSAGES_DIR/deliveries/" D_INSTANCE="$1" awk -F'\t' '
     $1 ~ /^[a-zA-Z0-9_-]+$/ {
-      file = ENVIRON["D_RECORDS"] $1; state = reason = ""
+      file = ENVIRON["D_RECORDS"] $1; state = reason = mark = ""
       while ((getline line < file) > 0) {
         split(line, field, /\t+/)
         if (state == "") {
@@ -372,11 +407,16 @@ _delivery_waiting() {
         }
         else if (field[2] ~ /^(emitting|received|held|pending|confirmed|superseded)$/) state = field[2]
         else if (field[2] ~ /^(staged|submitted|blocked|uncertain)$/) reason = field[3]
+        else if (field[2] == "adopted" &&
+                 field[3] ~ /^task:[a-zA-Z0-9][a-zA-Z0-9_.-]*:(assigned|review|done|blocked)(:[0-9]+)?$/) mark = field[3]
       }
       close(file)
       if (state != "pending") next
       if (reason == "quiet") quiet[++q] = "1\t" NR "\t" $0
-      else active[++a] = "0\t" NR "\t" $0
+      else {
+        active[++a] = "0\t" NR "\t" $0
+        if (mark != "") print $1 ":" mark
+      }
     }
     END {
       for (i = 1; i <= a; i++) print active[i]
@@ -384,17 +424,32 @@ _delivery_waiting() {
     }' 2>/dev/null
 }
 
+# Give outdated notices rank 2 and put them last, so that a reader can stop before
+# them. The inbox reader has ended by then, so it no longer holds the lock.
+_delivery_ranked() {
+  local rows
+  rows=$(if declare -F peek_inbox >/dev/null; then
+    peek_inbox "" "$1"
+  else
+    inbox_candidates "" "$1"
+  fi | _delivery_waiting "$2")
+  { printf '%s\n' "$rows" | _delivery_moved_on "$1"; printf '%s\n' "$rows"; } 2>/dev/null | awk -F'\t' '
+    NF == 2 && $2 ~ /^[a-zA-Z0-9_.: -]+$/ { past[$1] }
+    NF > 2 {
+      if ($1 == 0 && ($3 in past)) { sub(/^0/, "2"); later[++n] = $0 }
+      else print
+    }
+    END { for (i = 1; i <= n; i++) print later[i] }' 2>/dev/null
+}
+
 # Print rank, place, ID, type, sender, class and payload. Only the class "now" may
 # wake an agent or continue its turn. "quiet" is the choice of the sender. "past"
-# names the new state of a task that moved on.
+# names the new state of a task that moved on. The rank only sorts. The class comes
+# from the full check, because the task or the row can change after the sort.
 delivery_candidates() {
   local recipient="$1" instance="$2" rank place id type from payload class past seen=""
   [ -n "$instance" ] || return 0
-  if declare -F peek_inbox >/dev/null; then
-    peek_inbox "" "$recipient"
-  else
-    inbox_candidates "" "$recipient"
-  fi | _delivery_waiting "$instance" | while IFS=$'\t' read -r rank place id type from payload; do
+  _delivery_ranked "$recipient" "$instance" | while IFS=$'\t' read -r rank place id type from payload; do
     case " $seen " in *" $id "*) continue ;; esac
     _delivery_read "$MESSAGES_DIR" "$id" &&
       [ "$D_TO" = "$recipient" ] && [ "$D_TARGET" = "$instance" ] &&

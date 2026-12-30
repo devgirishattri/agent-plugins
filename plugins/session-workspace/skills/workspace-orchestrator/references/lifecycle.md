@@ -294,7 +294,14 @@ plan session that holds the pane. Apply
    replied to a plan review or closed the task with its verdict, the executor
    after the audit closes its task and after each authorized step it ran.
    Also leave it running for a related next step that its context helps.
-5. `[busy] ... left running` (exit 1) names why: a task still `assigned` to
-   it, a task it reviews in `review`, unread messages, a running turn, or
-   a screen that tmux could not read.
-   Leave it and check again later. As orchestrator, never use `--force`.
+5. On `[busy] ... left running` (exit 1), leave the worker alone. It may
+   have a task still `assigned` to it, a task in `review` awaiting its
+   verdict, unread messages or a running turn. The check also keeps a
+   live worker when it cannot confirm idle input. A draft, a setup or trust
+   prompt, a failed cursor query, tmux copy mode, a zoomed sibling or a pane
+   narrower than 26 columns can prevent confirmation. Leave drafts and
+   choices to the user.
+   As orchestrator, never use `--force`.
+6. The check can also report `[busy]` if the pane disappears.
+   Check `workspace status --json` before any retry. If the result is
+   uncertain, report it and do not retry.

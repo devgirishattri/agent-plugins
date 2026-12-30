@@ -30,7 +30,11 @@ LIVE = {"›": re.compile(r"[•◦] .*\((?=\d)(?:\d+[hms] ?)*(?:•|\d*… *$)"
         "❯": re.compile(r"[^\w\s●⏺❯] .*…(?: \(.*)? *$")}
 # Codex clips finished rows too, but it draws the status below them. Only the
 # headings of queued input come after the status.
-MARKED = re.compile(r"[•◦›■▸▾] (?!Messages to be |Queued follow)")
+MARKED = re.compile(r"[•◦›■▸▾] ")
+QUEUED = re.compile(r"[•◦›■▸▾] (?:Messages to be |Queued follow)")
+DURATION = r"(?:\d+h )?(?:\d+m )?\d+s"
+SUMMARY = re.compile(rf"• [^()…]+ \({DURATION} • \d+ \w[^()…]*\) *")
+WORKED = re.compile(rf"▸ Worked for {DURATION} *")
 OLD_HINT = re.compile(r'› (?:Explain this codebase|Ask anything|Summarize recent commits|'
                       r'Implement \{feature\}|Find and fix a bug in @filename|Write tests for @filename)'
                       r'|❯ Try "[^"\x00-\x1f]+"')
@@ -220,8 +224,16 @@ def classify(text, width, height, x, y, glyph=None, wake=""):
     busy = TURN.search("\n".join(active))
     if bounded and glyph in LIVE:
         # A tip, tasks or queued input can separate the status from the input.
-        rows = [line for line in lines[:y-1] if line]
-        last = [line for line in rows if MARKED.match(line)][-1:]
+        rows = [line for line in lines[:y-1] if line.strip()]
+        # A Codex result such as "(12s • 3 skipped)" also matches LIVE.
+        # Only a final duration marker with no queued input clears complete
+        # result rows. Keep clipped or wrapped progress and interrupt keys.
+        if (glyph == "›" and rows and WORKED.fullmatch(rows[-1])
+                and not TURN.search("\n".join(rows))
+                and not any(QUEUED.match(line) or len(line) > width or line.rstrip().endswith("…")
+                            for line in rows)):
+            rows = [line for line in rows if not SUMMARY.fullmatch(line)]
+        last = [line for line in rows if MARKED.match(line) and not QUEUED.match(line)][-1:]
         busy = (busy or any(LIVE[glyph].match(line) for line in rows)
                 or any(line[0] in "•◦" and line[width-1:] == "…" for line in last))
     if not glyph or not row.startswith(glyph) or (glyph == ">" and not (y and RULE.fullmatch(lines[y-1]))):

@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased — Chat 0.25.5, Scheduler 0.11.3 and Workspace 0.35.6
+
+- Chat handles a backlog of outdated task notices faster. Previously, 1,600
+  outdated notices could exhaust the hook's 60-second timeout before it
+  showed a fresh request.
+- A reply that arrives while a request is on hold stays marked as
+  `late-reply`. Releasing the hold no longer makes Chat count that reply
+  as an acknowledgement.
+- Chat and Workspace recognize idle Codex input after a result such as
+  `• All checks passed (12s • 3 skipped)` followed by `▸ Worked for 15s`.
+  Previously the elapsed time made the finished result look like a running turn.
+- In versioned workspaces, `stop --worker` and `stop SESSION --pane` leave a
+  live worker running by default if they cannot confirm idle input. A draft,
+  a setup or trust prompt, a failed cursor query, tmux copy mode, a zoomed
+  sibling or a pane narrower than 26 columns can prevent confirmation.
+  Leave drafts and prompt decisions to the user. Only the user may override
+  this check with `--force`. Orchestrators must never use it. The check can
+  also report `[busy]` if the pane disappears. Check `workspace status --json`
+  before any retry. Compact `stop --worker` still stops the worker immediately.
+- Scheduler saves an ordinary assignment's status, history, routing and
+  prompt checksum (`meta.assignment_prompt_sha256`) together. Review requests
+  and retries reject a missing or mismatched prompt. This prevents
+  an interrupted reassignment from sending an earlier prompt for review.
+  Existing tasks without a checksum keep the previous checks.
+
+Before upgrading or rolling back, reconcile interrupted assignments and
+accepted work with the assigner. Upgrade Chat, Scheduler and Workspace
+together on both providers. Run `/reload-plugins` in open Claude Code
+sessions. Restart Codex panes.
+
+Older Scheduler versions ignore the prompt checksum and can leave a stale
+checksum on reassignment. Scheduler 0.11.3 then refuses review. Never clear
+the checksum or restore an older prompt to match it. Once both providers
+are upgraded, reassign only if the assigner confirms this is necessary,
+safe and cannot duplicate accepted work. Otherwise keep review on hold.
+
 ## Unreleased — Chat 0.25.4, Scheduler 0.11.2 and Workspace 0.35.5
 
 - Chat and Workspace no longer read an idle Codex pane as busy because a finished

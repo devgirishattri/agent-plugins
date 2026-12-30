@@ -46,6 +46,25 @@ if ! review_dispatch_begin "$ID" "$FILE"; then
   exit 1
 fi
 
+REVIEWER=$(jq -r '.reviewer // empty' "$FILE")
+CURRENT_STATUS=$(jq -r '.status // ""' "$FILE")
+if [ "$CURRENT_STATUS" = review ] && [ "$(jq -r '.stage // empty' "$FILE")" = execute ] &&
+    [ -n "$REVIEWER" ] && [ "$ACTOR" != "$(jq -r '.assignee // empty' "$FILE")" ]; then
+  echo "ERROR: only the assigned executor may retry reviewer delivery." >&2
+  exit 1
+fi
+# Check before even migrating an earlier failed attempt. A completed delivery
+# needs no prompt and still follows the duplicate-suppression path below.
+REVIEW_FROM_STATUS="$CURRENT_STATUS"
+REVIEW_DISPATCHED_AT=$(jq -r '
+  if (.meta | type) == "object" and (.meta | has("review_dispatched_at"))
+  then .meta.review_dispatched_at else .review_dispatched_at end // empty' "$FILE") || exit 1
+if { [ "$CURRENT_STATUS" != review ] || [ -z "$REVIEW_DISPATCHED_AT" ]; } &&
+    ! review_assignment_snapshot "$FILE" "$REVIEW_FROM_STATUS"; then
+  review_assignment_error
+  exit 1
+fi
+
 # Canonical review-delivery state lives under .meta so Claude and Codex can
 # safely retry one another's hand-offs. Older Codex releases wrote these keys
 # at the task root. Migrate those aliases only when the canonical key is
@@ -93,14 +112,6 @@ if jq -e '(.meta | type != "object") or (.meta | has("review_last_dispatch_attem
 fi
 sched_diag_residual committed=false task="$ID"
 
-REVIEWER=$(jq -r '.reviewer // empty' "$FILE")
-CURRENT_STATUS=$(jq -r '.status // ""' "$FILE")
-REVIEW_DISPATCHED_AT=$(jq -r '.meta.review_dispatched_at // empty' "$FILE")
-if [ "$CURRENT_STATUS" = review ] && [ "$(jq -r '.stage // empty' "$FILE")" = execute ] &&
-    [ -n "$REVIEWER" ] && [ "$ACTOR" != "$(jq -r '.assignee // empty' "$FILE")" ]; then
-  echo "ERROR: only the assigned executor may retry reviewer delivery." >&2
-  exit 1
-fi
 RETRY_REVIEW_DISPATCH=0
 RV_COMMITTED=true
 REVIEW_REQUEST_NOTE="$NOTE"
@@ -126,7 +137,8 @@ if [ "$CURRENT_STATUS" = "review" ]; then
     sched_diag_emit reason=sched.transition.illegal committed=false task="$ID" lib=0
     exit 1
   fi
-else
+fi
+if [ "$RETRY_REVIEW_DISPATCH" = 0 ]; then
   sched_diag_reset
   append_history_update "$FILE" "review" "review" "$ACTOR" "$NOTE" || {
     if [ "$SCHED_WRITE_UNCERTAIN" = 1 ]; then sched_transition_failed "$ID" ""; fi
@@ -212,7 +224,9 @@ if [ -n "$REVIEWER" ] && [ "$REVIEWER" != "$ACTOR" ]; then
         printf 'It lives under the shared scheduler home above; the same inherited-environment\n'
         printf 'contract applies. Read the file directly — it is not a knowledge context snapshot.\n'
       fi
-      if [ -n "$TRUSTED_ORIGINAL_PROMPT" ]; then
+      if [ -n "$REVIEW_ASSIGNMENT" ]; then
+        printf '\n## Original assignment\n\n%s' "$REVIEW_ASSIGNMENT"
+      elif [ -n "$TRUSTED_ORIGINAL_PROMPT" ]; then
         printf '\n## Original assignment\n\n'
         cat "$TRUSTED_ORIGINAL_PROMPT"
       elif [ -n "$ORIGINAL_PROMPT" ]; then
@@ -227,6 +241,7 @@ if [ -n "$REVIEWER" ] && [ "$REVIEWER" != "$ACTOR" ]; then
     # Record the exact normalized packet with the request. Without a digest,
     # ordinary dispatch can still proceed but supersession is disabled.
     REVIEW_SHA=$(python3 -I -B "$SCHEDULER_SCRIPTS_DIR/review/evidence.py" --packet-digest "$REVIEW_PROMPT" 2>/dev/null) || REVIEW_SHA=""
+    review_round_current "$FILE" review 0 || { review_assignment_error; exit 1; }
     DISPATCH_OUTPUT=$(SESSION_CHAT_TASK_NOTICE="$(notice_mark "$FILE" "$ID" review) $REVIEW_PROMPT" bash "$CHAT_ROOT/scripts/dispatch-to-session.sh" "$REVIEWER" "$REVIEW_PROMPT")
     DISPATCH_RC=$?
     REVIEW_REQUEST_ID=""

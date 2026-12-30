@@ -731,7 +731,8 @@ SECOND_AUTO_CONTEXT=$(jq -r '.meta.handoff_file' "$TEST_HOME/scheduler/tasks/$UN
 grep 'First handoff' "$FIRST_AUTO_CONTEXT" >/dev/null && ok || fail "first handoff was overwritten"
 grep 'Second handoff' "$SECOND_AUTO_CONTEXT" >/dev/null && ok || fail "second handoff has stale assignment content"
 
-# Review packets must never inline a ledger-supplied traversal path.
+# Legacy assignments without a prompt digest still use the safe placeholder
+# for a ledger-supplied traversal path. Bound assignments refuse before review.
 TRAVERSAL_SECRET='TRAVERSAL-SECRET-MUST-NOT-BE-DISPATCHED'
 printf '%s\n' "$TRAVERSAL_SECRET" > "$TEST_HOME/scheduler/review-traversal-secret.md"
 traversal_review=$(run_sender bash "$SCRIPT_DIR/task-new.sh" "Traversal review task" --reviewer scheduler-reviewer)
@@ -741,8 +742,16 @@ TRAVERSAL_REVIEW_FILE="$TEST_HOME/scheduler/tasks/$TRAVERSAL_REVIEW_ID.json"
 jq --arg prompt "$TEST_HOME/scheduler/prompts/../review-traversal-secret.md" '.prompt_file=$prompt' \
   "$TRAVERSAL_REVIEW_FILE" > "$TEST_HOME/traversal-review.tmp"
 mv "$TEST_HOME/traversal-review.tmp" "$TRAVERSAL_REVIEW_FILE"
-run_recipient bash "$SCRIPT_DIR/task-review.sh" "$TRAVERSAL_REVIEW_ID" "audit traversal safety"
 TRAVERSAL_PACKET="$TEST_HOME/scheduler/prompts/${TRAVERSAL_REVIEW_ID}-review.md"
+if run_recipient bash "$SCRIPT_DIR/task-review.sh" "$TRAVERSAL_REVIEW_ID" "audit traversal safety" \
+  > "$TEST_HOME/traversal-review.out" 2>&1; then
+  fail "review accepted a changed path for a bound prompt"
+fi
+grep -F 'cannot verify the assignment prompt' "$TEST_HOME/traversal-review.out" >/dev/null \
+  && [ ! -e "$TRAVERSAL_PACKET" ] && ok || fail "bound prompt refusal did not precede packet creation"
+jq 'del(.meta.assignment_prompt_sha256)' "$TRAVERSAL_REVIEW_FILE" > "$TEST_HOME/traversal-review.tmp"
+mv "$TEST_HOME/traversal-review.tmp" "$TRAVERSAL_REVIEW_FILE"
+run_recipient bash "$SCRIPT_DIR/task-review.sh" "$TRAVERSAL_REVIEW_ID" "audit traversal safety"
 if grep "$TRAVERSAL_SECRET" "$TRAVERSAL_PACKET" >/dev/null; then
   fail "review packet inlined a traversal prompt_file"
 fi

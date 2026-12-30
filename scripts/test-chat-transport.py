@@ -431,6 +431,38 @@ echo " 4242  4240  4240 Sl+  /sample apps/codex"
                     self.check_frame(scripts, home, env, "BUSY 1 0" if busy else "EMPTY 1 0",
                                      "busy" if busy else "ready", check_ready=True)
 
+    def test_completed_codex_output(self):
+        summary = "• All checks passed (12s • 3 skipped)"
+        done = "▸ Worked for 15s"
+        for provider, scripts in sources.items():
+            home, env = self.fixture("healthy", provider)
+            env.update(RUNTIME="codex", COLS="80", X="2")
+            for history, body, chat, workspace in (
+                    ([summary, done], suggestion(80), "EMPTY 1 0", "ready"),
+                    (["• All checks passed (12s • 3 tests skipped)", done], "", "EMPTY 1 0", "ready"),
+                    (["• All checks passed (12s • 3 skipped, 0 failed)", done], "", "EMPTY 1 0", "ready"),
+                    ([summary, "• Done.", done], "", "EMPTY 1 0", "ready"),
+                    ([summary, done], "fixture-probe", "DRAFT 0 0", "draft"),
+                    ([summary, done], "\n  fixture-probe", "DRAFT 0 0", "draft"),
+                    ([summary, "  " + done], "", "BUSY 1 0", "busy"),
+                    ([summary, "▸ Worked for 1…"], "", "BUSY 1 0", "busy"),
+                    ([summary, "  └ Tip: try a command"], "", "BUSY 1 0", "busy"),
+                    ([summary, done, "• Queued follow-up inputs", "  ↳ Next"], "", "BUSY 1 0", "busy"),
+                    ([summary, "• Messages to be submitted after next tool call", done], "", "BUSY 1 0", "busy"),
+                    (["• Working (12s • 3 skipped", done], "", "BUSY 1 0", "busy"),
+                    (["• Working (12s • 3  )", done], "", "BUSY 1 0", "busy"),
+                    (["• Working (12s • esc to interrupt)", done], "", "BUSY 1 0", "busy"),
+                    (["• Working (12s • esc to inter", "  rupt)", done], "", "BUSY 1 0", "busy"),
+                    (["• Working (12s • esc to…", done], "", "BUSY 1 0", "busy"),
+                    ([summary, "• Working (12s • esc to stop)", done], "", "BUSY 1 0", "busy"),
+                    ([summary, "• Working (esc to inter", "  rupt)", done], "", "BUSY 1 0", "busy"),
+                    ([summary, "• Reading".ljust(79, ".") + "…", done], "", "BUSY 1 0", "busy"),
+                    ([summary, done, "◦ Checking (11m 1…", "  └ Tip: try a command"], "", "BUSY 1 0", "busy")):
+                with self.subTest(provider=provider, history=history, body=body):
+                    env.update(Y=str(len(history) + 1))
+                    (home / "frame").write_text(enclosed("codex", 80, body, history))
+                    self.check_frame(scripts, home, env, chat, workspace, check_ready=True)
+
     def test_gray_hint(self):
         # The light themes of Claude draw the hint in gray, without faint.
         gray = "\033[38;5;240m"

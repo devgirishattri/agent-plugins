@@ -28,8 +28,7 @@ busy --pane-id ID --pane NAME [--tasks-dir DIR] [--queue FILE]...
     Print one line per reason the worker is busy and exit 1, or exit 0:
     a scheduler task assigned to it that is still `assigned`, a task it
     reviews that is in `review`, unread rows in its session-chat inbox
-    queue, a running turn ("esc to interrupt" or a busy input state), or
-    no answer from tmux about that screen.
+    queue, a running turn, or a screen that cannot confirm idle input.
 
 leftover --pane NAME --owner OWNER [--tasks-dir DIR] [--queue FILE]...
     Print one line per piece of unfinished work under NAME that another
@@ -221,12 +220,18 @@ def cmd_busy(opts):
             reasons.append("%d unread message(s) in %s" % (len(rows), path))
     state = pane_state(opts.pane_id)
     shown = tmux("capture-pane", "-p", "-t", opts.pane_id) if state == "live" else ""
-    if state == "unknown" or shown is None:
+    if state in ("unknown", "gone") or shown is None:
         reasons.append("tmux did not answer, so it is unknown whether a turn is running")
     elif TURN_RE.search(shown):
         reasons.append("a turn is running (its screen shows \"esc to interrupt\")")
-    elif state == "live" and input_state(opts.pane_id) == "busy":
-        reasons.append("a turn is running (the agent is busy)")
+    elif state == "live":
+        # Copy mode, a zoomed sibling or a failed cursor query can hide a
+        # running turn. Require positive evidence before closing a live pane.
+        readiness = input_state(opts.pane_id)
+        if readiness == "busy":
+            reasons.append("a turn is running (the agent is busy)")
+        elif readiness != "ready":
+            reasons.append("cannot confirm idle input (%s), so it is unknown whether a turn is running" % readiness)
     for reason in reasons:
         print(reason)
     return 1 if reasons else 0

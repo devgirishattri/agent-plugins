@@ -190,7 +190,7 @@ discard_assignment() {
 trap discard_assignment EXIT
 
 # Build the executor prompt with task header + reply instructions.
-cat > "$PROMPT_DRAFT" <<EOF
+cat > "$PROMPT_DRAFT" <<EOF || exit 1
 Task ${ID}: ${NAME}
 
 ${PROMPT_TEXT}
@@ -202,7 +202,7 @@ $(assignment_instructions "$ROUTE" "$ID")
 EOF
 
 if [ -n "$REVIEWER" ]; then
-  cat >> "$PROMPT_DRAFT" <<EOF
+  cat >> "$PROMPT_DRAFT" <<EOF || exit 1
 
 Reviewer: ${REVIEWER} — on /task-review this task is auto-dispatched to them for audit.
 EOF
@@ -253,7 +253,7 @@ EOF
   fi
   chmod 600 "$HANDOFF_FILE" 2>/dev/null || true
 
-  cat >> "$PROMPT_DRAFT" <<EOF
+  cat >> "$PROMPT_DRAFT" <<EOF || exit 1
 
 ## Handoff
 Auto handoff (read it first): ${HANDOFF_FILE_ABS}
@@ -263,7 +263,7 @@ EOF
 fi
 
 if [ -n "$CONTEXT_DIR" ]; then
-  cat >> "$PROMPT_DRAFT" <<EOF
+  cat >> "$PROMPT_DRAFT" <<EOF || exit 1
 
 ## Context
 Shared context home (provenance): ${CTX_HOME_ABS}
@@ -276,6 +276,11 @@ Load the shared context first (form for your runtime):
   Codex:  \$knowledge:context-load ${CONTEXT}
 EOF
 fi
+
+PROMPT_SHA=$(assignment_prompt_digest < "$PROMPT_DRAFT") || {
+  echo "ERROR: could not hash the assignment prompt. Check sha256sum or shasum. Nothing was dispatched." >&2
+  exit 1
+}
 
 # A durable queue entry survives uncertain wake submission (status 4).
 # Keep the prompt and record the assignment. Only a hard failure rolls back.
@@ -326,9 +331,9 @@ if ! transition_allowed "$CURRENT_STATUS" "assigned" && ! scheduler_force_enable
   echo "ERROR: dispatch succeeded but task changed to $CURRENT_STATUS; assignment not committed." >&2
   exit 1
 fi
-UPDATED_JSON=$(printf '%s' "$CURRENT_JSON" | jq \
+if ! UPDATED_JSON=$(printf '%s' "$CURRENT_JSON" | jq \
   --arg assignee "$PANE" \
-  --arg prompt_file "$PROMPT_FILE" \
+  --arg prompt_file "$PROMPT_FILE" --arg prompt_sha "$PROMPT_SHA" \
   --arg eta "$ETA_AT" \
   --arg stage "$STAGE" \
   --arg ctx "$CONTEXT" \
@@ -338,8 +343,15 @@ UPDATED_JSON=$(printf '%s' "$CURRENT_JSON" | jq \
   --arg reviewer "$REVIEWER" \
   --arg workflow "$WORKFLOW" \
   --arg sched_home "$SCHED_HOME_ABS" \
+  --arg now "$(iso_now)" --arg assigner "$ASSIGNER" \
+  --arg message "$(dispatch_message_id "$DISPATCH_OUT")" \
+  --arg note "dispatched to $PANE$(if ! transition_allowed "$CURRENT_STATUS" assigned; then printf ' (forced)'; fi)" \
   '.assignee = $assignee
    | .prompt_file = $prompt_file
+   | .meta.assignment_prompt_sha256 = $prompt_sha
+   | .status = "assigned" | .updated_at = $now
+   | (if .started_at == null then .started_at = $now else . end)
+   | .history += [{ts:$now,event:"assigned",actor:$assigner,note:$note} + (if $message == "" then {} else {message:$message} end)]
    | .meta.scheduler_home = $sched_home
    | del(.meta.review_dispatched_at, .meta.review_dispatch_status, .meta.review_dispatch_error, .meta.review_dispatch_attempt_at, .meta.review_last_dispatch_attempt_at, .meta.review_dispatch_attempts, .meta.review_prompt_file, .meta.review_request_msg_id, .meta.review_packet_sha256)
    | .meta |= (if type == "object" then with_entries(select((.key | startswith("review_")) | not)) else . end)
@@ -354,16 +366,10 @@ UPDATED_JSON=$(printf '%s' "$CURRENT_JSON" | jq \
            | del(.meta.handoff_file, .meta.handoff_home)
       else del(.meta.context, .meta.context_home, .meta.handoff_file, .meta.handoff_home) end)
    | (if $reviewer != "" then .reviewer = $reviewer else . end)
-   | (if $workflow != "" then .meta.workflow_id = $workflow else . end)')
-if ! task_write "$ID" "$UPDATED_JSON" || ! mv -f "$PROMPT_DRAFT" "$PROMPT_FILE"; then
-  task_write "$ID" "$CURRENT_JSON" 2>/dev/null
+   | (if $workflow != "" then .meta.workflow_id = $workflow else . end)') \
+   || ! publish_assignment "$ID" "$UPDATED_JSON" "$CURRENT_JSON" "$PROMPT_DRAFT" "$PROMPT_FILE"; then
   task_unlock "$ID"
-  echo "ERROR: dispatch succeeded but ledger or prompt update failed for $ID. Inspect $(task_path "$ID")." >&2
-  exit 1
-fi
-if ! task_set_status_unlocked "$ID" "assigned" "$ASSIGNER" "dispatched to $PANE" "" "$(dispatch_message_id "$DISPATCH_OUT")"; then
-  task_unlock "$ID"
-  echo "ERROR: dispatch succeeded but status update failed for $ID. Inspect $(task_path "$ID")." >&2
+  echo "ERROR: assignment publication unconfirmed. Check task-status $ID and Chat delivery with the assigner. Do not resend." >&2
   exit 1
 fi
 task_unlock "$ID"

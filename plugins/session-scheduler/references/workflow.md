@@ -72,7 +72,23 @@ Legal status transitions for ordinary tasks:
 
 Every ledger write is atomic (tmp + mv). Every read-modify-write (status transitions, history, metadata, acks, durations) runs under the per-task lock `locks/<id>.lock/`. The holder acquires the lock by exclusively creating `pid` in that directory. `SESSION_SCHEDULER_LOCK_TIMEOUT_SECS` sets the wait (default 10). `SESSION_SCHEDULER_NOTE_MAX_BYTES` (default 65536) is the size limit for a `--note-file` verdict. A lock whose holder pid is dead is reclaimed. Both providers use the identical lock path, so Claude and Codex panes sharing one ledger exclude each other. The lock is never held across session-chat transport.
 
-Each assignment writes its own draft `locks/<id>.prompt.XXXXXX`. Under the lock the draft becomes `prompts/<id>.md`, together with the ledger record. If two assignments of one task overlap, both recipients get their text and the last recorded assignment counts. Coordinate them serially.
+### Ordinary assignment recovery
+
+Each ordinary assignment writes its own draft `locks/<id>.prompt.XXXXXX`.
+Under the task lock, one JSON write records the status, history, route, attachments and `meta.assignment_prompt_sha256`.
+The digest covers the full prompt, including its final newline. Both providers use `sha256sum` or `shasum -a 256`.
+The helper then moves the draft to `prompts/<id>.md`. An interruption can leave the previous prompt in place.
+If the move fails, rollback requires both the draft and evidence that the previous prompt stayed unchanged.
+
+`task-review` checks the saved prompt against the digest before submission and on a dispatch-only retry.
+If verification fails, stop. Check `task-status` and Chat delivery with the assigner.
+Match the recipient and assignment message ID, when available, to the accepted packet.
+The assigner needs the exact prompt bytes and matching digest for an authorized restore.
+If the packet cannot be verified, keep review on hold. Never resend accepted work or remove the digest to bypass verification.
+
+Older assignments without a digest retain their existing prompt checks until reassignment.
+Upgrade both providers together. Older readers ignore the digest, so reconcile interrupted assignments before reverting.
+Coordinate assignments serially. If assignments overlap, both recipients can get their text and the last recorded assignment counts.
 
 ## Nested transport and recovery
 
@@ -149,6 +165,7 @@ Each assignment writes its own draft `locks/<id>.prompt.XXXXXX`. Under the lock 
     "handoff_home": "/abs/.../scheduler/handoffs (--context auto only)",
     "workflow_id": "workflow-group-id",
     "scheduler_home": "/abs/.../.tmp/scheduler",
+    "assignment_prompt_sha256": "SHA-256 of the current ordinary assignment prompt, when present",
     "review_...": "reviewer-routing bookkeeping (review_dispatch_status, review_dispatched_at, …)",
     "last_ack": {"event": "done|blocked|review", "target": "assigner-pane", "status": "dispatched|inline-fallback|failed", "at": "ISO-8601", "file": "/abs/.../prompts/<id>-ack-<event>.md|null"}
   },
